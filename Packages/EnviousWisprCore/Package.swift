@@ -16,7 +16,8 @@ let package = Package(
   ],
   targets: [
     .target(
-      name: "EnviousWisprCore"
+      name: "EnviousWisprCore",
+      resources: [.process("Resources")]
     ),
     .testTarget(
       name: "EnviousWisprCoreTests",

@@ -113,9 +113,15 @@ import XCTest
   }
 
   private func turnOnKeyboard() {
-    app.buttons["Open Settings"].firstMatch.tap()
     let row = settings.buttons["Keyboards"]
-    XCTAssertTrue(row.waitForExistence(timeout: 30))
+    // While Settings starts for the first time on a busy Mac, iOS can land on its main page
+    // instead of the app's.
+    for _ in 0..<3 {
+      app.activate()
+      app.buttons["Open Settings"].firstMatch.tap()
+      if row.waitForExistence(timeout: 30) { break }
+    }
+    XCTAssertTrue(row.exists)
     row.tap()
     let keyboard = settings.switches["EnviousWispr"]
     XCTAssertTrue(keyboard.waitForExistence(timeout: 10))

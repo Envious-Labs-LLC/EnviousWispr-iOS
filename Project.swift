@@ -1,0 +1,100 @@
+import ProjectDescription
+
+let appID = "com.enviouswispr.ios"
+let appGroup = "group.com.enviouswispr.ios"
+let microphoneUse: Plist.Value =
+  "EnviousWispr turns what you say into text on this iPhone. Your audio never leaves it."
+
+let settings: SettingsDictionary = [
+  "MARKETING_VERSION": "0.1.0",
+  "CURRENT_PROJECT_VERSION": "1",
+  "SWIFT_VERSION": "6.0",
+  "SWIFT_STRICT_CONCURRENCY": "complete",
+  "SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES",
+  "ENABLE_USER_SCRIPT_SANDBOXING": "YES",
+  "TARGETED_DEVICE_FAMILY": "1",
+  // Signs locally, with no Apple account, so App Group access works in the Simulator.
+  "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-",
+]
+
+let versions: [String: Plist.Value] = [
+  "CFBundleShortVersionString": "$(MARKETING_VERSION)",
+  "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+  "NSMicrophoneUsageDescription": microphoneUse,
+]
+
+let project = Project(
+  name: "EnviousWispr",
+  organizationName: "Envious Labs LLC",
+  options: .options(automaticSchemesOptions: .disabled, disableSynthesizedResourceAccessors: true),
+  packages: [.local(path: "Packages/EnviousWisprDictation")],
+  settings: .settings(base: settings),
+  targets: [
+    .target(
+      name: "EnviousWispr",
+      destinations: [.iPhone],
+      product: .app,
+      bundleId: appID,
+      deploymentTargets: .iOS("26.0"),
+      infoPlist: .extendingDefault(
+        with: versions.merging([
+          "CFBundleDisplayName": "EnviousWispr",
+          "UILaunchScreen": ["UIColorName": "Background"],
+          "UISupportedInterfaceOrientations": [
+            "UIInterfaceOrientationPortrait",
+            "UIInterfaceOrientationLandscapeLeft",
+            "UIInterfaceOrientationLandscapeRight",
+          ],
+          "ITSAppUsesNonExemptEncryption": false,
+        ]) { _, new in new }),
+      sources: ["App/Sources/**", "Shared/**"],
+      resources: ["App/Resources/**"],
+      entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
+      dependencies: [
+        .target(name: "EnviousWisprKeyboard"),
+        .package(product: "EnviousWisprDictation"),
+      ]
+    ),
+    .target(
+      name: "EnviousWisprKeyboard",
+      destinations: [.iPhone],
+      product: .appExtension,
+      bundleId: "\(appID).keyboard",
+      deploymentTargets: .iOS("26.0"),
+      infoPlist: .extendingDefault(
+        with: versions.merging([
+          "CFBundleDisplayName": "EnviousWispr",
+          "NSExtension": [
+            "NSExtensionPointIdentifier": "com.apple.keyboard-service",
+            "NSExtensionPrincipalClass": "$(PRODUCT_MODULE_NAME).KeyboardViewController",
+            "NSExtensionAttributes": [
+              "IsASCIICapable": true,
+              "PrefersRightToLeft": false,
+              "PrimaryLanguage": "en-US",
+              "RequestsOpenAccess": true,
+            ],
+          ],
+        ]) { _, new in new }),
+      sources: ["Keyboard/Sources/**", "Shared/**"],
+      entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
+      dependencies: [.package(product: "EnviousWisprDictation")]
+    ),
+    .target(
+      name: "EnviousWisprUITests",
+      destinations: [.iPhone],
+      product: .uiTests,
+      bundleId: "\(appID).uitests",
+      deploymentTargets: .iOS("26.0"),
+      sources: ["UITests/**"],
+      dependencies: [.target(name: "EnviousWispr")]
+    ),
+  ],
+  schemes: [
+    .scheme(
+      name: "EnviousWispr",
+      buildAction: .buildAction(targets: ["EnviousWispr"]),
+      testAction: .targets(["EnviousWisprUITests"]),
+      runAction: .runAction(executable: "EnviousWispr")
+    )
+  ]
+)

@@ -1,0 +1,129 @@
+import AVFAudio
+import Foundation
+import Speech
+
+/// Apple's on-device speech engine. Audio never leaves the device.
+public struct AppleSpeech: SpeechTranscribing {
+  public init() {}
+
+  public func transcribe(_ audio: Data, locale: Locale) async throws -> String {
+    guard let engine = await Engine.best(for: locale) else {
+      throw SpeechFailure.languageNotSupported
+    }
+    guard await AssetInventory.status(forModules: [engine.module]) == .installed else {
+      throw SpeechFailure.languageNotInstalled
+    }
+    guard !audio.isEmpty else { return "" }
+
+    let analyzer = SpeechAnalyzer(modules: [engine.module])
+    guard
+      let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [engine.module])
+    else { throw SpeechFailure.unreadableAudio }
+
+    let words = Task { try await engine.finalText() }
+    let (inputs, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
+    do {
+      try await analyzer.start(inputSequence: inputs)
+      try Self.feed(audio, as: format) { feed.yield(AnalyzerInput(buffer: $0)) }
+      feed.finish()
+      // Without this the engine keeps its last guess to itself and the ending is lost.
+      try await analyzer.finalizeAndFinishThroughEndOfInput()
+      return try await words.value.trimmingCharacters(in: .whitespacesAndNewlines)
+    } catch {
+      feed.finish()
+      words.cancel()
+      await analyzer.cancelAndFinishNow()
+      throw error
+    }
+  }
+
+  /// Hands the recording over one second at a time in the engine's own format.
+  static func feed(
+    _ audio: Data, as format: AVAudioFormat, to receive: (AVAudioPCMBuffer) -> Void
+  ) throws {
+    guard let source = SpeechAudio.format(sampleRate: SpeechAudio.sampleRate) else {
+      throw SpeechFailure.unreadableAudio
+    }
+    let converter = source == format ? nil : PCMConverter(from: source, to: format)
+    if source != format, converter == nil { throw SpeechFailure.unreadableAudio }
+
+    var start = audio.startIndex
+    while start < audio.endIndex {
+      let end = min(start + SpeechAudio.bytesPerSecond, audio.endIndex)
+      if let piece = SpeechAudio.buffer(from: audio[start..<end], format: source) {
+        if let converter {
+          if let converted = try converter.convert(piece) { receive(converted) }
+        } else {
+          receive(piece)
+        }
+      }
+      start = end
+    }
+    if let rest = try converter?.convert(nil) { receive(rest) }
+  }
+
+  /// `SpeechTranscriber` where the device and language allow it, else `DictationTranscriber`.
+  enum Engine: Sendable {
+    case speech(SpeechTranscriber)
+    case dictation(DictationTranscriber)
+
+    static func best(for locale: Locale) async -> Engine? {
+      if SpeechTranscriber.isAvailable,
+        let match = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
+      {
+        return .speech(SpeechTranscriber(locale: match, preset: .transcription))
+      }
+      if let match = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
+        return .dictation(DictationTranscriber(locale: match, preset: .longDictation))
+      }
+      return nil
+    }
+
+    var module: any SpeechModule {
+      switch self {
+      case .speech(let transcriber): transcriber
+      case .dictation(let transcriber): transcriber
+      }
+    }
+
+    func finalText() async throws -> String {
+      var text = ""
+      switch self {
+      case .speech(let transcriber):
+        for try await result in transcriber.results where result.isFinal {
+          text += String(result.text.characters)
+        }
+      case .dictation(let transcriber):
+        for try await result in transcriber.results where result.isFinal {
+          text += String(result.text.characters)
+        }
+      }
+      return text
+    }
+  }
+}
+
+/// Whether a language is ready to use, and the download that makes it ready.
+/// Only the app installs languages; the keyboard never starts a download.
+public enum SpeechLanguage {
+  public enum Readiness: Equatable, Sendable { case unsupported, needsDownload, downloading, ready }
+
+  public static func readiness(of locale: Locale) async -> Readiness {
+    guard let engine = await AppleSpeech.Engine.best(for: locale) else { return .unsupported }
+    switch await AssetInventory.status(forModules: [engine.module]) {
+    case .installed: return .ready
+    case .downloading: return .downloading
+    case .supported: return .needsDownload
+    case .unsupported: return .unsupported
+    @unknown default: return .unsupported
+    }
+  }
+
+  public static func install(_ locale: Locale) async throws {
+    guard let engine = await AppleSpeech.Engine.best(for: locale) else {
+      throw SpeechFailure.languageNotSupported
+    }
+    let request = try await AssetInventory.assetInstallationRequest(supporting: [engine.module])
+    try await request?.downloadAndInstall()
+  }
+}

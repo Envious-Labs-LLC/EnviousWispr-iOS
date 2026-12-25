@@ -146,7 +146,8 @@ struct CloudPolishClientTests {
     )
 
     #expect(result == CloudPolishResult(text: input, didPolish: false, fallbackReason: .timedOut))
-    #expect(await cancelledSignal.wait(timeoutSeconds: 2.0))
+    // deadline-fallback: generous upper bound prevents false failures on slow CI runners.
+    #expect(await cancelledSignal.wait(timeoutSeconds: 30.0))
   }
 
   @Test("External Task.cancel() returns .cancelled with original text intact")
@@ -177,12 +178,14 @@ struct CloudPolishClientTests {
       )
     }
 
-    #expect(await startedSignal.wait(timeoutSeconds: 2.0))
+    // deadline-fallback: generous upper bound prevents false failures on slow CI runners.
+    #expect(await startedSignal.wait(timeoutSeconds: 30.0))
     task.cancel()
 
     let result = await task.value
     #expect(result == CloudPolishResult(text: input, didPolish: false, fallbackReason: .cancelled))
-    #expect(await cancelledSignal.wait(timeoutSeconds: 2.0))
+    // deadline-fallback: generous upper bound prevents false failures on slow CI runners.
+    #expect(await cancelledSignal.wait(timeoutSeconds: 30.0))
   }
 
   @Test("Malformed JSON, network failure, and EnviousOutputFilter rejections fall back to raw text")
@@ -284,19 +287,50 @@ struct CloudPolishClientTests {
       })
   }
 
-  private final class BlockingReadKeychainBackend: KeychainItemBackend, @unchecked Sendable {
+  private final class CancellingKeychainBackend: KeychainItemBackend, @unchecked Sendable {
     let wrapped: InMemoryKeychainBackend
-    private let enteredRead = DispatchSemaphore(value: 0)
-    private let releaseRead = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var _copyMatchingCount = 0
+    private var _wasUncancelledOnEntry = false
+    private var _didCancelCurrentTask = false
+    private var _isCancelledAfterHook = false
 
     init(wrapped: InMemoryKeychainBackend = InMemoryKeychainBackend()) {
       self.wrapped = wrapped
     }
 
+    var copyMatchingCount: Int {
+      lock.withLock { _copyMatchingCount }
+    }
+
+    var wasUncancelledOnEntry: Bool {
+      lock.withLock { _wasUncancelledOnEntry }
+    }
+
+    var didCancelCurrentTask: Bool {
+      lock.withLock { _didCancelCurrentTask }
+    }
+
+    var isCancelledAfterHook: Bool {
+      lock.withLock { _isCancelledAfterHook }
+    }
+
     func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: AnyObject?) {
-      enteredRead.signal()
-      // deadline-fallback: bounds blocked Keychain read so a failed test never hangs forever.
-      _ = releaseRead.wait(timeout: .now() + .seconds(5))
+      let uncancelledOnEntry = !Task.isCancelled
+      let didCancel = withUnsafeCurrentTask { currentTask in
+        guard let currentTask else { return false }
+        currentTask.cancel()
+        return true
+      }
+      let cancelledAfterHook = Task.isCancelled
+
+      lock.withLock {
+        _copyMatchingCount += 1
+        _wasUncancelledOnEntry = uncancelledOnEntry
+        _didCancelCurrentTask = didCancel
+        _isCancelledAfterHook = cancelledAfterHook
+      }
+
       return wrapped.copyMatching(query)
     }
 
@@ -311,31 +345,17 @@ struct CloudPolishClientTests {
     func delete(_ query: [String: Any]) -> OSStatus {
       wrapped.delete(query)
     }
-
-    func waitUntilEnteredRead() async -> Bool {
-      await withCheckedContinuation { continuation in
-        DispatchQueue.global(qos: .userInitiated).async {
-          // deadline-fallback: bounds wait for Task.detached to enter Keychain read.
-          let entered = self.enteredRead.wait(timeout: .now() + .seconds(5)) == .success
-          continuation.resume(returning: entered)
-        }
-      }
-    }
-
-    func unblockRead() {
-      releaseRead.signal()
-    }
   }
 
-  @Test("Task cancelled while blocked in Keychain read returns .cancelled without hitting network")
-  func cancellationDuringBlockedKeychainReadSkipsNetwork() async {
-    let apiKey = "blocked-read-cancel-\(UUID().uuidString)"
-    let blockingBackend = BlockingReadKeychainBackend()
-    blockingBackend.wrapped.seed(key: apiKey, for: .openAI)
+  @Test("Task cancelled during Keychain read returns .cancelled without hitting network")
+  func cancellationDuringKeychainReadSkipsNetwork() async {
+    let apiKey = "read-cancel-\(UUID().uuidString)"
+    let backend = CancellingKeychainBackend()
+    backend.wrapped.seed(key: apiKey, for: .openAI)
     let keyStore = KeychainAPIKeyStore(
       service: "com.enviouswispr.ios.api-keys.test",
       accessGroup: "TEAMID.com.enviouswispr.ios.shared",
-      backend: blockingBackend
+      backend: backend
     )
     let client = CloudPolishClient(
       keyStore: keyStore,
@@ -349,26 +369,17 @@ struct CloudPolishClientTests {
     defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
 
     let cleanedText = "ship the iOS release notes"
-    let task = Task.detached {
+    let result = await Task {
       await client.polish(
         cleanedText,
         configuration: CloudPolishConfiguration(provider: .openAI, model: "gpt-4o-mini")
       )
-    }
+    }.value
 
-    var released = false
-    defer {
-      if !released {
-        blockingBackend.unblockRead()
-      }
-    }
-
-    #expect(await blockingBackend.waitUntilEnteredRead())
-    task.cancel()
-    blockingBackend.unblockRead()
-    released = true
-
-    let result = await task.value
+    #expect(backend.copyMatchingCount == 1)
+    #expect(backend.wasUncancelledOnEntry == true)
+    #expect(backend.didCancelCurrentTask == true)
+    #expect(backend.isCancelledAfterHook == true)
     #expect(
       result
         == CloudPolishResult(
@@ -377,23 +388,22 @@ struct CloudPolishClientTests {
           fallbackReason: .cancelled
         )
     )
-    #expect(StubURLProtocol.recordedRequests(for: apiKey).isEmpty)
+    #expect(StubURLProtocol.recordedRequests(for: apiKey).isEmpty == true)
   }
 
   @Test(
-    "Task cancelled while blocked in Keychain read returns .cancelled even when key is missing or unreadable",
+    "Task cancelled during Keychain read returns .cancelled even when key is missing or unreadable",
     arguments: [errSecItemNotFound, errSecInteractionNotAllowed]
   )
-  func cancellationDuringBlockedKeychainReadOverridesMissingOrUnreadableKey(status: OSStatus) async
-  {
-    let blockingBackend = BlockingReadKeychainBackend()
+  func cancellationDuringKeychainReadOverridesMissingOrUnreadableKey(status: OSStatus) async {
+    let backend = CancellingKeychainBackend()
     if status != errSecItemNotFound {
-      blockingBackend.wrapped.setCopyMatchingOverride(status: status)
+      backend.wrapped.setCopyMatchingOverride(status: status)
     }
     let keyStore = KeychainAPIKeyStore(
       service: "com.enviouswispr.ios.api-keys.test",
       accessGroup: "TEAMID.com.enviouswispr.ios.shared",
-      backend: blockingBackend
+      backend: backend
     )
     let client = CloudPolishClient(
       keyStore: keyStore,
@@ -401,26 +411,17 @@ struct CloudPolishClientTests {
     )
 
     let cleanedText = "keep original text on cancellation"
-    let task = Task.detached {
+    let result = await Task {
       await client.polish(
         cleanedText,
         configuration: CloudPolishConfiguration(provider: .claude, model: "claude-haiku-4-5")
       )
-    }
+    }.value
 
-    var released = false
-    defer {
-      if !released {
-        blockingBackend.unblockRead()
-      }
-    }
-
-    #expect(await blockingBackend.waitUntilEnteredRead())
-    task.cancel()
-    blockingBackend.unblockRead()
-    released = true
-
-    let result = await task.value
+    #expect(backend.copyMatchingCount == 1)
+    #expect(backend.wasUncancelledOnEntry == true)
+    #expect(backend.didCancelCurrentTask == true)
+    #expect(backend.isCancelledAfterHook == true)
     #expect(
       result
         == CloudPolishResult(

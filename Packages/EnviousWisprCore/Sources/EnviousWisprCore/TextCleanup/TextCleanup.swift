@@ -83,13 +83,34 @@ public struct TextCleanup: Sendable {
       )
     }
 
+    let restore: (String) -> String =
+      if protectedValues.isEmpty {
+        { $0 }
+      } else {
+        { [protectedValues, sentinelPrefix, sentinelSuffix] input in
+          Self.restoreSentinels(
+            in: input,
+            values: protectedValues,
+            prefix: sentinelPrefix,
+            suffix: sentinelSuffix
+          )
+        }
+      }
+
     let isEnglishRoute = baseLanguage == "en"
     let normalizer = InverseTextNormalizer()
     if isEnglishRoute {
       if options.normalizeText {
-        text = normalizer.normalize(text, spokenPunctuation: options.spokenPunctuation)
+        text = normalizer.normalize(
+          text,
+          spokenPunctuation: options.spokenPunctuation,
+          restoreSentinels: restore
+        )
       } else if options.spokenPunctuation {
-        text = normalizer.normalizeSpokenPunctuationOnly(text)
+        text = normalizer.normalizeSpokenPunctuationOnly(
+          text,
+          restoreSentinels: restore
+        )
       }
     } else {
       if options.normalizeText {
@@ -122,12 +143,7 @@ public struct TextCleanup: Sendable {
     }
 
     if !protectedValues.isEmpty {
-      text = Self.restoreSentinels(
-        in: text,
-        values: protectedValues,
-        prefix: sentinelPrefix,
-        suffix: sentinelSuffix
-      )
+      text = restore(text)
     }
 
     return text

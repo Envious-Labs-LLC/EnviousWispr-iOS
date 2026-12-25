@@ -268,11 +268,16 @@ package struct InverseTextNormalizer: Sendable {
   ///   `true` means the bare English commands with "period" still a command (#4216); a caller that
   ///   needs the period switch passes `SpokenPunctuationSettings` to `normalizeReportingFinalFullStop`.
   package func normalize(
-    _ text: String, spokenPunctuation: Bool = false, savedAddresses: Set<String> = []
+    _ text: String,
+    spokenPunctuation: Bool = false,
+    savedAddresses: Set<String> = [],
+    restoreSentinels: (String) -> String = { $0 }
   ) -> String {
     normalizeReportingFinalFullStop(
-      text, spokenPunctuation: Self.bareEnglishSettings(enabled: spokenPunctuation),
-      savedAddresses: savedAddresses
+      text,
+      spokenPunctuation: Self.bareEnglishSettings(enabled: spokenPunctuation),
+      savedAddresses: savedAddresses,
+      restoreSentinels: restoreSentinels
     ).text
   }
 
@@ -289,8 +294,10 @@ package struct InverseTextNormalizer: Sendable {
   /// mark after the command makes it false, so an untouched input dot is never attributed to a
   /// command. Always false while `spokenPunctuation` is off.
   package func normalizeReportingFinalFullStop(
-    _ text: String, spokenPunctuation settings: SpokenPunctuationSettings,
-    savedAddresses: Set<String> = []
+    _ text: String,
+    spokenPunctuation settings: SpokenPunctuationSettings,
+    savedAddresses: Set<String> = [],
+    restoreSentinels: (String) -> String = { $0 }
   ) -> (text: String, spokenFinalFullStop: Bool) {
     // Only the switch and the English period word matter here; start words are the caller's route.
     let spokenPunctuation = settings.enabled
@@ -723,6 +730,7 @@ package struct InverseTextNormalizer: Sendable {
     t = reSub(#"(\d(?:st|nd|rd|th)?)\s+-(\w)"#, t, caseInsensitive: false) {
       m in "\(m.g(1) ?? "")-\(m.g(2) ?? "")"
     }
+    t = restoreSentinels(t)
     t = tightenEnglishPunctuationSpacing(t)
     return (t.trimmingCharacters(in: .whitespacesAndNewlines), spokenFinalFullStop)
   }
@@ -3070,11 +3078,13 @@ package struct InverseTextNormalizer: Sendable {
 
   package func normalizeSpokenPunctuationOnly(
     _ text: String,
-    englishPeriodWord: Bool = true
+    englishPeriodWord: Bool = true,
+    restoreSentinels: (String) -> String = { $0 }
   ) -> String {
     var t = " " + text.trimmingCharacters(in: .whitespacesAndNewlines) + " "
     t = Self.reconcileEnglishRecognizerMarks(t, periodWord: englishPeriodWord)
     t = applyPunct(t, spokenPunctuation: true, periodWord: englishPeriodWord)
+    t = restoreSentinels(t)
     t = tightenEnglishPunctuationSpacing(t)
     return t.trimmingCharacters(in: .whitespacesAndNewlines)
   }

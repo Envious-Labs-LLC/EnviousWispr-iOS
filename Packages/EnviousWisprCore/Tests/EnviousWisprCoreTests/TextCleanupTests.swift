@@ -310,4 +310,33 @@ struct TextCleanupTests {
     )
     #expect(iphone.clean("Great. iphone is next") == "Great. iPhone is next")
   }
+
+  @Test(
+    "Restoring custom dictionary sentinels before punctuation tightening preserves leading-dot decimals after words"
+  )
+  func leadingDotDecimalAfterCustomWordDoesNotMerge() {
+    let figma = [CustomWordEntry(word: "Figma")]
+    let spokenOnly = TextCleanup(
+      dictionary: figma,
+      options: TextCleanupOptions(
+        language: "en",
+        removeFillers: true,
+        spokenPunctuation: true,
+        normalizeText: false
+      )
+    )
+    let fullCleanup = TextCleanup(
+      dictionary: figma,
+      options: TextCleanupOptions(
+        language: "en",
+        removeFillers: true,
+        spokenPunctuation: true,
+        normalizeText: true
+      )
+    )
+
+    #expect(spokenOnly.clean("Set opacity in Figma .567") == "Set opacity in Figma .567")
+    #expect(fullCleanup.clean("Set opacity in Figma .567") == "Set opacity in Figma .567")
+    #expect(fullCleanup.clean("Set opacity in 20 .5") == "Set opacity in 20.5")
+  }
 }

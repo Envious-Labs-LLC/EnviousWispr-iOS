@@ -8,6 +8,7 @@ import Observation
   public enum Problem: String, Sendable {
     /// This process cannot use the microphone (for example in Lockdown Mode).
     case cannotRecord
+    case notEnoughMemory
     case microphoneRefused
     case microphoneSilent
     case nothingHeard
@@ -57,6 +58,8 @@ import Observation
 
   /// Puts the text where the person is writing. False when that place is gone: the words wait.
   @ObservationIgnored public var deliver: ((String) -> Bool)?
+  /// Asked before the microphone opens. False when iOS would soon end this process for its memory.
+  @ObservationIgnored public var hasRoomToRecord: () -> Bool = { true }
   /// Audio kept after a transcription failed, so the same words can be tried again.
   @ObservationIgnored public private(set) var unfinishedAudio: Data?
 
@@ -122,6 +125,10 @@ import Observation
     guard !isBusy else { return }
     guard canRecord != false else {
       phase = .failed(.cannotRecord)
+      return
+    }
+    guard hasRoomToRecord() else {
+      phase = .failed(.notEnoughMemory)
       return
     }
     run += 1

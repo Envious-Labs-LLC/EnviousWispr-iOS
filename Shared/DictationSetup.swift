@@ -1,5 +1,6 @@
 import EnviousWisprCore
 import EnviousWisprDictation
+import Foundation
 
 /// What the app, the keyboard and the history write with. Only the microphone differs.
 enum DictationSetup {

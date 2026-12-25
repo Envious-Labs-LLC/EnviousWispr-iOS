@@ -373,4 +373,141 @@ struct CloudPolishProviderTests {
     #expect(recorded.count == 1)
     #expect(recorded.first?.bodyData?.isEmpty == false)
   }
+
+  @Test(
+    "CloudPolishModel.choices(for:) exposes 3 unique models per provider with exact recommended flag and valid wire payloads"
+  )
+  func modelChoicesAndWirePayloads() throws {
+    let expectedRecommended: [CloudPolishProvider: String] = [
+      .openAI: "gpt-5.6-luna",
+      .gemini: "gemini-3.8-flash",
+      .claude: "claude-haiku-5-5",
+    ]
+
+    for provider in CloudPolishProvider.allCases {
+      let choices = CloudPolishModel.choices(for: provider)
+      #expect(choices.count == 3)
+      #expect(Set(choices.map(\.id)).count == 3)
+      #expect(choices.allSatisfy { $0.provider == provider })
+
+      let recommended = choices.filter(\.isRecommended)
+      #expect(recommended.count == 1)
+      #expect(recommended.first?.id == expectedRecommended[provider])
+    }
+
+    // OpenAI choices
+    for choice in CloudPolishModel.choices(for: .openAI) {
+      let req = try OpenAIConnector().makeRequest(
+        apiKey: "sk-openai",
+        prompt: (system: "sys", user: "usr"),
+        configuration: CloudPolishConfiguration(model: choice)
+      )
+      let json = try decodeJSONBody(from: req)
+      #expect(json["model"] as? String == choice.id)
+      #expect(json["store"] as? Bool == false)
+      switch choice.id {
+      case "gpt-5.6-luna", "gpt-5.6-terra":
+        #expect(json["reasoning_effort"] as? String == "none")
+        #expect(json["temperature"] == nil)
+      case "gpt-4.1-mini":
+        #expect(json["reasoning_effort"] == nil)
+        #expect(json["temperature"] as? Double == 0.0)
+      default:
+        Issue.record("Unexpected OpenAI model choice: \(choice.id)")
+      }
+    }
+
+    // Gemini choices
+    for choice in CloudPolishModel.choices(for: .gemini) {
+      let req = try GeminiConnector().makeRequest(
+        apiKey: "gm-key",
+        prompt: (system: "sys", user: "usr"),
+        configuration: CloudPolishConfiguration(model: choice)
+      )
+      #expect(
+        req.url?.absoluteString
+          == "https://generativelanguage.googleapis.com/v1beta/models/\(choice.id):generateContent"
+      )
+      let json = try decodeJSONBody(from: req)
+      let gen = try #require(json["generationConfig"] as? [String: Any])
+      let thinking = try #require(gen["thinkingConfig"] as? [String: Any])
+      #expect(gen["temperature"] as? Double == 0.0)
+      switch choice.id {
+      case "gemini-3.8-flash":
+        #expect(thinking["thinkingLevel"] as? String == "low")
+        #expect(thinking["thinkingBudget"] == nil)
+      case "gemini-3.6-flash":
+        #expect(thinking["thinkingLevel"] as? String == "minimal")
+        #expect(thinking["thinkingBudget"] == nil)
+      case "gemini-2.5-flash":
+        #expect(thinking["thinkingBudget"] as? Int == 0)
+        #expect(thinking["thinkingLevel"] == nil)
+      default:
+        Issue.record("Unexpected Gemini model choice: \(choice.id)")
+      }
+    }
+
+    // Claude choices
+    for choice in CloudPolishModel.choices(for: .claude) {
+      let req = try ClaudeConnector().makeRequest(
+        apiKey: "sk-ant",
+        prompt: (system: "sys", user: "usr"),
+        configuration: CloudPolishConfiguration(model: choice)
+      )
+      let json = try decodeJSONBody(from: req)
+      let thinking = try #require(json["thinking"] as? [String: String])
+      #expect(json["model"] as? String == choice.id)
+      #expect(json["max_tokens"] as? Int == 4096)
+      #expect(json["temperature"] == nil)
+      switch choice.id {
+      case "claude-haiku-5-5", "claude-sonnet-5":
+        #expect(thinking == ["type": "disabled"])
+      case "claude-sonnet-5-5":
+        #expect(thinking == ["type": "between_tools"])
+      default:
+        Issue.record("Unexpected Claude model choice: \(choice.id)")
+      }
+    }
+  }
+
+  @Test(
+    "Unlisted or retired string model IDs construct requests and map HTTP 404 to .modelUnavailable",
+    arguments: CloudPolishProvider.allCases
+  )
+  func unlistedStringModelIDsAnd404Fallback(provider: CloudPolishProvider) async {
+    let apiKey = "unlisted-404-\(provider.rawValue)-\(UUID().uuidString)"
+    let backend = InMemoryKeychainBackend()
+    backend.seed(key: apiKey, for: provider)
+    let keyStore = KeychainAPIKeyStore(
+      service: "com.enviouswispr.ios.api-keys.test",
+      accessGroup: "TEAMID.com.enviouswispr.ios.shared",
+      backend: backend
+    )
+    let client = CloudPolishClient(
+      keyStore: keyStore, session: StubURLProtocol.makeIsolatedSession())
+
+    StubURLProtocol.registerRoute(apiKey: apiKey) { _ in
+      .http(statusCode: 404, data: Data(#"{"error":{"message":"model not found"}}"#.utf8))
+    }
+    defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
+
+    let input = "please ship the release notes today"
+    let result = await client.polish(
+      input,
+      configuration: CloudPolishConfiguration(
+        provider: provider,
+        model: "retired-custom-model-2025"
+      )
+    )
+
+    #expect(
+      result
+        == CloudPolishResult(
+          text: input,
+          didPolish: false,
+          fallbackReason: .modelUnavailable
+        )
+    )
+    #expect(StubURLProtocol.recordedRequests(for: apiKey).count == 1)
+  }
 }

@@ -183,6 +183,8 @@ package struct GeminiConnector: CloudPolishConnector {
       // Gemini's 429 RESOURCE_EXHAUSTED covers both rate limits and quota;
       // map conservatively to .rateLimited unless explicit billing text is present.
       return bodyString.uppercased().contains("BILLING") ? .outOfCredits : .rateLimited
+    case 300...399:
+      return .redirectBlocked
     case 500...599:
       return .providerServerError
     case 400...499:

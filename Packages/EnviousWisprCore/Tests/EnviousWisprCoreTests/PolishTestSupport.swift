@@ -133,6 +133,7 @@ final class AsyncSignal: @unchecked Sendable {
 final class StubURLProtocol: URLProtocol, @unchecked Sendable {
   enum ResponseAction: Sendable {
     case http(statusCode: Int, data: Data)
+    case redirect(statusCode: Int, targetURL: URL)
     case nonHTTPResponse
     case error(URLError.Code)
     case hangUntilCancelled
@@ -254,6 +255,28 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
       }
       client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
       client?.urlProtocol(self, didLoad: data)
+      client?.urlProtocolDidFinishLoading(self)
+
+    case .redirect(let statusCode, let targetURL):
+      guard let url = request.url,
+        let redirectResponse = HTTPURLResponse(
+          url: url,
+          statusCode: statusCode,
+          httpVersion: "HTTP/1.1",
+          headerFields: ["Location": targetURL.absoluteString]
+        )
+      else {
+        client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse))
+        return
+      }
+      var redirectRequest = URLRequest(url: targetURL)
+      redirectRequest.allHTTPHeaderFields = request.allHTTPHeaderFields
+      client?.urlProtocol(
+        self,
+        wasRedirectedTo: redirectRequest,
+        redirectResponse: redirectResponse
+      )
+      client?.urlProtocol(self, didReceive: redirectResponse, cacheStoragePolicy: .notAllowed)
       client?.urlProtocolDidFinishLoading(self)
 
     case .nonHTTPResponse:

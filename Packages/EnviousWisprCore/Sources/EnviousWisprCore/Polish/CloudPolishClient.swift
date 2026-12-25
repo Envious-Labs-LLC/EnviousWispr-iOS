@@ -188,6 +188,18 @@ public final class CloudPolishClient: Sendable {
     }
   }
 
+  private final class RedirectBlockingDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+      _ session: URLSession,
+      task: URLSessionTask,
+      willPerformHTTPRedirection response: HTTPURLResponse,
+      newRequest request: URLRequest,
+      completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+      completionHandler(nil)
+    }
+  }
+
   private enum RaceOutcome: Sendable {
     case response(Result<String, ProviderConnectorError>)
     case deadlineExpired
@@ -204,9 +216,13 @@ public final class CloudPolishClient: Sendable {
     return await withTaskGroup(of: RaceOutcome.self) { group in
       group.addTask {
         do {
-          let (data, response) = try await session.data(for: request)
+          let delegate = RedirectBlockingDelegate()
+          let (data, response) = try await session.data(for: request, delegate: delegate)
           guard let httpResponse = response as? HTTPURLResponse else {
             return .response(.failure(ProviderConnectorError(.invalidResponse)))
+          }
+          if (300...399).contains(httpResponse.statusCode) {
+            return .response(.failure(ProviderConnectorError(.redirectBlocked)))
           }
           let parsed = try connector.parseResponse(
             statusCode: httpResponse.statusCode,

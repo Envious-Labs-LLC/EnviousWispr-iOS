@@ -8,14 +8,13 @@ struct CloudPolishPromptFilterTests {
   // MARK: - CloudFixedPromptBuilder
 
   @Test(
-    "Builder emits fixed v7 prompt, language/app/short-input/vocab sections, and plain user message"
+    "Builder emits fixed v7 prompt, language/short-input/vocab sections, and plain user message"
   )
   func promptBuilderIncludesExpectedSections() {
     let config = CloudPolishConfiguration(
       provider: .openAI,
       model: "gpt-4o-mini",
       language: "es",
-      appName: "Messages",
       customWords: [CustomWordEntry(word: "Saurabh", aliases: ["saw rub"])]
     )
     let shortTranscript = "hola saw rub how are you"
@@ -26,7 +25,7 @@ struct CloudPolishPromptFilterTests {
     #expect(built.system.contains("LANGUAGE: This transcript is in es. Clean it in es."))
     #expect(built.system.contains("only the thing being corrected changes"))
     #expect(built.system.contains("Often the right answer is to change almost nothing at all"))
-    #expect(built.system.contains("The user is dictating in Messages."))
+    #expect(built.system.contains("dictating in") == false)
     #expect(built.system.contains("IMPORTANT: Very short input."))
     #expect(built.system.contains("CUSTOM VOCABULARY:"))
     #expect(built.system.contains("- Saurabh (may be misheard as: saw rub)"))
@@ -35,7 +34,7 @@ struct CloudPolishPromptFilterTests {
     #expect(built.system.contains("<transcript>") == false)
   }
 
-  @Test("Builder omits optional sections for long auto-language input without app or vocab")
+  @Test("Builder omits optional sections for long auto-language input without vocab")
   func promptBuilderOmitsOptionalSectionsWhenAbsent() {
     let config = CloudPolishConfiguration(provider: .claude, model: "claude-sonnet-4-6")
     let longTranscript =
@@ -43,7 +42,7 @@ struct CloudPolishPromptFilterTests {
     let built = CloudFixedPromptBuilder.build(transcript: longTranscript, configuration: config)
 
     #expect(built.system.contains("LANGUAGE:") == false)
-    #expect(built.system.contains("The user is dictating in") == false)
+    #expect(built.system.contains("dictating in") == false)
     #expect(built.system.contains("IMPORTANT: Very short input.") == false)
     #expect(built.system.contains("CUSTOM VOCABULARY:") == false)
   }

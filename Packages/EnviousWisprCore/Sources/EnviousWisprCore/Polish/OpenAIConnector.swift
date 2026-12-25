@@ -123,6 +123,8 @@ package struct OpenAIConnector: CloudPolishConnector {
         return .contentBlocked
       }
       return .badRequest
+    case 300...399:
+      return .redirectBlocked
     case 500...599:
       return .providerServerError
     case 400...499:

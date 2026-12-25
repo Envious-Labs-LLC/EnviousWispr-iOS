@@ -228,4 +228,59 @@ struct CloudPolishClientTests {
         )
     )
   }
+
+  @Test(
+    "HTTP redirects are blocked without following Location and return .redirectBlocked",
+    arguments: [302, 307]
+  )
+  func redirectIsBlockedWithoutFollowingLocation(statusCode: Int) async throws {
+    let apiKey = "redirect-stub-\(statusCode)-\(UUID().uuidString)"
+    let (client, backend) = makeClient()
+    backend.seed(key: apiKey, for: .openAI)
+    defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
+
+    let stealURL = try #require(URL(string: "https://redirect.invalid/steal"))
+    StubURLProtocol.registerRoute(apiKey: apiKey) { _ in
+      .redirect(statusCode: statusCode, targetURL: stealURL)
+    }
+
+    let cleanedText = "please send the quarterly report today"
+    let result = await client.polish(
+      cleanedText,
+      configuration: CloudPolishConfiguration(provider: .openAI, model: "gpt-4o-mini")
+    )
+
+    #expect(
+      result
+        == CloudPolishResult(
+          text: cleanedText,
+          didPolish: false,
+          fallbackReason: .redirectBlocked
+        )
+    )
+    let recorded = StubURLProtocol.recordedRequests(for: apiKey)
+    #expect(recorded.count == 1)
+    #expect(recorded.contains { $0.url?.host == "redirect.invalid" } == false)
+
+    // Negative control: without RedirectBlockingDelegate, URLSession follows the StubURLProtocol redirect.
+    let controlKey = "redirect-control-\(statusCode)-\(UUID().uuidString)"
+    StubURLProtocol.registerRoute(apiKey: controlKey) { req in
+      if req.url?.host == "redirect.invalid" {
+        return .http(statusCode: 200, data: Data())
+      }
+      return .redirect(statusCode: statusCode, targetURL: stealURL)
+    }
+    defer { StubURLProtocol.unregisterRoute(apiKey: controlKey) }
+
+    var controlReq = URLRequest(
+      url: try #require(URL(string: "https://api.openai.com/v1/chat/completions"))
+    )
+    controlReq.setValue("Bearer \(controlKey)", forHTTPHeaderField: "Authorization")
+    let (_, controlResp) = try await StubURLProtocol.makeIsolatedSession().data(for: controlReq)
+    #expect((controlResp as? HTTPURLResponse)?.url?.host == "redirect.invalid")
+    #expect(
+      StubURLProtocol.recordedRequests(for: controlKey).contains {
+        $0.url?.host == "redirect.invalid"
+      })
+  }
 }

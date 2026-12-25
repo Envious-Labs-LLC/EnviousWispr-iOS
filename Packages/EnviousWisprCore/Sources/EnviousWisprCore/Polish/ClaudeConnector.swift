@@ -132,6 +132,8 @@ package struct ClaudeConnector: CloudPolishConnector {
       return .inputTooLong
     case 429:
       return .rateLimited
+    case 300...399:
+      return .redirectBlocked
     case 500...599:
       return .providerServerError
     case 400...499:

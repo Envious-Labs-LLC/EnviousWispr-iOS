@@ -21,12 +21,6 @@ package struct CloudFixedPromptBuilder: Sendable {
 
     system += Self.cloudFixedSystemPrompt
 
-    if let appName = configuration.appName?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !appName.isEmpty
-    {
-      system += "\n\nThe user is dictating in \(appName)."
-    }
-
     if Self.requiresMinimalEdits(transcript) {
       system +=
         "\n\nIMPORTANT: Very short input. Return as-is with only minimal punctuation fixes."

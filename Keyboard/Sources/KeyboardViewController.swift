@@ -18,7 +18,21 @@ final class KeyboardViewController: UIInputViewController {
   }()
 
   /// When its app is closed for good, a keyboard is told nothing before it goes.
-  isolated deinit { dictation.left(self) }
+  isolated deinit {
+    NotificationCenter.default.removeObserver(self)
+    if let root = viewIfLoaded {
+      NSLayoutConstraint.deactivate(root.constraints)
+      for case let keyboard as TypingKeyboardView in root.subviews {
+        keyboard.tearDown()
+      }
+      for subview in root.subviews {
+        subview.removeFromSuperview()
+      }
+    }
+    strip.onClose = nil
+    strip.onInsert = nil
+    dictation.left(self)
+  }
 
   override func loadView() {
     super.loadView()

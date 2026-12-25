@@ -86,10 +86,10 @@ import UniformTypeIdentifiers
 
   /// Never records where nothing on screen says so, or offers to stop it.
   private func finishIfUnseen() {
-    guard session.isRecording, !indicator.isShowing,
-      UIApplication.shared.applicationState == .background
+    guard !indicator.isShowing, UIApplication.shared.applicationState == .background
     else { return }
     finish()
+    session.finish(atOnce: true)
   }
 
   private func take(_ text: String) {

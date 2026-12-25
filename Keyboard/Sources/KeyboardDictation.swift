@@ -45,7 +45,7 @@ import UIKit
   private func endRecording() {
     keyboard = nil
     field = nil
-    session?.finish()
+    session?.finish(atOnce: true)
   }
 
   func microphoneTapped(in keyboard: KeyboardViewController) {

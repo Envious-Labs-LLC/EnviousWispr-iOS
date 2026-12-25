@@ -19,23 +19,28 @@ import XCTest
     staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", beginning)).firstMatch
   }
 
+  /// The Keychain can take long to answer on a busy Mac.
+  func waitForPolishStatus(_ beginning: String) {
+    XCTAssertTrue(polishStatus(beginning).waitForExistence(timeout: 30), beginning)
+  }
+
   func turnOnAIPolish(key: String) {
     buttons["Claude"].tap()
+    waitForPolishStatus("Add your Claude key")
     let field = secureTextFields.firstMatch
-    XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.tap()
     field.typeText(key)
     buttons["Save key"].tap()
-    XCTAssertTrue(polishStatus("Choose a model to turn on").waitForExistence(timeout: 5))
+    waitForPolishStatus("Choose a model to turn on")
     buttons["Claude Haiku 5.5, Recommended"].tap()
-    XCTAssertTrue(polishStatus("AI polish is on").waitForExistence(timeout: 5))
+    waitForPolishStatus("AI polish is on")
   }
 
   /// Leaves nothing for the next test: no key, no model, no company.
   func turnOffAIPolish() {
     buttons["Remove key"].tap()
-    XCTAssertTrue(polishStatus("Add your Claude key").waitForExistence(timeout: 5))
+    waitForPolishStatus("Add your Claude key")
     buttons["Off"].tap()
-    XCTAssertTrue(polishStatus("AI polish is off").waitForExistence(timeout: 5))
+    waitForPolishStatus("AI polish is off")
   }
 }

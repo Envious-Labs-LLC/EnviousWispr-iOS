@@ -165,7 +165,7 @@ extension CloudPolishProvider {
   }
 
   func saveKey() async {
-    guard let provider, !isChangingKey, !typedKey.allSatisfy(\.isWhitespace) else { return }
+    guard let provider, !typedKey.allSatisfy(\.isWhitespace) else { return }
     let key = typedKey
     await changeKey(of: provider, to: true, orSay: "Your key could not be saved. Try again.") {
       try await keys.save(key, for: provider)
@@ -174,7 +174,7 @@ extension CloudPolishProvider {
 
   /// Polish without a key would only fail, so its model goes as well.
   func removeKey() async {
-    guard let provider, !isChangingKey else { return }
+    guard let provider else { return }
     await changeKey(of: provider, to: false, orSay: "Your key could not be removed. Try again.") {
       try await keys.remove(for: provider)
       settings?.choose(nil, for: provider)
@@ -186,6 +186,7 @@ extension CloudPolishProvider {
     of changed: CloudPolishProvider, to isSaved: Bool, orSay problem: LocalizedStringKey,
     _ change: () async throws -> Void
   ) async {
+    guard !isChangingKey else { return }
     isChangingKey = true
     defer { isChangingKey = false }
     do {

@@ -32,7 +32,7 @@ import XCTest
 
     app.launch()
     app.openAIPolish()
-    XCTAssertTrue(app.polishStatus("AI polish is on").waitForExistence(timeout: 5))
+    app.waitForPolishStatus("AI polish is on")
     // Below the fold on the smallest iPhone.
     let model = app.buttons["Claude Haiku 5.5, Recommended"]
     if !model.exists { app.swipeUp() }

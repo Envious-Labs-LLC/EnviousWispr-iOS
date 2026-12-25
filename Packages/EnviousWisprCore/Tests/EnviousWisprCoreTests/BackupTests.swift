@@ -3,14 +3,15 @@ import Testing
 
 @testable import EnviousWisprCore
 
-/// An iPhone backup takes what is in the folder the app and the keyboard share, except what is marked
-/// to be left out, and a mark on a folder covers all that is in it. What the app's pages say about
-/// backups rests on this. The choices kept in preferences go with them, as iOS decides. The AI key is
-/// not a file: it is in the Keychain and stays with this iPhone (`KeychainAPIKeyStoreTests`).
+/// An iPhone backup takes the folder the app and the keyboard share. What is marked to be left out is
+/// the exception, and a mark on a folder covers all that is in it. Apple calls the mark guidance, not
+/// a promise, so this proves our marks and not what a restore brings back. What the app's pages say
+/// about backups rests on it. The choices kept in preferences go with a backup, as iOS decides. The AI
+/// key is not a file: it is in the Keychain and stays with this iPhone (`KeychainAPIKeyStoreTests`).
 @Suite("Backup")
 struct BackupTests {
-  @Test("texts, waiting words, dictionary and settings are in a backup, recordings are not")
-  func onlyRecordingsAreLeftOut() throws {
+  @Test("texts, waiting words, dictionary and settings go in a backup, recordings are marked out")
+  func onlyRecordingsAreMarkedToBeLeftOut() throws {
     try withTemporaryStoreDirectory { shared in
       let dictations = DictationStore(rootURL: shared.appendingPathComponent("Dictations"))
       let app = DictationOwner(kind: .app)

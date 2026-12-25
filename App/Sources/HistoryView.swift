@@ -74,10 +74,11 @@ struct HistoryView: View {
     }
   }
 
-  /// What an iPhone backup takes. Only the recordings are marked to be left out (`BackupTests`).
+  /// What an iPhone backup takes. Only the recordings are marked to be left out (`BackupTests`), and
+  /// Apple calls that mark guidance, so the page promises no more than that the app asks.
   private var whereKept: Text {
     Text(
-      "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary, but not your recordings."
+      "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary. EnviousWispr asks iOS to leave your recordings out."
     )
     .quiet()
   }

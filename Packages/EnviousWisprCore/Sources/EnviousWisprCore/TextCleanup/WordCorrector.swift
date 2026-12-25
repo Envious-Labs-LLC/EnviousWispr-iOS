@@ -919,7 +919,11 @@ package struct WordCorrector: Sendable {
     return (out, allReplacements, allRanges)
   }
 
-  package func correctProtectingMatches(_ text: String, using lookups: Lookups) -> (
+  package func correctProtectingMatches(
+    _ text: String,
+    using lookups: Lookups,
+    isKnownWord: ((String) -> Bool)? = nil
+  ) -> (
     protectedText: String,
     protectedValues: [String],
     sentinelPrefix: String,
@@ -951,7 +955,8 @@ package struct WordCorrector: Sendable {
         using: lookups,
         sentinelPrefix: sentinelPrefix,
         sentinelSuffix: sentinelSuffix,
-        protectedValues: &protectedValues
+        protectedValues: &protectedValues,
+        isKnownWord: isKnownWord
       )
       out += protectedLine + separator
     }
@@ -1006,7 +1011,8 @@ package struct WordCorrector: Sendable {
     using lookups: Lookups,
     sentinelPrefix: String,
     sentinelSuffix: String,
-    protectedValues: inout [String]
+    protectedValues: inout [String],
+    isKnownWord: ((String) -> Bool)? = nil
   ) -> String {
     runLinePasses(
       text,
@@ -1014,7 +1020,8 @@ package struct WordCorrector: Sendable {
       protectMatches: true,
       sentinelPrefix: sentinelPrefix,
       sentinelSuffix: sentinelSuffix,
-      protectedValues: &protectedValues
+      protectedValues: &protectedValues,
+      isKnownWord: isKnownWord
     ).text
   }
 
@@ -1024,7 +1031,8 @@ package struct WordCorrector: Sendable {
     protectMatches: Bool,
     sentinelPrefix: String,
     sentinelSuffix: String,
-    protectedValues: inout [String]
+    protectedValues: inout [String],
+    isKnownWord: ((String) -> Bool)? = nil
   ) -> (
     text: String, replacements: [Replacement], hardSwapRanges: [Range<Int>]
   ) {
@@ -1596,9 +1604,16 @@ package struct WordCorrector: Sendable {
       // lower-authority PACK tier as if non-pack had found nothing at all,
       // letting a pack candidate win a token that "non-pack always outranks
       // pack" says should have been left untouched instead.
+      func isBlockedKnownWord() -> Bool {
+        guard let isKnownWord else { return false }
+        if isKnownWord(core) { return true }
+        if matchCore != core, isKnownWord(matchCore) { return true }
+        return false
+      }
       enum FuzzyTierOutcome {
         case accepted(String)
         case ambiguous
+        case blocked
         case noCandidate
       }
       func strongerOf(
@@ -1623,6 +1638,7 @@ package struct WordCorrector: Sendable {
           // does (Codex cloud review, PR #2298, round 15). Neither attempt
           // is confident enough to override the other.
           guard uc != pc, abs(us - ps) < Self.ambiguityMargin else {
+            if isBlockedKnownWord() { return .blocked }
             // #3892: the same canonical reached with and without a grammar ending keeps the ending.
             // Unless the canonical already ends that way ("Databrics" is a misspelling of
             // "Databricks", not "Databrick" plus s): then the whole-token reading wins.
@@ -1636,8 +1652,10 @@ package struct WordCorrector: Sendable {
           }
           return .ambiguous
         case (.candidate(let uc, _), .noCandidate):
+          if isBlockedKnownWord() { return .blocked }
           return .accepted(acceptFuzzy(unpeeled: true, canonical: uc))
         case (.noCandidate, .candidate(let pc, _)):
+          if isBlockedKnownWord() { return .blocked }
           return .accepted(acceptFuzzy(unpeeled: false, canonical: pc))
         case (.noCandidate, .noCandidate):
           return .noCandidate
@@ -1694,7 +1712,7 @@ package struct WordCorrector: Sendable {
       switch strongerOf(unpeeledNonPackFuzzy, peeledNonPackFuzzy) {
       case .accepted(let result):
         return result
-      case .ambiguous:
+      case .ambiguous, .blocked:
         return token
       case .noCandidate:
         break

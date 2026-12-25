@@ -16,7 +16,7 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 - **Your names, spelled your way:** Add names and words to the dictionary once, for typing and for dictation.
 - **Optional AI polish, with your own key:** Turn what you said into clean writing with your own OpenAI, Gemini, or Claude key. The words go straight from your iPhone to the company you choose.
 - **Your words wait for you:** If you switch fields or apps while a recording finishes, the text waits behind an **Insert** button instead of landing in the wrong place. The history keeps what you dictated until you delete it, and a recording that could not become text can be tried again for seven days.
-- **Easy to read and hear:** The app works with large text and with VoiceOver, and the keyboard is built to have VoiceOver read out what it typed.
+- **Easy to read and hear:** The app follows your text size and is built for VoiceOver, and the keyboard asks VoiceOver to read out what it typed.
 - **Works without the keyboard too:** Start from the app, Control Center, or the Action button, and stop from the Dynamic Island or Lock Screen. The words go to the clipboard and wait in the keyboard.
 
 ## How it works

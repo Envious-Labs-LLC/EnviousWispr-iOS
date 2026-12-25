@@ -12,11 +12,16 @@ import UIKit
   private(set) var waitingText: String?
 
   @ObservationIgnored private var microphone: WebMicrophone?
-  /// Where the current recording may type by itself: the keyboard and the field it began in.
+  /// The keyboard on screen.
   @ObservationIgnored private weak var keyboard: KeyboardViewController?
+  /// Where the current recording may type by itself: the field it began in, until the person
+  /// leaves that keyboard.
   @ObservationIgnored private var field: UUID?
 
   func appeared(in keyboard: KeyboardViewController) {
+    // A recording never carries over from another keyboard, however that one went away.
+    if self.keyboard !== keyboard { endRecording() }
+    self.keyboard = keyboard
     guard keyboard.hasFullAccess else { return }
     if let microphone {
       microphone.move(to: keyboard.view)
@@ -27,21 +32,23 @@ import UIKit
 
   /// Leaving mid-sentence keeps the words. They wait behind Insert, even back in the same field.
   func left(_ keyboard: KeyboardViewController) {
-    // iOS can report the old keyboard leaving after the new one has started recording.
+    // iOS can report the old keyboard leaving after the new one has come up.
     guard self.keyboard == nil || self.keyboard === keyboard else { return }
-    self.keyboard = nil
+    // A message that was on screen has been seen and means nothing in the next field. One about
+    // a recording that failed after its keyboard left still has to be shown.
+    if self.keyboard != nil { messageSeen() }
+    endRecording()
+  }
+
+  private func endRecording() {
+    keyboard = nil
     field = nil
-    guard let session else { return }
-    if case .failed = session.phase, session.unfinishedAudio == nil {
-      // The message has been seen and means nothing in the next field.
-      session.cancel()
-    } else {
-      session.finish()
-    }
+    session?.finish()
   }
 
   func microphoneTapped(in keyboard: KeyboardViewController) {
-    guard let session else { return }
+    if session == nil { appeared(in: keyboard) }
+    guard let session, session.phase != .transcribing else { return }
     if session.isRecording {
       session.finish()
     } else if session.unfinishedAudio != nil {
@@ -53,7 +60,16 @@ import UIKit
     }
   }
 
-  func cancel() { session?.cancel() }
+  /// Ends what the strip is showing: a dictation, a message about one, or words that wait.
+  func dismiss() {
+    if let session, session.phase != .idle { session.cancel() } else { waitingText = nil }
+  }
+
+  /// Puts a message away, unless it is about words that can still be saved.
+  func messageSeen() {
+    guard let session, case .failed = session.phase, session.unfinishedAudio == nil else { return }
+    session.cancel()
+  }
 
   func takeWaitingText() -> String? {
     defer { waitingText = nil }

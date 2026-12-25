@@ -31,6 +31,20 @@ jobs:
       - name: Test the shared packages
         run: scripts/test-packages.sh
 
+  keys:
+    name: Typing keys
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: '27.2'
+      - name: Test the typing keys in the Simulator
+        run: scripts/test-keyboard-kit.sh
+
   app:
     name: App and keyboard
     runs-on: xcode-27

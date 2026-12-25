@@ -16,9 +16,9 @@ EnviousWispr is free forever with no subscription or paywalls. Core dictation wo
 
 ## How it works
 
-The EnviousWispr keyboard does the whole job, so you never leave the app you are typing in:
+EnviousWispr is a full keyboard: letters, numbers, emoji, swipe typing, suggestions and autocorrect, in English for now. It also does the whole dictation, so you never leave the app you are typing in:
 
-1. You tap the microphone key and speak.
+1. You tap the microphone key above the letters and speak.
 2. The keyboard records, then Apple's on-device speech engine turns the audio into text.
 3. The text goes in at your cursor. If you moved to another field or app meanwhile, your words wait behind an **Insert** button instead of landing in the wrong place.
 
@@ -27,15 +27,16 @@ iOS asks for **Allow Full Access** before any third-party keyboard can use the m
 | Folder | What is in it |
 | --- | --- |
 | `App/` | The app: setup and a place to practise |
-| `Keyboard/` | The keyboard |
+| `Keyboard/` | The keyboard: joins the keys, dictation and the field you are in |
 | `Shared/` | Small files both of them use |
+| `Packages/EnviousWisprKeyboardKit/` | The keys, suggestions, autocorrect and emoji, adapted from [Hex](THIRD_PARTY_NOTICES.md) |
 | `Packages/EnviousWisprDictation/` | Recording and speech to text, tested on the Mac |
 | `Packages/EnviousWisprCore/` | Safe storage for dictations and text cleanup, not used by the app yet |
 | `UITests/` | Tests that set up and use the real keyboard in the Simulator |
 
 ## Status
 
-Dictation has only been run in the iOS Simulator, which has a fake microphone and no speech engine. There the keyboard records and inserts placeholder text. The speech engine itself is tested on macOS. Nothing here has been proven on a real iPhone yet.
+Dictation has only been run in the iOS Simulator, which has a fake microphone and no speech engine. There the keyboard records and inserts placeholder text. The speech engine itself is tested on macOS. Typing has only been run in the Simulator too. Nothing here has been proven on a real iPhone yet.
 
 ## Build and test
 
@@ -48,11 +49,14 @@ tuist generate
 
 ```bash
 scripts/test-packages.sh
+scripts/test-keyboard-kit.sh
 scripts/test-app.sh
 ```
 
 ## License
 
 EnviousWispr for iPhone is open source under the [GNU General Public License v3](LICENSE) (GPLv3). You can read, build, modify, and redistribute the source code under the terms of GPLv3; distributed derivative works must also be licensed under GPLv3 with their source available.
+
+The keyboard includes code and data by others, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Copyright (C) 2026 Envious Labs LLC.

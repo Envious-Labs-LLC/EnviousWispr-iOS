@@ -1,0 +1,248 @@
+import Foundation
+import UIKit
+
+/// The text field the keys type into. `UITextDocumentProxy` in the keyboard; a fake in tests.
+@MainActor
+protocol KeyboardTextTarget: AnyObject {
+  var documentContextBeforeInput: String? { get }
+  var documentContextAfterInput: String? { get }
+  var hasText: Bool { get }
+  var autocapitalizationType: UITextAutocapitalizationType? { get }
+  var autocorrectionType: UITextAutocorrectionType? { get }
+  var keyboardType: UIKeyboardType? { get }
+  var returnKeyType: UIReturnKeyType? { get }
+  var enablesReturnKeyAutomatically: Bool? { get }
+  var keyboardAppearance: UIKeyboardAppearance? { get }
+  var textContentType: UITextContentType? { get }
+  var isSecureTextEntry: Bool? { get }
+  var smartQuotesType: UITextSmartQuotesType? { get }
+  var smartDashesType: UITextSmartDashesType? { get }
+  var selectedText: String? { get }
+  /// `UITextDocumentProxy.documentIdentifier`: the field, where UIKit names it.
+  var documentIdentifier: UUID? { get }
+  func insertText(_ text: String)
+  func deleteBackward()
+  func adjustTextPosition(byCharacterOffset offset: Int)
+}
+
+extension KeyboardTextTarget {
+  var autocorrectionType: UITextAutocorrectionType? { .default }
+  var enablesReturnKeyAutomatically: Bool? { false }
+  var textContentType: UITextContentType? { nil }
+  var isSecureTextEntry: Bool? { nil }
+  var selectedText: String? { nil }
+  var documentIdentifier: UUID? { nil }
+  func adjustTextPosition(byCharacterOffset offset: Int) {}
+}
+
+@MainActor
+final class DocumentProxyTextTarget: KeyboardTextTarget {
+  let proxy: () -> UITextDocumentProxy?
+
+  init(_ proxy: @escaping () -> UITextDocumentProxy?) {
+    self.proxy = proxy
+  }
+
+  var documentContextBeforeInput: String? { proxy()?.documentContextBeforeInput }
+  var hasText: Bool { proxy()?.hasText ?? false }
+  var autocapitalizationType: UITextAutocapitalizationType? { proxy()?.autocapitalizationType }
+  var autocorrectionType: UITextAutocorrectionType? { proxy()?.autocorrectionType }
+  var keyboardType: UIKeyboardType? { proxy()?.keyboardType }
+  var returnKeyType: UIReturnKeyType? { proxy()?.returnKeyType }
+  var enablesReturnKeyAutomatically: Bool? { proxy()?.enablesReturnKeyAutomatically }
+  var keyboardAppearance: UIKeyboardAppearance? { proxy()?.keyboardAppearance }
+  var textContentType: UITextContentType? { proxy()?.textContentType ?? nil }
+  var isSecureTextEntry: Bool? { proxy()?.isSecureTextEntry }
+  var selectedText: String? { proxy()?.selectedText }
+  var documentIdentifier: UUID? {
+    // UIKit declares it non-optional, but the keyboard's proxy returns nil early on (in
+    // `viewDidLoad`, and at times later), and reading that nil as Swift's `UUID` traps. Read
+    // through key-value coding instead.
+    guard let object = proxy() as? NSObject,
+      object.responds(to: NSSelectorFromString("documentIdentifier"))
+    else { return nil }
+    return object.value(forKey: "documentIdentifier") as? UUID
+  }
+  func insertText(_ text: String) { proxy()?.insertText(text) }
+  func deleteBackward() { proxy()?.deleteBackward() }
+  func adjustTextPosition(byCharacterOffset offset: Int) {
+    proxy()?.adjustTextPosition(byCharacterOffset: offset)
+  }
+}
+
+/// What our own latest `insertText` or `deleteBackward` should have left before the cursor.
+/// UIKit reports our edits back asynchronously, and web views and Spotlight can lag behind by one
+/// or more (even reporting no text right after the first character). This tells our own edits'
+/// echoes (`isOwnEditEcho`) and late reports (`hostIsBehind`, `typingContext`) from edits, cleared
+/// fields and cursor moves made elsewhere.
+@MainActor
+extension TypingEngine {
+  /// How long `hostShadow` is trusted while a lagging host has not yet caught up to `expected`.
+  static let typingContextLifetime: TimeInterval = 0.5
+
+  /// Our most recent edit.
+  struct HostShadowText {
+    /// What the host reported before our edit went in.
+    var reported: String?
+    /// What was left before the cursor once our edit had taken text back, before it typed.
+    var kept: String
+    /// What `textBefore` should be once the host has caught up.
+    var expected: String
+    /// `expected` as the field holds it, its curly quotes kept.
+    var raw: String
+    /// The text after the cursor when our edit went in.
+    var after: String?
+    /// The host document identifier when our edit went in.
+    var document: UUID?
+    /// Deadline past which a lagging host is no longer assumed to be catching up.
+    var until: TimeInterval
+    /// Whether `target.hasText` has been observed as `true` after this edit (distinguishes a
+    /// lagging empty-field proxy whose `hasText` stays `false` from a field cleared on Send).
+    var sawHasText: Bool
+    /// Whether `textDidChange` already observed the caught-up `expected` text.
+    var sawExpected = false
+    /// Whether `didEdit()` has already refreshed auto-capitalization and suggestions for
+    /// `expected`.
+    var refreshedSuggestions = false
+  }
+
+  /// Whether text is selected. The next insert or delete takes the selection, not the text before
+  /// the cursor.
+  var hasSelection: Bool { !(target.selectedText ?? "").isEmpty }
+
+  /// The text before the cursor that an edit may take back or put other text in place of:
+  /// `typingContext`, but nil while text is selected.
+  var editableContext: String? { hasSelection ? nil : typingContext }
+
+  /// Takes `old` (as `SmartPunctuation.plain` reads it) back from before the cursor and types
+  /// `new` there. Every change the keys make to the field goes through here, apart from deleting a
+  /// selection and `RetroactiveWordRepair`, which checks more. False, changing nothing, when the
+  /// text before the cursor doesn't end in `old` or a selection would be deleted instead.
+  @discardableResult
+  func edit(taking old: String = "", typing new: String = "") -> Bool {
+    let before = typingContext
+    if !old.isEmpty {
+      guard !hasSelection, let before, before.hasSuffix(old) else { return false }
+    }
+    rememberTypingContext(before: before.map { String($0.dropLast(old.count)) }, inserted: new)
+    withOwnEdit {
+      for _ in old { target.deleteBackward() }
+      if !new.isEmpty { target.insertText(new) }
+    }
+    return true
+  }
+
+  /// Runs a single- or multi-step `target` mutation while fencing synchronous re-entrant
+  /// `textDidChange` callbacks so intermediate `deleteBackward` steps never look external.
+  @discardableResult
+  func withOwnEdit<T>(_ body: () -> T) -> T {
+    ownEditDepth += 1
+    defer { ownEditDepth -= 1 }
+    return body()
+  }
+
+  /// Whether the host proxy is still behind our most recent edit.
+  var hostIsBehind: Bool {
+    guard let shadow = hostShadow, !shadow.sawExpected, clock() <= shadow.until,
+      !hasSelection,
+      target.documentContextAfterInput == shadow.after,
+      shadow.document == nil || target.documentIdentifier == nil
+        || target.documentIdentifier == shadow.document
+    else { return false }
+    if !target.hasText, !shadow.expected.isEmpty {
+      // Honor `hostShadow` even if `hasText == false` when the field was empty before our edit
+      // typed (lagging WKWebView / Spotlight empty-field proxies), or our edit emptied it first,
+      // while treating a field that already had text and dropped back to `!hasText` (Send) as
+      // cleared.
+      guard !shadow.sawHasText, (shadow.reported ?? "").isEmpty || shadow.kept.isEmpty else {
+        return false
+      }
+    }
+    guard let reported = textBefore else { return !shadow.expected.isEmpty }
+    if reported == shadow.expected { return false }
+    // Anywhere on the way there: the old text going, then the new text coming in.
+    let old = shadow.reported ?? ""
+    return reported.count >= min(old.count, shadow.kept.count)
+      && (old.hasPrefix(reported) || shadow.expected.hasPrefix(reported))
+  }
+
+  /// Whether `target.documentContextBeforeInput` has not yet caught up to our own recent edit.
+  var isHostLagging: Bool {
+    guard let shadow = hostShadow, clock() <= shadow.until else { return false }
+    return textBefore != shadow.expected
+  }
+
+  /// Whether a `textDidChange()` notification is the host echoing (or still catching up to)
+  /// our own `insertText` / `deleteBackward`, rather than an external edit, selection, clear,
+  /// or cursor movement.
+  var isOwnEditEcho: Bool {
+    if ownEditDepth > 0 { return true }
+    guard let shadow = hostShadow,
+      !hasSelection,
+      target.documentContextAfterInput == shadow.after,
+      shadow.document == nil || target.documentIdentifier == nil
+        || target.documentIdentifier == shadow.document
+    else { return false }
+    if hostIsBehind { return true }
+    guard clock() <= shadow.until || shadow.sawExpected else { return false }
+    if shadow.expected.isEmpty {
+      return !target.hasText || (textBefore ?? "").isEmpty
+    }
+    guard target.hasText else { return false }
+    return (textBefore ?? "") == shadow.expected
+  }
+
+  /// The text before the cursor as word boundaries, suggestions, and casing read it: the host's,
+  /// unless the proxy still lags our recent edit, then what we wrote.
+  var typingContext: String? {
+    guard hostIsBehind, let shadow = hostShadow else { return textBefore }
+    return shadow.expected
+  }
+
+  /// `typingContext` as the field holds it, its curly quotes kept.
+  var rawTypingContext: String? {
+    guard hostIsBehind, let shadow = hostShadow else { return target.documentContextBeforeInput }
+    return shadow.raw
+  }
+
+  /// Records what our own edit leaves before the cursor: `before`, then `inserted`.
+  func rememberTypingContext(before: String?, inserted: String) {
+    let kept = before ?? ""
+    let rawKept = String((rawTypingContext ?? "").prefix(kept.count))
+    hostShadow = HostShadowText(
+      reported: textBefore,
+      kept: kept,
+      expected: kept + SmartPunctuation.plain(inserted),
+      raw: (SmartPunctuation.plain(rawKept) == kept ? rawKept : kept) + inserted,
+      after: target.documentContextAfterInput,
+      document: target.documentIdentifier,
+      until: clock() + Self.typingContextLifetime,
+      sawHasText: false
+    )
+  }
+
+  /// Marks that our own edit and its synchronous `didEdit()` pass have completed.
+  func noteOwnEditCompleted() {
+    if target.hasText {
+      hostShadow?.sawHasText = true
+    }
+    hostShadow?.after = target.documentContextAfterInput
+    if let current = target.documentIdentifier {
+      hostShadow?.document = current
+    }
+    hostShadow?.refreshedSuggestions = true
+  }
+
+  /// Clears shadow state when moving the cursor or handing control to an external path.
+  func forgetTypingContext() {
+    hostShadow = nil
+  }
+
+  /// Marks `hostShadow` settled once the host catches up, keeping it so duplicate UIKit
+  /// `textDidChange()` notifications for the same edit remain recognized as echoes.
+  func settleTypingContext() {
+    guard hostShadow != nil, !hostIsBehind else { return }
+    if target.hasText { hostShadow?.sawHasText = true }
+    hostShadow?.sawExpected = true
+  }
+}

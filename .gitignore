@@ -5,7 +5,7 @@
 
 # Xcode, SwiftPM, and project generation
 DerivedData/
-.derivedData/
+.derivedData*/
 Derived/
 *.xcodeproj/
 *.xcworkspace

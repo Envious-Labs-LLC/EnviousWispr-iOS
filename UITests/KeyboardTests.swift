@@ -1,6 +1,6 @@
 import XCTest
 
-/// Sets the keyboard up through Settings, the way a person does, then dictates with it.
+/// Sets the keyboard up through Settings, the way a person does, then types and dictates with it.
 /// The Simulator has a fake microphone and no speech engine, so this proves that a
 /// recording made inside the keyboard becomes text in the field, not that the words are right.
 @MainActor final class KeyboardTests: XCTestCase {
@@ -23,6 +23,16 @@ import XCTest
     showKeyboard()
   }
 
+  func testTypingIsCorrectedAndDictationFollowsIt() {
+    for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
+    eventually("the misspelling was put right") { self.typed == "The " }
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    eventually("the recording's text follows the typed word") {
+      self.typed.hasPrefix("The Simulator recording")
+    }
+  }
+
   func testDictatingTypesIntoTheField() {
     startListening()
     app.buttons["Finish dictation"].tap()
@@ -34,24 +44,50 @@ import XCTest
   func testCancellingTypesNothing() {
     startListening()
     app.buttons["Cancel dictation"].tap()
-    XCTAssertTrue(app.staticTexts["Tap to speak"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Start dictation"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["Listening"].exists)
     XCTAssertFalse(typed.contains("Simulator recording"))
   }
 
   func testLeavingMidSentenceKeepsTheWordsBehindInsert() {
-    startListening()
-    XCUIDevice.shared.press(.home)
-    app.activate()
     let insert = app.buttons["Insert"]
-    XCTAssertTrue(insert.waitForExistence(timeout: 15))
+    // Words that an earlier test left would pass for the ones below.
+    if insert.exists { app.buttons["Dismiss"].tap() }
+    XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
+    startListening()
+    leaveAndComeBack()
+    XCTAssertTrue(insert.waitForExistence(timeout: 5))
     XCTAssertFalse(typed.contains("Simulator recording"))
     insert.tap()
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
   }
 
+  func testClosingTheAppEndsTheRecording() {
+    startListening()
+    app.terminate()
+    app.launch()
+    showKeyboard()
+    XCTAssertFalse(app.staticTexts["Listening"].exists)
+    XCTAssertFalse(app.buttons["Finish dictation"].exists)
+  }
+
   private func startListening() {
     app.buttons["Start dictation"].tap()
     XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 15))
+  }
+
+  private func leaveAndComeBack() {
+    let microphoneKey = app.buttons["Start dictation"]
+    // iOS sometimes tells a test nothing about what is in a keyboard on screen, not even its
+    // letters. Only then does it leave once more.
+    for _ in 0..<3 {
+      // Not the Home button: the simulated iPhone Duo ignores it.
+      settings.activate()
+      XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15))
+      app.activate()
+      if microphoneKey.waitForExistence(timeout: 15) { return }
+    }
+    XCTFail("The keyboard never came back")
   }
 
   private func allowMicrophone() {
@@ -92,13 +128,20 @@ import XCTest
       practice.tap()
       if next.waitForExistence(timeout: 30) { break }
     }
+    // As the app's setup screen says: hold the globe key and choose EnviousWispr.
     let dictation = app.buttons["Start dictation"]
-    for _ in 0..<4 where !dictation.waitForExistence(timeout: 5) {
+    let choice = app.tables.staticTexts["EnviousWispr"]
+    // iOS's own tip about changing keyboards, shown once in place of the list.
+    let tip = app.buttons["Continue"]
+    // iOS goes back to its own keyboard after some six seconds when ours is slow to open, as it is
+    // the first time on a new, busy Mac.
+    for _ in 0..<8 where !dictation.waitForExistence(timeout: 10) {
       XCTAssertTrue(next.waitForExistence(timeout: 10))
-      next.tap()
+      next.press(forDuration: 1.5)
+      if choice.waitForExistence(timeout: 5) { choice.tap() } else if tip.exists { tip.tap() }
     }
     XCTAssertTrue(dictation.waitForExistence(timeout: 10))
-    eventually("the microphone key is ready") { dictation.isEnabled }
+    eventually("the microphone key is ready") { dictation.value as? String != "Unavailable" }
   }
 
   /// Returns as soon as the condition holds, and fails if it never does.

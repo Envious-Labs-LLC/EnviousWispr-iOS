@@ -1,0 +1,68 @@
+import QuartzCore
+import UIKit
+
+/// The keyboard's touches, as data: one finger's key, where it started and where it is, and the
+/// state that makes a press an accent picker, a slide or a trackpad.
+@MainActor
+extension TypingEngine {
+  /// One finger on the keys.
+  struct ActiveTouch: Equatable {
+    var key: KeyboardKey
+    /// Where the finger went down, or where a slide moved it onto this key.
+    var startPoint: CGPoint
+    /// Where the finger went down, above the keys too.
+    var downPoint: CGPoint
+    var point: CGPoint
+    /// A character (or space) that already went in because another key went down after it.
+    var committed: Bool
+    /// The page a 123/ABC press came from; releasing over a character returns there.
+    var returnLayer: KeyboardLayer?
+    /// A 123, #+= or shift press slid onto this character key: it shows the key's pop-up,
+    /// and letting go types it (`slideTarget`), as on Apple's keyboard.
+    var slideKey: KeyboardKey?
+    /// True once such a press slid onto a character key, so letting go back on the page
+    /// key is a slide taken back rather than a tap.
+    var hasSlid = false
+    /// True once another finger typed while this 123/#+= press was held (two-thumb chord).
+    var typedWhileHeld = false
+    /// Touch-down timestamp when supplied by `KeyboardKeyPlaneView`.
+    var downTime: TimeInterval?
+    /// True once a spacebar press is held `trackpadHoldDelay` (`holdSpace`).
+    var isTrackpad = false
+    /// The trackpad finger's last few moves, for its speed (`TrackpadCursor.speed(along:)`).
+    var trackpadPath: [TrackpadCursor.Sample] = []
+    /// The text the trackpad moves the cursor through (`TrackpadCursor.State`).
+    var trackpad: TrackpadCursor.State?
+    /// True when the likelier next letter claimed this touch from the key under it; a
+    /// small move then keeps it rather than sliding back (`letterReach`).
+    var claimed = false
+  }
+
+  /// A press that types the character key it slides onto: 123, ABC and #+= (with a page to
+  /// go back to), and shift.
+  static func slidesToType(_ touch: ActiveTouch) -> Bool {
+    touch.returnLayer != nil || touch.key.kind == .shift
+  }
+
+  /// How far `point` is from `rect`: zero inside it.
+  static func distance(from point: CGPoint, to rect: CGRect) -> CGFloat {
+    let dx = max(rect.minX - point.x, 0, point.x - rect.maxX)
+    let dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
+    return (dx * dx + dy * dy).squareRoot()
+  }
+}
+
+/// A finger's place on the keys at a moment, from UIKit or a test.
+nonisolated struct TouchSample: Equatable, Sendable {
+  var point: CGPoint
+  var timestamp: TimeInterval
+
+  init(point: CGPoint, timestamp: TimeInterval) {
+    self.point = point
+    self.timestamp = timestamp
+  }
+
+  @MainActor init(_ touch: UITouch, in view: UIView) {
+    self.init(point: touch.location(in: view), timestamp: touch.timestamp)
+  }
+}

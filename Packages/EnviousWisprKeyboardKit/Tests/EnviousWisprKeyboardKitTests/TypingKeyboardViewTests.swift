@@ -1,0 +1,241 @@
+import UIKit
+import XCTest
+
+@testable import EnviousWisprKeyboardKit
+
+/// What the app sees of the keyboard: the microphone key, the strip, the height, the person's own
+/// words, and what VoiceOver and Full Access change.
+@MainActor
+final class TypingKeyboardViewTests: XCTestCase {
+  private func makeKeyboard(
+    _ target: FixtureTextTarget, hasFullAccess: Bool = false
+  ) -> TypingKeyboardView {
+    let view = TypingKeyboardView.upright(target, hasFullAccess: hasFullAccess)
+    view.feedback.playClick = {}
+    view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+    view.layoutIfNeeded()
+    return view
+  }
+
+  private func words(in view: TypingKeyboardView) -> [String] {
+    view.strip.subviews.filter(\.isAccessibilityElement).compactMap(\.accessibilityLabel)
+  }
+
+  private func element(_ kind: KeyKind, in view: TypingKeyboardView) -> KeyAccessibilityElement? {
+    (view.plane.accessibilityElements as? [KeyAccessibilityElement])?.first { $0.kind == kind }
+  }
+
+  private func press(_ kind: KeyKind, in view: TypingKeyboardView) throws {
+    XCTAssertTrue(try XCTUnwrap(element(kind, in: view), "\(kind)").accessibilityActivate())
+  }
+
+  /// Lets the background suggestion search finish and publish: its result is on its way to the main
+  /// actor once the queue is empty, ahead of the task made here.
+  private func finishSuggestions(_ view: TypingKeyboardView) async {
+    view.engine.suggestionWorker.queue.sync {}
+    await Task { @MainActor in }.value
+  }
+
+  // MARK: Microphone
+
+  func testTheMicrophoneKeyEndsTheStripAndOnlyReportsTaps() throws {
+    let target = FixtureTextTarget(text: "hello")
+    let view = makeKeyboard(target)
+    var taps = 0
+    view.onMicrophoneTap = { taps += 1 }
+    let key = try XCTUnwrap(view.engine.layout.key(.microphone))
+    XCTAssertEqual(key.row, -1, "in the strip, not beside the space bar")
+    let lastSlot = try XCTUnwrap(view.engine.layout.stripSlotFrames.last)
+    XCTAssertLessThanOrEqual(lastSlot.maxX, key.frame.minX)
+    let center = view.convert(CGPoint(x: key.frame.midX, y: key.frame.midY), from: view.plane)
+    XCTAssertTrue(view.hitTest(center, with: nil) === view.microphone)
+
+    let states: [MicrophoneKeyState] = [
+      .unavailable, .ready, .starting, .listening(level: 0.5), .working,
+    ]
+    for (index, state) in states.enumerated() {
+      view.microphoneState = state
+      XCTAssertTrue(view.microphone.accessibilityActivate())
+      XCTAssertEqual(taps, index + 1, "\(state)")
+      XCTAssertEqual(view.microphoneState, state, "a tap changes nothing by itself")
+    }
+    XCTAssertEqual(target.text, "hello")
+  }
+
+  func testTheMicrophoneKeySaysWhatATapDoes() {
+    let view = makeKeyboard(FixtureTextTarget())
+    func spoken(_ state: MicrophoneKeyState) -> [String?] {
+      view.microphoneState = state
+      return [view.microphone.accessibilityLabel, view.microphone.accessibilityValue]
+    }
+    XCTAssertEqual(spoken(.ready), ["Start dictation", nil])
+    XCTAssertEqual(spoken(.unavailable), ["Start dictation", "Unavailable"])
+    XCTAssertEqual(spoken(.starting), ["Finish dictation", nil])
+    XCTAssertEqual(spoken(.listening(level: 1)), ["Finish dictation", nil])
+    XCTAssertEqual(spoken(.working), ["Start dictation", "Writing"])
+  }
+
+  func testTheEmojiPanelNeverCoversTheKeyThatStopsARecording() throws {
+    let view = makeKeyboard(FixtureTextTarget())
+    for state in [MicrophoneKeyState.starting, .listening(level: 0)] {
+      view.microphoneState = state
+      try press(.emoji, in: view)
+      XCTAssertNil(view.emojiPanel, "\(state)")
+      XCTAssertFalse(view.microphone.isHidden)
+    }
+    view.microphoneState = .ready
+    try press(.emoji, in: view)
+    XCTAssertNotNil(view.emojiPanel)
+  }
+
+  // MARK: Strip
+
+  func testTheHostsViewTakesTheSuggestionsPlace() {
+    let view = makeKeyboard(FixtureTextTarget(text: "wor"))
+    XCTAssertFalse(words(in: view).isEmpty)
+
+    let status = UIView()
+    view.stripContent = status
+    view.layoutIfNeeded()
+    XCTAssertTrue(status.isDescendant(of: view))
+    XCTAssertEqual(words(in: view), [])
+    XCTAssertEqual(status.frame.width, view.strip.bounds.width)
+    XCTAssertTrue(view.strip.bounds.contains(status.frame))
+    let microphone = view.microphone.convert(view.microphone.keycapFrame, to: view)
+    XCTAssertEqual(
+      status.convert(status.bounds, to: view).midY, microphone.midY, accuracy: 0.5)
+    XCTAssertFalse(status.convert(status.bounds, to: view).intersects(microphone))
+
+    view.stripContent = nil
+    XCTAssertNil(status.superview)
+    XCTAssertFalse(words(in: view).isEmpty)
+  }
+
+  func testTheHostHearsWhenTheKeysChangeTheText() throws {
+    let view = makeKeyboard(FixtureTextTarget())
+    var edits = 0
+    view.onEdit = { edits += 1 }
+    try press(.character("h"), in: view)
+    XCTAssertEqual(edits, 1)
+    try press(.delete, in: view)
+    XCTAssertEqual(edits, 2)
+    try press(.shift, in: view)
+    view.textChanged()
+    XCTAssertEqual(edits, 2, "nothing was typed")
+  }
+
+  // MARK: Height
+
+  func testTheEmojiSearchAsksForRoomAndGivesItBack() {
+    let view = makeKeyboard(FixtureTextTarget())
+    var heights: [CGFloat] = []
+    view.onPreferredHeightChange = { [unowned view] in heights.append(view.preferredHeight) }
+    let resting = view.preferredHeight
+    view.openEmoji()
+    XCTAssertEqual(heights, [], "the panel fits the keys' height")
+    view.beginEmojiSearch()
+    XCTAssertEqual(heights.count, 1)
+    XCTAssertGreaterThan(view.preferredHeight, resting)
+    view.disappeared()
+    XCTAssertEqual(heights.last, resting)
+    XCTAssertNil(view.emojiPanel)
+  }
+
+  // MARK: Own words
+
+  func testYourOwnWordsAreOfferedAndNeverCorrectedAway() async throws {
+    func type(
+      _ word: String, ownWords: [String]
+    ) async throws -> (offered: [String], text: String) {
+      let target = FixtureTextTarget(text: "we use ")
+      let view = makeKeyboard(target)
+      view.ownWords = ownWords
+      for letter in word { try press(.character(String(letter)), in: view) }
+      await finishSuggestions(view)
+      let offered = view.engine.suggestions.map(\.replacement)
+      try press(.space, in: view)
+      return (offered, target.text)
+    }
+    let half = try await type("qual", ownWords: ["Qualtroid"])
+    XCTAssertTrue(half.offered.contains("Qualtroid"), "\(half.offered)")
+    let corrected = try await type("teh", ownWords: [])
+    XCTAssertEqual(corrected.text, "we use the ")
+    let kept = try await type("teh", ownWords: ["teh"])
+    XCTAssertEqual(kept.text, "we use teh ")
+  }
+
+  // MARK: Feedback
+
+  func testKeysClickAlwaysAndTickOnlyWithFullAccess() throws {
+    for hasFullAccess in [false, true] {
+      let view = makeKeyboard(FixtureTextTarget(), hasFullAccess: hasFullAccess)
+      var clicks = 0
+      view.feedback.playClick = { clicks += 1 }
+      try press(.character("a"), in: view)
+      XCTAssertEqual(clicks, 1)
+      XCTAssertEqual(view.feedback.ticks != nil, hasFullAccess)
+      view.disappeared()
+      XCTAssertNil(view.feedback.ticks)
+    }
+  }
+
+  // MARK: VoiceOver
+
+  func testVoiceOverFindsEveryKeyWithAName() throws {
+    let types: [UIKeyboardType] = [
+      .default, .URL, .emailAddress, .webSearch, .numberPad, .decimalPad, .numbersAndPunctuation,
+    ]
+    for type in types {
+      let target = FixtureTextTarget()
+      target.keyboardType = type
+      let view = makeKeyboard(target)
+      let elements = try XCTUnwrap(view.plane.accessibilityElements as? [KeyAccessibilityElement])
+      let drawn = view.engine.layout.keys.filter { $0.kind != .microphone && $0.kind != .globe }
+      XCTAssertEqual(elements.map(\.kind), drawn.map(\.kind))
+      for (element, key) in zip(elements, drawn) {
+        XCTAssertFalse(element.accessibilityLabel?.isEmpty ?? true, "\(key.kind)")
+        XCTAssertEqual(element.accessibilityFrameInContainerSpace, key.frame)
+        XCTAssertTrue(element.accessibilityTraits.contains(.keyboardKey))
+      }
+    }
+  }
+
+  func testTwoVoiceOverPressesLockShift() throws {
+    let target = FixtureTextTarget(text: "a ")
+    let view = makeKeyboard(target)
+    var now: TimeInterval = 100
+    view.engine.clock = { now }
+    try press(.shift, in: view)
+    now += 1
+    try press(.shift, in: view)
+    XCTAssertEqual(element(.shift, in: view)?.accessibilityValue, "Caps lock")
+    for letter in ["o", "k"] { try press(.character(letter), in: view) }
+    XCTAssertEqual(target.text, "a OK")
+    try press(.shift, in: view)
+    now += 5
+    try press(.shift, in: view)
+    XCTAssertNil(element(.shift, in: view)?.accessibilityValue, "slower presses only turn it on")
+  }
+
+  func testAVoiceOverPressTypes() throws {
+    let target = FixtureTextTarget()
+    let view = makeKeyboard(target)
+    func isSelected(_ kind: KeyKind) -> Bool? {
+      element(kind, in: view)?.accessibilityTraits.contains(.selected)
+    }
+    XCTAssertEqual(element(.character("h"), in: view)?.accessibilityLabel, "H")
+    XCTAssertEqual(isSelected(.shift), true)
+    try press(.character("h"), in: view)
+    XCTAssertEqual(element(.character("i"), in: view)?.accessibilityLabel, "i", "shift let go")
+    XCTAssertEqual(isSelected(.shift), false)
+    try press(.character("i"), in: view)
+    XCTAssertEqual(target.text, "Hi")
+    try press(.layerSwitch(.numbers), in: view)
+    XCTAssertEqual(element(.character("?"), in: view)?.accessibilityLabel, "Question mark")
+    try press(.character("?"), in: view)
+    XCTAssertEqual(target.text, "Hi?")
+    try press(.delete, in: view)
+    XCTAssertEqual(target.text, "Hi")
+    XCTAssertTrue(view.engine.touches.isEmpty)
+  }
+}

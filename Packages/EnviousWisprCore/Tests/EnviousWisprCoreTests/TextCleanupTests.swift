@@ -41,7 +41,7 @@ struct TextCleanupTests {
     #expect(cleanup.clean("a 10 ah battery") == "a 10 ah battery")
     #expect(cleanup.clean("a 10-Ah pack") == "a 10-Ah pack")
     #expect(cleanup.clean("A 3-mm clearance") == "A 3-mm clearance")
-    #expect(cleanup.clean("Um, the gap is 5 mm.") == "the gap is 5 mm.")
+    #expect(cleanup.clean("Um, the gap is 5 mm.") == "The gap is 5 mm.")
   }
 
   @Test("Protects custom dictionary tokens from filler removal")
@@ -80,7 +80,7 @@ struct TextCleanupTests {
     #expect(
       german.clean("Wir treffen uns um drei Uhr er kommt auch")
         == "Wir treffen uns um drei Uhr er kommt auch")
-    #expect(german.clean("Ah, ich glaube er kommt") == "ich glaube er kommt")
+    #expect(german.clean("Ah, ich glaube er kommt") == "Ich glaube er kommt")
 
     let portuguese = TextCleanup(
       options: TextCleanupOptions(
@@ -364,6 +364,153 @@ struct TextCleanupTests {
     #expect(cleanup.clean("um I used swiftui twenty three times") == "I used SwiftUI 23 times")
     #expect(cleanup.clean("voxen at northwind.com") == "voxen@northwind.com")
     #expect(cleanup.clean("voxen.gmail.com") == "voxen@gmail.com")
+  }
+
+  // MARK: - 5b. Known-Word Fuzzy Guard & Leading-Capital Restoration
+
+  @Test("Fuzzy matching leaves known English words, names, and calendar terms untouched")
+  func fuzzyGuardProtectsKnownWordsNamesAndCalendarTerms() {
+    let entries = [
+      CustomWordEntry(word: "Christina"),
+      CustomWordEntry(word: "Danielle"),
+      CustomWordEntry(word: "Marc"),
+      CustomWordEntry(word: "Alexandra"),
+      CustomWordEntry(word: "Qualtrics"),
+      CustomWordEntry(word: "Zephyrly"),
+      CustomWordEntry(word: "Saoirse"),
+    ]
+    let cleanup = TextCleanup(
+      dictionary: entries,
+      options: TextCleanupOptions(language: "en")
+    )
+
+    // Negative cases: saved word alone (no alias) never overwrites distinct known words/names.
+    #expect(cleanup.clean("Please send this to Christine.") == "Please send this to Christine.")
+    #expect(cleanup.clean("Daniel is here.") == "Daniel is here.")
+    #expect(cleanup.clean("March is cold.") == "March is cold.")
+    #expect(cleanup.clean("Alexandria is a city.") == "Alexandria is a city.")
+
+    // Possessive guards: known names stay untouched while unknown ASR typos still repair.
+    #expect(cleanup.clean("Christine's book") == "Christine's book")
+    #expect(cleanup.clean("Daniel's coat") == "Daniel's coat")
+    #expect(cleanup.clean("Qualtrix's report") == "Qualtrics's report")
+
+    // Positive fuzzy cases: unknown ASR mishearings still match saved custom words.
+    #expect(cleanup.clean("Qualtrix") == "Qualtrics")
+    #expect(cleanup.clean("Zephyrlee") == "Zephyrly")
+    #expect(cleanup.clean("Saoirsa") == "Saoirse")
+  }
+
+  @Test("Multi-word fuzzy matching protects changed known words while repairing misspelled tokens")
+  func multiWordFuzzyKnownWordGuard() {
+    let cleanup = TextCleanup(
+      dictionary: [
+        CustomWordEntry(word: "Alexandra Morgan", aliases: ["Alexandra Morgan"])
+      ],
+      options: TextCleanupOptions(language: "en")
+    )
+
+    #expect(
+      cleanup.clean("Please send this to Alexandria Morgan.")
+        == "Please send this to Alexandria Morgan."
+    )
+    #expect(
+      cleanup.clean("Please send this to Alexandra Morgun.")
+        == "Please send this to Alexandra Morgan."
+    )
+  }
+
+  @Test("Exact spellings and explicit Heard-as aliases still replace known words and names")
+  func exactAndAliasMatchesStillApplyToKnownWords() {
+    let cleanup = TextCleanup(
+      dictionary: [
+        CustomWordEntry(word: "Jon", aliases: ["John"]),
+        CustomWordEntry(word: "MARC"),
+      ],
+      options: TextCleanupOptions(language: "en")
+    )
+
+    #expect(cleanup.clean("John is here.") == "Jon is here.")
+    #expect(cleanup.clean("john") == "Jon")
+    #expect(cleanup.clean("marc") == "MARC")
+  }
+
+  @Test("Known-word fuzzy guard preserves lazy ordinary-words.txt loading invariants")
+  func knownWordGuardPreservesLazyLoadingInvariants() {
+    let swiftUICounter = OrdinaryWordsLoadCounter()
+    let swiftUICleanup = TextCleanup(
+      dictionary: [CustomWordEntry(word: "SwiftUI")],
+      options: TextCleanupOptions(language: "en"),
+      loadOrdinaryEnglishWords: { swiftUICounter.load() }
+    )
+    #expect(swiftUICleanup.clean("Please send this to Bob.") == "Please send this to Bob.")
+    #expect(swiftUICleanup.clean("swiftui") == "SwiftUI")
+    #expect(swiftUICounter.count == 0)
+
+    // "Christine" is caught by firstNames without ever mapping ordinary-words.txt.
+    let christinaCounter = OrdinaryWordsLoadCounter()
+    let christinaCleanup = TextCleanup(
+      dictionary: [CustomWordEntry(word: "Christina")],
+      options: TextCleanupOptions(language: "en"),
+      loadOrdinaryEnglishWords: { christinaCounter.load() }
+    )
+    #expect(
+      christinaCleanup.clean("Please send this to Christine.") == "Please send this to Christine."
+    )
+    #expect(christinaCounter.count == 0)
+
+    // Non-English routes protect known names via firstNames and never map ordinary-words.txt.
+    let germanCounter = OrdinaryWordsLoadCounter()
+    let germanCleanup = TextCleanup(
+      dictionary: [CustomWordEntry(word: "Christina"), CustomWordEntry(word: "Marc")],
+      options: TextCleanupOptions(language: "de-DE"),
+      loadOrdinaryEnglishWords: { germanCounter.load() }
+    )
+    #expect(germanCleanup.clean("Bitte an Christine senden.") == "Bitte an Christine senden.")
+    #expect(germanCleanup.clean("christine") == "christine")
+    #expect(germanCounter.count == 0)
+  }
+
+  @Test(
+    "Leading-capital restoration after filler removal respects casing, acronyms, and dictionary terms"
+  )
+  func leadingCapitalRestorationAfterFillerRemoval() {
+    let dictionary = [
+      CustomWordEntry(word: "kubectl", aliases: ["kube control"]),
+      CustomWordEntry(word: "flex"),
+      CustomWordEntry(word: "Marc"),
+    ]
+    let optionSets = [
+      TextCleanupOptions(language: "en"),
+      Self.englishFillersOnly,
+    ]
+
+    for options in optionSets {
+      let cleanup = TextCleanup(dictionary: dictionary, options: options)
+
+      #expect(cleanup.clean("Um, we left.") == "We left.")
+      #expect(cleanup.clean("Uh, iPhone sales rose.") == "iPhone sales rose.")
+      #expect(cleanup.clean("Uh, eBay is open.") == "eBay is open.")
+      #expect(cleanup.clean("um we left") == "we left")
+      #expect(cleanup.clean("Um, kube control runs.") == "kubectl runs.")
+      #expect(cleanup.clean("Um, kubectl runs.") == "kubectl runs.")
+      #expect(cleanup.clean("Um, flexibility matters.") == "Flexibility matters.")
+      #expect(cleanup.clean("Um, flex matters.") == "flex matters.")
+      #expect(cleanup.clean("Um, march is cold.") == "March is cold.")
+      #expect(cleanup.clean("Um, alex@example.com") == "alex@example.com")
+      #expect(cleanup.clean("Um, https://example.com") == "https://example.com")
+      #expect(cleanup.clean("Um, package.json is missing.") == "package.json is missing.")
+      #expect(cleanup.clean("Um, package.json.") == "package.json.")
+      #expect(cleanup.clean("Um, src/main.swift is open.") == "src/main.swift is open.")
+      #expect(cleanup.clean("Um, foo_bar runs.") == "foo_bar runs.")
+      #expect(cleanup.clean("Um, k8s works.") == "k8s works.")
+      #expect(cleanup.clean("Um, hello.") == "Hello.")
+      #expect(cleanup.clean("Um, docker:latest is ready.") == "docker:latest is ready.")
+      #expect(cleanup.clean("Um, env=prod fails.") == "env=prod fails.")
+      #expect(cleanup.clean("Um, c++ is fast.") == "c++ is fast.")
+      #expect(cleanup.clean("Um, note: check this.") == "Note: check this.")
+      #expect(cleanup.clean("Um, we'll go.") == "We'll go.")
+    }
   }
 
   // MARK: - 6. OrdinaryEnglishWords Lazy-Loading & Module Boundary Safeguards

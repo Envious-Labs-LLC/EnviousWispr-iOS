@@ -919,7 +919,11 @@ package struct WordCorrector: Sendable {
     return (out, allReplacements, allRanges)
   }
 
-  package func correctProtectingMatches(_ text: String, using lookups: Lookups) -> (
+  package func correctProtectingMatches(
+    _ text: String,
+    using lookups: Lookups,
+    isKnownWord: ((String) -> Bool)? = nil
+  ) -> (
     protectedText: String,
     protectedValues: [String],
     sentinelPrefix: String,
@@ -951,7 +955,8 @@ package struct WordCorrector: Sendable {
         using: lookups,
         sentinelPrefix: sentinelPrefix,
         sentinelSuffix: sentinelSuffix,
-        protectedValues: &protectedValues
+        protectedValues: &protectedValues,
+        isKnownWord: isKnownWord
       )
       out += protectedLine + separator
     }
@@ -1006,7 +1011,8 @@ package struct WordCorrector: Sendable {
     using lookups: Lookups,
     sentinelPrefix: String,
     sentinelSuffix: String,
-    protectedValues: inout [String]
+    protectedValues: inout [String],
+    isKnownWord: ((String) -> Bool)? = nil
   ) -> String {
     runLinePasses(
       text,
@@ -1014,7 +1020,8 @@ package struct WordCorrector: Sendable {
       protectMatches: true,
       sentinelPrefix: sentinelPrefix,
       sentinelSuffix: sentinelSuffix,
-      protectedValues: &protectedValues
+      protectedValues: &protectedValues,
+      isKnownWord: isKnownWord
     ).text
   }
 
@@ -1024,7 +1031,8 @@ package struct WordCorrector: Sendable {
     protectMatches: Bool,
     sentinelPrefix: String,
     sentinelSuffix: String,
-    protectedValues: inout [String]
+    protectedValues: inout [String],
+    isKnownWord: ((String) -> Bool)? = nil
   ) -> (
     text: String, replacements: [Replacement], hardSwapRanges: [Range<Int>]
   ) {
@@ -1372,6 +1380,17 @@ package struct WordCorrector: Sendable {
                 continue
               }
 
+              if let isKnownWord {
+                let heardPhrase = winner.peeled ? (peeledRawPhrase ?? rawPhrase) : rawPhrase
+                let heardWords = heardPhrase.components(separatedBy: " ")
+                let aliasWords = winner.candidate.alias.components(separatedBy: " ")
+                if zip(heardWords, aliasWords).contains(where: { heardWord, aliasWord in
+                  heardWord.lowercased() != aliasWord.lowercased() && isKnownWord(heardWord)
+                }) {
+                  continue
+                }
+              }
+
               let (firstPrefix, _, _) = splitPunctuation(tokens[i])
               let (_, _, lastSuffix) = splitPunctuation(tokens[i + span - 1])
               // Reattached UNLESS the canonical already specifies its own domain,
@@ -1570,7 +1589,14 @@ package struct WordCorrector: Sendable {
       // peeled candidate scoring 0.97 (Codex cloud review, PR #2298, round
       // 14). Ties favor unpeeled, consistent with the exact-match tier's
       // own unpeeled-before-peeled precedence.
-      func acceptFuzzy(unpeeled: Bool, canonical: String) -> String {
+      func isBlockedKnownWord() -> Bool {
+        guard let isKnownWord else { return false }
+        if isKnownWord(core) { return true }
+        if matchCore != core, isKnownWord(matchCore) { return true }
+        return false
+      }
+      func acceptFuzzy(unpeeled: Bool, canonical: String) -> String? {
+        if isBlockedKnownWord() { return nil }
         // #3892: the stem fuzzy-matched a canonical and the ending put it back: the token was
         // already correct, so nothing is replaced and no replacement is counted.
         if !unpeeled, grammarPeel, canonical + peeledSuffix == core {
@@ -1590,7 +1616,7 @@ package struct WordCorrector: Sendable {
         if unpeeled, lookups.hardSwaps[coreLower] != nil { singleWordLiteralTokens.insert(index) }
         return prefix + body + suffix
       }
-      // `.ambiguous` and `.noCandidate` MUST stay distinguishable to the
+      // `.leaveUnchanged` and `.noCandidate` MUST stay distinguishable to the
       // caller (Codex cloud review, PR #2298, round 16): collapsing both to
       // `nil` let an ambiguous NON-PACK tie fall through into the
       // lower-authority PACK tier as if non-pack had found nothing at all,
@@ -1598,8 +1624,14 @@ package struct WordCorrector: Sendable {
       // pack" says should have been left untouched instead.
       enum FuzzyTierOutcome {
         case accepted(String)
-        case ambiguous
+        case leaveUnchanged
         case noCandidate
+      }
+      func acceptWinner(unpeeled: Bool, canonical: String) -> FuzzyTierOutcome {
+        if let result = acceptFuzzy(unpeeled: unpeeled, canonical: canonical) {
+          return .accepted(result)
+        }
+        return .leaveUnchanged
       }
       func strongerOf(
         _ unpeeled: SingleAttemptFuzzyOutcome,
@@ -1612,7 +1644,7 @@ package struct WordCorrector: Sendable {
         // EACH OTHER below -- round 17 extends round 15's cross-attempt
         // margin check down into the attempts themselves.
         case (.ambiguous, _), (_, .ambiguous):
-          return .ambiguous
+          return .leaveUnchanged
         case (.candidate(let uc, let us), .candidate(let pc, let ps)):
           // Each attempt already enforces `ambiguityMargin` WITHIN its own
           // candidate pool, but that says nothing about the margin BETWEEN
@@ -1629,16 +1661,15 @@ package struct WordCorrector: Sendable {
             let keepEnding =
               grammarPeel && uc == pc
               && !Self.endsWithEnding(pc, peeledSuffix)
-            return .accepted(
-              us >= ps && !keepEnding
-                ? acceptFuzzy(unpeeled: true, canonical: uc)
-                : acceptFuzzy(unpeeled: false, canonical: pc))
+            return us >= ps && !keepEnding
+              ? acceptWinner(unpeeled: true, canonical: uc)
+              : acceptWinner(unpeeled: false, canonical: pc)
           }
-          return .ambiguous
+          return .leaveUnchanged
         case (.candidate(let uc, _), .noCandidate):
-          return .accepted(acceptFuzzy(unpeeled: true, canonical: uc))
+          return acceptWinner(unpeeled: true, canonical: uc)
         case (.noCandidate, .candidate(let pc, _)):
-          return .accepted(acceptFuzzy(unpeeled: false, canonical: pc))
+          return acceptWinner(unpeeled: false, canonical: pc)
         case (.noCandidate, .noCandidate):
           return .noCandidate
         }
@@ -1694,7 +1725,7 @@ package struct WordCorrector: Sendable {
       switch strongerOf(unpeeledNonPackFuzzy, peeledNonPackFuzzy) {
       case .accepted(let result):
         return result
-      case .ambiguous:
+      case .leaveUnchanged:
         return token
       case .noCandidate:
         break

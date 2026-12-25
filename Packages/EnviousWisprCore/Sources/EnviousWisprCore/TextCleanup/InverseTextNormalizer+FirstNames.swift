@@ -19,7 +19,7 @@ extension InverseTextNormalizer {
     fritz ginny graham hank hazel hector henry herb hunter jane jess jill johnny kelly kelvin kent
     kitty kris kyle laurel marc marcel maria matt mick mickey milo molly morris nancy patty perry
     randy rick rod roger roman sally sheila sonny spencer tammy ted timothy victoria willie
-    aaron abigail adam adrian agnes aidan alan albert alex alexander alexandra alexis alfred alice
+    aaron abigail adam adrian agnes aidan alan albert alex alexander alexandra alexandria alexis alfred alice
     alicia alison allison alyssa amanda amelia amy andrea andrew andy angela angus anita annabelle
     anne annie anthony antonia archie arthur ashley audrey austin barbara beatrice becky bernard
     bertha bethany beverly blake brandon brenda brian bridget brittany brooke bruce bryan caitlin

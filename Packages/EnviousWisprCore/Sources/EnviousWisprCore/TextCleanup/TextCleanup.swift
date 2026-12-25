@@ -32,6 +32,12 @@ public struct TextCleanupOptions: Equatable, Sendable {
 }
 
 public struct TextCleanup: Sendable {
+  private static let englishCalendarWords: Set<String> = [
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+  ]
+
   private let options: TextCleanupOptions
   private let baseLanguage: String?
   private let lookups: WordCorrector.Lookups?
@@ -77,12 +83,45 @@ public struct TextCleanup: Sendable {
     }
 
     var text = raw
+    let isEnglishRoute = baseLanguage == "en"
     var protectedValues: [String] = []
     var sentinelPrefix = ""
     var sentinelSuffix = ""
 
     if let lookups {
-      let result = WordCorrector().correctProtectingMatches(text, using: lookups)
+      var loadedOrdinaryWords = false
+      var cachedOrdinaryWords: OrdinaryEnglishWords?
+      let result = WordCorrector().correctProtectingMatches(
+        text,
+        using: lookups,
+        isKnownWord: { word in
+          let lower = word.lowercased()
+          let stem: String =
+            if lower.hasSuffix("'s") || lower.hasSuffix("\u{2019}s"), lower.count > 2 {
+              String(lower.dropLast(2))
+            } else {
+              ""
+            }
+          if InverseTextNormalizer.firstNames.contains(lower)
+            || (!stem.isEmpty && InverseTextNormalizer.firstNames.contains(stem))
+          {
+            return true
+          }
+          guard isEnglishRoute else {
+            return false
+          }
+          if Self.englishCalendarWords.contains(lower)
+            || (!stem.isEmpty && Self.englishCalendarWords.contains(stem))
+          {
+            return true
+          }
+          if !loadedOrdinaryWords {
+            cachedOrdinaryWords = loadOrdinaryEnglishWords()
+            loadedOrdinaryWords = true
+          }
+          return cachedOrdinaryWords?.contains(word) ?? false
+        }
+      )
       text = result.protectedText
       protectedValues = result.protectedValues
       sentinelPrefix = result.sentinelPrefix
@@ -97,35 +136,33 @@ public struct TextCleanup: Sendable {
       )
     }
 
-    let restore: (String) -> String =
-      if protectedValues.isEmpty {
-        { $0 }
-      } else {
-        { [protectedValues, sentinelPrefix, sentinelSuffix] input in
-          Self.restoreSentinels(
-            in: input,
-            values: protectedValues,
-            prefix: sentinelPrefix,
-            suffix: sentinelSuffix
-          )
-        }
+    let finalize: (String) -> String = { input in
+      var out = Self.restoreLeadingCapital(in: input, like: raw)
+      if !protectedValues.isEmpty {
+        out = Self.restoreSentinels(
+          in: out,
+          values: protectedValues,
+          prefix: sentinelPrefix,
+          suffix: sentinelSuffix
+        )
       }
+      return out
+    }
 
-    let isEnglishRoute = baseLanguage == "en"
     let normalizer = InverseTextNormalizer(
       loadOrdinaryEnglishWords: loadOrdinaryEnglishWords
     )
     if isEnglishRoute {
       if options.normalizeText {
-        text = normalizer.normalize(
+        return normalizer.normalize(
           text,
           spokenPunctuation: options.spokenPunctuation,
-          restoreSentinels: restore
+          restoreSentinels: finalize
         )
       } else if options.spokenPunctuation {
-        text = normalizer.normalizeSpokenPunctuationOnly(
+        return normalizer.normalizeSpokenPunctuationOnly(
           text,
-          restoreSentinels: restore
+          restoreSentinels: finalize
         )
       }
     } else {
@@ -158,11 +195,31 @@ public struct TextCleanup: Sendable {
       }
     }
 
-    if !protectedValues.isEmpty {
-      text = restore(text)
-    }
+    return finalize(text)
+  }
 
-    return text
+  private static func restoreLeadingCapital(in text: String, like heard: String) -> String {
+    guard let heardFirst = heard.first(where: { !$0.isWhitespace }), heardFirst.isUppercase else {
+      return text
+    }
+    guard let firstIndex = text.firstIndex(where: { !$0.isWhitespace }),
+      text[firstIndex].isLowercase
+    else {
+      return text
+    }
+    let firstWord = text[firstIndex...].prefix(while: { !$0.isWhitespace })
+    let strippedFirstWord = WordCorrector.stripPunctuationStatic(String(firstWord))
+    let isOrdinaryProseWord =
+      !strippedFirstWord.isEmpty
+      && strippedFirstWord.allSatisfy {
+        $0.isLetter || $0 == "'" || $0 == "\u{2019}" || $0 == "-"
+      }
+    guard isOrdinaryProseWord, !firstWord.contains(where: \.isUppercase) else {
+      return text
+    }
+    return String(text[..<firstIndex])
+      + text[firstIndex].uppercased()
+      + String(text[text.index(after: firstIndex)...])
   }
 
   private static func restoreSentinels(

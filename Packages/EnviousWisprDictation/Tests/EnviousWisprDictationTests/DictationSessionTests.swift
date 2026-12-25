@@ -268,6 +268,31 @@ import Testing
     #expect((session.unfinishedAudio != nil) == keeps)
   }
 
+  @Test func aMicrophoneThatGoesQuietIsNotShownAsListening() async {
+    let speech = FakeSpeech(.success("Said before."))
+    let session = session(speech)
+    session.start(locale: english)
+    #expect(await eventually { microphone.signs == 1 })
+    microphone.speak()
+    for signs in 2...6 {
+      pause.elapse(.seconds(1))
+      #expect(await eventually { microphone.signs == signs })
+    }
+    microphone.speak()
+    for signs in 7...11 {
+      pause.elapse(.seconds(1))
+      #expect(await eventually { microphone.signs == signs })
+    }
+    #expect(session.phase == .listening, "it was heard in between")
+    pause.elapse(.seconds(1))
+    #expect(await eventually { session.phase == .transcribing })
+    // It may not hear the stop either.
+    pause.elapse(.seconds(2))
+    #expect(await eventually { session.waitingText == "Said before." })
+    #expect(microphone.calls == [.start, .stop, .cancel])
+    #expect(speech.heardByteCounts == [64_000])
+  }
+
   @Test func theLongestRecordingEndsByItself() async {
     let session = session(FakeSpeech(.success("Long.")), longest: 2)
     session.start(locale: english)

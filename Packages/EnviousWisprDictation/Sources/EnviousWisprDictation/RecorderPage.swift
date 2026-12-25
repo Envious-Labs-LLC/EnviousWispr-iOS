@@ -86,6 +86,7 @@ enum RecorderPage {
       tell(take, kind);
     }
 
+    // Tells nobody: only for a recording the keyboard itself gave up.
     function drop() {
       wanted = 0;
       if (live) release(live.stream, live.context);
@@ -96,7 +97,7 @@ enum RecorderPage {
 
     setInterval(() => {
       if (!wanted) return;
-      if (Date.now() - lastSign > limit) return drop();
+      if (Date.now() - lastSign > limit) return end(wanted, "interrupted");
       if (!live || live.take !== wanted) return;
       const track = live.stream.getAudioTracks()[0];
       if (!track || track.readyState === "ended") return end(live.take, "interrupted");

@@ -65,7 +65,11 @@ struct HelpView: View {
     Section {
       mail
       // For someone whose iPhone has no mail app set up.
-      Text(verbatim: Self.address).textSelection(.enabled)
+      // One line, shrunk to fit: at the largest text iOS would split it with hyphens of its own.
+      Text(verbatim: Self.address)
+        .lineLimit(1)
+        .minimumScaleFactor(0.4)
+        .textSelection(.enabled)
     } header: {
       Text("Write to us").quiet()
     } footer: {

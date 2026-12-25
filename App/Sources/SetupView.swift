@@ -51,6 +51,7 @@ struct SetupView: View {
           action: "Open Settings", perform: openSettings)
         if language != .ready { languageStep }
         practiceField.id("practice")
+        polish
         NavigationLink("Acknowledgements") { AcknowledgementsView() }
           .font(.footnote)
           .foregroundStyle(Color(Palette.accent))
@@ -103,6 +104,27 @@ struct SetupView: View {
         EmptyView()
       }
     }
+  }
+
+  private var polish: some View {
+    NavigationLink {
+      PolishView()
+    } label: {
+      card {
+        HStack {
+          Text("AI polish").font(.headline)
+          Spacer()
+          Text("Optional").foregroundStyle(Color(Palette.secondaryText))
+          Image(systemName: "chevron.right")
+            .foregroundStyle(Color(Palette.secondaryText))
+            .accessibilityHidden(true)
+        }
+        Text("Turn what you said into clean writing, with your own OpenAI, Gemini or Claude key.")
+          .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
+          .multilineTextAlignment(.leading)
+      }
+    }
+    .accessibilityIdentifier("AI polish")
   }
 
   private var practiceField: some View {

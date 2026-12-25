@@ -1,0 +1,256 @@
+import EnviousWisprCore
+import Foundation
+import Synchronization
+import Testing
+
+@testable import EnviousWisprDictation
+
+/// Answers when the test says so.
+final class FakePolisher: TextPolishing {
+  private let chosen: Mutex<CloudPolishModel?>
+  private let asked = Mutex<[String]>([])
+  /// One for each time it is asked: a cancelled wait ends its stream for good.
+  private let answers = (0..<2).map { _ in AsyncStream.makeStream(of: CloudPolishResult.self) }
+  var texts: [String] { asked.withLock { $0 } }
+  var chosenModel: CloudPolishModel? { chosen.withLock { $0 } }
+
+  init(_ provider: CloudPolishProvider? = .claude) {
+    chosen = Mutex(provider.flatMap { CloudPolishModel.choices(for: $0).first })
+  }
+
+  func choose(_ model: CloudPolishModel?) { chosen.withLock { $0 = model } }
+
+  func polish(
+    _ text: String, with model: CloudPolishModel, locale: Locale
+  ) async -> CloudPolishResult {
+    let time = asked.withLock {
+      $0.append(text)
+      return $0.count - 1
+    }
+    for await result in answers[time].stream { return result }
+    return CloudPolishResult(text: text, didPolish: false, fallbackReason: .cancelled)
+  }
+
+  func succeed(_ text: String, time: Int = 0) {
+    answers[time].continuation.yield(CloudPolishResult(text: text, didPolish: true))
+  }
+
+  func fail(_ reason: CloudPolishFallbackReason, keeping text: String) {
+    answers[0].continuation.yield(
+      CloudPolishResult(text: text, didPolish: false, fallbackReason: reason))
+  }
+}
+
+@MainActor final class PolishedDictationTests {
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let microphone = FakeMicrophone()
+  let polisher = FakePolisher()
+  var typed: [String] = []
+  var hasField = true
+  lazy var journal = DictationJournal(store: store, owner: .keyboard)
+  lazy var session = session(polisher)
+
+  var store: DictationStore { DictationStore(rootURL: folder, staleAfter: 0) }
+
+  isolated deinit { try? FileManager.default.removeItem(at: folder) }
+
+  func session(_ polisher: FakePolisher) -> DictationSession {
+    let session = DictationSession(
+      microphone: microphone,
+      speech: FakeSpeech(.success("We all met tuesday."), .success("Again and again and again.")),
+      polisher: polisher, journal: journal)
+    session.deliver = { [weak self] text in
+      guard let self, hasField else { return false }
+      typed.append(text)
+      return true
+    }
+    return session
+  }
+
+  func dictate() {
+    session.start(locale: Locale(identifier: "en_US"))
+    microphone.speak()
+    session.finish()
+    microphone.send(.stopped)
+  }
+
+  @Test func polishedWordsAreTyped() async throws {
+    dictate()
+    #expect(await eventually { self.session.phase == .polishing })
+    #expect(typed.isEmpty)
+    polisher.succeed("We met on Tuesday.")
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(polisher.texts == ["We all met tuesday."])
+    #expect(typed == ["We met on Tuesday."])
+    #expect(session.polishProblem == nil)
+    await journal.settled()
+    #expect(try store.records().isEmpty)
+  }
+
+  @Test func theWordsAreTypedAnywayWhenPolishFails() async throws {
+    dictate()
+    polisher.fail(.apiKeyRejected, keeping: "We all met tuesday.")
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(typed == ["We all met tuesday."])
+    #expect(session.polishProblem?.reason == .apiKeyRejected)
+    #expect(session.polishProblem?.provider == .claude)
+
+    dictate()
+    #expect(session.polishProblem == nil, "the next dictation starts with a clean slate")
+  }
+
+  @Test func theReasonWaitsWithTheWords() async {
+    dictate()
+    #expect(await eventually { self.session.phase == .polishing })
+    hasField = false
+    polisher.fail(.timedOut, keeping: "We all met tuesday.")
+    #expect(await eventually { self.session.waitingText == "We all met tuesday." })
+    #expect(session.polishProblem == nil, "nothing has been typed yet")
+    await session.recover()
+    session.insertWaitingText { typed.append($0) }
+    #expect(typed == ["We all met tuesday."])
+    #expect(session.polishProblem?.reason == .timedOut)
+  }
+
+  @Test func theReasonGoesWithWordsNobodyWants() async {
+    hasField = false
+    dictate()
+    polisher.fail(.timedOut, keeping: "We all met tuesday.")
+    #expect(await eventually { self.session.waitingText != nil })
+    session.forgetWaitingText()
+    #expect(session.polishProblem == nil)
+    dictate()
+    polisher.succeed("Again and again.", time: 1)
+    #expect(await eventually { self.session.waitingText == "Again and again." })
+    session.insertWaitingText { typed.append($0) }
+    #expect(session.polishProblem == nil)
+  }
+
+  @Test func withPolishOffNothingIsSent() async {
+    let off = FakePolisher(nil)
+    session = session(off)
+    dictate()
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(typed == ["We all met tuesday."])
+    #expect(off.texts.isEmpty)
+  }
+
+  @Test(arguments: [CloudPolishProvider?.none, .openAI], [CloudPolishProvider?.none, .gemini])
+  func onlyWhatWasChosenAtTheStartMayGetTheWords(
+    before: CloudPolishProvider?, after: CloudPolishProvider?
+  ) async {
+    let changed = FakePolisher(before)
+    session = session(changed)
+    session.start(locale: Locale(identifier: "en_US"))
+    microphone.speak()
+    changed.choose(after.flatMap { CloudPolishModel.choices(for: $0).first })
+    session.finish()
+    microphone.send(.stopped)
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(typed == ["We all met tuesday."])
+    #expect(changed.texts.isEmpty)
+  }
+
+  @Test func aRecordingFromAnotherKeyboardIsNeverSent() async throws {
+    let microphone = FakeMicrophone()
+    let otherJournal = DictationJournal(store: store, owner: .keyboard)
+    let other = DictationSession(
+      microphone: microphone, speech: FakeSpeech(), journal: otherJournal)
+    other.start(locale: Locale(identifier: "en_US"))
+    microphone.speak()
+    await otherJournal.settled()
+
+    // Polish is on here, and has been used.
+    session.start(locale: Locale(identifier: "en_US"))
+    session.cancel()
+    await session.recover()
+    #expect(await eventually { self.session.waitingText == "We all met tuesday." })
+    #expect(polisher.texts.isEmpty)
+  }
+
+  @Test func cancellingWhilePolishingTypesNothing() async throws {
+    dictate()
+    #expect(await eventually { self.session.phase == .polishing })
+    session.cancel()
+    #expect(session.phase == .idle)
+
+    dictate()
+    #expect(await eventually { self.session.phase == .polishing })
+    polisher.succeed("Again!", time: 1)
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(typed == ["Again!"])
+    await journal.settled()
+    #expect(try store.records().isEmpty)
+  }
+
+  @Test func aKeyboardClosedWhilePolishingLeavesTheWords() async throws {
+    dictate()
+    #expect(await eventually { self.session.phase == .polishing })
+    await journal.settled()
+
+    let next = DictationSession(
+      microphone: FakeMicrophone(), speech: FakeSpeech(),
+      journal: DictationJournal(store: store, owner: .keyboard))
+    await next.recover()
+    #expect(next.waitingText == "We all met tuesday.")
+  }
+
+  @Test func wordsPolishedAfterTheFieldIsGoneWaitPolished() async throws {
+    hasField = false
+    dictate()
+    polisher.succeed("We met on Tuesday.")
+    #expect(await eventually { self.session.waitingText == "We met on Tuesday." })
+    #expect(session.phase == .idle)
+    await journal.settled()
+    #expect(try store.records().map(\.finalText) == ["We met on Tuesday."])
+  }
+}
+
+struct PolishSettingsTests {
+  @Test func rememberAModelForEachCompany() throws {
+    let name = "polish-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let settings = PolishSettings(defaults: defaults)
+    #expect(settings.provider == nil)
+    settings.provider = .openAI
+    #expect(settings.chosenModel == nil, "no model is chosen for anyone")
+
+    let model = CloudPolishModel(
+      provider: .openAI, id: "gone-from-the-list", thinkingMode: .openAIEffort("none"))
+    settings.choose(model, for: .openAI)
+    #expect(PolishSettings(defaults: defaults).chosenModel == model)
+    settings.provider = .claude
+    #expect(settings.chosenModel == nil)
+    settings.provider = .openAI
+    #expect(settings.chosenModel == model)
+    settings.choose(nil, for: .openAI)
+    #expect(settings.chosenModel == nil)
+    settings.provider = nil
+    #expect(settings.provider == nil)
+  }
+
+  @Test(arguments: [
+    ("Yeah.", "en", false), ("On my way", "en", false), ("I am on my way", "en", true),
+    ("はい、わかりました。", "ja", true), ("はい。", "ja", false), ("Estoy de camino ya", "es_MX", true),
+  ])
+  func veryShortTextIsNotSent(text: String, language: String, isSent: Bool) {
+    #expect(AIPolish.isLongEnough(text, locale: Locale(identifier: language)) == isSent)
+  }
+
+  @Test(arguments: [
+    (CloudPolishFallbackReason?.none, false), (.cancelled, false), (.outputRejected, false),
+    (.timedOut, true), (.apiKeyMissing, true),
+  ])
+  func onlyProblemsWorthTellingAreTold(reason: CloudPolishFallbackReason?, isTold: Bool) {
+    let result = CloudPolishResult(text: "", didPolish: reason == nil, fallbackReason: reason)
+    #expect((PolishProblem(provider: .gemini, result: result) != nil) == isTold)
+  }
+
+  @Test func modelsHaveReadableNames() {
+    let names = CloudPolishProvider.allCases.flatMap(CloudPolishModel.choices).map(\.displayName)
+    #expect(names.prefix(3) == ["GPT-5.6 Luna", "GPT-5.6 Terra", "GPT-4.1 mini"])
+    #expect(names.contains("Gemini 3.8 Flash"))
+    #expect(names.suffix(3) == ["Claude Haiku 5.5", "Claude Sonnet 5", "Claude Sonnet 5.5"])
+  }
+}

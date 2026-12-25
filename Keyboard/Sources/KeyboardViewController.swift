@@ -103,7 +103,9 @@ final class KeyboardViewController: UIInputViewController {
     let state =
       explainsFullAccess && !hasFullAccess
       ? .needsFullAccess
-      : DictationStrip.State(phase: phase, hasWaitingText: dictation.waitingText != nil)
+      : DictationStrip.State(
+        phase: phase, hasWaitingText: dictation.waitingText != nil,
+        polishProblem: dictation.session?.polishProblem)
     if let state { strip.show(state) }
     keys.stripContent = state == nil ? nil : strip
   }
@@ -118,7 +120,7 @@ final class KeyboardViewController: UIInputViewController {
     case .idle, .failed: return .ready
     case .starting: return .starting
     case .listening: return .listening(level: dictation.session?.level ?? 0)
-    case .transcribing: return .working
+    case .transcribing, .polishing: return .working
     }
   }
 

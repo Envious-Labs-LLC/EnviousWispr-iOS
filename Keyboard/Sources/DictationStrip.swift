@@ -71,14 +71,18 @@ final class DictationStrip: UIView {
 
 extension DictationStrip.State {
   /// Nothing to say while dictation rests: the suggestions show.
-  init?(phase: DictationSession.Phase, hasWaitingText: Bool) {
+  init?(phase: DictationSession.Phase, hasWaitingText: Bool, polishProblem: PolishProblem?) {
     switch phase {
-    case .idle:
-      guard hasWaitingText else { return nil }
+    case .idle where hasWaitingText:
       self.init(message: String(localized: "Your words are ready"), offersInsert: true)
+    case .idle:
+      guard let polishProblem else { return nil }
+      self.init(
+        message: String(localized: "Typed without AI polish. \(polishProblem.explanation)"))
     case .starting: self.init(message: String(localized: "Starting"), isBusy: true)
     case .listening: self.init(message: String(localized: "Listening"), isBusy: true)
     case .transcribing: self.init(message: String(localized: "Writing"), isBusy: true)
+    case .polishing: self.init(message: String(localized: "Polishing"), isBusy: true)
     case .failed(let problem):
       self.init(message: Self.message(for: problem), offersInsert: hasWaitingText)
     }

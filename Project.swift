@@ -28,6 +28,7 @@ let project = Project(
   organizationName: "Envious Labs LLC",
   options: .options(automaticSchemesOptions: .disabled, disableSynthesizedResourceAccessors: true),
   packages: [
+    .local(path: "Packages/EnviousWisprCore"),
     .local(path: "Packages/EnviousWisprDictation"),
     .local(path: "Packages/EnviousWisprKeyboardKit"),
   ],
@@ -55,6 +56,7 @@ let project = Project(
       entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
       dependencies: [
         .target(name: "EnviousWisprKeyboard"),
+        .package(product: "EnviousWisprCore"),
         .package(product: "EnviousWisprDictation"),
       ]
     ),
@@ -82,6 +84,7 @@ let project = Project(
       resources: ["Keyboard/Resources/**"],
       entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
       dependencies: [
+        .package(product: "EnviousWisprCore"),
         .package(product: "EnviousWisprDictation"),
         .package(product: "EnviousWisprKeyboardKit"),
       ]

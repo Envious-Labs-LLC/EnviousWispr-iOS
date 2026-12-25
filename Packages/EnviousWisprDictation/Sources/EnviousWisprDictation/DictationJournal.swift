@@ -89,6 +89,15 @@ public actor DictationJournal {
     }
   }
 
+  /// The words as they are before AI polish, which can take seconds.
+  nonisolated func saveDraft(_ text: String) {
+    inOrder { journal in
+      if let current = journal.current {
+        try? journal.store.saveText(raw: text, final: text, claim: current)
+      }
+    }
+  }
+
   /// Nil when another keyboard took the recording over, and offers its words.
   func keep(_ text: String) -> WaitingText? {
     defer { current = nil }

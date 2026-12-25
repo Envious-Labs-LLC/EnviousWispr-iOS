@@ -37,6 +37,28 @@ import XCTest
     }
   }
 
+  /// The choice is made in the app and read by the keyboard's own process.
+  func testWithAutocorrectOffTheWordStaysAsTyped() {
+    // The other tests expect the switch on, whatever happens here.
+    addTeardownBlock { @MainActor in self.setAutocorrect(on: true) }
+    setAutocorrect(on: false)
+    reopen(app)
+    showKeyboard()
+    for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
+    eventually("the word is as typed") { self.typed == "Teh " }
+  }
+
+  private func setAutocorrect(on: Bool) {
+    reopen(app)
+    app.openPage("Typing")
+    let toggle = app.switches["Autocorrect"]
+    XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+    let wanted = on ? "1" : "0"
+    // A tap on the row's middle leaves a SwiftUI switch as it is.
+    if toggle.value as? String != wanted { toggle.switches.firstMatch.tap() }
+    eventually("the switch is \(on ? "on" : "off")") { toggle.value as? String == wanted }
+  }
+
   /// Typed, and said: the word is also heard as what the Simulator always hears.
   func testWordsFromTheDictionaryAreSpelledTheirWay() {
     reopen(app)

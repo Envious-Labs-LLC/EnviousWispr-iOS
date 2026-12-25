@@ -73,6 +73,9 @@ struct SetupView: View {
           "Dictionary", isOptional: true,
           detail: "Names and words EnviousWispr should spell your way."
         ) { DictionaryView() }
+        page("Typing", detail: "Autocorrect, capitals, the double space period and vibration.") {
+          TypingView()
+        }
         page(
           "AI polish", isOptional: true,
           detail:

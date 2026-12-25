@@ -344,7 +344,7 @@ extension TypingEngine {
     /// This word as the one before the next, when the keyboard typed every letter of it (or
     /// swiped it): a word you found in the field is never changed from two words on.
     var asEarlier: EarlierWord? {
-      guard isKeyboardWord || taps?.count == typed.count else { return nil }
+      guard isKeyboardWord else { return nil }
       return EarlierWord(
         text: text, typed: typed, rawWord: rawWord, before: before,
         startsSentence: startsSentence, document: document, selectionEpoch: selectionEpoch, at: at)
@@ -458,20 +458,24 @@ extension TypingEngine {
     )
   }
 
-  /// Remembers a swiped word so the next swiped or tapped word can still revise it (or two
-  /// back) via `AutocorrectEngine.revision`, with its pending space modeled in `before`.
-  func rememberSwipedFinishedWord(
-    word: String, before afterInsert: String, following previousWord: EarlierWord? = nil
+  /// Remembers a swiped word (or a tapped word immediately followed by a swipe without an
+  /// explicit space) with its pending space modeled in `before`, so the next word can revise
+  /// it or two back via `AutocorrectEngine.revision`.
+  func rememberPendingSpaceFinishedWord(
+    word: String,
+    typed: String,
+    taps: [CGPoint]? = nil,
+    before: String,
+    following previousWord: EarlierWord? = nil
   ) {
-    guard afterInsert.hasSuffix(word) else {
-      finishedWord = nil
+    guard before.hasSuffix(word) else {
+      if taps == nil { finishedWord = nil }
       return
     }
-    let beforeWithSpace = afterInsert + " "
-    let (rawWord, rawBeforeWithSpace) = rawWordAndBeforeWithSpace(
-      for: word, in: afterInsert)
-    let previous = AutocorrectEngine.previousWord(afterInsert, token: word)
-    let startsSentence = AutocorrectEngine.startsSentence(before: afterInsert, token: word)
+    let beforeWithSpace = before + " "
+    let (rawWord, rawBeforeWithSpace) = rawWordAndBeforeWithSpace(for: word, in: before)
+    let previous = AutocorrectEngine.previousWord(before, token: word)
+    let startsSentence = AutocorrectEngine.startsSentence(before: before, token: word)
     let now = clock()
     let doc = target.documentIdentifier
     let after = target.documentContextAfterInput
@@ -479,39 +483,11 @@ extension TypingEngine {
     let earlier = earlierWord(
       following: previousWord, before: beforeWithSpace, rawBefore: rawBeforeWithSpace,
       word: word, rawWord: rawWord, document: doc, selectionEpoch: epoch, now: now)
-    // Swipe paths cannot type an apostrophe directly, so apostrophes in the top swipe reading
-    // remain revisable when the next word settles grammar ("let's me" -> "lets me").
-    let typed = word.filter { $0 != "'" && $0 != "\u{2019}" }
     finishedWord = FinishedWord(
       text: word, typed: typed, before: beforeWithSpace, rawBefore: rawBeforeWithSpace,
       rawWord: rawWord, previous: previous, startsSentence: startsSentence, after: after,
-      document: doc, selectionEpoch: epoch, at: now, taps: nil, space: nil, tapped: nil,
-      candidates: [], earlier: earlier, isKeyboardWord: true
-    )
-  }
-
-  /// Remembers a tapped word when the user immediately swipes the next word instead of tapping
-  /// space first ("its" -> tap "a" -> swipe "shame").
-  func rememberTappedWordBeforeSwipe(
-    token: String, taps: [CGPoint], before: String, following previousWord: EarlierWord? = nil
-  ) {
-    guard taps.count == token.count, before.hasSuffix(token) else { return }
-    let beforeWithSpace = before + " "
-    let (rawWord, rawBeforeWithSpace) = rawWordAndBeforeWithSpace(for: token, in: before)
-    let previous = AutocorrectEngine.previousWord(before, token: token)
-    let startsSentence = AutocorrectEngine.startsSentence(before: before, token: token)
-    let now = clock()
-    let doc = target.documentIdentifier
-    let after = target.documentContextAfterInput
-    let epoch = retroactiveRepair.selectionEpoch
-    let earlier = earlierWord(
-      following: previousWord, before: beforeWithSpace, rawBefore: rawBeforeWithSpace,
-      word: token, rawWord: rawWord, document: doc, selectionEpoch: epoch, now: now)
-    finishedWord = FinishedWord(
-      text: token, typed: token, before: beforeWithSpace, rawBefore: rawBeforeWithSpace,
-      rawWord: rawWord, previous: previous, startsSentence: startsSentence, after: after,
       document: doc, selectionEpoch: epoch, at: now, taps: taps, space: nil, tapped: nil,
-      candidates: [], earlier: earlier, isKeyboardWord: true
+      candidates: [], earlier: earlier, isKeyboardWord: taps == nil || taps?.count == typed.count
     )
   }
 

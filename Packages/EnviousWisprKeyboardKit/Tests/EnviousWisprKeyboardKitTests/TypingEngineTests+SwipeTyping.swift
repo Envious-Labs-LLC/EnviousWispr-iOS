@@ -817,6 +817,40 @@ extension TypingEngineTests {
     plane.engine.beginSwipe(touchID: 98)
     plane.engine.endSwipe(typing: ["going"])
     XCTAssertEqual(field.text, "Were going")
+    // Picking a swipe alternative after a retroactive repair rolls back the repair for the
+    // replaced reading while preserving strip alternatives both before and after Delete.
+    let (field2, plane2) = try swipeKeyboard()
+    field2.autocapitalizationType = .sentences
+    field2.documentIdentifier = UUID()
+    plane2.engine.refreshAutoCapitalization()
+    let pt2 = CGPoint(
+      x: plane2.engine.layout.key(.character("w"))!.frame.midX,
+      y: plane2.engine.layout.key(.character("w"))!.frame.midY)
+    plane2.engine.touchBegan(id: 98, at: pt2)
+    plane2.engine.beginSwipe(touchID: 98)
+    plane2.engine.endSwipe(typing: ["were"])
+    plane2.engine.touchBegan(id: 98, at: pt2)
+    plane2.engine.beginSwipe(touchID: 98)
+    plane2.engine.endSwipe(typing: ["so", "you"])
+    XCTAssertEqual(SmartPunctuation.plain(field2.text), "We're so")
+    XCTAssertTrue(
+      plane2.engine.suggestions.contains { $0.kind == .revert && $0.replacement == "Were so" })
+    let alt = try XCTUnwrap(
+      plane2.engine.suggestions.first { $0.kind == .swiped && $0.replacement == "you" })
+    plane2.engine.acceptSuggestion(alt)
+    XCTAssertEqual(field2.text, "Were you")
+
+    // Since "Were so" was only rolled back due to picking "you", swiping "going" after
+    // another "were" in the same session still repairs normally (was not suppressed).
+    while !field2.text.isEmpty { field2.deleteBackward() }
+    plane2.engine.textDidChange()
+    plane2.engine.touchBegan(id: 98, at: pt2)
+    plane2.engine.beginSwipe(touchID: 98)
+    plane2.engine.endSwipe(typing: ["were"])
+    plane2.engine.touchBegan(id: 98, at: pt2)
+    plane2.engine.beginSwipe(touchID: 98)
+    plane2.engine.endSwipe(typing: ["going"])
+    XCTAssertEqual(SmartPunctuation.plain(field2.text), "We're going")
   }
 
   func testAutocorrectOffAndDisabledTargetStopSwipedRetroactiveRepair() throws {

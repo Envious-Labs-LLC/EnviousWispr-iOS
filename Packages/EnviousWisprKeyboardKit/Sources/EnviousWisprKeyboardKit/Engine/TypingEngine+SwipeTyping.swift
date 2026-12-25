@@ -117,13 +117,15 @@ extension TypingEngine {
         [KeyboardSuggestion(displayText: $0, replacement: $0, kind: .primary(autoReplace: true))]
       } ?? []
     }
-    guard let swipedWord, activeRetroactiveUndo == nil, activeRetroactiveReapply == nil else {
-      return nil
-    }
+    guard let swipedWord else { return nil }
     let items = swipedWord.alternatives.prefix(3).map {
       KeyboardSuggestion(displayText: $0, replacement: $0, kind: .swiped)
     }
-    return items.count >= 2 ? [items[1], items[0]] + items.dropFirst(2) : items
+    let ordered = items.count >= 2 ? [items[1], items[0]] + items.dropFirst(2) : items
+    if activeRetroactiveUndo != nil || activeRetroactiveReapply != nil {
+      return offeringRevert(ordered)
+    }
+    return ordered
   }
 
   /// `words` that may be offered after the word before (`AutocorrectEngine.mayOffer`), once each.
@@ -244,10 +246,11 @@ extension TypingEngine {
     let inserted = (needsSpace ? " " : "") + word
     if swipedWord == nil, needsSpace, let before,
       let tappedToken = AutocorrectEngine.wordAtCursor(in: before),
-      let tappedTaps = currentTokenTaps, tappedTaps.count == tappedToken.count
+      let tappedTaps = currentTokenTaps
     {
-      rememberTappedWordBeforeSwipe(
-        token: tappedToken, taps: tappedTaps, before: before, following: finishedWord?.asEarlier)
+      rememberPendingSpaceFinishedWord(
+        word: tappedToken, typed: tappedToken, taps: tappedTaps, before: before,
+        following: finishedWord?.asEarlier)
     }
     let preceding = finishedWord
     tokenTaps.removeAll()
@@ -269,8 +272,13 @@ extension TypingEngine {
       revised = true
     }
     let currentBefore = editableContext ?? ((before ?? "") + SmartPunctuation.plain(rendered))
-    rememberSwipedFinishedWord(
-      word: word, before: currentBefore, following: revised ? nil : preceding?.asEarlier)
+    // Swipe paths cannot type an apostrophe directly, so apostrophes in the top swipe reading
+    // remain revisable when the next word settles grammar ("let's me" -> "lets me").
+    rememberPendingSpaceFinishedWord(
+      word: word,
+      typed: word.filter { $0 != "'" && $0 != "\u{2019}" },
+      before: currentBefore,
+      following: revised ? nil : preceding?.asEarlier)
     swipedWord = SwipedWord(
       inserted: inserted,
       word: word,
@@ -283,6 +291,10 @@ extension TypingEngine {
 
   /// Puts another of the swipe's readings in its word's place; the word joins the others.
   func replaceSwipedWord(with text: String) {
+    if swipedWord != nil, let unit = activeRetroactiveUndo, undoRetroactiveRepairIfNeeded() {
+      retroactiveRepair.unsuppress(wrong: unit.wrong, right: unit.right)
+    }
+    retroactiveRepair.clearTransient()
     let prefix = String((editableContext ?? "").dropLast(swipedWord?.word.count ?? 0))
     let rendered = smartened(text, after: .some(prefix.last))
     finishedWord = nil

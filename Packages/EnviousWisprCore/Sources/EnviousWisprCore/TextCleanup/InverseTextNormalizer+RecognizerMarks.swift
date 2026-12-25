@@ -144,7 +144,8 @@ extension InverseTextNormalizer {
     // R1: one mark, or the same mark twice, directly after a letter or digit, then optional closers,
     // whitespace and a MARK command.
     var t = reSub(
-      #"(?<=[\p{L}\p{N}]|[\p{N}%][ \t]{1,2}|\x{0}[ \t]?)([.,;:!?])\1?(?!"# + notMark + #")(?="#
+      #"(?<=[\p{L}\p{N}]|[\p{N}%][ \t]{1,2}|\x{0}[ \t]?|\x{E001})([.,;:!?])\1?(?!"# + notMark
+        + #")(?="#
         + closerClass + #"{0,3}\s+("#
         + markForms
         + #")\b)"#, text

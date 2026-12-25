@@ -35,7 +35,6 @@ public struct TextCleanup: Sendable {
   private let options: TextCleanupOptions
   private let baseLanguage: String?
   private let lookups: WordCorrector.Lookups?
-  private let protectedCustomTokens: Set<String>
 
   public init(dictionary: [CustomWordEntry] = [], options: TextCleanupOptions) {
     self.options = options
@@ -55,21 +54,7 @@ public struct TextCleanup: Sendable {
       )
     }
 
-    if customWords.isEmpty {
-      self.lookups = nil
-      self.protectedCustomTokens = []
-    } else {
-      self.lookups = WordCorrector.buildLookups(words: customWords)
-      var protected: Set<String> = []
-      for word in customWords {
-        let lower = word.canonical.lowercased()
-        protected.insert(lower)
-        for token in lower.split(whereSeparator: { $0.isWhitespace }) {
-          protected.insert(String(token))
-        }
-      }
-      self.protectedCustomTokens = protected
-    }
+    self.lookups = customWords.isEmpty ? nil : WordCorrector.buildLookups(words: customWords)
   }
 
   public func clean(_ raw: String) -> String {
@@ -78,17 +63,23 @@ public struct TextCleanup: Sendable {
     }
 
     var text = raw
+    var protectedValues: [String] = []
+    var sentinelPrefix = ""
+    var sentinelSuffix = ""
 
     if let lookups {
-      text = WordCorrector().correctProtectingHardSwaps(text, using: lookups).corrected
+      let result = WordCorrector().correctProtectingMatches(text, using: lookups)
+      text = result.protectedText
+      protectedValues = result.protectedValues
+      sentinelPrefix = result.sentinelPrefix
+      sentinelSuffix = result.sentinelSuffix
     }
 
     if options.removeFillers {
       text = FillerRemoval.removingFillers(
         from: text,
         language: baseLanguage ?? options.language,
-        englishVetoed: baseLanguage == nil,
-        extraProtectedTokens: protectedCustomTokens
+        englishVetoed: baseLanguage == nil
       )
     }
 
@@ -114,13 +105,14 @@ public struct TextCleanup: Sendable {
         let startWord = SpokenPunctuationRules.defaultStartWord(for: baseLanguage),
         !startWord.isEmpty
       {
+        let sentinels = protectedValues.indices.map { "\(sentinelPrefix)\($0)\(sentinelSuffix)" }
         text =
           normalizer.applyStartWordPunctuation(
             text,
             language: baseLanguage,
             startWord: startWord,
             englishPeriodWord: true,
-            protectedSentinels: []
+            protectedSentinels: sentinels
           ).text
         text =
           normalizer
@@ -129,6 +121,42 @@ public struct TextCleanup: Sendable {
       }
     }
 
+    if !protectedValues.isEmpty {
+      text = Self.restoreSentinels(
+        in: text,
+        values: protectedValues,
+        prefix: sentinelPrefix,
+        suffix: sentinelSuffix
+      )
+    }
+
     return text
+  }
+
+  private static func restoreSentinels(
+    in text: String,
+    values: [String],
+    prefix: String,
+    suffix: String
+  ) -> String {
+    var out = ""
+    out.reserveCapacity(text.count)
+    var cursor = text.startIndex
+    while let startRange = text.range(of: prefix, range: cursor..<text.endIndex) {
+      out += text[cursor..<startRange.lowerBound]
+      let digitsStart = startRange.upperBound
+      if let endRange = text.range(of: suffix, range: digitsStart..<text.endIndex),
+        let index = Int(text[digitsStart..<endRange.lowerBound]),
+        values.indices.contains(index)
+      {
+        out += values[index]
+        cursor = endRange.upperBound
+      } else {
+        out += text[startRange]
+        cursor = startRange.upperBound
+      }
+    }
+    out += text[cursor..<text.endIndex]
+    return out
   }
 }

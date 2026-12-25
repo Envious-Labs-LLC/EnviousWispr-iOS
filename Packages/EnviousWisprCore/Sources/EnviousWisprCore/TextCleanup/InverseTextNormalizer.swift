@@ -155,7 +155,7 @@ package struct InverseTextNormalizer: Sendable {
   static let centuryAlt = alt(Array(century.keys))
   // AP additions
   static let numwordNoAnd = numword.subtracting(["and"])
-  static let numwordNoAndAlt = alt(numwordNoAnd)
+  package static let numwordNoAndAlt = alt(numwordNoAnd)
   // range/slash/by token: a number-word (no "and") OR an already-digit token.
   static let rangeTok = alt(numwordNoAnd) + #"|\d[\d,]*"#
   // no "and" (between)
@@ -706,14 +706,6 @@ package struct InverseTextNormalizer: Sendable {
 
     // restore register-preserved spans verbatim
     t = Self.restoreProtectedSpans(t, protected)
-    // #2049: Keep the space between a word and a leading-dot decimal, such as "is .567";
-    // every other space before a period closes as before ("20 .5", "1 .2 .3", "$ .50", "hello .").
-    t = reSub(#"\s+([,!?;:])"#, t, caseInsensitive: false) { m in m.g(1) }
-    t = reSub(#"(?<![\p{L}\s])\s+(?=\.)|\s+(?=\.(?!\d))"#, t, caseInsensitive: false) { _ in "" }
-    // open quote/bracket tight
-    t = reSub(#"([(\[“‘])\s+"#, t, caseInsensitive: false) { m in m.g(1) }
-    // space before close tight
-    t = reSub(#"\s+([)\]”’])"#, t, caseInsensitive: false) { m in m.g(1) }
     // straight-quoted number: tighten ONLY when a number is fully enclosed in straight quotes
     // ('" 23 "' -> '"23"'). A single-sided rule corrupted adjacent quotes ('twenty "special"' ->
     // '20"special"'), so require both quotes around the number.
@@ -731,8 +723,7 @@ package struct InverseTextNormalizer: Sendable {
     t = reSub(#"(\d(?:st|nd|rd|th)?)\s+-(\w)"#, t, caseInsensitive: false) {
       m in "\(m.g(1) ?? "")-\(m.g(2) ?? "")"
     }
-    // collapse spaces (keep newlines)
-    t = reSub(#"[ \t]+"#, t, caseInsensitive: false) { _ in " " }
+    t = tightenEnglishPunctuationSpacing(t)
     return (t.trimmingCharacters(in: .whitespacesAndNewlines), spokenFinalFullStop)
   }
 
@@ -3063,6 +3054,20 @@ package struct InverseTextNormalizer: Sendable {
     return t
   }
 
+  private func tightenEnglishPunctuationSpacing(_ text: String) -> String {
+    var t = text
+    // #2049: Keep the space between a word and a leading-dot decimal, such as "is .567";
+    // every other space before a period closes as before ("20 .5", "1 .2 .3", "$ .50", "hello .").
+    t = reSub(#"\s+([,!?;:])"#, t, caseInsensitive: false) { m in m.g(1) }
+    t = reSub(#"(?<![\p{L}\s])\s+(?=\.)|\s+(?=\.(?!\d))"#, t, caseInsensitive: false) { _ in "" }
+    // open quote/bracket tight
+    t = reSub(#"([(\[“‘])\s+"#, t, caseInsensitive: false) { m in m.g(1) }
+    // space before close tight
+    t = reSub(#"\s+([)\]”’])"#, t, caseInsensitive: false) { m in m.g(1) }
+    // collapse spaces (keep newlines)
+    return reSub(#"[ \t]+"#, t, caseInsensitive: false) { _ in " " }
+  }
+
   package func normalizeSpokenPunctuationOnly(
     _ text: String,
     englishPeriodWord: Bool = true
@@ -3070,11 +3075,7 @@ package struct InverseTextNormalizer: Sendable {
     var t = " " + text.trimmingCharacters(in: .whitespacesAndNewlines) + " "
     t = Self.reconcileEnglishRecognizerMarks(t, periodWord: englishPeriodWord)
     t = applyPunct(t, spokenPunctuation: true, periodWord: englishPeriodWord)
-    t = reSub(#"\s+([,!?;:])"#, t, caseInsensitive: false) { m in m.g(1) }
-    t = reSub(#"(?<![\p{L}\s])\s+(?=\.)|\s+(?=\.(?!\d))"#, t, caseInsensitive: false) { _ in "" }
-    t = reSub(#"([(\[“‘])\s+"#, t, caseInsensitive: false) { m in m.g(1) }
-    t = reSub(#"\s+([)\]”’])"#, t, caseInsensitive: false) { m in m.g(1) }
-    t = reSub(#"[ \t]+"#, t, caseInsensitive: false) { _ in " " }
+    t = tightenEnglishPunctuationSpacing(t)
     return t.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 

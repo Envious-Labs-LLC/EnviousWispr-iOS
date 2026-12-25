@@ -894,6 +894,140 @@ package struct WordCorrector: Sendable {
   package func correctProtectingHardSwaps(_ text: String, using lookups: Lookups) -> (
     corrected: String, replacements: [Replacement], hardSwapRanges: [Range<Int>]
   ) {
+    let segments = Self.splitPreservingLineBreaks(text)
+    if segments.count == 1 && segments[0].separator.isEmpty {
+      return correctLineProtectingHardSwaps(segments[0].line, using: lookups)
+    }
+    var out = ""
+    var allReplacements: [Replacement] = []
+    var allRanges: [Range<Int>] = []
+    var utf8Offset = 0
+    for (line, separator) in segments {
+      if line.isEmpty {
+        out += separator
+        utf8Offset += separator.utf8.count
+        continue
+      }
+      let result = correctLineProtectingHardSwaps(line, using: lookups)
+      out += result.corrected + separator
+      allReplacements.append(contentsOf: result.replacements)
+      for r in result.hardSwapRanges {
+        allRanges.append((r.lowerBound + utf8Offset)..<(r.upperBound + utf8Offset))
+      }
+      utf8Offset += result.corrected.utf8.count + separator.utf8.count
+    }
+    return (out, allReplacements, allRanges)
+  }
+
+  package func correctProtectingMatches(_ text: String, using lookups: Lookups) -> (
+    protectedText: String,
+    protectedValues: [String],
+    sentinelPrefix: String,
+    sentinelSuffix: String
+  ) {
+    var sentinelPrefix = "\u{E000}EW"
+    var sentinelSuffix = "\u{E001}"
+    while text.contains(sentinelPrefix)
+      || lookups.canonicals.contains(where: { $0.contains(sentinelPrefix) })
+    {
+      sentinelPrefix += "X"
+    }
+    while text.contains(sentinelSuffix)
+      || lookups.canonicals.contains(where: { $0.contains(sentinelSuffix) })
+    {
+      sentinelSuffix = "X" + sentinelSuffix
+    }
+
+    var protectedValues: [String] = []
+    let segments = Self.splitPreservingLineBreaks(text)
+    var out = ""
+    for (line, separator) in segments {
+      if line.isEmpty {
+        out += separator
+        continue
+      }
+      let protectedLine = correctLineProtectingMatches(
+        line,
+        using: lookups,
+        sentinelPrefix: sentinelPrefix,
+        sentinelSuffix: sentinelSuffix,
+        protectedValues: &protectedValues
+      )
+      out += protectedLine + separator
+    }
+    return (out, protectedValues, sentinelPrefix, sentinelSuffix)
+  }
+
+  private static func splitPreservingLineBreaks(_ text: String) -> [(
+    line: String, separator: String
+  )] {
+    var segments: [(String, String)] = []
+    var lineStart = text.startIndex
+    var idx = text.startIndex
+    while idx < text.endIndex {
+      let ch = text[idx]
+      if ch == "\r\n" || ch == "\n" || ch == "\r" {
+        segments.append((String(text[lineStart..<idx]), String(ch)))
+        idx = text.index(after: idx)
+        lineStart = idx
+      } else {
+        idx = text.index(after: idx)
+      }
+    }
+    if lineStart < text.endIndex || segments.isEmpty {
+      segments.append((String(text[lineStart..<text.endIndex]), ""))
+    }
+    return segments
+  }
+
+  private struct MatchedToken {
+    let prefix: String
+    let body: String
+    let suffix: String
+  }
+
+  private func correctLineProtectingHardSwaps(_ text: String, using lookups: Lookups) -> (
+    corrected: String, replacements: [Replacement], hardSwapRanges: [Range<Int>]
+  ) {
+    var ignoredValues: [String] = []
+    let outcome = runLinePasses(
+      text,
+      using: lookups,
+      protectMatches: false,
+      sentinelPrefix: "",
+      sentinelSuffix: "",
+      protectedValues: &ignoredValues
+    )
+    return (outcome.text, outcome.replacements, outcome.hardSwapRanges)
+  }
+
+  private func correctLineProtectingMatches(
+    _ text: String,
+    using lookups: Lookups,
+    sentinelPrefix: String,
+    sentinelSuffix: String,
+    protectedValues: inout [String]
+  ) -> String {
+    runLinePasses(
+      text,
+      using: lookups,
+      protectMatches: true,
+      sentinelPrefix: sentinelPrefix,
+      sentinelSuffix: sentinelSuffix,
+      protectedValues: &protectedValues
+    ).text
+  }
+
+  private func runLinePasses(
+    _ text: String,
+    using lookups: Lookups,
+    protectMatches: Bool,
+    sentinelPrefix: String,
+    sentinelSuffix: String,
+    protectedValues: inout [String]
+  ) -> (
+    text: String, replacements: [Replacement], hardSwapRanges: [Range<Int>]
+  ) {
     let multiAliasMap = lookups.multiAliasMap
     let nonPackMultiAliasMap = lookups.nonPackMultiAliasMap
     let nospaceCanonicalMap = lookups.nospaceCanonicalMap
@@ -920,9 +1054,16 @@ package struct WordCorrector: Sendable {
     // Ordinary passes still see each other's text. Keep literal provenance
     // index-parallel to tokens and discard it when a later pass consumes it.
     var literalTokens = Array(repeating: false, count: tokens.count)
-    func replaceTokens(_ range: Range<Int>, with text: String, literal: Bool = false) {
+    var matchedTokens: [MatchedToken?] = Array(repeating: nil, count: tokens.count)
+    func replaceTokens(
+      _ range: Range<Int>,
+      with text: String,
+      literal: Bool = false,
+      match: MatchedToken? = nil
+    ) {
       tokens.replaceSubrange(range, with: [text])
       literalTokens.replaceSubrange(range, with: [literal])
+      matchedTokens.replaceSubrange(range, with: [match])
     }
     replacements.append(contentsOf: prepared.hardSwaps.compactMap { $0.replacement })
     // Phase 3a (#631) helper: append a Replacement for the given canonical.
@@ -947,7 +1088,12 @@ package struct WordCorrector: Sendable {
             match.owner.isUserAlias
             && match.owner.literalAliasKey
               == slice.map { stripPunctuation($0).lowercased() }.joined(separator: " ")
-          replaceTokens(match.range, with: firstPrefix + canonical + lastSuffix, literal: literal)
+          replaceTokens(
+            match.range,
+            with: firstPrefix + canonical + lastSuffix,
+            literal: literal,
+            match: MatchedToken(prefix: firstPrefix, body: canonical, suffix: lastSuffix)
+          )
           appendReplacement(forCanonical: canonical)
         }
         i += 1
@@ -1108,9 +1254,15 @@ package struct WordCorrector: Sendable {
             let reattach =
               exactHit.peeled && !Self.isDomainShaped(exactHit.canonical)
               ? (domainSplit?.suffix ?? "") : ""
-            let value = firstPrefix + exactHit.canonical + reattach + lastSuffix
+            let body = exactHit.canonical + reattach
+            let value = firstPrefix + body + lastSuffix
             let literal = !exactHit.peeled && lookups.hardSwaps[phrase] != nil
-            replaceTokens(i..<(i + span), with: value, literal: literal)
+            replaceTokens(
+              i..<(i + span),
+              with: value,
+              literal: literal,
+              match: MatchedToken(prefix: firstPrefix, body: body, suffix: lastSuffix)
+            )
             appendReplacement(forCanonical: exactHit.canonical)
             outcome = .replaced
             break
@@ -1229,9 +1381,11 @@ package struct WordCorrector: Sendable {
                 winner.peeled && !Self.isDomainShaped(winner.candidate.canonical)
                 ? (domainSplit?.suffix ?? "") : ""
 
+              let body = winner.candidate.canonical + reattachedDomainSuffix
               replaceTokens(
                 i..<(i + span),
-                with: firstPrefix + winner.candidate.canonical + reattachedDomainSuffix + lastSuffix
+                with: firstPrefix + body + lastSuffix,
+                match: MatchedToken(prefix: firstPrefix, body: body, suffix: lastSuffix)
               )
               appendReplacement(forCanonical: winner.candidate.canonical)
               outcome = .replaced
@@ -1249,6 +1403,7 @@ package struct WordCorrector: Sendable {
 
     // Passes 3-5: single-word (per token)
     var singleWordLiteralTokens = Set<Int>()
+    var singleWordMatchedTokens: [MatchedToken?] = Array(repeating: nil, count: tokens.count)
     let corrected = tokens.enumerated().map { index, token -> String in
       // A span the multi-word passes certified as already correct is not offered
       // to the single-word passes at all (#2406 r7). Returning the token
@@ -1312,12 +1467,12 @@ package struct WordCorrector: Sendable {
       // matched canonical is itself domain-shaped -- it already fully
       // specifies its own domain, whatever suffix the user actually said
       // (Codex review, PR for #2281, finding P2, rounds 2-4).
-      func reattached(_ canonical: String) -> String {
+      func reattachedBody(_ canonical: String) -> String {
         // A grammar ending is always kept; only a domain suffix yields to a domain-shaped canonical.
         let reattach =
           peeledSuffix.isEmpty || (!grammarPeel && Self.isDomainShaped(canonical))
           ? "" : peeledSuffix
-        return prefix + canonical + reattach + suffix
+        return canonical + reattach
       }
 
       // Step 1 + 2: EXACT match to completion -- unpeeled, then peeled --
@@ -1341,9 +1496,15 @@ package struct WordCorrector: Sendable {
 
       func acceptExact(unpeeled: Bool, canonical: String) -> String {
         appendReplacement(forCanonical: canonical)
-        let value = unpeeled ? prefix + canonical + suffix : reattached(canonical)
+        let body = unpeeled ? canonical : reattachedBody(canonical)
+        singleWordMatchedTokens[index] = MatchedToken(prefix: prefix, body: body, suffix: suffix)
         if unpeeled, lookups.hardSwaps[coreLower] != nil { singleWordLiteralTokens.insert(index) }
-        return value
+        return prefix + body + suffix
+      }
+
+      func acceptAlreadyCorrect() -> String {
+        singleWordMatchedTokens[index] = MatchedToken(prefix: prefix, body: core, suffix: suffix)
+        return token
       }
 
       // `.alreadyCorrect` carries its own isPack, exactly like `.replace`,
@@ -1360,22 +1521,22 @@ package struct WordCorrector: Sendable {
       // correct outranks everything else in this retry by construction.
       //
       // Slot 1: unpeeled, non-pack.
-      if case .alreadyCorrect(false) = unpeeledExact { return token }
+      if case .alreadyCorrect(false) = unpeeledExact { return acceptAlreadyCorrect() }
       if case .replace(let canonical, false) = unpeeledExact {
         return acceptExact(unpeeled: true, canonical: canonical)
       }
       // Slot 2: peeled, non-pack.
-      if case .alreadyCorrect(false) = peeledExact { return token }
+      if case .alreadyCorrect(false) = peeledExact { return acceptAlreadyCorrect() }
       if case .replace(let canonical, false) = peeledExact {
         return acceptExact(unpeeled: false, canonical: canonical)
       }
       // Slot 3: unpeeled, pack.
-      if case .alreadyCorrect = unpeeledExact { return token }
+      if case .alreadyCorrect = unpeeledExact { return acceptAlreadyCorrect() }
       if case .replace(let canonical, _) = unpeeledExact {
         return acceptExact(unpeeled: true, canonical: canonical)
       }
       // Slot 4: peeled, pack.
-      if case .alreadyCorrect = peeledExact { return token }
+      if case .alreadyCorrect = peeledExact { return acceptAlreadyCorrect() }
       if case .replace(let canonical, _) = peeledExact {
         return acceptExact(unpeeled: false, canonical: canonical)
       }
@@ -1412,17 +1573,22 @@ package struct WordCorrector: Sendable {
       func acceptFuzzy(unpeeled: Bool, canonical: String) -> String {
         // #3892: the stem fuzzy-matched a canonical and the ending put it back: the token was
         // already correct, so nothing is replaced and no replacement is counted.
-        if !unpeeled, grammarPeel, canonical + peeledSuffix == core { return token }
+        if !unpeeled, grammarPeel, canonical + peeledSuffix == core {
+          return acceptAlreadyCorrect()
+        }
         // The canonical already carries the ending ("McDonald's" for the stem "macdonal"): apply it
         // as saved, once, instead of reattaching a second ending or dropping a valid correction.
         if !unpeeled, grammarPeel, Self.endsWithEnding(canonical, peeledSuffix) {
           appendReplacement(forCanonical: canonical)
+          singleWordMatchedTokens[index] = MatchedToken(
+            prefix: prefix, body: canonical, suffix: suffix)
           return prefix + canonical + suffix
         }
         appendReplacement(forCanonical: canonical)
-        let value = unpeeled ? prefix + canonical + suffix : reattached(canonical)
+        let body = unpeeled ? canonical : reattachedBody(canonical)
+        singleWordMatchedTokens[index] = MatchedToken(prefix: prefix, body: body, suffix: suffix)
         if unpeeled, lookups.hardSwaps[coreLower] != nil { singleWordLiteralTokens.insert(index) }
-        return value
+        return prefix + body + suffix
       }
       // `.ambiguous` and `.noCandidate` MUST stay distinguishable to the
       // caller (Codex cloud review, PR #2298, round 16): collapsing both to
@@ -1562,6 +1728,58 @@ package struct WordCorrector: Sendable {
       }
 
       return token
+    }
+
+    if protectMatches {
+      let finalMatchedTokens = corrected.indices.map { index in
+        singleWordMatchedTokens[index] ?? matchedTokens[index]
+      }
+      let hasAnyMatch =
+        !prepared.hardSwaps.isEmpty
+        || !reservedTokenRanges.isEmpty
+        || finalMatchedTokens.contains(where: { $0 != nil })
+      guard hasAnyMatch else {
+        return (text, [], [])
+      }
+      let reservedByStart = Dictionary(
+        uniqueKeysWithValues: reservedTokenRanges.map { ($0.lowerBound, $0) }
+      )
+      func nextSentinel(_ value: String) -> String {
+        let idx = protectedValues.count
+        protectedValues.append(value)
+        return "\(sentinelPrefix)\(idx)\(sentinelSuffix)"
+      }
+      var outTokens: [String] = []
+      var index = 0
+      while index < corrected.count {
+        if let reserved = reservedByStart[index] {
+          let (firstPrefix, firstCore, _) = splitPunctuation(corrected[reserved.lowerBound])
+          let (_, lastCore, lastSuffix) = splitPunctuation(corrected[reserved.upperBound - 1])
+          var middle: [String] = [firstCore]
+          if reserved.count > 2 {
+            middle.append(
+              contentsOf: corrected[(reserved.lowerBound + 1)..<(reserved.upperBound - 1)])
+          }
+          middle.append(lastCore)
+          let spanBody = middle.joined(separator: " ")
+          outTokens.append(firstPrefix + nextSentinel(spanBody) + lastSuffix)
+          index = reserved.upperBound
+        } else if let payload = prepared.payloads[corrected[index]] {
+          if payload.hardSwap {
+            outTokens.append(payload.prefix + nextSentinel(payload.body) + payload.suffix)
+          } else {
+            outTokens.append(payload.text)
+          }
+          index += 1
+        } else if let match = finalMatchedTokens[index] {
+          outTokens.append(match.prefix + nextSentinel(match.body) + match.suffix)
+          index += 1
+        } else {
+          outTokens.append(corrected[index])
+          index += 1
+        }
+      }
+      return (outTokens.joined(separator: " "), replacements, [])
     }
 
     if replacements.isEmpty {
@@ -2378,14 +2596,22 @@ package struct WordCorrector: Sendable {
   /// domain explicitly.
   private struct HardSwap {
     let range: Range<Int>
-    let text: String
+    let prefix: String
+    let body: String
+    let suffix: String
     let replacement: Replacement?
+
+    var text: String { prefix + body + suffix }
   }
 
   private struct ProtectedTokens {
     struct Payload {
-      let text: String
+      let prefix: String
+      let body: String
+      let suffix: String
       let hardSwap: Bool
+
+      var text: String { prefix + body + suffix }
     }
 
     var tokens: [String] = []
@@ -2402,7 +2628,12 @@ package struct WordCorrector: Sendable {
 
     // Never reuse an identity already present in the input. Restore only full
     // marker tokens, so text resembling a marker remains literal.
-    mutating func protect(_ value: String, hardSwap: Bool) -> String {
+    mutating func protect(
+      prefix: String,
+      body: String,
+      suffix: String,
+      hardSwap: Bool
+    ) -> String {
       var marker: String
       repeat {
         marker = "\u{E000}"
@@ -2414,7 +2645,7 @@ package struct WordCorrector: Sendable {
         marker += "\u{E001}"
         sequence += 1
       } while inputTokens.contains(marker)
-      payloads[marker] = .init(text: value, hardSwap: hardSwap)
+      payloads[marker] = .init(prefix: prefix, body: body, suffix: suffix, hardSwap: hardSwap)
       return marker
     }
 
@@ -2470,13 +2701,23 @@ package struct WordCorrector: Sendable {
     while index < tokens.count {
       if nextSwap < swaps.count, swaps[nextSwap].range.lowerBound == index {
         let swap = swaps[nextSwap]
-        let marker = prepared.protect(swap.text, hardSwap: true)
+        let marker = prepared.protect(
+          prefix: swap.prefix,
+          body: swap.body,
+          suffix: swap.suffix,
+          hardSwap: true
+        )
         prepared.tokens.append(marker)
         index = swap.range.upperBound
         nextSwap += 1
       } else {
         if learned.contains(index) {
-          let marker = prepared.protect(tokens[index], hardSwap: false)
+          let marker = prepared.protect(
+            prefix: "",
+            body: tokens[index],
+            suffix: "",
+            hardSwap: false
+          )
           prepared.tokens.append(marker)
         } else {
           prepared.tokens.append(tokens[index])
@@ -2622,12 +2863,17 @@ package struct WordCorrector: Sendable {
         }
       }
 
-      let corrected =
-        parts[range.lowerBound].prefix + owner.canonical + parts[range.upperBound - 1].suffix
+      let prefix = parts[range.lowerBound].prefix
+      let body = owner.canonical
+      let suffix = parts[range.upperBound - 1].suffix
+      let corrected = prefix + body + suffix
       let original = tokens[range].joined(separator: " ")
       selected.append(
         HardSwap(
-          range: range, text: corrected,
+          range: range,
+          prefix: prefix,
+          body: body,
+          suffix: suffix,
           replacement: original.utf8.elementsEqual(corrected.utf8)
             ? nil : Replacement(sourceID: owner.wordID)))
       nextStart = range.upperBound

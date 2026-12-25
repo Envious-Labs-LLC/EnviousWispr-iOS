@@ -265,4 +265,49 @@ struct TextCleanupTests {
       #expect(source.contains("Set<String>") == false)
     }
   #endif
+
+  // MARK: - 5. Round 1 Regression Fixes
+
+  @Test("Newlines are preserved across WordCorrector and FillerRemoval")
+  func newlinesPreservedAcrossWordCorrectorAndFillerRemoval() {
+    let correctorOnly = TextCleanup(
+      dictionary: [CustomWordEntry(word: "Kubernetes")],
+      options: TextCleanupOptions(
+        language: "en",
+        removeFillers: false,
+        spokenPunctuation: false,
+        normalizeText: false
+      )
+    )
+    #expect(correctorOnly.clean("Deploy Kubernetes\nOK") == "Deploy Kubernetes\nOK")
+    #expect(correctorOnly.clean("Deploy kuberntes\nOK") == "Deploy Kubernetes\nOK")
+
+    let fillerOnly = TextCleanup(options: Self.englishFillersOnly)
+    #expect(fillerOnly.clean("First item\nUm, second item") == "First item\nsecond item")
+  }
+
+  @Test("Multi-space, tab, and number-word quantities before mm and ah remain intact")
+  func multiSpaceTabAndWordQuantitiesProtectUnits() {
+    let cleanup = TextCleanup(options: Self.englishFillersOnly)
+
+    #expect(cleanup.clean("5  mm of clearance") == "5 mm of clearance")
+    #expect(cleanup.clean("10\tAh battery") == "10 Ah battery")
+    #expect(cleanup.clean("The gap is five mm") == "The gap is five mm")
+  }
+
+  @Test(
+    "Matched custom dictionary spans are protected from FillerRemoval and InverseTextNormalizer")
+  func matchedCustomDictionarySpansProtectedBySentinels() {
+    let commaAI = TextCleanup(
+      dictionary: [CustomWordEntry(word: "Comma", aliases: ["comma ai"])],
+      options: Self.englishDefault
+    )
+    #expect(commaAI.clean("Check comma ai tomorrow") == "Check Comma tomorrow")
+
+    let iphone = TextCleanup(
+      dictionary: [CustomWordEntry(word: "iPhone")],
+      options: Self.englishDefault
+    )
+    #expect(iphone.clean("Great. iphone is next") == "Great. iPhone is next")
+  }
 }

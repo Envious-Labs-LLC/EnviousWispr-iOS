@@ -4,6 +4,7 @@ import XCTest
 /// The Simulator has a fake microphone and no speech engine, so this proves that a
 /// recording made inside the keyboard becomes text in the field, not that the words are right.
 @MainActor final class KeyboardTests: XCTestCase {
+  private static var isSetUp = false
   private let app = XCUIApplication()
   private let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
   private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -14,13 +15,17 @@ import XCTest
   override func setUp() async throws {
     continueAfterFailure = false
     app.launch()
-    allowMicrophone()
-    turnOnKeyboard()
+    if !Self.isSetUp {
+      allowMicrophone()
+      turnOnKeyboard()
+      Self.isSetUp = true
+    }
     showKeyboard()
   }
 
   func testDictatingTypesIntoTheField() {
     startListening()
+    XCTAssertFalse(app.buttons["Dictate"].exists, "Apple's microphone key is beside ours")
     app.buttons["Finish dictation"].tap()
     eventually("the recording's text is in the field") {
       self.typed.hasPrefix("Simulator recording")
@@ -61,9 +66,10 @@ import XCTest
 
   private func turnOnKeyboard() {
     app.buttons["Open Settings"].firstMatch.tap()
+    // Settings lists apps with help from a service that quits in every simulator and may restart
+    // only each 10 seconds, so our page can take a few of those to open. Reopening starts it over.
     let row = settings.buttons["Keyboards"]
-    if !row.waitForExistence(timeout: 10) { findOurPageByHand() }
-    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    XCTAssertTrue(row.waitForExistence(timeout: 90))
     row.tap()
     let keyboard = settings.switches["EnviousWispr"]
     XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
@@ -79,16 +85,6 @@ import XCTest
     eventually("Full Access is on") { !access.isOff }
     settings.terminate()
     app.launch()
-  }
-
-  /// On a new iPhone iOS can open the main Settings page instead of ours.
-  private func findOurPageByHand() {
-    let apps = settings.buttons["Apps"]
-    for _ in 0..<6 where !apps.isHittable { settings.swipeUp() }
-    apps.tap()
-    let ours = settings.buttons["EnviousWispr"].firstMatch
-    XCTAssertTrue(ours.waitForExistence(timeout: 10))
-    ours.tap()
   }
 
   private func showKeyboard() {

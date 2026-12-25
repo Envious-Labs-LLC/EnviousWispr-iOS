@@ -22,6 +22,12 @@ import WebKit
       load()
     }
 
+    /// A web view runs only while it is on screen, so it follows the keyboard's current view.
+    public func move(to host: UIView) {
+      self.host = host
+      if let webView { host.addSubview(webView) } else { load() }
+    }
+
     public func start() {
       take += 1
       isRecording = true

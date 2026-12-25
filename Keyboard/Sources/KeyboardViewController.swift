@@ -3,17 +3,10 @@ import UIKit
 
 final class KeyboardViewController: UIInputViewController {
   private let board = KeyboardView()
-  private var microphone: WebMicrophone?
-  private var session: DictationSession?
-  /// The field a recording began in. Text never goes into a different one by itself.
-  private var origin: UUID?
-  private var waitingText: String?
-  private var isVisible = false
+  private let dictation = KeyboardDictation.shared
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    // Ours is the microphone key here; without this iOS adds Apple's beside it.
-    hasDictationKey = true
     board.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(board)
     NSLayoutConstraint.activate([
@@ -22,9 +15,15 @@ final class KeyboardViewController: UIInputViewController {
       board.topAnchor.constraint(equalTo: view.topAnchor),
       board.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
-    board.onMicrophone = { [weak self] in self?.microphoneTapped() }
-    board.onCancel = { [weak self] in self?.session?.cancel() }
-    board.onInsert = { [weak self] in self?.insertWaitingText() }
+    board.onMicrophone = { [weak self] in
+      guard let self else { return }
+      dictation.microphoneTapped(in: self)
+    }
+    board.onCancel = { [weak self] in self?.dictation.cancel() }
+    board.onInsert = { [weak self] in
+      guard let self, let text = dictation.takeWaitingText() else { return }
+      insert(text)
+    }
     board.onSpace = { [weak self] in self?.textDocumentProxy.insertText(" ") }
     board.onReturn = { [weak self] in self?.textDocumentProxy.insertText("\n") }
     board.onDelete = { [weak self] in self?.textDocumentProxy.deleteBackward() }
@@ -36,76 +35,32 @@ final class KeyboardViewController: UIInputViewController {
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
-    isVisible = true
-    KeyboardStatus().recordFullAccess(hasFullAccess)
-    if hasFullAccess, session == nil { prepareToRecord() }
+    // Ours is the microphone key here, so iOS leaves Apple's out. Set any earlier, it is ignored.
+    hasDictationKey = true
+    dictation.appeared(in: self)
     setNeedsUpdateProperties()
   }
 
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
-    isVisible = false
     leaving()
   }
 
   override func updateProperties() {
     super.updateProperties()
+    let session = dictation.session
     board.nextKeyboard.isHidden = !needsInputModeSwitchKey
     board.show(
       KeyboardView.State(
         hasFullAccess: hasFullAccess, phase: session?.phase ?? .idle,
         canRecord: session?.canRecord != false, level: session?.level ?? 0,
-        hasWaitingText: waitingText != nil))
+        hasWaitingText: dictation.waitingText != nil))
   }
 
-  private func prepareToRecord() {
-    let microphone = WebMicrophone(host: view)
-    #if targetEnvironment(simulator)
-      let speech = SimulatorSpeech()
-    #else
-      let speech = AppleSpeech()
-    #endif
-    let session = DictationSession(microphone: microphone, speech: speech)
-    session.onText = { [weak self] in self?.deliver($0) }
-    self.microphone = microphone
-    self.session = session
-  }
-
-  private func microphoneTapped() {
-    guard let session else { return }
-    if session.isRecording {
-      session.finish()
-    } else if session.unfinishedAudio != nil {
-      session.retry()
-    } else {
-      origin = textDocumentProxy.documentIdentifier
-      session.start(locale: .current)
-    }
-  }
-
-  /// Leaving mid-sentence keeps the words: they wait behind Insert.
-  @objc private func leaving() {
-    session?.finish()
-  }
-
-  private func deliver(_ text: String) {
-    if isVisible, textDocumentProxy.documentIdentifier == origin {
-      insert(text)
-    } else {
-      waitingText = (waitingText ?? "") + InsertionSpacing.text(text, after: waitingText)
-      setNeedsUpdateProperties()
-    }
-  }
-
-  private func insertWaitingText() {
-    guard let text = waitingText else { return }
-    waitingText = nil
-    insert(text)
-    setNeedsUpdateProperties()
-  }
-
-  private func insert(_ text: String) {
+  func insert(_ text: String) {
     let before = textDocumentProxy.documentContextBeforeInput
     textDocumentProxy.insertText(InsertionSpacing.text(text, after: before))
   }
+
+  @objc private func leaving() { dictation.left(self) }
 }

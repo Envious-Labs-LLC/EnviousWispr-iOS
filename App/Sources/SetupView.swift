@@ -7,10 +7,8 @@ struct SetupView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openURL) private var openURL
   @State private var microphone = AVAudioApplication.shared.recordPermission
-  @State private var fullAccessSeen = KeyboardStatus().fullAccessSeenAt != nil
   @State private var language = SpeechLanguage.Readiness.ready
   @State private var practice = ""
-  @FocusState private var isPractising: Bool
 
   var body: some View {
     NavigationStack {
@@ -24,7 +22,7 @@ struct SetupView: View {
             action: microphone == .denied ? "Open Settings" : "Allow",
             perform: allowMicrophone)
           step(
-            "Keyboard", isDone: fullAccessSeen,
+            "Keyboard",
             detail:
               "In Settings, tap Keyboards, turn on EnviousWispr, then turn on Allow Full Access. iOS needs Full Access before a keyboard can use the microphone. If you land on the main Settings page, tap Apps, then EnviousWispr.",
             action: "Open Settings", perform: openSettings)
@@ -43,24 +41,26 @@ struct SetupView: View {
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { refresh() }
     }
-    .onChange(of: isPractising) { refresh() }
   }
 
+  /// `isDone` is nil for a step the app cannot check: iOS does not say whether a keyboard is on.
   private func step(
-    _ title: LocalizedStringKey, isDone: Bool, detail: LocalizedStringKey,
+    _ title: LocalizedStringKey, isDone: Bool? = nil, detail: LocalizedStringKey,
     action: LocalizedStringKey, perform: @escaping () -> Void
   ) -> some View {
     card {
       HStack {
-        Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-          .foregroundStyle(Color(isDone ? Palette.accent : Palette.secondaryText))
-          .accessibilityHidden(true)
         Text(title).font(.headline)
         Spacer()
-        if isDone { Text("Done").foregroundStyle(Color(Palette.secondaryText)) }
+        if isDone == true {
+          Text("Done").foregroundStyle(Color(Palette.secondaryText))
+          Image(systemName: "checkmark.circle.fill")
+            .foregroundStyle(Color(Palette.accent))
+            .accessibilityHidden(true)
+        }
       }
       .accessibilityElement(children: .combine)
-      if !isDone {
+      if isDone != true {
         Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
         Button(action, action: perform)
           .buttonStyle(.borderedProminent)
@@ -95,7 +95,6 @@ struct SetupView: View {
         .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
       TextField("Your words appear here", text: $practice, axis: .vertical)
         .lineLimit(3...8)
-        .focused($isPractising)
         .accessibilityIdentifier("practice")
         .padding(12)
         .background(Color(Palette.background), in: .rect(cornerRadius: 12))
@@ -111,7 +110,6 @@ struct SetupView: View {
 
   private func refresh() {
     microphone = AVAudioApplication.shared.recordPermission
-    fullAccessSeen = KeyboardStatus().fullAccessSeenAt != nil
   }
 
   private func allowMicrophone() {

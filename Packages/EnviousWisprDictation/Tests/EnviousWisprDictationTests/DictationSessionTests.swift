@@ -132,6 +132,24 @@ import Testing
     #expect(speech.heardByteCounts == [32_000, 32_000])
   }
 
+  @Test(arguments: [
+    (SpeechFailure.languageNotInstalled, DictationSession.Problem.languageNotReady, true),
+    (.languageNotSupported, .languageNotSupported, false),
+    (.unreadableAudio, .transcriptionFailed, true),
+  ])
+  func keepsTheRecordingOnlyWhenTryingAgainCanHelp(
+    failure: SpeechFailure, problem: DictationSession.Problem, keeps: Bool
+  ) async {
+    let microphone = FakeMicrophone()
+    let session = DictationSession(microphone: microphone, speech: FakeSpeech(.failure(failure)))
+    session.start(locale: .current)
+    microphone.speak()
+    session.finish()
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(problem) })
+    #expect((session.unfinishedAudio != nil) == keeps)
+  }
+
   @Test func theLongestRecordingEndsByItself() {
     let session = session(FakeSpeech(.success("Long.")), longest: 2)
     session.start(locale: english)

@@ -33,7 +33,7 @@ final class KeyboardView: UIView {
   @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
   func show(_ state: State) {
-    let recording = state.phase == .starting || state.phase == .listening
+    let recording = state.phase.isRecording
     status.text = Self.message(for: state)
     cancel.alpha = recording || state.phase == .transcribing ? 1 : 0
     cancel.isUserInteractionEnabled = cancel.alpha == 1
@@ -77,6 +77,8 @@ final class KeyboardView: UIView {
       case .nothingHeard: return String(localized: "Nothing heard. Tap to try again")
       case .languageNotReady:
         return String(localized: "Open the EnviousWispr app to download your language")
+      case .languageNotSupported:
+        return String(localized: "Dictation is not available in your language yet")
       case .transcriptionFailed:
         return String(localized: "That did not work. Tap to try again, your words are saved")
       }

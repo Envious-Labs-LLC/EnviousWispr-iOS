@@ -10,6 +10,7 @@ import Observation
     case microphoneSilent
     case nothingHeard
     case languageNotReady
+    case languageNotSupported
     case transcriptionFailed
   }
 
@@ -20,6 +21,8 @@ import Observation
     case listening
     case transcribing
     case failed(Problem)
+
+    public var isRecording: Bool { self == .starting || self == .listening }
   }
 
   public private(set) var phase: Phase = .idle
@@ -63,7 +66,7 @@ import Observation
     microphone.onEvent = { [weak self] in self?.receive($0) }
   }
 
-  public var isRecording: Bool { phase == .starting || phase == .listening }
+  public var isRecording: Bool { phase.isRecording }
 
   public func start(locale: Locale) {
     guard !isRecording, phase != .transcribing else { return }
@@ -175,10 +178,11 @@ import Observation
         phase = .idle
         onText?(text)
       case .failure(let error):
-        unfinishedAudio = recording
         let failure = error as? SpeechFailure
-        let missing = failure == .languageNotInstalled || failure == .languageNotSupported
-        fail(missing ? .languageNotReady : .transcriptionFailed)
+        // Trying again cannot help here, so the next tap starts afresh.
+        guard failure != .languageNotSupported else { return fail(.languageNotSupported) }
+        unfinishedAudio = recording
+        fail(failure == .languageNotInstalled ? .languageNotReady : .transcriptionFailed)
       }
     }
   }

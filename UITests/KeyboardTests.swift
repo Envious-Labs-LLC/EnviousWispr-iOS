@@ -62,13 +62,19 @@ import XCTest
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
   }
 
-  func testClosingTheAppEndsTheRecording() {
+  func testClosingTheAppEndsTheRecordingAndKeepsTheWords() {
     startListening()
     app.terminate()
     app.launch()
     showKeyboard()
     XCTAssertFalse(app.staticTexts["Listening"].exists)
     XCTAssertFalse(app.buttons["Finish dictation"].exists)
+    // A keyboard that iOS closed with its app leaves its recording to the next one, which waits
+    // ten seconds to be sure.
+    let insert = app.buttons["Insert"]
+    XCTAssertTrue(insert.waitForExistence(timeout: 30))
+    insert.tap()
+    eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
   }
 
   private func startListening() {

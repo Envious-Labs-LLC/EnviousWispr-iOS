@@ -20,7 +20,10 @@ import Testing
     let speech = FakeSpeech(.success("Hello there."))
     let session = session(speech)
     var texts: [String] = []
-    session.onText = { texts.append($0) }
+    session.deliver = {
+      texts.append($0)
+      return true
+    }
 
     session.start(locale: english)
     #expect(session.phase == .starting)
@@ -68,7 +71,10 @@ import Testing
     let speech = FakeSpeech(.success("Too late."), .success("Second."))
     let session = session(speech)
     var texts: [String] = []
-    session.onText = { texts.append($0) }
+    session.deliver = {
+      texts.append($0)
+      return true
+    }
     session.start(locale: english)
     microphone.speak()
     session.finish()
@@ -86,7 +92,10 @@ import Testing
   @Test func anInterruptionStillTurnsWordsIntoText() async {
     let session = session(FakeSpeech(.success("Half a thought")))
     var texts: [String] = []
-    session.onText = { texts.append($0) }
+    session.deliver = {
+      texts.append($0)
+      return true
+    }
     session.start(locale: english)
     microphone.speak()
     microphone.send(.interrupted)
@@ -97,7 +106,10 @@ import Testing
   @Test func aRecorderThatHangsOnStopIsSwitchedOffAndNothingIsLost() async {
     let session = session(FakeSpeech(.success("Kept.")))
     var texts: [String] = []
-    session.onText = { texts.append($0) }
+    session.deliver = {
+      texts.append($0)
+      return true
+    }
     session.start(locale: english)
     microphone.speak()
     session.finish()
@@ -119,7 +131,10 @@ import Testing
     let speech = FakeSpeech(.failure(.unreadableAudio), .success("Second time lucky."))
     let session = session(speech)
     var texts: [String] = []
-    session.onText = { texts.append($0) }
+    session.deliver = {
+      texts.append($0)
+      return true
+    }
     session.start(locale: english)
     microphone.speak()
     session.finish()

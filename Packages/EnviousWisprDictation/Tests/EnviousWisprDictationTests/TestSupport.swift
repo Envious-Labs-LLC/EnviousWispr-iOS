@@ -24,14 +24,23 @@ import Synchronization
 final class FakeSpeech: SpeechTranscribing {
   private let answers: Mutex<[Result<String, SpeechFailure>]>
   private let heard = Mutex<[Int]>([])
+  private let languages = Mutex<[String]>([])
   var heardByteCounts: [Int] { heard.withLock { $0 } }
+  var heardLanguages: [String] { languages.withLock { $0 } }
 
-  init(_ answers: Result<String, SpeechFailure>...) { self.answers = Mutex(answers) }
+  init(_ answers: [Result<String, SpeechFailure>]) { self.answers = Mutex(answers) }
+  convenience init(_ answers: Result<String, SpeechFailure>...) { self.init(answers) }
 
   func transcribe(_ audio: Data, locale: Locale) async throws -> String {
     heard.withLock { $0.append(audio.count) }
+    languages.withLock { $0.append(locale.identifier) }
     return try answers.withLock { $0.removeFirst() }.get()
   }
+}
+
+extension DictationJournal {
+  /// Returns once everything asked of the journal before is done.
+  func settled() {}
 }
 
 /// Stands in for elapsed time: a pause ends only when the test says so.

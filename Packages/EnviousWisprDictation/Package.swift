@@ -7,8 +7,11 @@ let package = Package(
   products: [
     .library(name: "EnviousWisprDictation", targets: ["EnviousWisprDictation"])
   ],
+  dependencies: [.package(path: "../EnviousWisprCore")],
   targets: [
-    .target(name: "EnviousWisprDictation"),
-    .testTarget(name: "EnviousWisprDictationTests", dependencies: ["EnviousWisprDictation"]),
+    .target(name: "EnviousWisprDictation", dependencies: ["EnviousWisprCore"]),
+    .testTarget(
+      name: "EnviousWisprDictationTests",
+      dependencies: ["EnviousWisprDictation", "EnviousWisprCore"]),
   ]
 )

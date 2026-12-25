@@ -1,9 +1,10 @@
 import Foundation
 import Observation
 
-/// One dictation at a time: microphone on, audio in, text out.
+/// One dictation at a time: microphone on, audio in, text out. With a journal, what was said
+/// outlives this process.
 @MainActor @Observable public final class DictationSession {
-  public enum Problem: Equatable, Sendable {
+  public enum Problem: String, Sendable {
     /// This process cannot use the microphone (for example in Lockdown Mode).
     case cannotRecord
     case microphoneRefused
@@ -30,16 +31,26 @@ import Observation
   /// `nil` until the recorder has reported.
   public private(set) var canRecord: Bool?
 
-  @ObservationIgnored public var onText: ((String) -> Void)?
+  /// Words no field has taken, oldest first.
+  private var waiting: [String] = [] {
+    didSet { waitingChanges += 1 }
+  }
+
+  /// Puts the text where the person is writing. False when that place is gone: the words wait.
+  @ObservationIgnored public var deliver: ((String) -> Bool)?
   /// Audio kept after a transcription failed, so the same words can be tried again.
   @ObservationIgnored public private(set) var unfinishedAudio: Data?
 
   @ObservationIgnored private let microphone: any Microphone
   @ObservationIgnored private let speech: any SpeechTranscribing
+  @ObservationIgnored private let journal: DictationJournal?
   @ObservationIgnored private let limits: Limits
   @ObservationIgnored private let pause: Pause
   @ObservationIgnored private var locale = Locale.current
   @ObservationIgnored private var audio = Data()
+  /// The audio came from an earlier keyboard or app, so nobody is waiting for its words here.
+  @ObservationIgnored private var isLeftover = false
+  @ObservationIgnored private var waitingChanges = 0
   @ObservationIgnored private var run = 0
   /// The microphone was told to stop and has not confirmed it yet.
   @ObservationIgnored private var awaitingStop = false
@@ -56,11 +67,13 @@ import Observation
   }
 
   public init(
-    microphone: any Microphone, speech: any SpeechTranscribing, limits: Limits = Limits(),
+    microphone: any Microphone, speech: any SpeechTranscribing, journal: DictationJournal? = nil,
+    limits: Limits = Limits(),
     pause: @escaping Pause = { try await Task.sleep(for: $0) }
   ) {
     self.microphone = microphone
     self.speech = speech
+    self.journal = journal
     self.limits = limits
     self.pause = pause
     microphone.onEvent = { [weak self] in self?.receive($0) }
@@ -75,8 +88,10 @@ import Observation
       return
     }
     run += 1
+    journal?.discard()
     self.locale = locale
     audio = Data()
+    isLeftover = false
     unfinishedAudio = nil
     level = 0
     phase = .starting
@@ -107,6 +122,7 @@ import Observation
     stopTimers()
     awaitingStop = false
     microphone.cancel()
+    journal?.discard()
     audio = Data()
     unfinishedAudio = nil
     level = 0
@@ -121,6 +137,59 @@ import Observation
     transcribe()
   }
 
+  public var waitingText: String? {
+    waiting.reduce(nil) { ($0 ?? "") + InsertionSpacing.text($1, after: $0) }
+  }
+
+  /// The words that wait, which then wait no longer.
+  @discardableResult public func takeWaitingText() -> String? {
+    defer {
+      waiting = []
+      journal?.removeWaitingTexts()
+    }
+    return waitingText
+  }
+
+  /// Brings back what an earlier keyboard or app was closed on: words nobody took, and a recording
+  /// that never became text.
+  public func recover() async {
+    guard let journal else { return }
+    // Twice, because a recording may still be in the hands of whoever made it.
+    for isLast in [false, true] {
+      var found: DictationJournal.Leftovers
+      var changes: Int
+      repeat {
+        changes = waitingChanges
+        found = await journal.leftovers()
+      } while changes != waitingChanges
+      waiting = found.texts
+      if let id = found.recording, phase == .idle { await takeUp(id, from: journal) }
+      guard found.mayFindMoreLater, !isLast else { return }
+      do { try await pause(.seconds(journal.staleAfter)) } catch { return }
+    }
+  }
+
+  private func takeUp(_ id: UUID, from journal: DictationJournal) async {
+    run += 1
+    let current = run
+    phase = .transcribing
+    let recording = await journal.takeUp(id)
+    guard current == run else { return }
+    guard let recording else {
+      phase = .idle
+      return
+    }
+    locale = Locale(identifier: recording.language)
+    isLeftover = true
+    if let failure = recording.failure {
+      unfinishedAudio = recording.audio
+      fail(Problem(rawValue: failure) ?? .transcriptionFailed)
+    } else {
+      audio = recording.audio
+      transcribe()
+    }
+  }
+
   private func receive(_ event: MicrophoneEvent) {
     switch event {
     case .available(let able):
@@ -131,8 +200,12 @@ import Observation
       }
     case .audio(let piece, let level):
       guard isRecording || awaitingStop else { return }
-      if phase == .starting { phase = .listening }
+      if phase == .starting {
+        phase = .listening
+        journal?.begin(language: locale.identifier)
+      }
       audio.append(piece)
+      journal?.add(piece)
       self.level = level
       if phase == .listening, audio.count >= limits.longestSeconds * SpeechAudio.bytesPerSecond {
         finish()
@@ -155,6 +228,7 @@ import Observation
     stopTimers()
     awaitingStop = false
     level = 0
+    journal?.finishAudio()
     guard !audio.isEmpty else {
       fail(.nothingHeard)
       return
@@ -174,10 +248,15 @@ import Observation
       guard current == run else { return }
       switch result {
       case .success(let text) where text.isEmpty:
-        fail(.nothingHeard)
+        if isLeftover { cancel() } else { fail(.nothingHeard) }
       case .success(let text):
         phase = .idle
-        onText?(text)
+        if !isLeftover, deliver?(text) == true {
+          journal?.discard()
+        } else {
+          waiting.append(text)
+          journal?.keep(text)
+        }
       case .failure(let error):
         let failure = error as? SpeechFailure
         // Trying again cannot help here, so the next tap starts afresh.
@@ -193,6 +272,7 @@ import Observation
     level = 0
     audio = Data()
     phase = .failed(problem)
+    if unfinishedAudio == nil { journal?.discard() } else { journal?.fail(problem.rawValue) }
   }
 
   private func startTimers() {

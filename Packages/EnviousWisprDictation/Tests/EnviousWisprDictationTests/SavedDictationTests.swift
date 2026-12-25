@@ -1,0 +1,215 @@
+import EnviousWisprCore
+import Foundation
+import Testing
+
+@testable import EnviousWisprDictation
+
+/// Dictations that outlive the keyboard they were made in. Each `Keyboard` is a process of its own
+/// to the store on disk, and one that is closed simply stops being used.
+@MainActor final class SavedDictationTests {
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+
+  isolated deinit { try? FileManager.default.removeItem(at: folder) }
+
+  @MainActor final class Keyboard {
+    let microphone = FakeMicrophone()
+    let pause = ManualPause()
+    let speech: FakeSpeech
+    let session: DictationSession
+    let journal: DictationJournal
+    var typed: [String] = []
+    /// Whether the field the recording began in is still there.
+    var hasField = true
+
+    init(_ store: DictationStore, _ answers: [Result<String, SpeechFailure>]) {
+      speech = FakeSpeech(answers)
+      journal = DictationJournal(store: store, owner: .keyboard)
+      session = DictationSession(
+        microphone: microphone, speech: speech, journal: journal,
+        pause: { [pause] in try await pause($0) })
+      session.deliver = { [weak self] text in
+        guard let self, hasField else { return false }
+        typed.append(text)
+        return true
+      }
+    }
+
+    func say(seconds: Int = 3) {
+      session.start(locale: Locale(identifier: "en_GB"))
+      for _ in 0..<seconds * 4 { microphone.speak(seconds: 0.25) }
+    }
+
+    func finish() {
+      session.finish()
+      microphone.send(.stopped)
+    }
+
+    /// Ends once everything asked of the journal so far is on disk.
+    func saved() async { await journal.settled() }
+  }
+
+  /// By default a keyboard that stopped using its recording counts as closed at once.
+  func store(staleAfter: TimeInterval = 0) -> DictationStore {
+    DictationStore(rootURL: folder, staleAfter: staleAfter)
+  }
+
+  func keyboard(
+    _ answers: Result<String, SpeechFailure>..., staleAfter: TimeInterval = 0
+  ) -> Keyboard { Keyboard(store(staleAfter: staleAfter), answers) }
+
+  func isEmptyOnDisk() throws -> Bool {
+    try store().records().isEmpty
+      && FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "audio").path)
+        .isEmpty
+  }
+
+  @Test func nothingStaysOnceTheWordsAreInTheField() async throws {
+    let keyboard = keyboard(.success("Hello."))
+    keyboard.say()
+    await keyboard.saved()
+    #expect(try store().records().map(\.state) == [.recording])
+    keyboard.finish()
+    #expect(await eventually { keyboard.session.phase == .idle })
+    await keyboard.saved()
+    #expect(keyboard.typed == ["Hello."])
+    #expect(try isEmptyOnDisk())
+  }
+
+  @Test func cancellingRemovesTheRecording() async throws {
+    let keyboard = keyboard()
+    keyboard.say()
+    keyboard.session.cancel()
+    await keyboard.saved()
+    #expect(try isEmptyOnDisk())
+  }
+
+  @Test func wordsNobodyTookWaitInTheNextKeyboardUntilTaken() async throws {
+    let first = keyboard(.success("One."), .success("Two."))
+    first.hasField = false
+    for text in ["One.", "One. Two."] {
+      first.say()
+      first.finish()
+      #expect(await eventually { first.session.waitingText == text })
+    }
+    await first.saved()
+
+    let second = keyboard()
+    await second.session.recover()
+    #expect(await eventually { second.session.waitingText == "One. Two." })
+    #expect(second.session.phase == .idle)
+    #expect(second.session.takeWaitingText() == "One. Two.")
+    #expect(second.session.waitingText == nil)
+    await second.saved()
+    #expect(try isEmptyOnDisk())
+
+    // The first keyboard comes back in the same process, and has nothing to offer twice.
+    await first.session.recover()
+    #expect(await eventually { first.session.waitingText == nil })
+  }
+
+  @Test func aRecordingCutOffBecomesWordsThatWait() async throws {
+    let first = keyboard()
+    first.say()
+    await first.saved()
+
+    let second = keyboard(.success("Cut off."))
+    await second.session.recover()
+    #expect(await eventually { second.session.waitingText == "Cut off." })
+    #expect(second.typed.isEmpty, "never typed without being asked")
+    #expect(second.speech.heardByteCounts == [96_000])
+    #expect(second.speech.heardLanguages == ["en_GB"])
+    await second.saved()
+    #expect(try store().records().map(\.state) == [.ready])
+  }
+
+  @Test func silenceCutOffIsForgotten() async throws {
+    let first = keyboard()
+    first.say()
+    await first.saved()
+
+    let second = keyboard(.success(""))
+    await second.session.recover()
+    #expect(await eventually { second.session.phase == .idle })
+    #expect(second.speech.heardByteCounts == [96_000])
+    await second.saved()
+    #expect(try isEmptyOnDisk())
+  }
+
+  @Test func aFailedRecordingCanBeTriedAgainInTheNextKeyboard() async throws {
+    let first = keyboard(.failure(.languageNotInstalled))
+    first.say()
+    first.finish()
+    #expect(await eventually { first.session.phase == .failed(.languageNotReady) })
+    await first.saved()
+
+    let second = keyboard(.success("After the download."))
+    await second.session.recover()
+    #expect(await eventually { second.session.phase == .failed(.languageNotReady) })
+    second.session.retry()
+    #expect(await eventually { second.session.waitingText == "After the download." })
+    #expect(second.speech.heardByteCounts == [96_000])
+  }
+
+  @Test func aRecordingThatClosedTwoKeyboardsIsNotTriedAgainUnasked() async throws {
+    let first = keyboard()
+    first.say()
+    await first.saved()
+    let id = try #require(try store().records().first).id
+    #expect(await keyboard().journal.takeUp(id) != nil, "and then this one is closed as well")
+
+    let third = keyboard(.success("Third time lucky."))
+    await third.session.recover()
+    #expect(await eventually { third.session.phase == .failed(.transcriptionFailed) })
+    #expect(third.speech.heardByteCounts.isEmpty)
+    third.session.retry()
+    #expect(await eventually { third.session.waitingText == "Third time lucky." })
+  }
+
+  @Test func aRecordingStillBeingMadeIsLeftAloneAndLookedAtLater() async throws {
+    let first = keyboard(.success("Finished after all."), staleAfter: 10)
+    first.hasField = false
+    first.say()
+    await first.saved()
+
+    let second = keyboard(staleAfter: 10)
+    let looking = Task { await second.session.recover() }
+    first.finish()
+    #expect(await eventually { first.session.waitingText != nil })
+    await first.saved()
+    second.pause.elapse(.seconds(10))
+    await looking.value
+    #expect(second.session.waitingText == "Finished after all.")
+    #expect(second.speech.heardByteCounts.isEmpty)
+  }
+
+  @Test func wordsAnotherKeyboardTookOverAreOfferedOnce() async throws {
+    let first = keyboard(.success("Slow."))
+    first.hasField = false
+    first.say()
+    await first.saved()
+    let second = keyboard(.success("Slow."))
+    await second.session.recover()
+    #expect(await eventually { second.session.waitingText == "Slow." })
+
+    first.finish()
+    #expect(await eventually { first.session.phase == .idle })
+    await first.saved()
+    #expect(try store().records().count == 1)
+  }
+
+  @Test func dictationWorksWhenNothingCanBeSaved() async throws {
+    try Data().write(to: folder)  // A file where the folder should be.
+    let keyboard = keyboard(.success("Typed."), .success("Waits."))
+    keyboard.say()
+    keyboard.finish()
+    #expect(await eventually { keyboard.session.phase == .idle })
+    #expect(keyboard.typed == ["Typed."])
+    keyboard.hasField = false
+    keyboard.say()
+    keyboard.finish()
+    #expect(await eventually { keyboard.session.waitingText == "Waits." })
+    await keyboard.session.recover()
+    await keyboard.saved()
+    #expect(keyboard.session.takeWaitingText() == "Waits.")
+  }
+}

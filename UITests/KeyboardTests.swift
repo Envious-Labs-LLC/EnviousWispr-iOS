@@ -54,7 +54,7 @@ import XCTest
     let allow = app.buttons["Allow"]
     guard allow.waitForExistence(timeout: 5) else { return }
     allow.tap()
-    let grant = springboard.alerts.buttons["Allow"]
+    let grant = springboard.alerts.buttons["Allow"].firstMatch
     XCTAssertTrue(grant.waitForExistence(timeout: 10))
     grant.tap()
   }
@@ -71,7 +71,7 @@ import XCTest
     XCTAssertTrue(access.waitForExistence(timeout: 10))
     if access.isOff {
       access.flip()
-      let allow = settings.alerts.buttons["Allow"]
+      let allow = settings.alerts.buttons["Allow"].firstMatch
       XCTAssertTrue(allow.waitForExistence(timeout: 10))
       allow.tap()
     }

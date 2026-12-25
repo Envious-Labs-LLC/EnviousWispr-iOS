@@ -69,12 +69,13 @@ private struct Status {
       detail = limit
       icon = "ellipsis"
     case .ready(let isCopied, let note, let limit):
-      title =
-        limit
-        ?? (isCopied
-          ? String(localized: "Copied") : String(localized: "Your words are ready"))
+      let outcome =
+        isCopied ? String(localized: "Copied") : String(localized: "Your words are ready")
+      title = limit ?? outcome
+      // With a note, the limit's headline would leave out where the words went.
+      let more = limit == nil ? note : note.map { "\(outcome). \($0)" }
       detail =
-        note
+        more
         ?? (isCopied
           ? String(localized: "Paste your words, or tap Insert in the EnviousWispr keyboard.")
           : String(localized: "Tap Insert in the EnviousWispr keyboard."))

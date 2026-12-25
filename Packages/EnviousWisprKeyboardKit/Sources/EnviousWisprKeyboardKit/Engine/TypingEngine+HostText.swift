@@ -207,6 +207,7 @@ extension TypingEngine {
 
   /// Records what our own edit leaves before the cursor: `before`, then `inserted`.
   func rememberTypingContext(before: String?, inserted: String) {
+    letterTypedAt = nil
     // Only letters typed on after the period can be the rest of a word that began on the space bar.
     if hasSelection || before != typingContext || inserted.count != 1
       || inserted.first?.isLetter != true
@@ -243,6 +244,7 @@ extension TypingEngine {
   func forgetTypingContext() {
     hostShadow = nil
     periodSpace = nil
+    letterTypedAt = nil
   }
 
   /// Marks `hostShadow` settled once the host catches up, keeping it so duplicate UIKit

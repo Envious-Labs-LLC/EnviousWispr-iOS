@@ -11,6 +11,7 @@ extension TypingEngine {
     if dropsSuggestionSpace(before: text) || !correctWord(endingWith: text) {
       insert(text, at: point)
     }
+    letterTypedAt = character.first?.isLetter == true ? clock() : nil
   }
 
   func commitAccentSelection(_ chosen: String) {
@@ -35,6 +36,7 @@ extension TypingEngine {
 
   /// `point` is where the space bar was tapped, as on the unsplit keyboard.
   func typeSpace(at point: CGPoint? = nil) {
+    letterTypedAt = nil
     // Space never autocorrects a swiped word: it is a reading, not a typo.
     let afterSwipe = swipedWord != nil
     swipedWord = nil

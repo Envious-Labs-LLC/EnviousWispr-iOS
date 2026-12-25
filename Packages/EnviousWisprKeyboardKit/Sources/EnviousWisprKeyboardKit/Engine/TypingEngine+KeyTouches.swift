@@ -27,6 +27,7 @@ extension TypingEngine {
     }
     switch key.kind {
     case .shift:
+      letterTypedAt = nil
       if !capsLockHolds {
         let isVoiceOver = id == KeyboardKeyPlaneView.voiceOverTouch
         shift.shiftDown(

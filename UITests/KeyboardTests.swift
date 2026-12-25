@@ -85,10 +85,15 @@ import XCTest
   }
 
   private func showKeyboard() {
-    practice.tap()
+    let next = app.buttons["Next keyboard"]
+    // The first keyboard on a new simulator can close again while it loads; tap again, as a
+    // person would.
+    for _ in 0..<3 {
+      practice.tap()
+      if next.waitForExistence(timeout: 30) { break }
+    }
     let dictation = app.buttons["Start dictation"]
     for _ in 0..<4 where !dictation.waitForExistence(timeout: 5) {
-      let next = app.buttons["Next keyboard"]
       XCTAssertTrue(next.waitForExistence(timeout: 10))
       next.tap()
     }

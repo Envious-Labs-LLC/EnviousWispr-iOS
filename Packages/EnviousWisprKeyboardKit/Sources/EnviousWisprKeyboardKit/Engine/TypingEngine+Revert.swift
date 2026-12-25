@@ -49,18 +49,17 @@ extension TypingEngine {
     if undoRetroactiveRepairIfNeeded() {
       return
     }
-    let before = typingContext
-    guard let correction = autocorrect.revertibleCorrection(before: before) else {
-      return refreshSuggestions()
-    }
+    let before = editableContext
+    guard let correction = autocorrect.revertibleCorrection(before: before),
+      edit(
+        taking: correction.corrected,
+        typing: smartened(
+          correction.original, after: .some(before?.dropLast(correction.corrected.count).last)))
+    else { return refreshSuggestions() }
     retroactiveRepair.clearTransient()
     autocorrect.forgetCorrection()
-    let prefix = before.map { String($0.dropLast(correction.corrected.count)) }
-    let rendered = smartened(correction.original, after: .some(prefix?.last))
-    rememberTypingContext(before: prefix, inserted: rendered)
     tokenTaps.removeAll()
     finishedWord = nil
-    replaceCharacters(correction.corrected.count, with: rendered)
     for change in correction.changes {
       if change.isRetroactiveRevision {
         retroactiveRepair.suppress(wrong: change.from, right: change.to)

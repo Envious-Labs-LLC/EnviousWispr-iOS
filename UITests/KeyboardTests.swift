@@ -51,13 +51,24 @@ import XCTest
 
   func testLeavingMidSentenceKeepsTheWordsBehindInsert() {
     startListening()
-    XCUIDevice.shared.press(.home)
+    // Not the Home button: the simulated iPhone Duo ignores it.
+    settings.activate()
+    XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15))
     app.activate()
     let insert = app.buttons["Insert"]
     XCTAssertTrue(insert.waitForExistence(timeout: 15))
     XCTAssertFalse(typed.contains("Simulator recording"))
     insert.tap()
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
+  }
+
+  func testClosingTheAppEndsTheRecording() {
+    startListening()
+    app.terminate()
+    app.launch()
+    showKeyboard()
+    XCTAssertFalse(app.staticTexts["Listening"].exists)
+    XCTAssertFalse(app.buttons["Finish dictation"].exists)
   }
 
   private func startListening() {
@@ -103,10 +114,14 @@ import XCTest
       practice.tap()
       if next.waitForExistence(timeout: 30) { break }
     }
+    // As the app's setup screen says: hold the globe key and choose EnviousWispr.
     let dictation = app.buttons["Start dictation"]
-    for _ in 0..<4 where !dictation.waitForExistence(timeout: 5) {
-      XCTAssertTrue(next.waitForExistence(timeout: 10))
-      next.tap()
+    let choice = app.tables.staticTexts["EnviousWispr"]
+    // iOS's own tip about changing keyboards, shown once in place of the list.
+    let tip = app.buttons["Continue"]
+    for _ in 0..<3 where !dictation.waitForExistence(timeout: 5) {
+      next.press(forDuration: 1.5)
+      if choice.waitForExistence(timeout: 5) { choice.tap() } else if tip.exists { tip.tap() }
     }
     XCTAssertTrue(dictation.waitForExistence(timeout: 10))
     eventually("the microphone key is ready") { dictation.value as? String != "Unavailable" }

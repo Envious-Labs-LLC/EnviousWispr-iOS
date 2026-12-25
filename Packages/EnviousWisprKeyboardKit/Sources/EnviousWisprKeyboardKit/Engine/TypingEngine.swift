@@ -190,7 +190,7 @@ final class TypingEngine {
 extension TypingEngine {
   /// Call when the keyboard appears or the field changes.
   func configureForField() {
-    let route = KeyboardFieldRouting.route(for: target.keyboardType)
+    let route = KeyboardFieldRouting.route(for: target)
     if case .keys(let kind, let initialLayer) = route {
       field = kind
       layerState.reset(to: initialLayer)
@@ -217,7 +217,7 @@ extension TypingEngine {
   /// Whether the target moved to a different field, or changed its first page or emoji since
   /// `configureForField()` last ran.
   var didSwitchField: Bool {
-    let route = KeyboardFieldRouting.route(for: target.keyboardType)
+    let route = KeyboardFieldRouting.route(for: target)
     if route != activeRoute || takesEmoji(route) != activeTakesEmoji { return true }
     guard let previous = activeDocumentIdentifier, let current = target.documentIdentifier else {
       return false
@@ -245,27 +245,31 @@ extension TypingEngine {
       return
     }
     forgetTypingContext()
-    lastSpaceAt = nil
-    suggestionSpaceBefore = nil
-    tokenTaps.removeAll()
-    swipedWord = nil
-    finishedWord = nil
-    retroactiveRepair.cursorMoved()
+    forgetWords()
     autocorrect.hostDidChange(beforeInput: typingContext)
     refreshAutoCapitalization()
     refreshSuggestions()
     trackpadFieldChanged()
   }
 
-  /// Our own edits went in by a path around the keys (a delete slide, inserted dictation): the
-  /// host's report is the truth again, and no swipe's pending space belongs to the old text.
-  func forgetTextAroundKeys() {
-    forgetTypingContext()
+  /// Forgets the words typed so far, which the text before the cursor no longer continues.
+  func forgetWords() {
+    lastSpaceAt = nil
+    suggestionSpaceBefore = nil
+    tokenTaps.removeAll()
+    swipedWord = nil
     finishedWord = nil
     retroactiveRepair.cursorMoved()
-    swipedWord = nil
+  }
+
+  /// Types text that did not come from the keys, such as dictation. `text` makes it from the text
+  /// before the cursor, so the two can be joined with a space.
+  func insertFromHost(_ text: (_ before: String?) -> String) {
+    forgetWords()
     swipeRetries.forget()
-    autocorrect.clearDismantledCorrection()
+    autocorrect.forgetCorrection()
+    edit(typing: text(rawTypingContext))
+    didEdit()
   }
 
   /// Call after the keys edited the text.
@@ -305,6 +309,11 @@ extension TypingEngine {
       return
     }
     suggestionWorker.invalidate()
+    // Nothing the strip offers may take a selection's place.
+    if hasSelection {
+      stripState.clear(contextPrefix: nil, layoutRevision: layoutRevision)
+      return publishSuggestions([])
+    }
     if let swipeSuggestions {
       stripState.clear(contextPrefix: nil, layoutRevision: layoutRevision)
       publishSuggestions(displayed(swipeSuggestions))
@@ -315,7 +324,7 @@ extension TypingEngine {
     let field = field
     let type = target.autocorrectionType
     let capitalizes = capitalizesNext(after: before)
-    let token = AutocorrectEngine.currentToken(in: before)
+    let token = AutocorrectEngine.wordAtCursor(in: before)
     // No search between words or in fields without words. Finishing a word always reads its own
     // text again, whatever this queued work found.
     guard field.takesWords, type != .no, let token,
@@ -386,8 +395,8 @@ extension TypingEngine {
   }
 
   func acceptSuggestion(_ suggestion: KeyboardSuggestion) {
-    // `typeHeldSpace` asks `spacePending`, so the record stays until the pick's own insert
-    // replaces it; every delete below counts the token in the host's text (`textBefore`).
+    // Text was selected since the strip was drawn.
+    if hasSelection { return refreshSuggestions() }
     typeHeldSpace(before: suggestion)
     // A late tap on a prediction must not replace a word started in the meantime.
     if suggestion.kind == .nextWord {
@@ -403,13 +412,12 @@ extension TypingEngine {
     if suggestion.kind == .emoji { return acceptEmoji(suggestion) }
     // What the suggestion takes the place of: the word being typed, or a text replacement's
     // shortcut, which may hold digits or punctuation ("ad2").
-    let before = textBefore
+    let before = editableContext
     let replaced =
       autocorrect.textReplacement(before: before)?.typed
-      ?? AutocorrectEngine.currentToken(in: before)
+      ?? AutocorrectEngine.wordAtCursor(in: before)
     if let replaced {
-      rememberShadowDelete(before: before, count: replaced.count)
-      deleteCharacters(replaced.count)
+      guard edit(taking: replaced) else { return refreshSuggestions() }
       if suggestion.kind == .keepLiteral { autocorrect.suppressAndKeep(replaced) }
     }
     insertPicked(suggestion.replacement)

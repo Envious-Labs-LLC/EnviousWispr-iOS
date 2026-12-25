@@ -68,7 +68,7 @@ extension AutocorrectEngine {
     beforeInput: String?, field: KeyboardFieldKind, autocorrectionType: UITextAutocorrectionType?
   ) -> (original: String, replacement: String)? {
     guard field == .text, autocorrectionType != .no, let before = beforeInput,
-      let token = Self.currentToken(in: before), token.count >= 2
+      let token = Self.wordAtCursor(in: before), token.count >= 2
     else { return nil }
     let lead = before.dropLast(token.count).last
     guard lead.map({ $0.isWhitespace || "([{\"'".contains($0) }) ?? true else { return nil }

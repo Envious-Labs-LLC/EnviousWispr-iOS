@@ -101,13 +101,14 @@ import Observation
     }
   }
 
-  /// Throws the recording away.
+  /// Throws the recording away, and any kept after a failure.
   public func cancel() {
     run += 1
     stopTimers()
     awaitingStop = false
     microphone.cancel()
     audio = Data()
+    unfinishedAudio = nil
     level = 0
     phase = .idle
   }

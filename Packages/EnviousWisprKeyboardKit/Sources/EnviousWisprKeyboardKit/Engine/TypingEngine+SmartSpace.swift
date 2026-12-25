@@ -29,7 +29,9 @@ extension TypingEngine {
   /// Whether the space bar holds its space rather than typing it: right after a word or a
   /// mark, before a space, or right after a word, before a closing mark.
   var holdsTypedSpace: Bool {
-    guard let last = typingContext?.last, !last.isWhitespace, textAfterSeparates else {
+    guard field.takesWords, !hasSelection, let last = typingContext?.last, !last.isWhitespace,
+      textAfterSeparates
+    else {
       return false
     }
     return target.documentContextAfterInput?.first?.isWhitespace == true || last.isLetter
@@ -39,7 +41,7 @@ extension TypingEngine {
   /// Whether a held space waits for the next key: nothing has changed since it was held.
   var spacePending: Bool {
     guard let held = suggestionSpaceBefore, held.last?.isWhitespace == false else { return false }
-    return held == typingContext && textAfterSeparates
+    return held == editableContext && textAfterSeparates
   }
 
   /// The text before the cursor as the strip reads it: with a held space, as after a typed
@@ -68,8 +70,7 @@ extension TypingEngine {
       suggestions.contains(suggestion)
     else { return }
     suggestionSpaceBefore = nil
-    rememberTypingContext(before: typingContext, inserted: " ")
-    withOwnEdit { target.insertText(" ") }
+    edit(typing: " ")
   }
 
   /// Types a picked suggestion's word and the space after it, held where the text after the
@@ -95,8 +96,7 @@ extension TypingEngine {
     }
     retroactiveRepair.clearTransient()
     suggestionSpaceBefore = nil
-    rememberTypingContext(before: typingContext, inserted: " ")
-    withOwnEdit { target.insertText(" ") }
+    edit(typing: " ")
     if shift.state == .off { refreshAutoCapitalization() }
   }
 

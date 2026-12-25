@@ -132,6 +132,21 @@ import Testing
     #expect(speech.heardByteCounts == [32_000, 32_000])
   }
 
+  @Test func cancellingAFailureLetsTheNextRecordingStart() async {
+    let session = session(FakeSpeech(.failure(.unreadableAudio)))
+    session.start(locale: english)
+    microphone.speak()
+    session.finish()
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.transcriptionFailed) })
+
+    session.cancel()
+    #expect(session.phase == .idle)
+    #expect(session.unfinishedAudio == nil, "nothing is left to try again")
+    session.start(locale: english)
+    #expect(session.phase == .starting)
+  }
+
   @Test(arguments: [
     (SpeechFailure.languageNotInstalled, DictationSession.Problem.languageNotReady, true),
     (.languageNotSupported, .languageNotSupported, false),

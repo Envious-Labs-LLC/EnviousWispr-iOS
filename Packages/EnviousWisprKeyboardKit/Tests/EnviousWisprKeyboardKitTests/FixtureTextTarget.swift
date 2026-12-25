@@ -17,6 +17,7 @@ class FixtureTextTarget: KeyboardTextTarget {
   var smartDashesType: UITextSmartDashesType?
   var isSecureTextEntry: Bool?
   var textContentType: UITextContentType?
+  /// Selected text, right after the cursor: the next insert or delete takes it.
   var selectedText: String?
   var documentIdentifier: UUID?
   /// Simulates a host whose window reports no text after the cursor.
@@ -37,12 +38,28 @@ class FixtureTextTarget: KeyboardTextTarget {
   }
 
   var documentContextAfterInput: String? {
-    hidesAfterText ? nil : String(text.dropFirst(max(0, min(text.count, cursorIndex))))
+    hidesAfterText ? nil : String(afterCursor.dropFirst(selectionLength))
+  }
+
+  private var afterCursor: Substring { text.dropFirst(max(0, min(text.count, cursorIndex))) }
+
+  private var selectionLength: Int {
+    guard let selectedText, afterCursor.hasPrefix(selectedText) else { return 0 }
+    return selectedText.count
+  }
+
+  private func removeSelection() -> Bool {
+    let length = selectionLength
+    guard length > 0 else { return false }
+    text = String(text.prefix(cursorIndex) + afterCursor.dropFirst(length))
+    selectedText = nil
+    return true
   }
 
   var hasText: Bool { !text.isEmpty }
 
   func insertText(_ inserted: String) {
+    _ = removeSelection()
     let clamped = max(0, min(text.count, cursorIndex))
     let idx = text.index(text.startIndex, offsetBy: clamped)
     text.insert(contentsOf: inserted, at: idx)
@@ -51,6 +68,10 @@ class FixtureTextTarget: KeyboardTextTarget {
   }
 
   func deleteBackward() {
+    if removeSelection() {
+      onTextDidChange?()
+      return
+    }
     let clamped = max(0, min(text.count, cursorIndex))
     guard clamped > 0 else { return }
     let removeIdx = text.index(text.startIndex, offsetBy: clamped - 1)

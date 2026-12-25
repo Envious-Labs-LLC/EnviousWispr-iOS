@@ -23,6 +23,9 @@ public final class TypingKeyboardView: UIView {
     set { microphone.dictation = newValue }
   }
 
+  /// The keys changed the field's text. iOS does not reliably tell a keyboard about its own edits.
+  public var onEdit: (() -> Void)?
+
   /// Takes the suggestions' place in the strip while set; the microphone key stays. The strip sizes
   /// it.
   public var stripContent: UIView? {
@@ -198,6 +201,17 @@ extension TypingKeyboardView {
     refreshStrip()
   }
 
+  /// Types text that did not come from the keys, such as dictation, and never into the emoji
+  /// search. `text` makes it from what is before the cursor, so the two can be joined with a space.
+  public func insert(_ text: (_ before: String?) -> String) {
+    if routedTarget.isSearching {
+      let document = routedTarget.document
+      document.insertText(text(document.documentContextBeforeInput))
+    } else {
+      engine.insertFromHost(text)
+    }
+  }
+
   /// The keyboard is on screen.
   public func appeared() {
     feedback.prepare()
@@ -366,6 +380,7 @@ extension TypingKeyboardView {
     guard !routedTarget.isSearching else { return refreshEmojiSearch() }
     refreshReturnKey()
     refreshStrip()
+    onEdit?()
   }
 
   private func engineChanged() {

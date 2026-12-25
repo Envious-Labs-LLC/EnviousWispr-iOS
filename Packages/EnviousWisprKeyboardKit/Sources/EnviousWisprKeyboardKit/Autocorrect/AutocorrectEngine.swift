@@ -349,7 +349,7 @@ final class AutocorrectEngine {
       // stays empty.
       return predictions(words + Self.commonWords, previous: previous, capitalized: capitalizesNext)
     }
-    guard let token = Self.currentToken(in: beforeInput) else { return replacementOnly ?? [] }
+    guard let token = Self.wordAtCursor(in: beforeInput) else { return replacementOnly ?? [] }
     // A shortcut with digits or punctuation ("ad2", "s.o"): only it.
     if let replaced, replaced.typed.count != token.count { return replacementOnly ?? [] }
     self.beforeInput = beforeInput
@@ -521,7 +521,7 @@ final class AutocorrectEngine {
     if let replaced = textReplacement(before: beforeInput) ?? pronounCapital(before: beforeInput) {
       return (replaced.typed, replaced.replacement)
     }
-    guard let token = Self.currentToken(in: beforeInput) else { return nil }
+    guard let token = Self.wordAtCursor(in: beforeInput) else { return nil }
     self.beforeInput = beforeInput
     if consumeDismantledRetype(beforeInput: beforeInput) != nil {
       return nil

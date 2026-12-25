@@ -42,7 +42,7 @@ extension TypingEngine {
     if swallowsSpace(now: now) || typePeriodForSecondSpace(now: now) { return }
     let ending = holdsTypedSpace ? "" : " "
     defer { if ending.isEmpty { holdSpaceAfterWord(spaceBar: true) } }
-    let token = AutocorrectEngine.currentToken(in: typingContext)
+    let token = AutocorrectEngine.wordAtCursor(in: editableContext)
     let taps = currentTokenTaps
     autocorrect.decoderTaps = taps
     if !afterSwipe, applyTextReplacement(ending: ending) {
@@ -67,7 +67,7 @@ extension TypingEngine {
   private func swallowsSpace(now: TimeInterval) -> Bool {
     guard let before = suggestionSpaceBefore else { return false }
     suggestionSpaceBefore = spacePending ? before : nil
-    guard before == typingContext, before.last == " " || suggestionSpaceBefore != nil else {
+    guard before == editableContext, before.last == " " || suggestionSpaceBefore != nil else {
       return false
     }
     lastSpaceAt = now
@@ -79,13 +79,11 @@ extension TypingEngine {
   }
 
   private func typePeriodForSecondSpace(now: TimeInterval) -> Bool {
-    let before = typingContext
     guard
       DoubleSpacePeriod.shouldReplace(
-        before: before, lastSpaceAt: lastSpaceAt, now: now, field: field)
+        before: editableContext, lastSpaceAt: lastSpaceAt, now: now, field: field),
+      edit(taking: " ", typing: ". ")
     else { return false }
-    rememberTypingContext(before: before.map { String($0.dropLast()) }, inserted: ". ")
-    replaceCharacters(1, with: ". ")
     tokenTaps.removeAll()
     finishedWord = nil
     retroactiveRepair.clearTransient()
@@ -109,7 +107,7 @@ extension TypingEngine {
     } else {
       tokenTaps.removeAll()
     }
-    typeIntoField(text, literally: literally, before: typingContext)
+    typeIntoField(text, literally: literally)
     lastSpaceAt = nil
     layerState.didInsert(text, field: field)
     rebuildLayoutIfNeeded()
@@ -120,19 +118,6 @@ extension TypingEngine {
   var currentTokenTaps: [CGPoint]? {
     let taps = tokenTaps.compactMap { $0 }
     return taps.count == tokenTaps.count && !taps.isEmpty ? taps : nil
-  }
-
-  func deleteCharacters(_ count: Int) {
-    withOwnEdit {
-      for _ in 0..<count { target.deleteBackward() }
-    }
-  }
-
-  func replaceCharacters(_ count: Int, with text: String) {
-    withOwnEdit {
-      for _ in 0..<count { target.deleteBackward() }
-      target.insertText(text)
-    }
   }
 }
 
@@ -152,9 +137,9 @@ extension TypingEngine {
     let beforeSlash = mark == "/"
     guard beforeSlash || Self.wordEnders.contains(mark) else { return false }
     if !beforeSlash, applyTextReplacement(ending: text) { return true }
-    let before = typingContext
+    let before = editableContext
     guard let last = before?.last, last.isLetter || last == "'",
-      let token = AutocorrectEngine.currentToken(in: before)
+      let token = AutocorrectEngine.wordAtCursor(in: before)
     else { return false }
     // "approx." and "etc." are abbreviations, not typos.
     if mark == ".", AutocorrectEngine.abbreviations.contains(token.lowercased()) { return false }
@@ -172,8 +157,8 @@ extension TypingEngine {
   /// revises the word before it now that this one follows (`RetroactiveWordRepair`). `sureOnly` (a
   /// "/"): only this word, and only a sure fix; nothing joined or revised.
   func finishWord(ending: String, sureOnly: Bool = false) -> Bool {
-    let before = typingContext ?? ""
-    guard let token = AutocorrectEngine.currentToken(in: before) else { return false }
+    guard let before = editableContext, let token = AutocorrectEngine.wordAtCursor(in: before)
+    else { return false }
     let corrects = field.takesWords && target.autocorrectionType != .no
     // Typed again just as it was before autocorrect changed it: it stays.
     if corrects, autocorrect.consumeDismantledRetype(beforeInput: before) != nil { return false }
@@ -198,10 +183,9 @@ extension TypingEngine {
     }
     guard let fix else { return false }
     retroactiveRepair.clearTransient()
-    applyCorrection(
+    return applyCorrection(
       of: fix.original, to: word, ending: ending, before: before,
       changes: [.init(from: fix.original, to: word)])
-    return true
   }
 
   /// Two words typed with a space hit by mistake between them ("th" "ere") become one.
@@ -213,27 +197,26 @@ extension TypingEngine {
         before: String(finished.before.dropLast()))
     else { return false }
     retroactiveRepair.clearTransient()
-    applyCorrection(
+    return applyCorrection(
       of: finished.text + " " + token, to: merged, ending: ending, before: before,
       changes: [.init(from: token, to: merged)])
-    return true
   }
 
   /// Puts `corrected` and `ending` in place of `original`, the end of `before`, and keeps the
-  /// change for the strip's revert.
+  /// change for the strip's revert. False, changing nothing, when `edit` declines.
   private func applyCorrection(
     of original: String, to corrected: String, ending: String, before: String,
     changes: [AutocorrectEngine.AppliedCorrection.Change]
-  ) {
-    let prefix = String(before.dropLast(original.count))
-    let rendered = smartened(corrected + ending, after: .some(prefix.last))
-    rememberTypingContext(before: prefix, inserted: rendered)
+  ) -> Bool {
+    let rendered = smartened(
+      corrected + ending, after: .some(before.dropLast(original.count).last))
+    guard edit(taking: original, typing: rendered) else { return false }
     tokenTaps.removeAll()
-    replaceCharacters(original.count, with: rendered)
     if original != corrected {
       recordCorrection(original: original, corrected: corrected, changes: changes)
     }
     swipedWord = nil
+    return true
   }
 
   /// Keeps the autocorrection just typed for the strip's revert.
@@ -254,14 +237,12 @@ extension TypingEngine {
   /// takes only `ending` back, never the replacement: so no undo is recorded. False, typing
   /// nothing, when no shortcut ends the text.
   func applyTextReplacement(ending: String) -> Bool {
-    let before = typingContext
     guard field.takesWords, target.autocorrectionType != .no,
-      let replaced = autocorrect.textReplacement(before: before)
+      let replaced = autocorrect.textReplacement(before: editableContext),
+      edit(
+        taking: replaced.typed,
+        typing: replaced.replacement + smartened(ending, after: replaced.replacement.last))
     else { return false }
-    let prefix = before.map { String($0.dropLast(replaced.typed.count)) }
-    let rendered = replaced.replacement + smartened(ending, after: replaced.replacement.last)
-    rememberTypingContext(before: prefix, inserted: rendered)
-    replaceCharacters(replaced.typed.count, with: rendered)
     tokenTaps.removeAll()
     swipedWord = nil
     finishedWord = nil
@@ -282,11 +263,8 @@ extension TypingEngine {
   /// the place of comes back as an autocorrection's does: delete takes the space, and the strip's
   /// left slot offers the word (`offeringRevert`).
   func acceptEmoji(_ suggestion: KeyboardSuggestion) {
-    let token = AutocorrectEngine.currentToken(in: typingContext)
-    if let token {
-      rememberShadowDelete(before: typingContext, count: token.count)
-      deleteCharacters(token.count)
-    }
+    let token = AutocorrectEngine.wordAtCursor(in: editableContext)
+    if let token { edit(taking: token) }
     insertPicked(suggestion.replacement)
     if let token {
       recordCorrection(original: token, corrected: suggestion.replacement, changes: [])

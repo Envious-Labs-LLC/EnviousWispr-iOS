@@ -12,6 +12,8 @@ final class LaggingField: FixtureTextTarget {
   }
 
   var lag: Lag = .behind
+  /// Whether `hasText` is as late as the text.
+  var hasTextLags = false
   private var reported: String?
 
   override var documentContextBeforeInput: String? {
@@ -20,6 +22,10 @@ final class LaggingField: FixtureTextTarget {
     case .nothing: return nil
     case .empty: return ""
     }
+  }
+
+  override var hasText: Bool {
+    hasTextLags ? !(documentContextBeforeInput ?? "").isEmpty : super.hasText
   }
 
   override func insertText(_ inserted: String) {

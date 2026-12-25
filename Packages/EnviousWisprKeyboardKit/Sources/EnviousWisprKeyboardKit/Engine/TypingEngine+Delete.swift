@@ -13,6 +13,7 @@ extension TypingEngine {
   /// keyboard does (iOS 27.2), and the strip then offers what you typed (`offeringRevert`).
   /// `isRepeat`: the key is held, so nothing is taken back whole.
   func deleteBackward(isRepeat: Bool = false) {
+    if hasSelection { return deleteSelection() }
     if !isRepeat {
       if undoRetroactiveRepairIfNeeded() { return }
       // The held space deletes nothing: ask before forgetting what we typed, and keep the
@@ -24,8 +25,8 @@ extension TypingEngine {
     let swiped = swipedWord
     swipedWord = nil
     if !isRepeat, let swiped, deleteSwipedWord(swiped) { return }
-    let before = typingContext
-    if let last = before?.last, last.isLetter || last == "'", !tokenTaps.isEmpty {
+    let before = typingContext ?? ""
+    if let last = before.last, last.isLetter || last == "'", !tokenTaps.isEmpty {
       tokenTaps.removeLast()
     } else {
       tokenTaps.removeAll()
@@ -34,6 +35,7 @@ extension TypingEngine {
   }
 
   func deleteWordBackward() {
+    if hasSelection { return deleteSelection() }
     retroactiveRepair.clearTransient()
     swipedWord = nil
     guard let before = typingContext, !before.isEmpty else {
@@ -56,11 +58,26 @@ extension TypingEngine {
     }
   }
 
-  private func delete(_ count: Int, from before: String?) {
-    rememberShadowDelete(before: before, count: count)
-    deleteCharacters(count)
+  private func delete(_ count: Int, from before: String) {
+    // The field may hold text it does not report, so an empty report still deletes.
+    if before.isEmpty { deleteOnce() } else { edit(taking: String(before.suffix(count))) }
     autocorrect.noteDeleteAcrossCorrection(beforeDelete: before, afterDelete: typingContext)
     lastSpaceAt = nil
     didEdit()
+  }
+
+  /// What is selected goes, and nothing before it.
+  private func deleteSelection() {
+    forgetWords()
+    swipeRetries.forget()
+    autocorrect.forgetCorrection()
+    deleteOnce()
+    didEdit()
+  }
+
+  /// One delete that leaves the text before the cursor, as far as it is known, as it was.
+  private func deleteOnce() {
+    rememberTypingContext(before: typingContext, inserted: "")
+    withOwnEdit { target.deleteBackward() }
   }
 }

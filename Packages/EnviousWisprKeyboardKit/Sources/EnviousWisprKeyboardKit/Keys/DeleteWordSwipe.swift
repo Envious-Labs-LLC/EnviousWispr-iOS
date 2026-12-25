@@ -27,7 +27,7 @@ final class DeleteWordSwipe {
   /// is. True once the slide is active.
   @discardableResult
   func move(to x: CGFloat) -> Bool {
-    let before = engine.textBefore
+    let before = engine.typingContext
     let wanted = max(0, Int(((startX - x) / step).rounded(.down)))
     if !isActive {
       guard wanted > 0 else { return false }
@@ -38,16 +38,15 @@ final class DeleteWordSwipe {
       changed = true
     }
     while deleted.count > wanted, let text = deleted.popLast() {
-      engine.forgetTextAroundKeys()
-      engine.target.insertText(text)
+      forgetWords()
+      engine.edit(typing: text)
       engine.onSelectionStep?()
       changed = true
     }
     if changed {
-      engine.textDidChange()
       engine.autocorrect.noteDeleteAcrossCorrection(
-        beforeDelete: before, afterDelete: engine.textBefore)
-      engine.onEdit?()
+        beforeDelete: before, afterDelete: engine.typingContext)
+      engine.didEdit()
     }
     return true
   }
@@ -58,17 +57,20 @@ final class DeleteWordSwipe {
   }
 
   private func deleteWord() -> Bool {
-    guard let before = engine.target.documentContextBeforeInput,
-      let count = Self.wordLength(before: before)
+    guard let before = engine.rawTypingContext, let count = Self.wordLength(before: before)
     else { return false }
     let text = String(before.suffix(count))
-    engine.forgetTextAroundKeys()
-    for _ in 0..<count {
-      engine.target.deleteBackward()
-    }
+    guard engine.edit(taking: SmartPunctuation.plain(text)) else { return false }
+    forgetWords()
     deleted.append(text)
     engine.onSelectionStep?()
     return true
+  }
+
+  private func forgetWords() {
+    engine.forgetWords()
+    engine.swipeRetries.forget()
+    engine.autocorrect.clearDismantledCorrection()
   }
 
   /// How many characters at the end of `before` make up its last word with the spaces and

@@ -84,10 +84,12 @@ extension TypingEngine {
   struct HostShadowText {
     /// What the host reported before our edit went in.
     var reported: String?
+    /// What was left before the cursor once our edit had taken text back, before it typed.
+    var kept: String
     /// What `textBefore` should be once the host has caught up.
     var expected: String
-    /// The last rendered character before the cursor (preserving curly quotes for `smartened`).
-    var rawLast: Character?
+    /// `expected` as the field holds it, its curly quotes kept.
+    var raw: String
     /// The text after the cursor when our edit went in.
     var after: String?
     /// The host document identifier when our edit went in.
@@ -104,6 +106,32 @@ extension TypingEngine {
     var refreshedSuggestions = false
   }
 
+  /// Whether text is selected. The next insert or delete takes the selection, not the text before
+  /// the cursor.
+  var hasSelection: Bool { !(target.selectedText ?? "").isEmpty }
+
+  /// The text before the cursor that an edit may take back or put other text in place of:
+  /// `typingContext`, but nil while text is selected.
+  var editableContext: String? { hasSelection ? nil : typingContext }
+
+  /// Takes `old` (as `SmartPunctuation.plain` reads it) back from before the cursor and types
+  /// `new` there. Every change the keys make to the field goes through here, apart from deleting a
+  /// selection and `RetroactiveWordRepair`, which checks more. False, changing nothing, when the
+  /// text before the cursor doesn't end in `old` or a selection would be deleted instead.
+  @discardableResult
+  func edit(taking old: String = "", typing new: String = "") -> Bool {
+    let before = typingContext
+    if !old.isEmpty {
+      guard !hasSelection, let before, before.hasSuffix(old) else { return false }
+    }
+    rememberTypingContext(before: before.map { String($0.dropLast(old.count)) }, inserted: new)
+    withOwnEdit {
+      for _ in old { target.deleteBackward() }
+      if !new.isEmpty { target.insertText(new) }
+    }
+    return true
+  }
+
   /// Runs a single- or multi-step `target` mutation while fencing synchronous re-entrant
   /// `textDidChange` callbacks so intermediate `deleteBackward` steps never look external.
   @discardableResult
@@ -116,30 +144,26 @@ extension TypingEngine {
   /// Whether the host proxy is still behind our most recent edit.
   var hostIsBehind: Bool {
     guard let shadow = hostShadow, !shadow.sawExpected, clock() <= shadow.until,
-      (target.selectedText ?? "").isEmpty,
+      !hasSelection,
       target.documentContextAfterInput == shadow.after,
       shadow.document == nil || target.documentIdentifier == nil
         || target.documentIdentifier == shadow.document
     else { return false }
-    if !target.hasText {
-      // Honor `hostShadow` when `reported == nil` even if `hasText == false` (lagging
-      // WKWebView / Spotlight empty-field proxies), while treating a field that already had
-      // text and dropped back to `!hasText` (Send) as cleared.
-      guard !shadow.sawHasText, shadow.reported == nil, !shadow.expected.isEmpty else {
+    if !target.hasText, !shadow.expected.isEmpty {
+      // Honor `hostShadow` even if `hasText == false` when the field was empty before our edit
+      // typed (lagging WKWebView / Spotlight empty-field proxies), or our edit emptied it first,
+      // while treating a field that already had text and dropped back to `!hasText` (Send) as
+      // cleared.
+      guard !shadow.sawHasText, (shadow.reported ?? "").isEmpty || shadow.kept.isEmpty else {
         return false
       }
     }
     guard let reported = textBefore else { return !shadow.expected.isEmpty }
     if reported == shadow.expected { return false }
-    if reported == shadow.reported { return true }
-    let baseCount = shadow.reported?.count ?? 0
-    if shadow.expected.count >= baseCount {
-      return reported.count >= baseCount && shadow.expected.hasPrefix(reported)
-    } else {
-      return reported.count <= baseCount
-        && (shadow.reported?.hasPrefix(reported) ?? false)
-        && reported.hasPrefix(shadow.expected)
-    }
+    // Anywhere on the way there: the old text going, then the new text coming in.
+    let old = shadow.reported ?? ""
+    return reported.count >= min(old.count, shadow.kept.count)
+      && (old.hasPrefix(reported) || shadow.expected.hasPrefix(reported))
   }
 
   /// Whether `target.documentContextBeforeInput` has not yet caught up to our own recent edit.
@@ -154,7 +178,7 @@ extension TypingEngine {
   var isOwnEditEcho: Bool {
     if ownEditDepth > 0 { return true }
     guard let shadow = hostShadow,
-      (target.selectedText ?? "").isEmpty,
+      !hasSelection,
       target.documentContextAfterInput == shadow.after,
       shadow.document == nil || target.documentIdentifier == nil
         || target.documentIdentifier == shadow.document
@@ -175,46 +199,21 @@ extension TypingEngine {
     return shadow.expected
   }
 
-  /// The character right before the cursor with curly quotes preserved: from `hostShadow` while
-  /// the proxy lags `insertText`, else from `target.documentContextBeforeInput`.
-  var rawLastCharacterBeforeCursor: Character? {
-    if hostIsBehind, let shadow = hostShadow {
-      return shadow.rawLast
-    }
-    return target.documentContextBeforeInput?.last
+  /// `typingContext` as the field holds it, its curly quotes kept.
+  var rawTypingContext: String? {
+    guard hostIsBehind, let shadow = hostShadow else { return target.documentContextBeforeInput }
+    return shadow.raw
   }
 
-  /// Records what our own insert of `inserted` after `before` leaves before the cursor.
+  /// Records what our own edit leaves before the cursor: `before`, then `inserted`.
   func rememberTypingContext(before: String?, inserted: String) {
-    let plainInserted = SmartPunctuation.plain(inserted)
-    let expected = (before ?? "") + plainInserted
-    let rawLast: Character? =
-      if !inserted.isEmpty {
-        inserted.last
-      } else if before == nil || before?.isEmpty == true {
-        nil
-      } else {
-        rawLastCharacterBeforeCursor ?? before?.last
-      }
+    let kept = before ?? ""
+    let rawKept = String((rawTypingContext ?? "").prefix(kept.count))
     hostShadow = HostShadowText(
       reported: textBefore,
-      expected: expected,
-      rawLast: rawLast,
-      after: target.documentContextAfterInput,
-      document: target.documentIdentifier,
-      until: clock() + Self.typingContextLifetime,
-      sawHasText: false
-    )
-  }
-
-  /// Records what our own `deleteBackward()` of `count` characters from `before` leaves.
-  func rememberShadowDelete(before: String?, count: Int) {
-    let current = before ?? ""
-    let remaining = String(current.dropLast(min(current.count, max(0, count))))
-    hostShadow = HostShadowText(
-      reported: textBefore,
-      expected: remaining,
-      rawLast: remaining.last,
+      kept: kept,
+      expected: kept + SmartPunctuation.plain(inserted),
+      raw: (SmartPunctuation.plain(rawKept) == kept ? rawKept : kept) + inserted,
       after: target.documentContextAfterInput,
       document: target.documentIdentifier,
       until: clock() + Self.typingContextLifetime,

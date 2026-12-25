@@ -116,11 +116,11 @@ extension KeyboardLayout {
   // MARK: - Row 4
 
   private static func bottomRow(_ page: Page) -> [Keycap] {
-    if page.field == .text, let column = page.metrics.bottomRowReturnColumn {
+    if page.field.hasTextRows, let column = page.metrics.bottomRowReturnColumn {
       return columnBottomRow(page, returnColumn: column)
     }
     let onColumns =
-      page.field == .text
+      page.field.hasTextRows
       || page.field == .webSearch && page.metrics.bottomRowReturnColumn == nil
     // Apple's portrait row stands on row 3's letter columns wherever its keys are tall.
     if onColumns, page.metrics.keyHeight >= 40 { return portraitBottomRow(page) }
@@ -194,7 +194,7 @@ extension KeyboardLayout {
     let m = page.metrics
     let letter = letterWidth(innerWidth: page.innerWidth, metrics: m)
     let modifier = modifierWidth(letterWidth: letter, metrics: m)
-    let isCompact = page.showsGlobe || page.showsEmoji || page.field != .text
+    let isCompact = page.showsGlobe || page.showsEmoji || !page.field.hasTextRows
     let switchWidth = isCompact ? modifier : letter * bottomSwitchWidthRatio
     let returnWidth =
       isCompact ? letter * compactReturnWidthRatio : letter * returnWidthRatio + m.gap

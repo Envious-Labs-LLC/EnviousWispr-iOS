@@ -129,7 +129,7 @@ struct SuggestionStripState {
 
   mutating func recordFresh(before: String?, layoutRevision: Int) {
     let prefix: String
-    if let before, let token = AutocorrectEngine.currentToken(in: before), before.hasSuffix(token) {
+    if let before, let token = AutocorrectEngine.wordAtCursor(in: before) {
       prefix = String(before.dropLast(token.count))
     } else {
       prefix = before ?? ""

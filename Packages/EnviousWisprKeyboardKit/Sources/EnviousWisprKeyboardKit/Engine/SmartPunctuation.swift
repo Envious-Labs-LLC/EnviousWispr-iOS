@@ -139,22 +139,20 @@ extension TypingEngine {
     target.documentContextBeforeInput.map(SmartPunctuation.plain)
   }
 
-  /// Smart quotes in this field: a text or web search field that doesn't turn them off.
+  /// Smart quotes in this field: one that takes words and doesn't turn them off.
   var smartQuotes: Bool {
-    field.takesWords && target.isSecureTextEntry != true
-      && SmartPunctuation.isOn(target.smartQuotesType)
+    field.takesWords && SmartPunctuation.isOn(target.smartQuotesType)
   }
 
   var smartDashes: Bool {
-    field.takesWords && target.isSecureTextEntry != true
-      && SmartPunctuation.isOn(target.smartDashesType)
+    field.takesWords && SmartPunctuation.isOn(target.smartDashesType)
   }
 
-  /// `text` as it goes into the field, after `previous` (the character before the cursor in
-  /// `rawLastCharacterBeforeCursor` unless given): its quotes curled while smart quotes are on.
+  /// `text` as it goes into the field, after `previous` (the last character of
+  /// `rawTypingContext` unless given): its quotes curled while smart quotes are on.
   func smartened(_ text: String, after previous: Character?? = .none) -> String {
     guard smartQuotes else { return text }
-    let before = previous ?? rawLastCharacterBeforeCursor
+    let before = previous ?? rawTypingContext?.last
     return SmartPunctuation.curled(text, after: before)
   }
 
@@ -193,36 +191,17 @@ extension TypingEngine {
       return true
     }
     guard text.count == 1, let mark = text.first, Self.suggestionJoiners.contains(mark),
-      let spaced = suggestionSpaceBefore, spaced.last == " ", spaced == typingContext
+      let spaced = suggestionSpaceBefore, spaced.last == " ", spaced == editableContext
     else { return false }
-    rememberShadowDelete(before: spaced, count: 1)
-    withOwnEdit { target.deleteBackward() }
-    return true
+    return edit(taking: " ")
   }
 
   /// Types what `insert` was given: a quote curled, and a hyphen typed after a hyphen making both
   /// an em dash; `literally`, as it is.
-  func typeIntoField(_ text: String, literally: Bool, before contextBefore: String?) {
-    guard !text.isEmpty else {
-      rememberTypingContext(before: contextBefore, inserted: "")
+  func typeIntoField(_ text: String, literally: Bool) {
+    if !literally, text == "-", smartDashes, edit(taking: "-", typing: SmartPunctuation.emDash) {
       return
     }
-    guard !literally else {
-      rememberTypingContext(before: contextBefore, inserted: text)
-      withOwnEdit { target.insertText(text) }
-      return
-    }
-    if text == "-", smartDashes, rawLastCharacterBeforeCursor == "-" {
-      rememberTypingContext(
-        before: contextBefore.map { String($0.dropLast(1)) }, inserted: SmartPunctuation.emDash)
-      withOwnEdit {
-        target.deleteBackward()
-        target.insertText(SmartPunctuation.emDash)
-      }
-      return
-    }
-    let rendered = smartened(text)
-    rememberTypingContext(before: contextBefore, inserted: rendered)
-    withOwnEdit { target.insertText(rendered) }
+    edit(typing: literally ? text : smartened(text))
   }
 }

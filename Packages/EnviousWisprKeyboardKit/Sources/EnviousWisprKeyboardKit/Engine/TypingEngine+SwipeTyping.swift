@@ -243,8 +243,7 @@ extension TypingEngine {
     let inserted = (SwipeTyping.needsSpace(before: before) ? " " : "") + word
     tokenTaps.removeAll()
     let rendered = smartened(inserted)
-    rememberTypingContext(before: before, inserted: rendered)
-    withOwnEdit { target.insertText(rendered) }
+    edit(typing: rendered)
     finishedWord = nil
     retroactiveRepair.clearTransient()
     lastSpaceAt = nil
@@ -262,21 +261,18 @@ extension TypingEngine {
 
   /// Puts another of the swipe's readings in its word's place; the word joins the others.
   func replaceSwipedWord(with text: String) {
-    guard var swiped = swipedWord, let before = typingContext, before.hasSuffix(swiped.word) else {
+    let prefix = String((editableContext ?? "").dropLast(swipedWord?.word.count ?? 0))
+    let rendered = smartened(text, after: .some(prefix.last))
+    guard var swiped = swipedWord, edit(taking: swiped.word, typing: rendered) else {
       swipedWord = nil
       refreshSuggestions()
       return
     }
-    let prefix = String(before.dropLast(swiped.word.count))
-    let rendered = smartened(text, after: .some(prefix.last))
-    let replaced = prefix + SmartPunctuation.plain(rendered)
-    rememberTypingContext(before: prefix, inserted: rendered)
-    replaceCharacters(swiped.word.count, with: rendered)
     swiped.inserted = String(swiped.inserted.dropLast(swiped.word.count)) + text
     swiped.alternatives = Array(
       ([swiped.word] + swiped.alternatives.filter { $0 != text }).prefix(3))
     swiped.word = text
-    swiped.before = replaced
+    swiped.before = prefix + SmartPunctuation.plain(rendered)
     swiped.after = target.documentContextAfterInput
     swipedWord = swiped
     lastSpaceAt = nil
@@ -287,12 +283,11 @@ extension TypingEngine {
   /// space; punctuation in `attachesAfterWord` goes against the word.
   func spaceAfterSwipedWord(before text: String) {
     guard let swiped = swipedWord, let first = text.first,
-      let before = typingContext, before.hasSuffix(swiped.word),
+      let before = editableContext, before.hasSuffix(swiped.word),
       !Self.attachesAfterWord(first, before: before)
     else { return }
     swipedWord = nil
-    rememberTypingContext(before: before, inserted: " ")
-    withOwnEdit { target.insertText(" ") }
+    edit(typing: " ")
     tokenTaps.removeAll()
     finishedWord = nil
     lastSpaceAt = nil
@@ -301,9 +296,7 @@ extension TypingEngine {
 
   /// Takes back what a swipe typed when it is still right before the cursor.
   func deleteSwipedWord(_ swiped: SwipedWord) -> Bool {
-    guard let before = typingContext, before.hasSuffix(swiped.inserted) else { return false }
-    rememberShadowDelete(before: before, count: swiped.inserted.count)
-    deleteCharacters(swiped.inserted.count)
+    guard edit(taking: swiped.inserted) else { return false }
     swipeRetries.tookBack(swiped)
     tokenTaps.removeAll()
     lastSpaceAt = nil

@@ -91,7 +91,7 @@ extension TypingEngine {
   func continuationMass(_ model: TypingDecoderModel, computeIfMissing: Bool = false) -> [Double]? {
     guard model === letterOdds else { return nil }
     let before = typingContext ?? ""
-    let token = AutocorrectEngine.currentToken(in: before)
+    let token = AutocorrectEngine.wordAtCursor(in: before)
     if token == nil, let last = before.last, last.isLetter || last.isNumber || last == "'" {
       return nil
     }

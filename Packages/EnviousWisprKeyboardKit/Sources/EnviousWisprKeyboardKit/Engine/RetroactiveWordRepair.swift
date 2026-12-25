@@ -336,7 +336,7 @@ extension TypingEngine {
 
   func rememberFinishedWord(typed: String?, taps: [CGPoint]?, space: CGPoint?) {
     guard let typed, let before = typingContext, before.last == " ",
-      let word = AutocorrectEngine.currentToken(in: String(before.dropLast()))
+      let word = AutocorrectEngine.wordAtCursor(in: String(before.dropLast()))
     else {
       finishedWord = nil
       return
@@ -433,10 +433,10 @@ extension TypingEngine {
     ending: String,
     before: String
   ) -> (rawBefore: String, oldRawSpan: String, charBeforeSpan: Character?)? {
-    // 1. Strict prose field & keyboard trait gate (excludes URL, email, Safari webSearch,
-    // private/code).
+    // 1. Strict prose field & keyboard trait gate (excludes URL, email, Safari webSearch and
+    // fields typed literally).
     guard field == .text,
-      target.isSecureTextEntry != true,
+      target.textContentType != .nickname,
       target.autocorrectionType != .no,
       ending.isEmpty || ending == " "
         || (ending.count == 1 && SmartPunctuation.clauseClosing.contains(ending.first!))
@@ -451,20 +451,12 @@ extension TypingEngine {
     {
       return nil
     }
-    if let ct = target.textContentType,
-      [
-        .password, .newPassword, .oneTimeCode, .creditCardNumber, .URL, .emailAddress, .username,
-        .nickname,
-      ].contains(ct)
-    {
-      return nil
-    }
     if ending == ".", RetroactiveWordRepair.commonTLDs.contains(plainToken.lowercased()) {
       return nil
     }
 
     // 2. Nothing selected and the text after the cursor unchanged.
-    guard (target.selectedText ?? "").isEmpty,
+    guard !hasSelection,
       target.documentContextAfterInput == finished.after
     else {
       return nil
@@ -633,7 +625,7 @@ extension TypingEngine {
   }
 
   private func isRetroactiveUndoIntact(_ unit: RetroactiveWordRepair.UndoUnit) -> Bool {
-    guard (target.selectedText ?? "").isEmpty,
+    guard !hasSelection,
       target.documentContextAfterInput == unit.after,
       target.documentIdentifier == unit.document,
       unit.holdsSpace == spacePending,
@@ -648,7 +640,7 @@ extension TypingEngine {
   }
 
   private func isRetroactiveReapplyIntact(_ unit: RetroactiveWordRepair.UndoUnit) -> Bool {
-    guard (target.selectedText ?? "").isEmpty,
+    guard !hasSelection,
       target.documentContextAfterInput == unit.after,
       target.documentIdentifier == unit.document,
       unit.holdsSpace == spacePending,

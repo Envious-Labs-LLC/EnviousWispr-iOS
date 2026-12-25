@@ -111,6 +111,19 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertFalse(words(in: view).isEmpty)
   }
 
+  func testTheHostHearsWhenTheKeysChangeTheText() throws {
+    let view = makeKeyboard(FixtureTextTarget())
+    var edits = 0
+    view.onEdit = { edits += 1 }
+    try press(.character("h"), in: view)
+    XCTAssertEqual(edits, 1)
+    try press(.delete, in: view)
+    XCTAssertEqual(edits, 2)
+    try press(.shift, in: view)
+    view.textChanged()
+    XCTAssertEqual(edits, 2, "nothing was typed")
+  }
+
   // MARK: Height
 
   func testTheEmojiSearchAsksForRoomAndGivesItBack() {

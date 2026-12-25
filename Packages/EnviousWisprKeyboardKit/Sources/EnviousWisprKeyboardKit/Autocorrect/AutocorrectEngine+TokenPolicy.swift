@@ -4,6 +4,14 @@ import UIKit
 extension AutocorrectEngine {
   // MARK: - Token inspection
 
+  /// `currentToken`, when the text ends in it: the word an edit may put another in place of. None
+  /// after a quoted word's closing quote ('hello'), which finished that word.
+  static func wordAtCursor(in beforeInput: String?) -> String? {
+    guard let beforeInput, let token = currentToken(in: beforeInput), beforeInput.hasSuffix(token)
+    else { return nil }
+    return token
+  }
+
   /// Extracts the active word right before the caret, returning `nil` inside URLs, handles, paths,
   /// or numbers.
   static func currentToken(in beforeInput: String?) -> String? {

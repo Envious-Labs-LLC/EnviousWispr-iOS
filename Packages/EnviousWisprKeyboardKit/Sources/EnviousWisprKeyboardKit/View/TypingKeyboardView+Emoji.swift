@@ -9,8 +9,10 @@ import UIKit
 extension TypingKeyboardView {
   /// Emoji go in text fields that take any text: not web or email addresses or ASCII-only fields.
   func refreshEmojiKey() {
-    let type = routedTarget.document.keyboardType
-    let takesEmoji = KeyboardFieldRouting.route(for: type).field.takesWords && type != .asciiCapable
+    let document = routedTarget.document
+    let takesEmoji =
+      KeyboardFieldRouting.route(for: document).field.takesWords
+      && document.keyboardType != .asciiCapable
     showsEmojiSuggestions = takesEmoji
     guard engine.showsEmoji != takesEmoji else { return }
     engine.showsEmoji = takesEmoji
@@ -190,9 +192,9 @@ extension TypingKeyboardView {
   /// The strip's suggestions with its emoji: in an empty strip or one of next words, the finished
   /// word's; else the typed word's.
   func withStripEmoji(_ suggestions: [KeyboardSuggestion]) -> [KeyboardSuggestion] {
-    guard showsEmojiSuggestions, emojiPanel == nil, engine.target.autocorrectionType != .no else {
-      return suggestions
-    }
+    guard showsEmojiSuggestions, emojiPanel == nil, engine.target.autocorrectionType != .no,
+      !engine.hasSelection
+    else { return suggestions }
     guard suggestions.isEmpty || suggestions.first?.kind == .nextWord else {
       return withTypedWordEmoji(suggestions) ?? suggestions
     }
@@ -217,16 +219,11 @@ extension TypingKeyboardView {
   /// The strip while a word that names an emoji is typed ("smile" offers 😊, as Apple's keyboard
   /// does): its emoji in the next empty slot, else in place of the right slot's runner-up word,
   /// else the centre's; never in place of what you typed, a revert, the word space will put in, or
-  /// your own words, and never while space would put in another word. Not in fields for a password,
-  /// a code or an address, nor for a swiped word. Nil leaves the strip as it is.
+  /// your own words, and never while space would put in another word. Not for a swiped word. Nil
+  /// leaves the strip as it is.
   private func withTypedWordEmoji(_ suggestions: [KeyboardSuggestion]) -> [KeyboardSuggestion]? {
-    let refused: Set<UITextContentType> = [
-      .password, .newPassword, .oneTimeCode, .username, .emailAddress, .URL,
-    ]
-    guard engine.target.isSecureTextEntry != true,
-      !(engine.target.textContentType.map(refused.contains) ?? false),
-      !suggestions.contains(where: { $0.kind == .swiped }),
-      let token = AutocorrectEngine.currentToken(in: engine.typingContext),
+    guard !suggestions.contains(where: { $0.kind == .swiped }),
+      let token = AutocorrectEngine.wordAtCursor(in: engine.typingContext),
       token.count >= 2, token.allSatisfy(\.isLetter),
       !(engine.target.documentContextAfterInput?.first.map { $0.isLetter || $0.isNumber } ?? false),
       !suggestions.contains(where: {

@@ -14,6 +14,8 @@ import WebKit
     private var isLoaded = false
     private var take = 0
     private var isRecording = false
+    /// The page was told to stop and has not answered yet.
+    private var isStopping = false
     private var converter: (rate: Double, converter: PCMConverter)?
 
     public init(host: UIView) {
@@ -31,6 +33,7 @@ import WebKit
     public func start() {
       take += 1
       isRecording = true
+      isStopping = false
       converter = nil
       if webView == nil { load() }
       if isLoaded { run("begin(\(take))") }
@@ -43,23 +46,26 @@ import WebKit
         onEvent?(.stopped)
         return
       }
+      isStopping = true
       run("end(\(take), 'stopped')")
     }
 
     public func cancel() {
       isRecording = false
       take += 1
-      if isLoaded { run("drop()") }
+      if isStopping {
+        // It may not hear this either, so the page goes, and the microphone with it.
+        unload()
+        load()
+      } else if isLoaded {
+        run("drop()")
+      }
     }
 
+    /// Off screen there is nobody to see that it listens: without this sign the page turns the
+    /// microphone off by itself.
     public func keepAlive() {
-      if isRecording, isLoaded { run("alive()") }
-    }
-
-    /// Ends the page itself, which also ends any microphone use it still has.
-    public func shutDown() {
-      cancel()
-      unload()
+      if isRecording, isLoaded, host?.window != nil { run("alive()") }
     }
 
     private func load() {
@@ -92,6 +98,7 @@ import WebKit
       view.removeFromSuperview()
       webView = nil
       isLoaded = false
+      isStopping = false
     }
 
     private func run(_ script: String) {
@@ -122,12 +129,14 @@ import WebKit
         }
       case "stopped", "interrupted":
         isRecording = false
+        isStopping = false
         if let rest = try? converter?.converter.convert(nil) {
           onEvent?(.audio(SpeechAudio.data(from: rest), level: 0))
         }
         onEvent?(kind == "stopped" ? .stopped : .interrupted)
       case "failed":
         isRecording = false
+        isStopping = false
         onEvent?(.failed(message["reason"] as? String ?? "unknown"))
       default:
         break

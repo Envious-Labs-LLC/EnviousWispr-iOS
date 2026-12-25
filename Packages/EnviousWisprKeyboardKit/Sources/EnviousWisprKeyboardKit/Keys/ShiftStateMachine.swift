@@ -201,6 +201,22 @@ nonisolated enum KeyboardFieldRoute: Equatable, Sendable {
 }
 
 nonisolated enum KeyboardFieldRouting {
+  /// Content whose every character counts, whether or not the field hides it.
+  private static let literalContent: Set<UITextContentType> = [
+    .password, .newPassword, .oneTimeCode, .username, .emailAddress, .URL, .telephoneNumber,
+    .postalCode, .creditCardNumber, .creditCardSecurityCode, .creditCardExpiration,
+    .creditCardExpirationMonth, .creditCardExpirationYear, .shipmentTrackingNumber, .flightNumber,
+  ]
+
+  @MainActor static func route(for target: KeyboardTextTarget) -> KeyboardFieldRoute {
+    let route = route(for: target.keyboardType)
+    guard case .keys(let kind, let initialLayer) = route, kind.takesWords,
+      target.isSecureTextEntry == true
+        || target.textContentType.map(literalContent.contains) == true
+    else { return route }
+    return .keys(.literal, initialLayer: initialLayer)
+  }
+
   static func route(for keyboardType: UIKeyboardType?) -> KeyboardFieldRoute {
     switch keyboardType {
     case .URL?:

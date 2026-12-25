@@ -16,6 +16,9 @@ final class KeyboardViewController: UIInputViewController {
     return height
   }()
 
+  /// When its app is closed for good, a keyboard is told nothing before it goes.
+  isolated deinit { dictation.left(self) }
+
   override func loadView() {
     super.loadView()
     let system = inputView
@@ -40,6 +43,7 @@ final class KeyboardViewController: UIInputViewController {
       height,
     ])
     keys.onMicrophoneTap = { [weak self] in self?.microphoneTapped() }
+    keys.onEdit = { [weak self] in self?.typed() }
     keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
     strip.onClose = { [weak self] in self?.closeStrip() }
     strip.onInsert = { [weak self] in
@@ -84,11 +88,6 @@ final class KeyboardViewController: UIInputViewController {
   override func textDidChange(_ textInput: (any UITextInput)?) {
     super.textDidChange(textInput)
     keys.textChanged()
-    dictation.typed()
-    if explainsFullAccess {
-      explainsFullAccess = false
-      setNeedsUpdateProperties()
-    }
   }
 
   override func didReceiveMemoryWarning() {
@@ -109,9 +108,7 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   func insert(_ text: String) {
-    let before = textDocumentProxy.documentContextBeforeInput
-    textDocumentProxy.insertText(InsertionSpacing.text(text, after: before))
-    keys.textChanged()
+    keys.insert { InsertionSpacing.text(text, after: $0) }
   }
 
   private func microphoneState(in phase: DictationSession.Phase) -> MicrophoneKeyState {
@@ -131,6 +128,14 @@ final class KeyboardViewController: UIInputViewController {
       explainsFullAccess = true
       setNeedsUpdateProperties()
     }
+  }
+
+  /// Typing on puts a message away, so the suggestions come back.
+  private func typed() {
+    dictation.messageSeen()
+    guard explainsFullAccess else { return }
+    explainsFullAccess = false
+    setNeedsUpdateProperties()
   }
 
   private func closeStrip() {

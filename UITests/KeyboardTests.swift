@@ -33,6 +33,24 @@ import XCTest
     }
   }
 
+  /// Typed, and said: the word is also heard as what the Simulator always hears.
+  func testWordsFromTheDictionaryAreSpelledTheirWay() {
+    app.launch()
+    app.openDictionary()
+    app.addToDictionary("SimCorder")
+    app.changeInDictionary("SimCorder", heardAs: "simulator recording")
+    app.launch()
+    showKeyboard()
+    for key in "Simcorder".map(String.init) + ["Space"] { app.keys[key].tap() }
+    eventually("the typed word has its capitals") { self.typed == "SimCorder " }
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    eventually("so has the spoken one") { self.typed.hasPrefix("SimCorder SimCorder, ") }
+    app.launch()
+    app.openDictionary()
+    app.deleteFromDictionary("SimCorder")
+  }
+
   func testDictatingTypesIntoTheField() {
     startListening()
     app.buttons["Finish dictation"].tap()

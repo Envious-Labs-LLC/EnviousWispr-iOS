@@ -1,10 +1,18 @@
 import AVFAudio
+import EnviousWisprCore
 import Foundation
 import Speech
 
 /// Apple's on-device speech engine. Audio never leaves the device.
 public struct AppleSpeech: SpeechTranscribing {
-  public init() {}
+  /// Apple's advice is to name no more than this.
+  private static let mostHints = 100
+
+  private let ownWords: @Sendable () -> [CustomWordEntry]
+
+  public init(ownWords: @escaping @Sendable () -> [CustomWordEntry] = { [] }) {
+    self.ownWords = ownWords
+  }
 
   public func transcribe(_ audio: Data, locale: Locale) async throws -> String {
     guard let engine = await Engine.best(for: locale) else {
@@ -16,6 +24,12 @@ public struct AppleSpeech: SpeechTranscribing {
     guard !audio.isEmpty else { return "" }
 
     let analyzer = SpeechAnalyzer(modules: [engine.module])
+    // The other engine takes no hints.
+    if case .dictation = engine {
+      let hints = AnalysisContext()
+      hints.contextualStrings[.general] = ownWords().prefix(Self.mostHints).map(\.word)
+      try? await analyzer.setContext(hints)
+    }
     guard
       let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [engine.module])
     else { throw SpeechFailure.unreadableAudio }

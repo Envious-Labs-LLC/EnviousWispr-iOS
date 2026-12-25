@@ -1,0 +1,182 @@
+import EnviousWisprCore
+import SwiftUI
+
+/// The person's own names and words. Each change is saved as it is made, and the next dictation
+/// uses it.
+struct DictionaryView: View {
+  @State private var words = OwnWordList()
+  @State private var newWord = ""
+  @FocusState private var isAdding: Bool
+
+  var body: some View {
+    Form {
+      Text(
+        "Names and words that EnviousWispr should spell your way, when you speak and when you type."
+      )
+      .foregroundStyle(Color(Palette.secondaryText))
+      .listRowBackground(Color.clear)
+      if words.isUnreadable {
+        startOver
+      } else {
+        Section {
+          HStack {
+            TextField("Add a name or word", text: $newWord)
+              .focused($isAdding)
+              .autocorrectionDisabled()
+              .submitLabel(.done)
+              .onSubmit(add)
+            Button("Add", action: add).disabled(newWord.allSatisfy(\.isWhitespace))
+          }
+          if let problem = words.problem { Text(problem).foregroundStyle(.red) }
+        }
+        .listRowBackground(Color(Palette.surface))
+        Section {
+          ForEach(words.records) { record in
+            NavigationLink {
+              WordView(record: record, words: words)
+            } label: {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: record.word)
+                if !record.aliases.isEmpty {
+                  Text("Instead of \(record.aliases.formatted(.list(type: .or)))")
+                    .font(.footnote).foregroundStyle(Color(Palette.secondaryText))
+                }
+              }
+            }
+          }
+          .onDelete { rows in words.remove(rows.map { words.records[$0].id }) }
+        }
+        .listRowBackground(Color(Palette.surface))
+      }
+    }
+    .scrollContentBackground(.hidden)
+    .background(Color(Palette.background))
+    .navigationTitle("Dictionary")
+    .navigationBarTitleDisplayMode(.inline)
+    // Or iOS brings the keyboard back up when the person returns from a word.
+    .onDisappear { isAdding = false }
+  }
+
+  private var startOver: some View {
+    Section {
+      Text("Your dictionary could not be read.")
+      Button("Start a new one", action: words.startOver)
+    } footer: {
+      Text("The old file is kept on this iPhone.")
+    }
+    .listRowBackground(Color(Palette.surface))
+  }
+
+  /// The field stays open, because names seldom come alone.
+  private func add() {
+    if words.add(newWord) { newWord = "" }
+    isAdding = true
+  }
+}
+
+/// One word, and what EnviousWispr hears instead of it.
+private struct WordView: View {
+  let record: CustomWordRecord
+  let words: OwnWordList
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var word: String
+  @State private var heardAs: String
+
+  init(record: CustomWordRecord, words: OwnWordList) {
+    self.record = record
+    self.words = words
+    _word = State(initialValue: record.word)
+    _heardAs = State(initialValue: record.aliases.joined(separator: ", "))
+  }
+
+  var body: some View {
+    Form {
+      Section("How it should be written") {
+        TextField("Name or word", text: $word)
+      }
+      .listRowBackground(Color(Palette.surface))
+      Section {
+        TextField("Envious whisper, envy us whisper", text: $heardAs, axis: .vertical)
+          .accessibilityLabel("Heard as")
+      } header: {
+        Text("Heard as")
+      } footer: {
+        Text(
+          "If EnviousWispr still writes it another way, add that here. Put a comma between two of them."
+        )
+      }
+      .listRowBackground(Color(Palette.surface))
+      if let problem = words.problem { Text(problem).foregroundStyle(.red) }
+      Button("Delete", role: .destructive) {
+        words.remove([record.id])
+        dismiss()
+      }
+      .listRowBackground(Color(Palette.surface))
+    }
+    .autocorrectionDisabled()
+    .scrollContentBackground(.hidden)
+    .background(Color(Palette.background))
+    .navigationTitle(Text(verbatim: record.word))
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      Button("Save") {
+        if words.change(record, to: word, heardAs: heardAs) { dismiss() }
+      }
+      .disabled(word.allSatisfy(\.isWhitespace))
+    }
+  }
+}
+
+/// The words as they are saved now.
+@MainActor @Observable private final class OwnWordList {
+  @ObservationIgnored private let store = CustomDictionaryStore(appGroup: appGroup)
+
+  private(set) var records: [CustomWordRecord] = []
+  private(set) var isUnreadable = false
+  private(set) var problem: LocalizedStringKey?
+
+  init() { refresh() }
+
+  func add(_ word: String) -> Bool { save { _ = try $0.add(word: word) } }
+
+  func change(_ record: CustomWordRecord, to word: String, heardAs: String) -> Bool {
+    save {
+      _ = try $0.update(
+        id: record.id, word: word,
+        aliases: heardAs.split(whereSeparator: { ",\n".contains($0) }).map(String.init),
+        caseSensitive: record.caseSensitive)
+    }
+  }
+
+  func remove(_ ids: [UUID]) {
+    _ = save { store in for id in ids { try store.remove(id: id) } }
+  }
+
+  func startOver() { _ = save { try $0.quarantineCorruptedFile() } }
+
+  private func save(_ change: (CustomDictionaryStore) throws -> Void) -> Bool {
+    do {
+      guard let store else { throw CustomDictionaryError.busy }
+      try change(store)
+      problem = nil
+    } catch CustomDictionaryError.duplicateWord(let word) {
+      problem = "\(word) is already in your dictionary."
+    } catch {
+      problem = "That could not be saved. Try again."
+    }
+    refresh()
+    return problem == nil
+  }
+
+  private func refresh() {
+    do {
+      records = try store?.readRecords() ?? []
+      isUnreadable = false
+    } catch {
+      isUnreadable = true
+    }
+  }
+}
+
+#Preview { NavigationStack { DictionaryView() } }

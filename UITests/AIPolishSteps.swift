@@ -3,11 +3,16 @@ import XCTest
 /// Walks through the app's AI polish screen, the way a person does.
 @MainActor extension XCUIApplication {
   func openAIPolish() {
-    let link = buttons["AI polish"]
+    openPage("AI polish")
+    XCTAssertTrue(buttons["Off"].waitForExistence(timeout: 10))
+  }
+
+  /// One of the pages at the bottom of the app's first screen.
+  func openPage(_ name: String) {
+    let link = buttons[name]
     XCTAssertTrue(link.waitForExistence(timeout: 20))
     while !link.isHittable { swipeUp() }
     link.tap()
-    XCTAssertTrue(buttons["Off"].waitForExistence(timeout: 10))
   }
 
   func polishStatus(_ beginning: String) -> XCUIElement {

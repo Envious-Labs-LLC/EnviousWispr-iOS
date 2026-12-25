@@ -1,3 +1,4 @@
+import EnviousWisprCore
 import Foundation
 import Testing
 
@@ -22,6 +23,21 @@ import Testing
   ])
   func tidies(heard: String, written: String) async throws {
     #expect(try await cleaned(heard) == written)
+  }
+
+  @Test(arguments: [
+    ("I use envious whisper daily.", "I use EnviousWispr daily."),
+    ("Um, kube control runs.", "kubectl runs."),
+    ("Um, we left.", "We left."),
+  ])
+  func spellsTheirOwnWordsTheirWay(heard: String, written: String) async throws {
+    let words = [
+      CustomWordEntry(word: "EnviousWispr", aliases: ["envious whisper"]),
+      CustomWordEntry(word: "kubectl", aliases: ["kube control"]),
+    ]
+    let speech = CleanedSpeech(FakeSpeech([.success(heard)])) { words }
+    let text = try await speech.transcribe(Data([1, 2]), locale: Locale(identifier: "en_US"))
+    #expect(text == written)
   }
 
   @Test func leavesWordsOfOtherLanguagesAlone() async throws {

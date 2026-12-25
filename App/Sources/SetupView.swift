@@ -56,7 +56,14 @@ struct SetupView: View {
         if language != .ready { languageStep }
         practiceField.id("practice")
         DictateCard().id("dictate")
-        polish
+        page(
+          "Dictionary", detail: "Names and words EnviousWispr should spell your way."
+        ) { DictionaryView() }
+        page(
+          "AI polish",
+          detail:
+            "Turn what you said into clean writing, with your own OpenAI, Gemini or Claude key."
+        ) { PolishView() }
         NavigationLink("Acknowledgements") { AcknowledgementsView() }
           .font(.footnote)
           .foregroundStyle(Color(Palette.accent))
@@ -111,25 +118,27 @@ struct SetupView: View {
     }
   }
 
-  private var polish: some View {
-    NavigationLink {
-      PolishView()
-    } label: {
+  /// Something a person can set up when they want it.
+  private func page(
+    _ title: LocalizedStringResource, detail: LocalizedStringKey,
+    @ViewBuilder destination: @escaping () -> some View
+  ) -> some View {
+    NavigationLink(destination: destination) {
       Card {
         HStack {
-          Text("AI polish").font(.headline)
+          Text(title).font(.headline)
           Spacer()
           Text("Optional").foregroundStyle(Color(Palette.secondaryText))
           Image(systemName: "chevron.right")
             .foregroundStyle(Color(Palette.secondaryText))
             .accessibilityHidden(true)
         }
-        Text("Turn what you said into clean writing, with your own OpenAI, Gemini or Claude key.")
+        Text(detail)
           .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
           .multilineTextAlignment(.leading)
       }
     }
-    .accessibilityIdentifier("AI polish")
+    .accessibilityIdentifier(title.key)
   }
 
   private var practiceField: some View {

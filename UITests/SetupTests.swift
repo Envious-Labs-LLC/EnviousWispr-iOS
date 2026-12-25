@@ -9,6 +9,20 @@ import XCTest
     XCTAssertTrue(app.descendants(matching: .any)["practice"].exists)
   }
 
+  func testAWordIsInTheDictionaryOnceUntilItIsDeleted() {
+    let app = XCUIApplication()
+    app.launch()
+    app.openDictionary()
+    app.addToDictionary("Zephyrly")
+    app.dictionaryField.typeText("zephyrly\n")
+    XCTAssertTrue(
+      app.staticTexts["Zephyrly is already in your dictionary."].waitForExistence(timeout: 5))
+
+    app.launch()
+    app.openDictionary()
+    app.deleteFromDictionary("Zephyrly")
+  }
+
   func testAIPolishIsOnOnceAKeyAndAModelAreThereAndStaysOn() {
     let app = XCUIApplication()
     app.launch()

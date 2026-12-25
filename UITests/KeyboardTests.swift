@@ -66,6 +66,24 @@ import XCTest
     app.turnOffAIPolish()
   }
 
+  /// As with the Action button: the app listens while the keyboard is on screen.
+  func testWordsDictatedInTheAppAreOfferedInTheKeyboard() {
+    let insert = app.buttons["Insert"]
+    if insert.exists { app.buttons["Dismiss"].tap() }
+    XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
+    let status = app.staticTexts["dictation status"]
+    app.buttons["Dictate"].tap()
+    eventually("the app is listening") { status.exists && status.label == "Listening" }
+    app.buttons["Finish"].tap()
+    eventually("the words are copied") {
+      status.exists && status.label == "Copied to the clipboard."
+    }
+    XCTAssertTrue(app.staticTexts["dictated words"].label.hasPrefix("Simulator recording"))
+    XCTAssertTrue(insert.waitForExistence(timeout: 5))
+    insert.tap()
+    eventually("the words are in the field") { self.typed.hasPrefix("Simulator recording") }
+  }
+
   func testCancellingTypesNothing() {
     startListening()
     app.buttons["Cancel dictation"].tap()

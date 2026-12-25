@@ -87,17 +87,12 @@ import UIKit
 
   private func prepareToRecord(in view: UIView) {
     let microphone = WebMicrophone(host: view)
-    #if targetEnvironment(simulator)
-      let speech = SimulatorSpeech()
-    #else
-      let speech = AppleSpeech()
-    #endif
-    let session = DictationSession(
-      microphone: microphone, speech: CleanedSpeech(speech), polisher: AIPolish(appGroup: appGroup),
-      journal: DictationJournal(appGroup: appGroup, owner: .keyboard))
+    let session = DictationSession(microphone: microphone, owner: .keyboard)
     session.deliver = { [weak self] in self?.typeIntoField($0) ?? false }
     self.microphone = microphone
     self.session = session
+    // The person may dictate with the Action button while this keyboard is up.
+    WordsWaiting.whenAnnounced { [weak session] in Task { await session?.recover() } }
   }
 
   /// False when the field the recording began in is gone.

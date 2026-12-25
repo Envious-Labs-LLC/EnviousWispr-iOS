@@ -22,6 +22,10 @@ struct SetupView: View {
           ) { _ in
             if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
           }
+          // Also when the Action button started it and iOS had to open the app.
+          .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in
+            if isRecording { withAnimation { page.scrollTo("dictate", anchor: .center) } }
+          }
       }
       .background(Color(Palette.background))
       .foregroundStyle(Color(Palette.text))
@@ -51,6 +55,7 @@ struct SetupView: View {
           action: "Open Settings", perform: openSettings)
         if language != .ready { languageStep }
         practiceField.id("practice")
+        DictateCard().id("dictate")
         polish
         NavigationLink("Acknowledgements") { AcknowledgementsView() }
           .font(.footnote)
@@ -66,7 +71,7 @@ struct SetupView: View {
     _ title: LocalizedStringKey, isDone: Bool? = nil, detail: LocalizedStringKey,
     action: LocalizedStringKey, perform: @escaping () -> Void
   ) -> some View {
-    card {
+    Card {
       HStack {
         Text(title).font(.headline)
         Spacer()
@@ -88,7 +93,7 @@ struct SetupView: View {
   }
 
   private var languageStep: some View {
-    card {
+    Card {
       Text("Speech language").font(.headline)
       switch language {
       case .unsupported:
@@ -110,7 +115,7 @@ struct SetupView: View {
     NavigationLink {
       PolishView()
     } label: {
-      card {
+      Card {
         HStack {
           Text("AI polish").font(.headline)
           Spacer()
@@ -128,7 +133,7 @@ struct SetupView: View {
   }
 
   private var practiceField: some View {
-    card {
+    Card {
       Text("Try it").font(.headline)
       Text("Tap below, hold the globe key and choose EnviousWispr, then tap the microphone.")
         .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
@@ -139,13 +144,6 @@ struct SetupView: View {
         .padding(12)
         .background(Color(Palette.background), in: .rect(cornerRadius: 12))
     }
-  }
-
-  private func card(@ViewBuilder _ content: () -> some View) -> some View {
-    VStack(alignment: .leading, spacing: 10, content: content)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(16)
-      .background(Color(Palette.surface), in: .rect(cornerRadius: 16))
   }
 
   private func refresh() {

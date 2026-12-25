@@ -43,15 +43,15 @@ nonisolated struct SwipeDecoder: Sendable {
     var endSigma = 0.3
     var startStraySigma = 0.8
     var endStraySigma = 0.9
-    var stray = 0.15
+    var stray = 0.05
     /// Nats per mean squared pitch between paths, and per mean squared unit-box shape distance.
     var locationWeight = 29.0
     var shapeWeight = 50.0
     /// Weight of -ln P(word) when no previous word is present, and -ln P(word | previous) when
     /// present.
     var lmWeight = 1.0
-    var sentenceStartLmWeight = 1.18
-    var contextLmWeight = 1.45
+    var sentenceStartLmWeight = 1.08
+    var contextLmWeight = 1.15
     /// Best quick-pass words re-scored with DTW alignment and turn/pause evidence.
     var shortlist = 108
     var prefilter = 1500

@@ -557,6 +557,52 @@ final class SwipeDecoderTests: XCTestCase {
       mary.contains("mary") && mary.contains("marry"), "mary & marry in top 16: \(mary)")
   }
 
+  /// Clear geometric winners are not overridden by high-frequency or unattested context
+  /// rivals when the rival's start or end key is a full key away.
+  func testGeometricWinnersResistUnattestedAndEndpointMismatchLmOverrides() throws {
+    let model = try XCTUnwrap(TypingDecoderModel.bundled)
+    var en = SwipeDecoder(model: model)
+    en.neverSuggest = TypingDecoder.NeverSuggest(OffensiveWords.bundled.entries, model: model)
+    var extra = SwipeDecoder.ExtraWords()
+    extra.add(
+      AutocorrectEngine.englishContractions, cost: { SwipeDecoder.costOfContraction($0) },
+      model: model, contractions: true)
+    en.extraWords = extra
+    let keys = try XCTUnwrap(TypingDecoder.Keys(layout: KeyboardLayout(width: 402)))
+    let scattered = CGVector(dx: keys.pitch.width * 0.22, dy: -keys.pitch.height * 0.15)
+    for word in ["tacos", "asleep"] {
+      let previous = word == "tacos" ? "making" : "kiss"
+      for off in [CGVector.zero, scattered] {
+        let path = SwipePath.through(word, keys: keys, offset: off)
+        let top = en.decode(path, keys: keys, previous: previous).first?.text
+        XCTAssertEqual(
+          top?.lowercased(), word,
+          "\(word) after \(previous) (off=\(off)) should beat unattested LM rivals")
+      }
+    }
+    XCTAssertEqual(
+      en.decode(SwipePath.through("raining", keys: keys), keys: keys, previous: "stops").first?
+        .text, "raining")
+    XCTAssertEqual(
+      en.decode(SwipePath.through("we'll", keys: keys), keys: keys, previous: "hope").first?
+        .text, "we'll")
+    XCTAssertEqual(
+      en.decode(SwipePath.through("she'd", keys: keys), keys: keys, previous: "said").first?
+        .text, "she'd")
+    // Unattested adjacent-endpoint unigram rivals ("your is", "dog she") no longer override.
+    XCTAssertNotEqual(
+      en.decode(SwipePath.through("id", keys: keys), keys: keys, previous: "your").first?.text,
+      "is")
+    XCTAssertNotEqual(
+      en.decode(SwipePath.through("shed", keys: keys), keys: keys, previous: "dog").first?.text,
+      "she")
+    // High-contrast context rescues still hold ("far too", "people" at sentence start).
+    XCTAssertEqual(read("too", en, keys, after: "far").first, "too")
+    XCTAssertEqual(
+      en.decode(SwipePath.through("people", keys: keys), keys: keys, startsSentence: true).first?
+        .text, "people")
+  }
+
 }
 
 /// Swipes for tests: straight strokes through the centres of a word's keys.

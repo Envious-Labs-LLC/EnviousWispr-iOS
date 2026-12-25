@@ -538,14 +538,13 @@ nonisolated extension SwipeDecoder {
     let missingPenalty = p.contextMissingPair * prevFreqStrength
 
     for i in scored.indices {
-      guard scored[i].geo - bestGeo <= p.contextGeoWindow,
-        scored[i].cost - bestCost <= 3.5,
+      guard scored[i].cost - bestCost <= 3.5,
         scored[i].word >= 0
       else { continue }
       let w = scored[i].word
       let backoff = 0.92 + model.unigramCost(w)
       if let bg = model.bigramCost(prev, w) {
-        if bg >= backoff {
+        if bg >= backoff, scored[i].geo - bestGeo <= p.contextGeoWindow {
           scored[i].cost += min(2.0, bg - backoff)
         }
       } else if scored[i].geo > bestGeo + 0.15 {

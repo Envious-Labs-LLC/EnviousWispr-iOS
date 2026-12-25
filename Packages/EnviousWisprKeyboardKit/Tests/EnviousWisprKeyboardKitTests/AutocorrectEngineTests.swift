@@ -255,6 +255,7 @@ final class AutocorrectEngineTests: XCTestCase {
       ("shed some light on this ", "shed some light on this "),
       ("were all the doors locked ", "were all the doors locked "),
       ("why were shipping costs so high ", "why were shipping costs so high "),
+      ("what were shipping costs ", "what were shipping costs "),
       ("the people i thought were coming ", "the people I thought were coming "),
       ("the people i told you were coming ", "the people I told you were coming "),
       ("shed just five pounds ", "shed just five pounds "),

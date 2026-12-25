@@ -78,8 +78,9 @@ extension AutocorrectEngine {
       if opensClause { return "we're" }
       let isDoing = next.count > 4 && next.hasSuffix("ing") && !namesInIng.contains(next)
       if startsSentence { return isDoing || weAreFollowers.contains(next) ? "we're" : nil }
-      // "guess what we're having", but "why were shipping costs so high".
-      return isDoing && ["what", "where", "when"].contains(previous) ? "we're" : nil
+      // "guess what we're having", but "what were shipping costs" and "why were ...".
+      let isAsked = earlier == nil
+      return isDoing && !isAsked && ["what", "where", "when"].contains(previous) ? "we're" : nil
     case "shed":
       guard sheWouldFollowers.contains(next) else { return nil }
       let follows = opensClause || previous.map(looseClauseOpeners.contains) == true

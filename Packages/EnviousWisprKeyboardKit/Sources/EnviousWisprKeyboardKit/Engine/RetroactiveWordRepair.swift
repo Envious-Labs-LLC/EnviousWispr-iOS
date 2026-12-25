@@ -331,10 +331,32 @@ extension TypingEngine {
     var at: TimeInterval
     var taps: [CGPoint]?
     var space: CGPoint?
+    /// The word's own keys and the space after it, kept when autocorrect changed its length too.
+    /// Nil when it was split ("ofthe") or joined, so the keys aren't this one word's.
+    var tapped: TappedWord?
     var candidates: [RetroactiveWordRepair.Candidate]
   }
 
-  func rememberFinishedWord(typed: String?, taps: [CGPoint]?, space: CGPoint?) {
+  struct TappedWord {
+    var typed: String
+    var taps: [CGPoint]
+    var space: CGPoint
+  }
+
+  /// `point` is where the space was tapped, `before` the text up to and with the period and its
+  /// space, `previous` the word the period went in after.
+  struct PeriodSpace {
+    var point: CGPoint
+    var before: String
+    var previous: String?
+    var at: TimeInterval
+    var document: UUID?
+  }
+
+  /// `prefix` is the text before the word as it was typed.
+  func rememberFinishedWord(
+    typed: String?, taps: [CGPoint]?, space: CGPoint?, after prefix: Substring?
+  ) {
     guard let typed, let before = typingContext, before.last == " ",
       let word = AutocorrectEngine.wordAtCursor(in: String(before.dropLast()))
     else {
@@ -365,11 +387,16 @@ extension TypingEngine {
     let after = target.documentContextAfterInput
     let epoch = retroactiveRepair.selectionEpoch
 
+    var tapped: TappedWord?
+    if let taps, let space, before.dropLast(word.count + 1) == prefix {
+      tapped = TappedWord(typed: typed, taps: taps, space: space)
+    }
+
     guard word.filter({ $0 != "'" }).count == typed.count else {
       finishedWord = FinishedWord(
         text: word, typed: word, before: before, rawBefore: rawBefore, rawWord: rawWord,
         previous: previous, startsSentence: startsSentence, after: after, document: doc,
-        selectionEpoch: epoch, at: now, taps: nil, space: nil, candidates: []
+        selectionEpoch: epoch, at: now, taps: nil, space: nil, tapped: tapped, candidates: []
       )
       return
     }
@@ -394,7 +421,8 @@ extension TypingEngine {
     finishedWord = FinishedWord(
       text: word, typed: typed, before: before, rawBefore: rawBefore, rawWord: rawWord,
       previous: previous, startsSentence: startsSentence, after: after, document: doc,
-      selectionEpoch: epoch, at: now, taps: taps, space: space, candidates: candidates
+      selectionEpoch: epoch, at: now, taps: taps, space: space, tapped: tapped,
+      candidates: candidates
     )
   }
 

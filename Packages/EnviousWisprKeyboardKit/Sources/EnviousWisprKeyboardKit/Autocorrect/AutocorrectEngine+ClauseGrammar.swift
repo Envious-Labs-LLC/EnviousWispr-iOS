@@ -34,7 +34,7 @@ extension AutocorrectEngine {
     "him", "her", "them", "everyone", "everybody", "mom", "dad",
   ]
 
-  private static let pronouns: Set<String> = ["i", "you", "he", "she", "it", "we", "they", "who"]
+  static let pronouns: Set<String> = ["i", "you", "he", "she", "it", "we", "they", "who"]
 
   /// What follows "we're" at the start of a sentence, where "Were" would ask about someone
   /// ("Were you", "Were the kids"). Not "a" or "all": "Were all the doors locked".

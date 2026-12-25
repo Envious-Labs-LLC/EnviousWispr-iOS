@@ -1052,31 +1052,10 @@ nonisolated struct TypingDecoder: Sendable {
     let prev = previous.flatMap { model.index(of: $0) }
     // The two words as space would leave them: each as typed or its likeliest reading
     // ("i dkdnt" is "I didn't", never "obedient").
-    func reading(_ codes: [UInt8], at range: Range<Int>, after before: Int?, valid: Bool) -> (
-      cost: Double, word: Int?
-    ) {
-      let typed = model.index(ofCodes: codes)
-      var spatial = 0.0
-      for (i, code) in codes.enumerated() { spatial += costs[range.lowerBound + i][Int(code)] }
-      var best = (
-        cost: spatial + parameters.lmWeight
-          * (typed.map { lmCost($0, after: before) }
-            ?? (valid ? parameters.unknownValidCost : parameters.unknownCost)),
-        word: typed
-      )
-      for (word, s) in search(
-        model, costs, range: range, limit: 3, maxEdits: parameters.maxEdits,
-        skipping: neverSuggest.words)
-      {
-        let cost = s + parameters.lmWeight * lmCost(word, after: before)
-        if cost < best.cost { best = (cost, word) }
-      }
-      return best
-    }
-    let firstRange = 0..<firstCodes.count
-    let firstReading = reading(firstCodes, at: firstRange, after: prev, valid: firstIsValid)
+    let firstReading = reading(
+      firstCodes, costs, at: 0..<firstCodes.count, after: prev, valid: firstIsValid)
     let secondReading = reading(
-      secondCodes, at: (firstCodes.count + 1)..<taps.count, after: firstReading.word,
+      secondCodes, costs, at: (firstCodes.count + 1)..<taps.count, after: firstReading.word,
       valid: secondIsValid)
     let split = firstReading.cost + secondReading.cost
     guard split.isFinite else { return nil }
@@ -1093,6 +1072,67 @@ nonisolated struct TypingDecoder: Sendable {
     guard let best else { return nil }
     let margin = firstIsValid && secondIsValid ? parameters.validMargin : parameters.autoMargin
     return split - best.cost >= margin ? model.word(best.word) : nil
+  }
+
+  /// What `codes`, typed with the taps `costs[range]`, reads as on its own: itself or its
+  /// likeliest reading.
+  private func reading(
+    _ codes: [UInt8], _ costs: [[Double]], at range: Range<Int>, after before: Int?, valid: Bool
+  ) -> (cost: Double, word: Int?) {
+    let typed = model.index(ofCodes: codes)
+    var spatial = 0.0
+    for (i, code) in codes.enumerated() { spatial += costs[range.lowerBound + i][Int(code)] }
+    var best = (
+      cost: spatial + parameters.lmWeight
+        * (typed.map { lmCost($0, after: before) }
+          ?? (valid ? parameters.unknownValidCost : parameters.unknownCost)),
+      word: typed
+    )
+    for (word, s) in search(
+      model, costs, range: range, limit: 3, maxEdits: parameters.maxEdits,
+      skipping: neverSuggest.words)
+    {
+      let cost = s + parameters.lmWeight * lmCost(word, after: before)
+      if cost < best.cost { best = (cost, word) }
+    }
+    return best
+  }
+
+  /// Which end of a word was tapped on the space bar.
+  enum SlippedLetter { case first, last }
+
+  /// `typed` with the letter that hit the space bar at `space`: "offee" typed after "grab" and
+  /// two spaces is "coffee", "agai" with a space for its last letter is "again". Nil when the tap
+  /// was too far from the letter row (`mergeReach`) or `typed` reads as well without it.
+  func restoring(
+    _ slipped: SlippedLetter, at space: CGPoint, to typed: String, taps: [CGPoint],
+    previous: String?, typedIsValid: Bool, keys: Keys
+  ) -> String? {
+    guard taps.count == typed.count, !typed.isEmpty,
+      let codes = model.encode(typed.lowercased()),
+      let reach = rowCost(of: space, keys: keys), reach <= parameters.mergeReach,
+      let costs = Self.tapCostMatrix(
+        taps: slipped == .first ? [space] + taps : taps + [space], model: model, keys: keys,
+        parameters: parameters)
+    else { return nil }
+    let prev = previous.flatMap { model.index(of: $0) }
+    // A first letter that slipped after a space made a period, so `typed` starts a sentence.
+    let alone = reading(
+      codes, costs, at: slipped == .first ? 1..<costs.count : 0..<taps.count,
+      after: slipped == .first ? nil : prev, valid: typedIsValid)
+    var best: (word: Int, cost: Double)?
+    for (word, spatial) in search(
+      model, costs, range: 0..<costs.count, limit: 3, maxEdits: parameters.maxEdits,
+      skipping: neverSuggest.words)
+    where model.length(word) > typed.count && !neverSuggest.follows(word, after: prev) {
+      let cost = spatial + parameters.lmWeight * lmCost(word, after: prev) + reach
+      if cost < best?.cost ?? .infinity { best = (word, cost) }
+    }
+    // The period was only the double-space shortcut's reading of the taps, so the likelier
+    // reading wins. A word's own letters need the usual margin.
+    let margin = slipped == .first ? 0 : parameters.autoMargin
+    guard let best, alone.cost - best.cost >= margin else { return nil }
+    return model.word(best.word)
   }
 
   /// A word that may stand alone in a split: two or more letters, or a common one-letter

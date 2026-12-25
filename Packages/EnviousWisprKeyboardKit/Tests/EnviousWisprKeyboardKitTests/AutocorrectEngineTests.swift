@@ -829,6 +829,84 @@ final class AutocorrectEngineTests: XCTestCase {
     XCTAssertTrue(target.text.hasSuffix(" number cabin seven become "), target.text)
   }
 
+  /// A letter that hits the space bar's top edge right after or before the real space goes back into
+  /// its word instead of making a period ("grab. offee" is "grab coffee"). Two spaces tapped well inside
+  /// the bar always make one.
+  func testALetterOnTheSpaceBarNextToASpaceMakesNoPeriod() throws {
+    try useDecoder()
+    engine.letterOdds = engine.autocorrect.decoder?.model
+    let space = engine.layout.key(.space)!
+    func edgeSpace(under letter: Character) {
+      let key = engine.layout.key(.character(String(letter)))!.frame
+      tap(at: CGPoint(x: key.midX, y: space.hitFrame.minY + 1))
+    }
+    // `typeTaps` pauses after a word for longer than the double-space shortcut allows.
+    func type(_ text: String) {
+      for ch in text {
+        if ch == " " {
+          tap(at: CGPoint(x: space.frame.midX, y: space.frame.midY))
+        } else {
+          tapCentre(ch)
+        }
+      }
+    }
+    type("grab ")
+    edgeSpace(under: "c")
+    XCTAssertEqual(target.text, "grab. ")
+    type("offee ")
+    XCTAssertEqual(target.text, "grab coffee ")
+    tap(.delete)
+    engine.acceptSuggestion(engine.suggestions[0])
+    XCTAssertEqual(target.text, "grab. offee", "the revert puts back what was typed")
+
+    type(" we ")
+    edgeSpace(under: "c")
+    type("ant ")
+    XCTAssertTrue(target.text.hasSuffix(" we can't "), target.text)
+
+    type("agai")
+    edgeSpace(under: "n")
+    type(" ")
+    XCTAssertTrue(target.text.hasSuffix(" can't again "), target.text)
+    tap(.delete)
+    engine.acceptSuggestion(engine.suggestions[0])
+    XCTAssertTrue(target.text.hasSuffix(" can't agai"), "the revert: \(target.text)")
+
+    type(" your  all ")
+    XCTAssertTrue(target.text.hasSuffix(" your. all "), "two real spaces: \(target.text)")
+
+    // A word of its own after a period stays, unless the two words often go together.
+    type("hurts ")
+    edgeSpace(under: "c")
+    type("ant ")
+    XCTAssertTrue(target.text.hasSuffix(" hurts. ant "), target.text)
+    type("call ")
+    edgeSpace(under: "b")
+    type("ack ")
+    XCTAssertTrue(target.text.hasSuffix(" call back "), target.text)
+
+    // Inside a word too, when autocorrect already changed the first half ("look g", "than ks").
+    type("looki")
+    edgeSpace(under: "n")
+    type("g ")
+    XCTAssertTrue(target.text.hasSuffix(" looking "), target.text)
+    XCTAssertNil(engine.finishedWord?.tapped, "the g's key alone isn't the whole word's")
+    type("tha")
+    edgeSpace(under: "n")
+    type("ks ")
+    XCTAssertTrue(target.text.hasSuffix(" thanks "), target.text)
+    type("ofthe ")
+    XCTAssertTrue(target.text.hasSuffix(" of the "), target.text)
+    XCTAssertNil(engine.finishedWord?.tapped, "the keys of two words aren't the second's")
+
+    // The slip is forgotten once its space is deleted, even when another takes its place.
+    type("grab ")
+    edgeSpace(under: "c")
+    tap(.delete)
+    type(" offee ")
+    XCTAssertFalse(target.text.hasSuffix(" grab coffee "), target.text)
+  }
+
   /// A space tapped at the space bar's top edge, under a letter the word needed, joins the words at
   /// the next word's space, as the system keyboard does ("deli ate" -> "delicate"); one tapped well
   /// inside the bar never does, and the strip's revert puts back both words.

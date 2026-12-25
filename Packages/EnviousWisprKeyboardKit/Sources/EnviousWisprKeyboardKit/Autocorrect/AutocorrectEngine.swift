@@ -796,9 +796,9 @@ final class AutocorrectEngine {
   /// the word being finished (`decoderTaps`), when the taps read the space as a
   /// letter ("deli ate" -> "delicate"); nil to keep both. `before` is the text up to the
   /// end of `first`. `first` and `firstTaps` are as you typed them.
-  func merge(first: String, firstTaps: [CGPoint], space: CGPoint, second: String, before: String)
-    -> String?
-  {
+  func merge(
+    first: String, firstTaps: [CGPoint], space: CGPoint, second: String, previous: String?
+  ) -> String? {
     guard let decoder, let keys = decoderKeys, let taps = decoderTaps, !first.contains("'"),
       !second.contains("'")
     else { return nil }
@@ -811,7 +811,6 @@ final class AutocorrectEngine {
         return nil
       }
     }
-    let previous = Self.previousWord(before, token: first)
     guard
       let merged = decoder.merge(
         first: first, firstTaps: firstTaps, space: space, second: second, secondTaps: taps,

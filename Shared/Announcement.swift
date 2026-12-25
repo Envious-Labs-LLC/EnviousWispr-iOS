@@ -1,0 +1,20 @@
+import Foundation
+import notify
+
+/// What the app and the keyboard tell each other while both are running. A message carries nothing:
+/// whatever it is about is in the folder and the settings the two share.
+enum Announcement: String {
+  /// The app has words for the keyboard.
+  case wordsWaiting = "words-waiting"
+  case keyboardIsReady = "keyboard-ready"
+
+  private var name: String { "com.enviouswispr.ios.\(rawValue)" }
+
+  func post() { notify_post(name) }
+
+  /// For as long as this process runs.
+  func whenPosted(_ act: @escaping @MainActor () -> Void) {
+    var token: Int32 = 0
+    notify_register_dispatch(name, &token, .main) { _ in MainActor.assumeIsolated(act) }
+  }
+}

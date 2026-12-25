@@ -9,8 +9,14 @@ model="${1:-iPhone 17}"
 device=$(scripts/new-simulator.sh "EnviousWispr kit tests" "$model")
 trap 'xcrun simctl shutdown "$device" 2>/dev/null || true; xcrun simctl delete "$device"' EXIT
 echo "== $model ($device)"
+run() {
+  (cd Packages/EnviousWisprKeyboardKit && xcodebuild -scheme EnviousWisprKeyboardKit \
+    -destination "platform=iOS Simulator,id=$device" \
+    -derivedDataPath "$root/.derivedData-kit" "$@")
+}
+# Built before the simulator starts, because GitHub's Mac is too small for both at once.
+run build-for-testing
+scripts/boot-simulator.sh "$device"
 rm -rf build/keyboard-kit-tests.xcresult
-cd Packages/EnviousWisprKeyboardKit
-xcodebuild -scheme EnviousWisprKeyboardKit \
-  -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$root/.derivedData-kit" \
-  -resultBundlePath "$root/build/keyboard-kit-tests.xcresult" -parallel-testing-enabled NO test
+run -resultBundlePath "$root/build/keyboard-kit-tests.xcresult" -parallel-testing-enabled NO \
+  test-without-building

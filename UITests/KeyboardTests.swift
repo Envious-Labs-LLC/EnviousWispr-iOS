@@ -23,6 +23,10 @@ import XCTest
     showKeyboard()
   }
 
+  func testSetupShowsThatTheKeyboardIsOn() {
+    eventually("the step is done") { self.app.staticTexts["Keyboard, Done"].exists }
+  }
+
   func testTypingIsCorrectedAndDictationFollowsIt() {
     for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
     eventually("the misspelling was put right") { self.typed == "The " }
@@ -191,6 +195,8 @@ import XCTest
   }
 
   private func turnOnKeyboard() {
+    // As it is when the tests run again on the same iPhone.
+    if app.staticTexts["Keyboard, Done"].exists { return }
     let row = settings.buttons["Keyboards"]
     // While Settings starts for the first time on a busy Mac, iOS can land on its main page
     // instead of the app's.
@@ -237,15 +243,45 @@ import XCTest
     // iOS goes back to its own keyboard after some six seconds when ours is slow to open, as it is
     // the first time on a new, busy Mac.
     for _ in 0..<8 where !dictation.waitForExistence(timeout: 10) {
+      // On GitHub's Mac XCTest can lose sight of a keyboard that iOS shows, until the app starts
+      // again. A person sees it, so that is no failure.
+      if next.exists, isMicrophoneDrawn {
+        print("== XCTest does not see the keyboard on screen\n\(app.debugDescription)")
+        reopen(app)
+        practice.tap()
+        continue
+      }
       XCTAssertTrue(next.waitForExistence(timeout: 10))
       next.press(forDuration: 1.5)
       if choice.waitForExistence(timeout: 5) { choice.tap() } else if tip.exists { tip.tap() }
     }
-    XCTAssertTrue(dictation.waitForExistence(timeout: 10))
+    XCTAssertTrue(dictation.waitForExistence(timeout: 10), app.debugDescription)
     eventually("the microphone key is ready") { dictation.value as? String != "Unavailable" }
     eventually("the keyboard does not cover the field") {
       self.practice.frame.maxY <= dictation.frame.minY
     }
+  }
+
+  /// Whether the keyboard on screen has our purple microphone above the keys, at the right edge.
+  private var isMicrophoneDrawn: Bool {
+    guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return false }
+    let width = screen.width * 15 / 100
+    let height = screen.height * 42 / 100
+    let edge = CGRect(
+      x: screen.width - width, y: screen.height - height, width: width, height: height)
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    guard let part = screen.cropping(to: edge),
+      let canvas = CGContext(
+        data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return false }
+    canvas.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
+    let accent = Palette.accent.resolvedColor(with: .current).cgColor.components!.map { $0 * 255 }
+    let count = stride(from: 0, to: pixels.count, by: 4).count { start in
+      (0..<3).allSatisfy { abs(CGFloat(pixels[start + $0]) - accent[$0]) < 12 }
+    }
+    return count > 100
   }
 
   /// Returns as soon as the condition holds, and fails if it never does.

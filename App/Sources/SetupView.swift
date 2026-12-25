@@ -7,6 +7,7 @@ struct SetupView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openURL) private var openURL
   @State private var microphone = AVAudioApplication.shared.recordPermission
+  @State private var isKeyboardReady = KeyboardSetup.isDone
   @State private var language = SpeechLanguage.Readiness.ready
   @State private var practice = ""
   @FocusState private var isPractising: Bool
@@ -22,8 +23,9 @@ struct SetupView: View {
             // Not while a finger drags the keyboard away.
             if now > before { showPractice(on: page) }
           }
-          // The step above comes and goes while the person is in the field below it.
+          // The steps above come, go and get shorter while the person is in the field below them.
           .onChange(of: language) { showPractice(on: page) }
+          .onChange(of: isKeyboardReady) { showPractice(on: page) }
           // Also when the Action button started it and iOS had to open the app.
           .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in
             if isRecording { withAnimation { page.scrollTo("dictate", anchor: .center) } }
@@ -34,14 +36,13 @@ struct SetupView: View {
       .navigationTitle("EnviousWispr")
     }
     .tint(Color(Palette.accent))
-    .task { language = await SpeechLanguage.readiness(of: .current) }
+    .task {
+      Announcement.keyboardIsReady.whenPosted { refresh() }
+      language = await SpeechLanguage.readiness(of: .current)
+    }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { refresh() }
     }
-  }
-
-  private func showPractice(on page: ScrollViewProxy) {
-    if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
   }
 
   private var scrollingSteps: some View {
@@ -55,7 +56,7 @@ struct SetupView: View {
           action: microphone == .denied ? "Open Settings" : "Allow",
           perform: allowMicrophone)
         step(
-          "Keyboard",
+          "Keyboard", isDone: isKeyboardReady,
           detail:
             "In Settings, tap Keyboards, turn on EnviousWispr, then turn on Allow Full Access. iOS needs Full Access before a keyboard can use the microphone. If you land on the main Settings page, tap Apps, then EnviousWispr.",
           action: "Open Settings", perform: openSettings)
@@ -83,18 +84,17 @@ struct SetupView: View {
     .scrollDismissesKeyboard(.interactively)
   }
 
-  /// `isDone` is nil for a step the app cannot check: iOS does not say whether a keyboard is on.
   private func step(
-    _ title: LocalizedStringKey, isDone: Bool? = nil, detail: LocalizedStringKey,
+    _ title: LocalizedStringKey, isDone: Bool, detail: LocalizedStringKey,
     action: LocalizedStringKey, perform: @escaping () -> Void
   ) -> some View {
     Card {
-      CardTitle(title: Text(title), note: isDone == true ? "Done" : nil) {
-        if isDone == true {
+      CardTitle(title: Text(title), note: isDone ? "Done" : nil) {
+        if isDone {
           Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(Palette.accent))
         }
       }
-      if isDone != true {
+      if !isDone {
         Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
         Button(action, action: perform)
           .buttonStyle(.borderedProminent)
@@ -152,8 +152,13 @@ struct SetupView: View {
     }
   }
 
+  private func showPractice(on page: ScrollViewProxy) {
+    if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
+  }
+
   private func refresh() {
     microphone = AVAudioApplication.shared.recordPermission
+    isKeyboardReady = KeyboardSetup.isDone
   }
 
   private func allowMicrophone() {

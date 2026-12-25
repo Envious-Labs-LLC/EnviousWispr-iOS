@@ -109,7 +109,7 @@ import UniformTypeIdentifiers
       note = session.leaveWaitingTextToTheKeyboard().map {
         String(localized: "Written without AI polish. \($0.explanation)")
       }
-      WordsWaiting.announce()
+      Announcement.wordsWaiting.post()
       end(with: .ready(isCopied: isCopied, note: note))
     case .idle:
       indicator.clear()

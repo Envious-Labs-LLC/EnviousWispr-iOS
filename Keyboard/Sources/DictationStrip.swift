@@ -20,6 +20,8 @@ final class DictationStrip: UIView {
 
   init() {
     super.init(frame: .zero)
+    // As high as the suggestions it stands in for, so its text cannot grow, like the letters below.
+    maximumContentSizeCategory = .large
     status.font = .systemFont(ofSize: 15, weight: .medium)
     status.textColor = .label
     status.textAlignment = .center

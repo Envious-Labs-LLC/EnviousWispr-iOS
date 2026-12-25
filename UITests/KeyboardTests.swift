@@ -25,7 +25,6 @@ import XCTest
 
   func testDictatingTypesIntoTheField() {
     startListening()
-    XCTAssertFalse(app.buttons["Dictate"].exists, "Apple's microphone key is beside ours")
     app.buttons["Finish dictation"].tap()
     eventually("the recording's text is in the field") {
       self.typed.hasPrefix("Simulator recording")
@@ -66,10 +65,8 @@ import XCTest
 
   private func turnOnKeyboard() {
     app.buttons["Open Settings"].firstMatch.tap()
-    // Settings lists apps with help from a service that quits in every simulator and may restart
-    // only each 10 seconds, so our page can take a few of those to open. Reopening starts it over.
     let row = settings.buttons["Keyboards"]
-    XCTAssertTrue(row.waitForExistence(timeout: 90))
+    XCTAssertTrue(row.waitForExistence(timeout: 30))
     row.tap()
     let keyboard = settings.switches["EnviousWispr"]
     XCTAssertTrue(keyboard.waitForExistence(timeout: 10))

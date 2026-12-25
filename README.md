@@ -30,6 +30,7 @@ iOS asks for **Allow Full Access** before any third-party keyboard can use the m
 | `Keyboard/` | The keyboard |
 | `Shared/` | Small files both of them use |
 | `Packages/EnviousWisprDictation/` | Recording and speech to text, tested on the Mac |
+| `Packages/EnviousWisprCore/` | Safe storage for dictations, not used by the app yet |
 | `UITests/` | Tests that set up and use the real keyboard in the Simulator |
 
 ## Status

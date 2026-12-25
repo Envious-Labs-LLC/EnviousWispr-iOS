@@ -16,6 +16,11 @@ device=$(xcrun simctl create "EnviousWispr UI tests" "$model" "$runtime")
 trap 'xcrun simctl shutdown "$device" 2>/dev/null || true; xcrun simctl delete "$device"' EXIT
 echo "== $model on $runtime ($device)"
 tuist generate --no-open
+xcrun simctl bootstatus "$device" -b >/dev/null
+# On a new simulator this service always quits ("Simulator is not supported"), and Settings
+# waits for it forever before it opens an app's page. Without the service Settings moves on.
+xcrun simctl spawn "$device" launchctl bootout \
+  "user/$(id -u)/com.apple.managedappdistributiond" 2>/dev/null || true
 rm -rf build/ui-tests.xcresult
 xcodebuild -workspace EnviousWispr.xcworkspace -scheme EnviousWispr \
   -destination "platform=iOS Simulator,id=$device" -derivedDataPath .derivedData \

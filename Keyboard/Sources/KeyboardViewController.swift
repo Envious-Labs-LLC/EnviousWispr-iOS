@@ -35,7 +35,8 @@ final class KeyboardViewController: UIInputViewController {
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
-    // Ours is the microphone key here, so iOS leaves Apple's out. Set any earlier, it is ignored.
+    // Asks iOS to leave out its own microphone key. It ignores this when set earlier, and
+    // sometimes here too.
     hasDictationKey = true
     dictation.appeared(in: self)
     setNeedsUpdateProperties()

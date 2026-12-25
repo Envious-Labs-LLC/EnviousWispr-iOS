@@ -83,17 +83,11 @@ struct SetupView: View {
     action: LocalizedStringKey, perform: @escaping () -> Void
   ) -> some View {
     Card {
-      HStack {
-        Text(title).font(.headline)
-        Spacer()
+      CardTitle(title: Text(title), note: isDone == true ? "Done" : nil) {
         if isDone == true {
-          Text("Done").foregroundStyle(Color(Palette.secondaryText))
-          Image(systemName: "checkmark.circle.fill")
-            .foregroundStyle(Color(Palette.accent))
-            .accessibilityHidden(true)
+          Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(Palette.accent))
         }
       }
-      .accessibilityElement(children: .combine)
       if isDone != true {
         Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
         Button(action, action: perform)
@@ -128,18 +122,12 @@ struct SetupView: View {
   ) -> some View {
     NavigationLink(destination: destination) {
       Card {
-        HStack {
-          Text(title).font(.headline)
-          Spacer()
-          if isOptional { Text("Optional").foregroundStyle(Color(Palette.secondaryText)) }
-          Image(systemName: "chevron.right")
-            .foregroundStyle(Color(Palette.secondaryText))
-            .accessibilityHidden(true)
+        CardTitle(title: Text(title), note: isOptional ? "Optional" : nil) {
+          Image(systemName: "chevron.right").foregroundStyle(Color(Palette.secondaryText))
         }
-        Text(detail)
-          .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-          .multilineTextAlignment(.leading)
+        Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
       }
+      .multilineTextAlignment(.leading)
     }
     .accessibilityIdentifier(title.key)
   }

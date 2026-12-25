@@ -89,7 +89,7 @@ private struct PastDictationRow: View {
       if item.isWritten {
         Text(verbatim: item.displayText).lineLimit(3)
       } else {
-        Label("Not turned into text yet", systemImage: "waveform")
+        Text("Not turned into text yet").italic()
       }
       Group {
         if item.status == .readyToInsert {

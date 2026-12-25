@@ -111,6 +111,20 @@ struct CloudPolishPromptFilterTests {
       "<transcript>Hello world</transcript>".strippingLLMPreamble(dictation: "hello world")
         == "<transcript>Hello world</transcript>"
     )
+
+    // Mid-utterance dictated heading after a self-correction survives intact (#P2).
+    let selfCorrectedDictation =
+      "The rough cut, no, the polished cut:\nShip the shorter trailer on Friday."
+    let selfCorrectedOutput = "The polished cut:\nShip the shorter trailer on Friday."
+    #expect(
+      selfCorrectedOutput.strippingLLMPreamble(dictation: selfCorrectedDictation)
+        == selfCorrectedOutput
+    )
+    #expect(
+      "Sure! Here is the cleaned transcript:\nShip the shorter trailer on Friday."
+        .strippingLLMPreamble(dictation: selfCorrectedDictation)
+        == "Ship the shorter trailer on Friday."
+    )
   }
 
   // MARK: - EnviousOutputFilter

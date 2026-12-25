@@ -22,6 +22,24 @@ import Foundation
 /// for the AI-polish layer by design — every rule/grammar engine scores ~39% on those,
 /// only an LLM cracks them, so context belongs above the deterministic floor.
 package struct InverseTextNormalizer: Sendable {
+  private final class LazyOrdinaryWords {
+    private let loader: () -> OrdinaryEnglishWords?
+    private var didResolve = false
+    private var cached: OrdinaryEnglishWords?
+
+    init(_ loader: @escaping () -> OrdinaryEnglishWords?) {
+      self.loader = loader
+    }
+
+    func resolve() -> OrdinaryEnglishWords? {
+      if !didResolve {
+        cached = loader()
+        didResolve = true
+      }
+      return cached
+    }
+  }
+
   package let loadOrdinaryEnglishWords: @Sendable () -> OrdinaryEnglishWords?
 
   package init(
@@ -379,16 +397,20 @@ package struct InverseTextNormalizer: Sendable {
     }
 
     // First, or `emails` writes only the last word of a full name (#5632).
+    let lazyWords = LazyOrdinaryWords(loadOrdinaryEnglishWords)
+    let resolveWords: () -> OrdinaryEnglishWords? = { lazyWords.resolve() }
     let saved = Set(savedAddresses.map { $0.lowercased() })
-    t = fullNameAddresses(t, english: true, savedAddresses: saved)
+    t = fullNameAddresses(
+      t, english: true, savedAddresses: saved, resolveWords: resolveWords)
     t = emails(t)
-    t = joinedAddresses(t, savedAddresses: savedAddresses)
+    t = joinedAddresses(t, savedAddresses: savedAddresses, resolveWords: resolveWords)
     t = urls(t)
     // Again: the link pass writes the dot of a host said as words ("priya at mail dot northwind
     // dot com").
-    t = joinedAddresses(t, savedAddresses: savedAddresses)
+    t = joinedAddresses(t, savedAddresses: savedAddresses, resolveWords: resolveWords)
     t = Self.withoutKeptNameMarks(t)
-    t = lostAtSignAddresses(t, english: true, savedAddresses: saved)
+    t = lostAtSignAddresses(
+      t, english: true, savedAddresses: saved, resolveWords: resolveWords)
     // #3210: dotted numbers of three or more parts (versions, IP addresses) convert whole,
     // BEFORE the decimal pass can read the first pair as a decimal and strand the rest.
     // #3210 cloud review: "at one point" followed by another "<number> point" is the idiom, not

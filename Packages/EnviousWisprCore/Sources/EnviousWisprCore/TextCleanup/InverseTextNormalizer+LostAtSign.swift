@@ -97,17 +97,10 @@ extension InverseTextNormalizer {
   ///   - german: the take is on the German language route.
   ///   - savedAddresses: lower-cased whole addresses the user saved.
   func lostAtSignAddresses(
-    _ t: String, english: Bool, german: Bool = false, savedAddresses: Set<String>
+    _ t: String, english: Bool, german: Bool = false, savedAddresses: Set<String>,
+    resolveWords: (() -> OrdinaryEnglishWords?)? = nil
   ) -> String {
-    var cachedWords: OrdinaryEnglishWords?
-    var didResolveWords = false
-    let resolveWords: () -> OrdinaryEnglishWords? = {
-      if !didResolveWords {
-        cachedWords = loadOrdinaryEnglishWords()
-        didResolveWords = true
-      }
-      return cachedWords
-    }
+    let resolve = resolveWords ?? { [loadOrdinaryEnglishWords] in loadOrdinaryEnglishWords() }
     return reSub(Self.lostAtPattern, t) { m in
       let token = m.whole.lowercased()
       guard token.utf8.count <= Self.longestAddress else { return nil }
@@ -148,7 +141,7 @@ extension InverseTextNormalizer {
             at: service,
             isCued: isCued,
             english: english,
-            loadOrdinaryEnglishWords: resolveWords
+            loadOrdinaryEnglishWords: resolve
           ) ? reading : nil
       } else {
         found = isCued && !english ? Self.companyReading(readings) : nil

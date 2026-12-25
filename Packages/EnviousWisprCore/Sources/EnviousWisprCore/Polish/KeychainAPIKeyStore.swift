@@ -91,35 +91,14 @@ public struct KeychainAPIKeyStore: Sendable {
         return
       case errSecDuplicateItem:
         let retryStatus = backend.update(query, attributesToUpdate: updateAttributes)
-        switch retryStatus {
-        case errSecSuccess:
-          return
-        case errSecItemNotFound, errSecDuplicateItem:
-          throw KeychainError.operationFailed(retryStatus)
-        case errSecInteractionNotAllowed:
-          throw KeychainError.interactionNotAllowed
-        case errSecMissingEntitlement:
-          throw KeychainError.missingEntitlement
-        default:
-          throw KeychainError.operationFailed(retryStatus)
+        if retryStatus != errSecSuccess {
+          throw Self.mapUnexpectedStatus(retryStatus)
         }
-      case errSecItemNotFound:
-        throw KeychainError.operationFailed(addStatus)
-      case errSecInteractionNotAllowed:
-        throw KeychainError.interactionNotAllowed
-      case errSecMissingEntitlement:
-        throw KeychainError.missingEntitlement
       default:
-        throw KeychainError.operationFailed(addStatus)
+        throw Self.mapUnexpectedStatus(addStatus)
       }
-    case errSecDuplicateItem:
-      throw KeychainError.operationFailed(updateStatus)
-    case errSecInteractionNotAllowed:
-      throw KeychainError.interactionNotAllowed
-    case errSecMissingEntitlement:
-      throw KeychainError.missingEntitlement
     default:
-      throw KeychainError.operationFailed(updateStatus)
+      throw Self.mapUnexpectedStatus(updateStatus)
     }
   }
 
@@ -145,14 +124,8 @@ public struct KeychainAPIKeyStore: Sendable {
       return trimmed.isEmpty ? nil : trimmed
     case errSecItemNotFound:
       return nil
-    case errSecDuplicateItem:
-      throw KeychainError.operationFailed(response.status)
-    case errSecInteractionNotAllowed:
-      throw KeychainError.interactionNotAllowed
-    case errSecMissingEntitlement:
-      throw KeychainError.missingEntitlement
     default:
-      throw KeychainError.operationFailed(response.status)
+      throw Self.mapUnexpectedStatus(response.status)
     }
   }
 
@@ -177,14 +150,21 @@ public struct KeychainAPIKeyStore: Sendable {
     switch status {
     case errSecSuccess, errSecItemNotFound:
       return
-    case errSecDuplicateItem:
-      throw KeychainError.operationFailed(status)
-    case errSecInteractionNotAllowed:
-      throw KeychainError.interactionNotAllowed
-    case errSecMissingEntitlement:
-      throw KeychainError.missingEntitlement
     default:
-      throw KeychainError.operationFailed(status)
+      throw Self.mapUnexpectedStatus(status)
+    }
+  }
+
+  private static func mapUnexpectedStatus(_ status: OSStatus) -> KeychainError {
+    switch status {
+    case errSecInteractionNotAllowed:
+      return .interactionNotAllowed
+    case errSecMissingEntitlement:
+      return .missingEntitlement
+    case errSecSuccess, errSecItemNotFound, errSecDuplicateItem:
+      return .operationFailed(status)
+    default:
+      return .operationFailed(status)
     }
   }
 

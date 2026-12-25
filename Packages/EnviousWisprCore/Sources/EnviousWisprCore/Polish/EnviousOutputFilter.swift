@@ -9,7 +9,9 @@ extension String {
     guard let sourceWords = Self.cleanupOpeningWords(dictation) else { return result }
     func wasDictated(_ candidate: String) -> Bool {
       guard let words = Self.cleanupOpeningWords(candidate) else { return true }
-      return sourceWords.starts(with: words)
+      return sourceWords.indices.contains { index in
+        sourceWords[index...].starts(with: words)
+      }
     }
 
     func firstLineLooksLikePreamble(_ text: String) -> Bool {

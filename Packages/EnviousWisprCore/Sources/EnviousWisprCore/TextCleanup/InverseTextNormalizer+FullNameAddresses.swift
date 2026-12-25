@@ -49,25 +49,18 @@ extension InverseTextNormalizer {
   ///   Potter@netflix.com"). The caller removes the marks after its last address pass.
   func fullNameAddresses(
     _ t: String, english: Bool, german: Bool = false, savedAddresses: Set<String>,
-    words: OrdinaryEnglishWords? = nil
+    words: OrdinaryEnglishWords? = nil,
+    resolveWords: (() -> OrdinaryEnglishWords?)? = nil
   ) -> String {
     let matches = reMatches(Self.fullNamePattern, t)
     guard let ns = matches.first?.ns else { return t }
-    var cachedWords = words
-    var didResolveWords = words != nil
-    let resolveWords: () -> OrdinaryEnglishWords? = {
-      if !didResolveWords {
-        cachedWords = loadOrdinaryEnglishWords()
-        didResolveWords = true
-      }
-      return cachedWords
-    }
+    let resolve = resolveWords ?? { [loadOrdinaryEnglishWords] in loadOrdinaryEnglishWords() }
     var out = ""
     var copied = 0
     for m in matches {
       switch readFullName(
         m, english: english, german: german, saved: savedAddresses,
-        explicitWords: words, resolveWords: resolveWords)
+        explicitWords: words, resolveWords: resolve)
       {
       case .notAName: continue
       case .refused:

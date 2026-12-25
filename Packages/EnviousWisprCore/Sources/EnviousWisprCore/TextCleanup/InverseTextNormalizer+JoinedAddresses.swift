@@ -159,19 +159,15 @@ extension InverseTextNormalizer {
   ///     "not an ordinary word" joins nothing.
   func joinedAddresses(
     _ t: String, savedAddresses: Set<String>,
-    words: OrdinaryEnglishWords? = nil
+    words: OrdinaryEnglishWords? = nil,
+    resolveWords: (() -> OrdinaryEnglishWords?)? = nil
   ) -> String {
     let matches = reMatches(Self.joinedAddressPattern, t)
     guard let ns = matches.first?.ns else { return t }
-    var cachedWords = words
-    var didResolveWords = words != nil
-    let resolveWords: () -> OrdinaryEnglishWords? = {
-      if !didResolveWords {
-        cachedWords = loadOrdinaryEnglishWords()
-        didResolveWords = true
-      }
-      return cachedWords
-    }
+    let resolve: () -> OrdinaryEnglishWords? =
+      words.map { explicit in { explicit } }
+      ?? resolveWords
+      ?? { [loadOrdinaryEnglishWords] in loadOrdinaryEnglishWords() }
     let saved = Set(savedAddresses.map { $0.lowercased() })
     var out = ""
     var copied = 0
@@ -179,7 +175,7 @@ extension InverseTextNormalizer {
     for m in matches {
       guard
         joins(
-          m, previousJoinEnd: previousJoinEnd, saved: saved, resolveWords: resolveWords)
+          m, previousJoinEnd: previousJoinEnd, saved: saved, resolveWords: resolve)
       else {
         continue
       }

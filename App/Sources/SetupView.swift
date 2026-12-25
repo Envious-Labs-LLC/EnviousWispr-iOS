@@ -20,13 +20,9 @@ struct SetupView: View {
           .onReceive(
             NotificationCenter.default.publisher(
               for: UIResponder.keyboardDidChangeFrameNotification)
-          ) { _ in
-            if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
-          }
+          ) { _ in showPractice(on: page) }
           // The step above gets shorter while the person is in the field below it.
-          .onChange(of: isKeyboardReady) {
-            if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
-          }
+          .onChange(of: isKeyboardReady) { showPractice(on: page) }
           // Also when the Action button started it and iOS had to open the app.
           .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in
             if isRecording { withAnimation { page.scrollTo("dictate", anchor: .center) } }
@@ -151,6 +147,10 @@ struct SetupView: View {
         .padding(12)
         .background(Color(Palette.background), in: .rect(cornerRadius: 12))
     }
+  }
+
+  private func showPractice(on page: ScrollViewProxy) {
+    if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
   }
 
   private func refresh() {

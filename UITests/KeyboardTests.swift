@@ -196,6 +196,8 @@ import XCTest
   }
 
   private func turnOnKeyboard() {
+    // As it is when the tests run again on the same iPhone.
+    if app.staticTexts["Keyboard, Done"].exists { return }
     let row = settings.buttons["Keyboards"]
     // While Settings starts for the first time on a busy Mac, iOS can land on its main page
     // instead of the app's.

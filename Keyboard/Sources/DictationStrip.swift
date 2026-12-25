@@ -9,12 +9,15 @@ final class DictationStrip: UIView {
     /// What the cross does: end the dictation, or put the message away.
     var isBusy = false
     var offersInsert = false
+    var language: LanguageSwitch?
   }
 
   var onClose: (() -> Void)?
   var onInsert: (() -> Void)?
+  var onLanguage: (() -> Void)?
 
   private let status = UILabel()
+  private let language = UIButton(configuration: .gray())
   private let close = UIButton(configuration: .plain())
   private let insert = UIButton(configuration: .filled())
 
@@ -44,7 +47,20 @@ final class DictationStrip: UIView {
     insert.setContentHuggingPriority(.required, for: .horizontal)
     insert.addAction(UIAction { [weak self] _ in self?.onInsert?() }, for: .touchUpInside)
 
-    let row = UIStackView(arrangedSubviews: [close, status, insert])
+    language.configuration?.cornerStyle = .capsule
+    language.configuration?.buttonSize = .small
+    language.configuration?.baseForegroundColor = .label
+    // Tappable over the whole height of the strip, and drawn smaller.
+    language.configuration?.background.backgroundInsets = NSDirectionalEdgeInsets(
+      top: 6, leading: 0, bottom: 6, trailing: 0)
+    language.configuration?.titleLineBreakMode = .byTruncatingTail
+    language.setContentCompressionResistancePriority(.required - 1, for: .horizontal)
+    language.setContentHuggingPriority(.required, for: .horizontal)
+    language.accessibilityIdentifier = "language"
+    language.isHidden = true
+    language.addAction(UIAction { [weak self] _ in self?.onLanguage?() }, for: .touchUpInside)
+
+    let row = UIStackView(arrangedSubviews: [close, status, language, insert])
     row.alignment = .center
     row.spacing = 4
     row.frame = bounds
@@ -56,6 +72,13 @@ final class DictationStrip: UIView {
     let width = close.widthAnchor.constraint(equalToConstant: 44)
     width.priority = .required - 1
     width.isActive = true
+    for size in [
+      language.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+      language.heightAnchor.constraint(equalTo: row.heightAnchor),
+    ] {
+      size.priority = .required - 1
+      size.isActive = true
+    }
   }
 
   @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -74,6 +97,12 @@ final class DictationStrip: UIView {
     close.accessibilityLabel =
       state.isBusy ? String(localized: "Cancel dictation") : String(localized: "Dismiss")
     insert.isHidden = !state.offersInsert
+    language.isHidden = state.language == nil
+    // Set only when it changes: this runs several times a second while the keyboard listens.
+    if let choice = state.language, language.configuration?.title != choice.title {
+      language.configuration?.title = choice.title
+      language.accessibilityLabel = choice.spokenName
+    }
   }
 }
 
@@ -112,7 +141,7 @@ extension DictationStrip.State {
     case .languageNotReady:
       String(localized: "Open the EnviousWispr app to download your language")
     case .languageNotSupported:
-      String(localized: "Dictation is not available in your language yet")
+      String(localized: "This language is not supported. Choose another in EnviousWispr")
     case .transcriptionFailed:
       String(localized: "That failed. Tap the microphone to try your words again")
     }

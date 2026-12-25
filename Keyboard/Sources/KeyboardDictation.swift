@@ -11,6 +11,22 @@ import os
   private(set) var session: DictationSession?
   /// Words from a recording the person left, until they tap Insert.
   var waitingText: String? { session?.waitingText }
+  /// Languages whose files are on the iPhone. The keyboard never downloads one.
+  private var downloaded: Set<String> = []
+  @ObservationIgnored private let choice = DictationSetup.choice
+
+  /// Beside "Listening", for someone who speaks more than one language.
+  var languageSwitch: LanguageSwitch? {
+    guard let session, session.isRecording else { return nil }
+    return LanguageSwitch(
+      current: session.locale, languages: choice.languages,
+      downloaded: downloaded)
+  }
+
+  func switchLanguage() {
+    guard let next = languageSwitch?.next else { return }
+    session?.switchLanguage(to: next, saving: choice)
+  }
 
   @ObservationIgnored private var microphone: WebMicrophone?
   /// The keyboard on screen.
@@ -31,6 +47,8 @@ import os
       prepareToRecord(in: keyboard.view)
     }
     Task { await session?.recover() }
+    // The app may have downloaded one since this keyboard was last up.
+    Task { downloaded = await DictationSetup.languages.downloaded() }
   }
 
   /// Leaving mid-sentence keeps the words. They wait behind Insert, even back in the same field.
@@ -59,7 +77,7 @@ import os
     } else {
       self.keyboard = keyboard
       field = keyboard.textDocumentProxy.documentIdentifier
-      session.start(locale: .current)
+      session.start(locale: choice.current)
     }
   }
 

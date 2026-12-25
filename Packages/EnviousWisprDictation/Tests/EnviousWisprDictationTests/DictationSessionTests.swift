@@ -215,6 +215,18 @@ import Testing
     #expect(microphone.calls == [.start, .cancel])
   }
 
+  @Test func theLanguageCannotChangeOnceTheRecordingEnded() async {
+    let speech = FakeSpeech(.success("Hello there."))
+    let session = session(speech)
+    session.start(locale: english)
+    microphone.speak()
+    session.finish()
+    session.use(Locale(identifier: "es_ES"))
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(speech.heardLanguages == ["en_US"])
+  }
+
   @Test func failedTranscriptionKeepsTheAudioForRetry() async {
     let speech = FakeSpeech(.failure(.unreadableAudio), .success("Second time lucky."))
     let session = session(speech)

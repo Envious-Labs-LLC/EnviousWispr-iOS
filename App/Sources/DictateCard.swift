@@ -13,18 +13,11 @@ struct DictateCard: View {
         "Your words go to the clipboard, and the EnviousWispr keyboard offers to insert them. To start from anywhere, add EnviousWispr to Control Center or the Action button."
       )
       .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-      HStack(spacing: 12) {
-        Button(action: toggle) { Label(action, systemImage: icon) }
-          .buttonStyle(.borderedProminent)
-          .foregroundStyle(Color(Palette.onAccent))
-          .disabled(session.isWriting)
-          // Or the microphone hears VoiceOver.
-          .accessibilityAddTraits(session.isRecording ? [] : .startsMediaSession)
-        if session.isRecording || session.isWriting {
-          Button("Cancel", action: dictation.cancel)
-        } else if session.unfinishedAudio != nil {
-          Button("Keep in History", action: dictation.cancel)
-        }
+      // Side by side when they fit: a small iPhone or large text has no room for all of them.
+      ViewThatFits(in: .horizontal) {
+        // At their own widths: an `HStack` left to itself squeezes the first one.
+        HStack(spacing: 12) { buttons }.fixedSize(horizontal: true, vertical: false)
+        VStack(alignment: .leading, spacing: 12) { buttons }
       }
       if let status {
         Text(status)
@@ -41,6 +34,26 @@ struct DictateCard: View {
       }
     }
     .announcing(outcome)
+  }
+
+  @ViewBuilder private var buttons: some View {
+    Button(action: toggle) { Label(action, systemImage: icon) }
+      .buttonStyle(.borderedProminent)
+      .foregroundStyle(Color(Palette.onAccent))
+      .disabled(session.isWriting)
+      // Or the microphone hears VoiceOver.
+      .accessibilityAddTraits(session.isRecording ? [] : .startsMediaSession)
+    if session.isRecording || session.isWriting {
+      Button("Cancel", action: dictation.cancel)
+    } else if session.unfinishedAudio != nil {
+      Button("Keep in History", action: dictation.cancel)
+    }
+    if let language = dictation.languageSwitch {
+      Button(language.title, action: dictation.switchLanguage)
+        .buttonStyle(.bordered)
+        .accessibilityLabel(language.spokenName)
+        .accessibilityIdentifier("language")
+    }
   }
 
   /// Nothing while it records, because the microphone would hear it.

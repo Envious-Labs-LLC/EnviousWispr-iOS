@@ -48,6 +48,11 @@ final class KeyboardViewController: UIInputViewController {
     keys.onEdit = { [weak self] in self?.typed() }
     keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
     strip.onClose = { [weak self] in self?.closeStrip() }
+    strip.onLanguage = { [weak self] in
+      guard let self else { return }
+      dictation.switchLanguage()
+      setNeedsUpdateProperties()
+    }
     strip.onInsert = { [weak self] in
       guard let self else { return }
       dictation.insertWaitingText(in: self)
@@ -105,12 +110,13 @@ final class KeyboardViewController: UIInputViewController {
     super.updateProperties()
     let phase = dictation.session?.phase ?? .idle
     keys.microphoneState = microphoneState(in: phase)
-    let state =
+    var state =
       explainsFullAccess && !hasFullAccess
       ? .needsFullAccess
       : DictationStrip.State(
         phase: phase, hasWaitingText: dictation.waitingText != nil,
         polishProblem: dictation.session?.polishProblem)
+    state?.language = dictation.languageSwitch
     strip.show(state)
     keys.stripContent = state == nil ? nil : strip
   }

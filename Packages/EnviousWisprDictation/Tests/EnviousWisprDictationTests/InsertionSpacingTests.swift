@@ -13,6 +13,11 @@ struct InsertionSpacingTests {
       ("(", "aside", "aside"),
       ("wait", ", what", ", what"),
       ("word", "", ""),
+      ("你好。", "再见。", "再见。"),
+      ("こんにちは", "元気ですか", "元気ですか"),
+      ("สวัสดี", "ครับ", "ครับ"),
+      ("안녕하세요.", "반갑습니다.", " 반갑습니다."),
+      ("你好", "Hello", " Hello"),
     ] as [(String?, String, String)])
   func joins(before: String?, text: String, expected: String) {
     #expect(InsertionSpacing.text(text, after: before) == expected)

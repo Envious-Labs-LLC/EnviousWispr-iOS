@@ -1,0 +1,344 @@
+import Foundation
+import Synchronization
+import Testing
+
+@testable import EnviousWisprDictation
+
+private let english = Locale(identifier: "en-US")
+private let british = Locale(identifier: "en-GB")
+private let spanish = Locale(identifier: "es-ES")
+private let german = Locale(identifier: "de-DE")
+
+/// A set of saved settings of its own for one test, gone when the test ends.
+private final class Saved {
+  let name = "language-tests-\(UUID().uuidString)"
+  let defaults: UserDefaults
+
+  init() throws { defaults = try #require(UserDefaults(suiteName: name)) }
+
+  deinit { defaults.removePersistentDomain(forName: name) }
+
+  func choice(iPhone: Locale = english) -> SpeechChoice {
+    SpeechChoice(defaults: defaults, preferred: iPhone)
+  }
+}
+
+struct SpeechChoiceTests {
+  private let saved: Saved
+
+  init() throws { saved = try Saved() }
+
+  @Test func followsTheIPhoneUntilSomethingIsPicked() {
+    #expect(saved.choice(iPhone: spanish).current.bcp47 == "es-ES")
+    #expect(saved.choice(iPhone: german).current.bcp47 == "de-DE")
+    #expect(saved.choice().languages.isEmpty)
+  }
+
+  /// A language set for the app alone may not reach the keyboard's process.
+  @Test func theKeyboardListensInTheLanguageTheAppShows() {
+    saved.choice(iPhone: spanish).noteIPhoneLanguage()
+    let keyboard = saved.choice(iPhone: english)
+    #expect(keyboard.current.bcp47 == "es-ES")
+  }
+
+  @Test func aSecondLanguageStaysBesideTheFirst() {
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    #expect(choice.languages.map(\.bcp47) == ["en-US", "es-ES"])
+    #expect(choice.current.bcp47 == "es-ES")
+    choice.use(english, beside: english)
+    #expect(choice.languages.map(\.bcp47) == ["en-US", "es-ES"], "the order does not change")
+    #expect(choice.current.bcp47 == "en-US")
+  }
+
+  @Test func holdsThreeAndNoMore() {
+    let choice = saved.choice()
+    for locale in [spanish, german, british] { choice.use(locale, beside: english) }
+    #expect(choice.languages.map(\.bcp47) == ["en-US", "es-ES", "de-DE"])
+    #expect(choice.current.bcp47 == "de-DE")
+  }
+
+  @Test func withOnlyTheIPhonesLanguageLeftItFollowsTheIPhoneAgain() {
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.remove(spanish, iPhone: english)
+    #expect(choice.languages.isEmpty)
+    #expect(saved.choice(iPhone: german).current.bcp47 == "de-DE")
+  }
+
+  @Test func removingTheLanguageInUseUsesAnother() {
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(german)
+    choice.remove(german, iPhone: english)
+    #expect(choice.current.bcp47 == "en-US")
+    #expect(choice.languages.map(\.bcp47) == ["en-US", "es-ES"])
+  }
+}
+
+struct LanguageSwitchTests {
+  private func button(
+    _ current: Locale, _ languages: [Locale], downloaded: [Locale]? = nil
+  ) -> LanguageSwitch? {
+    LanguageSwitch(
+      current: current, languages: languages,
+      downloaded: Set((downloaded ?? languages).map(\.bcp47)))
+  }
+
+  @Test func oneLanguageNeedsNoButton() {
+    #expect(button(english, [english]) == nil)
+    #expect(button(english, []) == nil)
+  }
+
+  @Test func showsTheLanguageInItsOwnWordsAndSaysItInTheApps() throws {
+    let button = try #require(button(spanish, [english, spanish]))
+    #expect(button.title == "Español")
+    #expect(button.spokenName == "Language: Spanish")
+    #expect(button.next.bcp47 == "en-US")
+  }
+
+  @Test func namesTheRegionOnlyWhenTwoShareALanguage() {
+    let languages = [english, british, spanish]
+    #expect(button(english, languages)?.title == "English (US)")
+    #expect(button(british, languages)?.title == "English (UK)")
+    #expect(button(british, languages)?.spokenName == "Language: English, United Kingdom")
+    #expect(button(spanish, languages)?.title == "Español")
+  }
+
+  @Test func goesRoundThoseOnTheIPhone() {
+    let languages = [english, spanish, german]
+    #expect(button(english, languages)?.next.bcp47 == "es-ES")
+    #expect(button(german, languages)?.next.bcp47 == "en-US")
+    #expect(button(english, languages, downloaded: [english, german])?.next.bcp47 == "de-DE")
+    #expect(button(english, languages, downloaded: [english]) == nil)
+  }
+}
+
+struct DownloadProblemTests {
+  @Test(
+    arguments: [
+      (NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), .offline),
+      (NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError), .noSpace),
+      (
+        NSError(
+          domain: "Apple", code: 1,
+          userInfo: [
+            NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+          ]), .noSpace
+      ),
+      (NSError(domain: "Apple", code: 1), .other),
+    ] as [(NSError, DownloadProblem)])
+  func saysWhy(error: NSError, expected: DownloadProblem) {
+    #expect(DownloadProblem(error, isOnline: true) == expected)
+  }
+
+  @Test func anUnknownFailureWithoutANetworkIsTheNetwork() {
+    #expect(DownloadProblem(NSError(domain: "Apple", code: 1), isOnline: false) == .offline)
+  }
+}
+
+/// Apple's side, told what to do by each test.
+private final class FakeLanguages: SpeechLanguageSource {
+  private struct State {
+    var downloaded: Set<String>
+    var arriving: Set<String> = []
+    var failure: NSError?
+    var downloads: [String] = []
+  }
+  private let state: Mutex<State>
+  private let pause: ManualPause?
+  private let all = [english, british, spanish, german]
+
+  var downloads: [String] { state.withLock { $0.downloads } }
+
+  init(downloaded: [Locale] = [english], pause: ManualPause? = nil) {
+    state = Mutex(State(downloaded: Set(downloaded.map(\.bcp47))))
+    self.pause = pause
+  }
+
+  func fail(with error: NSError?) { state.withLock { $0.failure = error } }
+  func arrive(_ locale: Locale) { state.withLock { _ = $0.downloaded.insert(locale.bcp47) } }
+  func lose(_ locale: Locale) { state.withLock { _ = $0.downloaded.remove(locale.bcp47) } }
+
+  func supported() async -> [Locale] { all }
+
+  func heard(as locale: Locale) async -> Locale? {
+    all.first { $0.bcp47 == locale.bcp47 }
+      ?? all.first { $0.language.languageCode == locale.language.languageCode }
+  }
+
+  func downloaded() async -> Set<String> { state.withLock { $0.downloaded } }
+
+  func readiness(of locale: Locale) async -> SpeechLanguage.Readiness {
+    state.withLock { state in
+      if state.downloaded.contains(locale.bcp47) { return .ready }
+      return state.arriving.contains(locale.bcp47) ? .downloading : .needsDownload
+    }
+  }
+
+  func download(
+    _ locale: Locale, keeping: [Locale], progress: @escaping @Sendable (Double) -> Void
+  ) async throws {
+    state.withLock { $0.downloads.append(locale.bcp47) }
+    progress(0.5)
+    try await pause?(.seconds(1))
+    if let failure = state.withLock({ $0.failure }) { throw failure }
+    arrive(locale)
+  }
+}
+
+@MainActor struct LanguageListTests {
+  private let saved: Saved
+
+  init() throws { saved = try Saved() }
+
+  private func list(_ source: FakeLanguages, iPhone: Locale = english) -> LanguageList {
+    LanguageList(choice: saved.choice(iPhone: iPhone), source: source, isOnline: { true })
+  }
+
+  @Test func asksForNothingWhenTheIPhonesLanguageIsThere() async {
+    let list = list(FakeLanguages())
+    await list.refresh()
+    #expect(list.need == .nothing)
+    #expect(list.yours.map(\.bcp47) == ["en-US"])
+    #expect(!list.canRemove)
+  }
+
+  @Test func asksToDownloadTheIPhonesLanguage() async {
+    let source = FakeLanguages()
+    let list = list(source, iPhone: spanish)
+    await list.refresh()
+    #expect(list.need == .download)
+    #expect(await list.download(spanish))
+    #expect(list.need == .nothing)
+    #expect(saved.choice().languages.isEmpty, "the iPhone's language alone is not a pick")
+  }
+
+  @Test func offersTheListWhenAppleCannotWriteTheIPhonesLanguage() async {
+    let list = list(FakeLanguages(), iPhone: Locale(identifier: "tlh"))
+    await list.refresh()
+    #expect(list.need == .unsupported)
+    #expect(await list.use(english))
+    #expect(list.need == .nothing)
+    #expect(list.yours.map(\.bcp47) == ["en-US"])
+  }
+
+  @Test func showsHowFarADownloadGot() async {
+    let pause = ManualPause()
+    let list = list(FakeLanguages(pause: pause), iPhone: spanish)
+    await list.refresh()
+    let done = Task { await list.download(spanish) }
+    #expect(await eventually { list.need == .downloading(0.5) })
+    pause.elapse(.seconds(1))
+    #expect(await done.value)
+    #expect(list.need == .nothing)
+  }
+
+  @Test(arguments: [
+    (NSURLErrorDomain, NSURLErrorNotConnectedToInternet, DownloadProblem.offline),
+    (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError, DownloadProblem.noSpace),
+    ("Apple", 1, DownloadProblem.other),
+  ])
+  func keepsSayingWhyUntilItWorks(domain: String, code: Int, problem: DownloadProblem) async {
+    let source = FakeLanguages()
+    let list = list(source, iPhone: spanish)
+    await list.refresh()
+    source.fail(with: NSError(domain: domain, code: code))
+    #expect(await list.download(spanish) == false)
+    #expect(list.need == .failed(problem))
+    // Coming back to the app must not forget it while the files are still missing.
+    await list.refresh()
+    #expect(list.need == .failed(problem))
+    source.arrive(spanish)
+    await list.refresh()
+    #expect(list.need == .nothing)
+  }
+
+  @Test func aLanguageThatDidNotDownloadIsNotPicked() async {
+    let source = FakeLanguages()
+    let list = list(source)
+    await list.refresh()
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    #expect(await list.use(spanish) == false)
+    #expect(list.current.bcp47 == "en-US")
+    #expect(list.problems["es-ES"] == .other)
+    source.fail(with: nil)
+    #expect(await list.use(spanish))
+    #expect(list.current.bcp47 == "es-ES")
+    #expect(list.yours.map(\.bcp47) == ["en-US", "es-ES"])
+    #expect(list.problems.isEmpty)
+    #expect(source.downloads == ["es-ES", "es-ES"])
+  }
+
+  @Test func aDownloadThatEndsAfterALaterTapOnlyAddsItsLanguage() async {
+    let pause = ManualPause()
+    let list = list(FakeLanguages(downloaded: [english, spanish], pause: pause))
+    await list.refresh()
+    let slow = Task { await list.use(german) }
+    #expect(await eventually { list.need(of: german) == .downloading(0.5) })
+    #expect(await list.use(spanish))
+    pause.elapse(.seconds(1))
+    #expect(await slow.value == false)
+    #expect(list.current.bcp47 == "es-ES")
+    #expect(list.yours.map(\.bcp47) == ["en-US", "es-ES", "de-DE"])
+  }
+
+  @Test func aSwitchOnTheKeyboardWinsOverADownloadThatEndsLater() async {
+    let pause = ManualPause()
+    saved.choice().use(spanish, beside: english)
+    let list = list(FakeLanguages(downloaded: [english, spanish], pause: pause))
+    await list.refresh()
+    let slow = Task { await list.use(german) }
+    #expect(await eventually { list.need(of: german) == .downloading(0.5) })
+    // The keyboard writes the same settings from its own process.
+    saved.choice().use(english)
+    pause.elapse(.seconds(1))
+    #expect(await slow.value == false)
+    #expect(saved.choice().current.bcp47 == "en-US")
+    #expect(saved.choice().languages.map(\.bcp47) == ["en-US", "es-ES", "de-DE"])
+  }
+
+  @Test func aSecondTapOnADownloadingLanguageStillPicksIt() async {
+    let pause = ManualPause()
+    let list = list(FakeLanguages(pause: pause))
+    await list.refresh()
+    let slow = Task { await list.use(german) }
+    #expect(await eventually { list.need(of: german) == .downloading(0.5) })
+    #expect(await list.use(german) == false)
+    pause.elapse(.seconds(1))
+    #expect(await slow.value)
+    #expect(list.current.bcp47 == "de-DE")
+  }
+
+  @Test func aLanguageSwipedAwayWhileItDownloadsStaysAway() async {
+    let pause = ManualPause()
+    saved.choice().use(german, beside: english)
+    let list = list(FakeLanguages(pause: pause))
+    await list.refresh()
+    let slow = Task { await list.use(german) }
+    #expect(await eventually { list.need(of: german) == .downloading(0.5) })
+    await list.remove(german)
+    pause.elapse(.seconds(1))
+    #expect(await slow.value == false)
+    #expect(list.yours.map(\.bcp47) == ["en-US"])
+    #expect(saved.choice().languages.isEmpty)
+  }
+
+  @Test func aLanguageAddedAgainDoesNotTakeOver() async {
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.remove(spanish, iPhone: english)
+    choice.add(spanish, beside: english)
+    #expect(choice.current.bcp47 == "en-US")
+  }
+
+  @Test func saysSoWhenAppleThrewTheFilesAway() async {
+    let source = FakeLanguages(downloaded: [english, spanish])
+    let list = list(source)
+    await list.refresh()
+    #expect(await list.use(spanish))
+    source.lose(spanish)
+    await list.refresh()
+    #expect(list.need == .download)
+  }
+}

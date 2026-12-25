@@ -5,7 +5,7 @@ import Testing
 
 @Suite("TextCleanup Pipeline")
 struct TextCleanupTests {
-  private static let englishDefault = TextCleanupOptions(language: "en")
+  private static let englishDefault = TextCleanupOptions(language: "en", spokenPunctuation: true)
   private static let englishFillersOnly = TextCleanupOptions(
     language: "en",
     removeFillers: true,
@@ -199,17 +199,23 @@ struct TextCleanupTests {
 
   @Test("Empty/whitespace inputs and BCP-47/underscore locale normalization work cleanly")
   func emptyWhitespaceAndLocaleNormalization() {
-    let englishUS = TextCleanup(options: TextCleanupOptions(language: "en-US"))
+    let englishUS = TextCleanup(
+      options: TextCleanupOptions(language: "en-US", spokenPunctuation: true)
+    )
     #expect(englishUS.clean("") == "")
     #expect(englishUS.clean("   \n\t  ") == "")
     #expect(englishUS.clean("um hello comma twenty three period") == "hello, 23.")
 
-    let germanDE = TextCleanup(options: TextCleanupOptions(language: "de_DE"))
+    let germanDE = TextCleanup(
+      options: TextCleanupOptions(language: "de_DE", spokenPunctuation: true)
+    )
     #expect(germanDE.clean("Ich glaube er kommt morgen") == "Ich glaube er kommt morgen")
     #expect(germanDE.clean("Hallo Diktiere Punkt Welt") == "Hallo. Welt")
     #expect(germanDE.clean("Hallo Punkt Welt") == "Hallo Punkt Welt")
 
-    let spanishMX = TextCleanup(options: TextCleanupOptions(language: "es-MX"))
+    let spanishMX = TextCleanup(
+      options: TextCleanupOptions(language: "es-MX", spokenPunctuation: true)
+    )
     #expect(spanishMX.clean("um hola Añade coma mundo") == "hola, mundo")
     #expect(spanishMX.clean("hola coma mundo") == "hola coma mundo")
   }
@@ -220,20 +226,20 @@ struct TextCleanupTests {
 
     let dutch = TextCleanup(
       dictionary: entries,
-      options: TextCleanupOptions(language: "nl-NL")
+      options: TextCleanupOptions(language: "nl-NL", spokenPunctuation: true)
     )
     #expect(dutch.clean("swiftui period comma") == "SwiftUI period comma")
     #expect(dutch.clean("Er is een probleem") == "Er is een probleem")
 
     let japanese = TextCleanup(
       dictionary: entries,
-      options: TextCleanupOptions(language: "ja-JP")
+      options: TextCleanupOptions(language: "ja-JP", spokenPunctuation: true)
     )
     #expect(japanese.clean("swiftui period comma") == "SwiftUI period comma")
 
     let emptyLang = TextCleanup(
       dictionary: entries,
-      options: TextCleanupOptions(language: "")
+      options: TextCleanupOptions(language: "", spokenPunctuation: true)
     )
     // baseLanguage == nil -> englishVetoed: true protects er/um while stripping uh and running custom words.
     #expect(emptyLang.clean("uh swiftui er um period comma") == "SwiftUI er um period comma")
@@ -340,7 +346,27 @@ struct TextCleanupTests {
     #expect(fullCleanup.clean("Set opacity in 20 .5") == "Set opacity in 20.5")
   }
 
-  // MARK: - 6. OrdinaryEnglishWords Lazy-Loading & Polish Boundary Safeguards
+  @Test(
+    "spokenPunctuation defaults to false (#1794) while fillers, custom words, and normalization stay active"
+  )
+  func spokenPunctuationDefaultsToFalse() {
+    let options = TextCleanupOptions(language: "en")
+    #expect(options.spokenPunctuation == false)
+
+    let cleanup = TextCleanup(
+      dictionary: [CustomWordEntry(word: "SwiftUI")],
+      options: options
+    )
+
+    #expect(cleanup.clean("The grace period expires.") == "The grace period expires.")
+    #expect(cleanup.clean("The period was long.") == "The period was long.")
+    #expect(cleanup.clean("New line.") == "New line.")
+    #expect(cleanup.clean("um I used swiftui twenty three times") == "I used SwiftUI 23 times")
+    #expect(cleanup.clean("voxen at northwind.com") == "voxen@northwind.com")
+    #expect(cleanup.clean("voxen.gmail.com") == "voxen@gmail.com")
+  }
+
+  // MARK: - 6. OrdinaryEnglishWords Lazy-Loading & Module Boundary Safeguards
 
   private final class OrdinaryWordsLoadCounter: @unchecked Sendable {
     private let lock = NSLock()
@@ -403,37 +429,46 @@ struct TextCleanupTests {
   }
 
   #if os(macOS)
-    @Test("Polish sources never reference OrdinaryEnglishWords or ordinary-words")
-    func polishSourcesHaveZeroOrdinaryWordsReferences() throws {
+    @Test(
+      "Polish, Dictionary, and History sources never reference OrdinaryEnglishWords or ordinary-words"
+    )
+    func nonTextCleanupModulesHaveZeroOrdinaryWordsReferences() throws {
       let packageRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .deletingLastPathComponent()
-      let polishDir =
+      let coreRoot =
         packageRoot
         .appendingPathComponent("Sources", isDirectory: true)
         .appendingPathComponent("EnviousWisprCore", isDirectory: true)
-        .appendingPathComponent("Polish", isDirectory: true)
-      let enumerator = try #require(
-        FileManager.default.enumerator(
-          at: polishDir,
-          includingPropertiesForKeys: [.isRegularFileKey]
+
+      for moduleFolder in ["Polish", "Dictionary", "History"] {
+        let dirURL = coreRoot.appendingPathComponent(moduleFolder, isDirectory: true)
+        let enumerator = try #require(
+          FileManager.default.enumerator(
+            at: dirURL,
+            includingPropertiesForKeys: [.isRegularFileKey]
+          ),
+          "Missing expected source directory \(moduleFolder)"
         )
-      )
 
-      var swiftFiles: [URL] = []
-      for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
-        swiftFiles.append(fileURL)
-      }
-      #expect(swiftFiles.isEmpty == false)
-
-      for fileURL in swiftFiles.sorted(by: { $0.path < $1.path }) {
-        let source = try String(contentsOf: fileURL, encoding: .utf8)
+        var swiftFiles: [URL] = []
+        for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+          swiftFiles.append(fileURL)
+        }
         #expect(
-          source.contains("OrdinaryEnglishWords") == false
-            && source.contains("ordinary-words") == false,
-          "Unexpected ordinary-words reference in \(fileURL.lastPathComponent)"
+          swiftFiles.isEmpty == false,
+          "Expected Swift source files under \(moduleFolder)"
         )
+
+        for fileURL in swiftFiles.sorted(by: { $0.path < $1.path }) {
+          let source = try String(contentsOf: fileURL, encoding: .utf8)
+          #expect(
+            source.contains("OrdinaryEnglishWords") == false
+              && source.contains("ordinary-words") == false,
+            "Unexpected ordinary-words reference in \(moduleFolder)/\(fileURL.lastPathComponent)"
+          )
+        }
       }
     }
   #endif

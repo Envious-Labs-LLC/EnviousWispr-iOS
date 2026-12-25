@@ -1,6 +1,6 @@
-# Ported Deterministic Cleanup and BYOK Cloud Polish from EnviousWispr (macOS)
+# Ported Deterministic Cleanup, BYOK Polish, Dictionary, and History from EnviousWispr (macOS)
 
-This document records the macOS source provenance, exact commit SHAs, iPhone adaptations, memory-safety omissions, and third-party resource attributions for `Packages/EnviousWisprCore/` (`TextCleanup` in PR B and `Polish` / Keychain in PR C).
+This document records the macOS source provenance, exact commit SHAs, iPhone adaptations, memory-safety omissions, and third-party resource attributions for `Packages/EnviousWisprCore/` (`TextCleanup` in PR B, `Polish` / Keychain in PR C, and `Dictionary` / `History` in PR D).
 
 ## Public Entry Point
 
@@ -80,6 +80,21 @@ All source commit SHAs below were read from `/Users/m4pro_sv/Developer/EnviousLa
 
 - **Model catalogs, discovery, and OAuth:** 83-model JSON catalog (`CloudModelList`), `LLMModelCapabilities`, `LLMModelDiscovery`, ChatGPT-plan OAuth, fast-attempt runners, and SSE streaming.
 - **Local engines, retries, and telemetry:** `OllamaConnector`, `AppleIntelligenceConnector`, `EGOneConnector`, `S1MiniConnector`, `LLMRetryPolicy`, `LLMTaskMetricsCollector`, `OutputClassifier*`, `AppLogger`, and Sentry/PostHog hooks.
+
+## Dictionary, History, and Cleanup Defaults (`PR D`)
+
+- **`TextCleanupOptions` default (`#1794`):** `spokenPunctuation` defaults to `false` (matching macOS `Sources/EnviousWisprServices/SettingsDefaultValues.swift`, SHA `26818bf89ee40202e042a06cab94ad87fd3cb048`), so uncustomized dictations preserve content words such as `"period"` unless the user opts in.
+- **Shared Custom Dictionary (`CustomDictionaryStore`, `CustomWordRecord`, `CustomDictionaryError`):** Exposes side-effect-free initialization (`init(fileURL:)`, `init(rootURL:)`, `init?(appGroup:)`), lock-free keyboard extension reads (`readRecords()`, `readCleanupEntries()`), and bounded `flock` + `performExpiringActivity` mutations (`add`, `upsert`, `update`, `remove`, `quarantineCorruptedFile`) failing closed on unreadable or corrupted versioned JSON (`schemaVersion == 1`).
+- **One-Write Delivery & History Manager (`DictationStore.finishDelivery(claim:raw:final:)`, `DictationHistory`, `DictationHistoryItem`, `DictationHistoryStatus`, `DictationHistoryFilter`, `DictationHistoryError`):** Adds an atomic one-write `.captured`/`.failed`/`.ready` -> `.delivered` finalization seam for immediate keyboard dictations, and builds filterable/searchable history queries, audio-retry claims (`beginAudioRetry`), deterministic re-clean (`reclean`), non-blocking cloud re-polish (`repolish`, zero locks held across `await`), delivery confirmation (`markDelivered`), guarded deletion (`delete`, `clearDelivered`), and expiration cleanup (`purgeExpired`) over `DictationStore` without altering `DictationRecord` schema v1.
+
+### PR D Mac Source Provenance Table
+
+All source commit SHAs below were read from `/Users/m4pro_sv/Developer/EnviousLabs/EnviousWispr` (`git log -1 --format=%H -- <path>`).
+
+| Mac Source Path | Commit SHA | Destination Path (`Packages/EnviousWisprCore/`) | Adaptation / Notes |
+|---|---|---|---|
+| `Sources/EnviousWisprServices/SettingsDefaultValues.swift` | `26818bf89ee40202e042a06cab94ad87fd3cb048` | `Sources/EnviousWisprCore/TextCleanup/TextCleanup.swift` | Aligned `TextCleanupOptions.init` default `spokenPunctuation` to `false` (`#1794`). |
+| `Sources/EnviousWisprPostProcessing/CustomWordsFileStore.swift` | `211aa4b153a8b325ecdb403e98c718135ca27605` | `Sources/EnviousWisprCore/Dictionary/CustomDictionaryStore.swift` | Ported fail-closed read semantics, lock-free reads (no directory creation or `.lock` files), companion `flock` mutations, unique `.corrupted-<UUID>` quarantine, and atomic temp+rename writes via `DurableFileIO`; adapted to `CustomWordRecord` / `CustomWordEntry` with case-insensitive uniqueness and alias deduplication; stripped `AppLogger`, legacy array migrations, built-in vocabulary packs, and `CustomWordsPersistenceError`. |
 
 ## Third-Party Resource Attribution (SCOWL)
 

@@ -171,7 +171,7 @@ private final class InProcessLockTable: @unchecked Sendable {
 }
 
 enum DurableFileIO {
-  private static let lockActivityReason = "EnviousWisprCore.DictationStore.lock"
+  private static let defaultLockActivityReason = "EnviousWisprCore.DictationStore.lock"
 
   static let defaultExpiringActivityRunner: ExpiringActivityRunner = { reason, handler in
     #if os(iOS)
@@ -206,10 +206,11 @@ enum DurableFileIO {
     lockURL: URL,
     timeout: TimeInterval = 1.0,
     expiringActivityRunner: @escaping ExpiringActivityRunner = defaultExpiringActivityRunner,
+    activityReason: String = defaultLockActivityReason,
     _ body: @escaping @Sendable () throws -> T
   ) throws -> T {
     try ExpiringLockBox<T>().run(
-      reason: lockActivityReason,
+      reason: activityReason,
       using: expiringActivityRunner
     ) { isExpired in
       if isExpired() {
@@ -273,10 +274,11 @@ enum DurableFileIO {
   static func tryRemovingOrphanLockFile(
     at lockURL: URL,
     whenMissing recordURL: URL,
-    expiringActivityRunner: @escaping ExpiringActivityRunner = defaultExpiringActivityRunner
+    expiringActivityRunner: @escaping ExpiringActivityRunner = defaultExpiringActivityRunner,
+    activityReason: String = defaultLockActivityReason
   ) -> Bool {
     (try? ExpiringLockBox<Bool>().run(
-      reason: lockActivityReason,
+      reason: activityReason,
       using: expiringActivityRunner
     ) { isExpired in
       if isExpired() {

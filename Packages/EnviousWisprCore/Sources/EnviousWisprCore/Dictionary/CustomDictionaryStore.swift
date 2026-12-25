@@ -1,0 +1,382 @@
+import Foundation
+
+public struct CustomWordRecord: Identifiable, Codable, Equatable, Hashable, Sendable {
+  public let id: UUID
+  public let word: String
+  public let aliases: [String]
+  public let caseSensitive: Bool
+  public let createdAt: Date
+  public let updatedAt: Date
+
+  public init(
+    id: UUID = UUID(),
+    word: String,
+    aliases: [String] = [],
+    caseSensitive: Bool = false,
+    createdAt: Date,
+    updatedAt: Date
+  ) {
+    self.id = id
+    self.word = word
+    self.aliases = aliases
+    self.caseSensitive = caseSensitive
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+  }
+
+  public var cleanupEntry: CustomWordEntry {
+    CustomWordEntry(word: word, aliases: aliases, caseSensitive: caseSensitive)
+  }
+}
+
+public enum CustomDictionaryError: Error, Equatable, Sendable {
+  case emptyWord
+  case duplicateWord(String)
+  case wordNotFound(UUID)
+  case corruptedFile
+  case busy
+}
+
+private struct CustomDictionaryFile: Codable, Sendable {
+  static let currentSchemaVersion = 1
+
+  var schemaVersion: Int
+  var words: [CustomWordRecord]
+
+  init(schemaVersion: Int = Self.currentSchemaVersion, words: [CustomWordRecord] = []) {
+    self.schemaVersion = schemaVersion
+    self.words = words
+  }
+}
+
+public final class CustomDictionaryStore: Sendable {
+  private static let lockActivityReason = "EnviousWisprCore.CustomDictionaryStore.lock"
+
+  public let fileURL: URL
+  public let lockTimeout: TimeInterval
+
+  private let expiringActivityRunner: ExpiringActivityRunner
+  private let now: @Sendable () -> Date
+
+  public init(
+    fileURL: URL,
+    lockTimeout: TimeInterval = 1.0,
+    now: @escaping @Sendable () -> Date = Date.init
+  ) {
+    self.fileURL = fileURL
+    self.lockTimeout = lockTimeout
+    self.expiringActivityRunner = DurableFileIO.defaultExpiringActivityRunner
+    self.now = now
+  }
+
+  public convenience init(
+    rootURL: URL,
+    lockTimeout: TimeInterval = 1.0,
+    now: @escaping @Sendable () -> Date = Date.init
+  ) {
+    self.init(
+      fileURL: rootURL.appendingPathComponent("custom-words.json"),
+      lockTimeout: lockTimeout,
+      now: now
+    )
+  }
+
+  public convenience init?(
+    appGroup: String,
+    lockTimeout: TimeInterval = 1.0,
+    now: @escaping @Sendable () -> Date = Date.init
+  ) {
+    let trimmedGroup = appGroup.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedGroup.isEmpty,
+      let containerURL = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: trimmedGroup
+      )
+    else {
+      return nil
+    }
+    let directory = containerURL.appendingPathComponent("Dictionary", isDirectory: true)
+    self.init(rootURL: directory, lockTimeout: lockTimeout, now: now)
+  }
+
+  package init(
+    fileURL: URL,
+    lockTimeout: TimeInterval = 1.0,
+    expiringActivityRunner: @escaping ExpiringActivityRunner,
+    now: @escaping @Sendable () -> Date = Date.init
+  ) {
+    self.fileURL = fileURL
+    self.lockTimeout = lockTimeout
+    self.expiringActivityRunner = expiringActivityRunner
+    self.now = now
+  }
+
+  // MARK: - Lock-free Reads (Keyboard Extension Safe)
+
+  public func readRecords() throws -> [CustomWordRecord] {
+    guard let file = try readFileIfPresent() else {
+      return []
+    }
+    return Self.sortedRecords(file.words)
+  }
+
+  public func readCleanupEntries() throws -> [CustomWordEntry] {
+    try readRecords().map(\.cleanupEntry)
+  }
+
+  // MARK: - Locked App Mutations
+
+  public func add(
+    word: String,
+    aliases: [String] = [],
+    caseSensitive: Bool = false
+  ) throws -> CustomWordRecord {
+    let normalized = try Self.normalize(word: word, aliases: aliases)
+
+    return try withFileLock { [self] in
+      var file = try loadFileForMutation()
+      if let existing = file.words.first(where: {
+        $0.word.lowercased() == normalized.canonicalLower
+      }) {
+        throw CustomDictionaryError.duplicateWord(existing.word)
+      }
+
+      let timestamp = now()
+      let record = CustomWordRecord(
+        id: UUID(),
+        word: normalized.word,
+        aliases: normalized.aliases,
+        caseSensitive: caseSensitive,
+        createdAt: timestamp,
+        updatedAt: timestamp
+      )
+      file.words.append(record)
+      file.words = Self.sortedRecords(file.words)
+      try saveFile(file)
+      return record
+    }
+  }
+
+  public func upsert(
+    word: String,
+    aliases: [String] = [],
+    caseSensitive: Bool = false
+  ) throws -> CustomWordRecord {
+    let normalized = try Self.normalize(word: word, aliases: aliases)
+
+    return try withFileLock { [self] in
+      var file = try loadFileForMutation()
+      let timestamp = now()
+      let result: CustomWordRecord
+
+      if let index = file.words.firstIndex(where: {
+        $0.word.lowercased() == normalized.canonicalLower
+      }) {
+        let existing = file.words[index]
+        let updated = CustomWordRecord(
+          id: existing.id,
+          word: normalized.word,
+          aliases: normalized.aliases,
+          caseSensitive: caseSensitive,
+          createdAt: existing.createdAt,
+          updatedAt: timestamp
+        )
+        file.words[index] = updated
+        result = updated
+      } else {
+        let created = CustomWordRecord(
+          id: UUID(),
+          word: normalized.word,
+          aliases: normalized.aliases,
+          caseSensitive: caseSensitive,
+          createdAt: timestamp,
+          updatedAt: timestamp
+        )
+        file.words.append(created)
+        result = created
+      }
+
+      file.words = Self.sortedRecords(file.words)
+      try saveFile(file)
+      return result
+    }
+  }
+
+  public func update(
+    id: UUID,
+    word: String,
+    aliases: [String] = [],
+    caseSensitive: Bool = false
+  ) throws -> CustomWordRecord {
+    let normalized = try Self.normalize(word: word, aliases: aliases)
+
+    return try withFileLock { [self] in
+      var file = try loadFileForMutation()
+      guard let index = file.words.firstIndex(where: { $0.id == id }) else {
+        throw CustomDictionaryError.wordNotFound(id)
+      }
+      if let collision = file.words.first(where: {
+        $0.id != id && $0.word.lowercased() == normalized.canonicalLower
+      }) {
+        throw CustomDictionaryError.duplicateWord(collision.word)
+      }
+
+      let existing = file.words[index]
+      let updated = CustomWordRecord(
+        id: existing.id,
+        word: normalized.word,
+        aliases: normalized.aliases,
+        caseSensitive: caseSensitive,
+        createdAt: existing.createdAt,
+        updatedAt: now()
+      )
+      file.words[index] = updated
+      file.words = Self.sortedRecords(file.words)
+      try saveFile(file)
+      return updated
+    }
+  }
+
+  @discardableResult
+  public func remove(id: UUID) throws -> Bool {
+    guard FileManager.default.fileExists(atPath: fileURL.path) else {
+      return false
+    }
+
+    return try withFileLock { [self] in
+      guard let loaded = try readFileIfPresent() else {
+        return false
+      }
+      var file = loaded
+      guard let index = file.words.firstIndex(where: { $0.id == id }) else {
+        return false
+      }
+      file.words.remove(at: index)
+      file.words = Self.sortedRecords(file.words)
+      try saveFile(file)
+      return true
+    }
+  }
+
+  @discardableResult
+  public func quarantineCorruptedFile() throws -> URL? {
+    let fileManager = FileManager.default
+    guard fileManager.fileExists(atPath: fileURL.path) else {
+      return nil
+    }
+
+    return try withFileLock { [self] in
+      let fm = FileManager.default
+      guard fm.fileExists(atPath: fileURL.path) else {
+        return nil
+      }
+      do {
+        _ = try readFileIfPresent()
+        return nil
+      } catch CustomDictionaryError.corruptedFile {
+        let backupURL = fileURL.deletingLastPathComponent().appendingPathComponent(
+          "\(fileURL.lastPathComponent).corrupted-\(UUID().uuidString)"
+        )
+        try fm.moveItem(at: fileURL, to: backupURL)
+        DurableFileIO.syncDirectoryBestEffort(fileURL.deletingLastPathComponent())
+        return backupURL
+      }
+    }
+  }
+
+  // MARK: - Private Helpers
+
+  private var lockURL: URL {
+    fileURL.deletingLastPathComponent().appendingPathComponent("\(fileURL.lastPathComponent).lock")
+  }
+
+  private func withFileLock<T: Sendable>(
+    _ body: @escaping @Sendable () throws -> T
+  ) throws -> T {
+    try DurableFileIO.prepareDirectory(at: fileURL.deletingLastPathComponent())
+    do {
+      return try DurableFileIO.withExclusiveLock(
+        lockURL: lockURL,
+        timeout: lockTimeout,
+        expiringActivityRunner: expiringActivityRunner,
+        activityReason: Self.lockActivityReason,
+        body
+      )
+    } catch DurableStorageError.busy {
+      throw CustomDictionaryError.busy
+    }
+  }
+
+  private func readFileIfPresent() throws -> CustomDictionaryFile? {
+    guard FileManager.default.fileExists(atPath: fileURL.path) else {
+      return nil
+    }
+
+    let data: Data
+    do {
+      data = try Data(contentsOf: fileURL)
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return nil
+    } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == ENOENT {
+      return nil
+    } catch {
+      throw CustomDictionaryError.corruptedFile
+    }
+
+    do {
+      let decoded = try JSONDecoder().decode(CustomDictionaryFile.self, from: data)
+      guard decoded.schemaVersion == CustomDictionaryFile.currentSchemaVersion else {
+        throw CustomDictionaryError.corruptedFile
+      }
+      return decoded
+    } catch let error as CustomDictionaryError {
+      throw error
+    } catch {
+      throw CustomDictionaryError.corruptedFile
+    }
+  }
+
+  private func loadFileForMutation() throws -> CustomDictionaryFile {
+    try readFileIfPresent() ?? CustomDictionaryFile()
+  }
+
+  private func saveFile(_ file: CustomDictionaryFile) throws {
+    try DurableFileIO.writeJSONAtomically(
+      file,
+      to: fileURL,
+      tempPrefix: ".\(fileURL.lastPathComponent)"
+    )
+  }
+
+  private static func normalize(
+    word: String,
+    aliases: [String]
+  ) throws -> (word: String, canonicalLower: String, aliases: [String]) {
+    let trimmedWord = word.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedWord.isEmpty else {
+      throw CustomDictionaryError.emptyWord
+    }
+    let canonicalLower = trimmedWord.lowercased()
+
+    var seen: Set<String> = [canonicalLower]
+    var cleanedAliases: [String] = []
+    for alias in aliases {
+      let trimmedAlias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmedAlias.isEmpty else { continue }
+      let aliasLower = trimmedAlias.lowercased()
+      guard seen.insert(aliasLower).inserted else { continue }
+      cleanedAliases.append(trimmedAlias)
+    }
+
+    return (word: trimmedWord, canonicalLower: canonicalLower, aliases: cleanedAliases)
+  }
+
+  private static func sortedRecords(_ records: [CustomWordRecord]) -> [CustomWordRecord] {
+    records.sorted { lhs, rhs in
+      let order = lhs.word.localizedCaseInsensitiveCompare(rhs.word)
+      if order != .orderedSame {
+        return order == .orderedAscending
+      }
+      return lhs.id.uuidString < rhs.id.uuidString
+    }
+  }
+}

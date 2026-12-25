@@ -21,7 +21,7 @@ public struct TextCleanupOptions: Equatable, Sendable {
   public init(
     language: String,
     removeFillers: Bool = true,
-    spokenPunctuation: Bool = true,
+    spokenPunctuation: Bool = false,
     normalizeText: Bool = true
   ) {
     self.language = language

@@ -87,6 +87,7 @@ struct DictationStoreLifecycleTests {
     case updateFinalText
     case beginDelivery
     case finishDelivery
+    case finishDeliveryWithText
     case fail
     case cancel
 
@@ -106,6 +107,8 @@ struct DictationStoreLifecycleTests {
         try store.beginDelivery(claim: claim)
       case .finishDelivery:
         try store.finishDelivery(claim: claim)
+      case .finishDeliveryWithText:
+        try store.finishDelivery(claim: claim, raw: "mutated raw", final: "mutated final")
       case .fail:
         try store.fail(reason: "mutated error", claim: claim)
       case .cancel:
@@ -114,7 +117,7 @@ struct DictationStoreLifecycleTests {
     }
   }
 
-  @Test("Stale claim rejected across all 9 mutating calls without altering record")
+  @Test("Stale claim rejected across all 10 mutating calls without altering record")
   func staleClaimRejectedForEveryMutatingCall() throws {
     for operation in MutatingOperation.allCases {
       try withTemporaryStoreDirectory { rootURL in
@@ -131,7 +134,7 @@ struct DictationStoreLifecycleTests {
         switch operation {
         case .appendAudio, .heartbeat, .finishCapture, .fail, .cancel:
           break
-        case .saveText:
+        case .saveText, .finishDeliveryWithText:
           try store.finishCapture(claim: staleClaim)
         case .updateFinalText, .beginDelivery:
           try store.finishCapture(claim: staleClaim)
@@ -166,7 +169,7 @@ struct DictationStoreLifecycleTests {
     }
   }
 
-  @Test("Owner mismatch (instanceID and actor kind) rejected across all 9 mutating calls")
+  @Test("Owner mismatch (instanceID and actor kind) rejected across all 10 mutating calls")
   func ownerMismatchRejectedForEveryMutatingCall() throws {
     let wrongOwners = [
       DictationOwner(kind: .app, instanceID: "app-other"),
@@ -186,7 +189,7 @@ struct DictationStoreLifecycleTests {
           switch operation {
           case .appendAudio, .heartbeat, .finishCapture, .fail, .cancel:
             break
-          case .saveText:
+          case .saveText, .finishDeliveryWithText:
             try store.finishCapture(claim: validClaim)
           case .updateFinalText, .beginDelivery:
             try store.finishCapture(claim: validClaim)
@@ -355,6 +358,149 @@ struct DictationStoreLifecycleTests {
       ) {
         try store.fail(reason: "too late", claim: claim)
       }
+    }
+  }
+
+  @Test(
+    "finishDelivery(claim:raw:final:) succeeds atomically from .captured, .failed, and .ready"
+  )
+  func finishDeliveryWithTextFromAllowedStates() throws {
+    // 1. From .captured
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let store = DictationStore(rootURL: rootURL, now: { clock.now })
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+      let claim = try store.begin(owner: owner, language: "en")
+      try store.appendAudio(makeEvenPCM(byte: 0x1A, byteCount: 24), claim: claim)
+      try store.finishCapture(claim: claim)
+
+      clock.advance(by: 2)
+      try store.finishDelivery(claim: claim, raw: "raw captured", final: "Final captured.")
+
+      let record = try #require(try store.record(id: claim.recordID))
+      #expect(record.state == .delivered)
+      #expect(record.rawText == "raw captured")
+      #expect(record.finalText == "Final captured.")
+      #expect(record.failureReason == nil)
+      #expect(record.updatedAt == clock.now)
+      #expect(record.heartbeatAt == clock.now)
+      #expect(try store.audioPieceURLs(id: claim.recordID).isEmpty)
+    }
+
+    // 2. From .failed (clears failureReason and deletes retained audio)
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let store = DictationStore(rootURL: rootURL, now: { clock.now })
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-2")
+      let claim = try store.begin(owner: owner, language: "en")
+      try store.appendAudio(makeEvenPCM(byte: 0x2B, byteCount: 24), claim: claim)
+      try store.fail(reason: "temporary error", claim: claim)
+
+      clock.advance(by: 3)
+      try store.finishDelivery(claim: claim, raw: "retried raw", final: "Retried final.")
+
+      let record = try #require(try store.record(id: claim.recordID))
+      #expect(record.state == .delivered)
+      #expect(record.rawText == "retried raw")
+      #expect(record.finalText == "Retried final.")
+      #expect(record.failureReason == nil)
+      #expect(record.updatedAt == clock.now)
+      #expect(try store.audioPieceURLs(id: claim.recordID).isEmpty)
+    }
+
+    // 3. From .ready (overwrites text atomically and deletes retained audio)
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let store = DictationStore(rootURL: rootURL, now: { clock.now })
+      let owner = DictationOwner(kind: .app, instanceID: "app-1")
+      let claim = try store.begin(owner: owner, language: "en")
+      try store.appendAudio(makeEvenPCM(byte: 0x3C, byteCount: 24), claim: claim)
+      try store.finishCapture(claim: claim)
+      try store.saveText(raw: "old raw", final: "old final", claim: claim)
+
+      clock.advance(by: 4)
+      try store.finishDelivery(claim: claim, raw: "new raw", final: "New final.")
+
+      let record = try #require(try store.record(id: claim.recordID))
+      #expect(record.state == .delivered)
+      #expect(record.rawText == "new raw")
+      #expect(record.finalText == "New final.")
+      #expect(record.failureReason == nil)
+      #expect(try store.audioPieceURLs(id: claim.recordID).isEmpty)
+    }
+  }
+
+  @Test(
+    "finishDelivery(claim:raw:final:) rejects .recording, .delivering, and .delivered without mutating"
+  )
+  func finishDeliveryWithTextRejectsDisallowedStates() throws {
+    // .recording
+    try withTemporaryStoreDirectory { rootURL in
+      let store = DictationStore(rootURL: rootURL)
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+      let claim = try store.begin(owner: owner, language: "en")
+      let audio = makeEvenPCM(byte: 0x4D, byteCount: 16)
+      try store.appendAudio(audio, claim: claim)
+      let before = try #require(try store.record(id: claim.recordID))
+
+      expectStoreError(
+        .invalidStateTransition(
+          recordID: claim.recordID,
+          from: .recording,
+          operation: "finishDelivery(claim:raw:final:)"
+        )
+      ) {
+        try store.finishDelivery(claim: claim, raw: "bad", final: "bad")
+      }
+      #expect(try store.record(id: claim.recordID) == before)
+      #expect(try store.audio(id: claim.recordID) == audio)
+    }
+
+    // .delivering
+    try withTemporaryStoreDirectory { rootURL in
+      let store = DictationStore(rootURL: rootURL)
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+      let claim = try store.begin(owner: owner, language: "en")
+      let audio = makeEvenPCM(byte: 0x5E, byteCount: 16)
+      try store.appendAudio(audio, claim: claim)
+      try store.finishCapture(claim: claim)
+      try store.saveText(raw: "raw", final: "final", claim: claim)
+      try store.beginDelivery(claim: claim)
+      let before = try #require(try store.record(id: claim.recordID))
+
+      expectStoreError(
+        .invalidStateTransition(
+          recordID: claim.recordID,
+          from: .delivering,
+          operation: "finishDelivery(claim:raw:final:)"
+        )
+      ) {
+        try store.finishDelivery(claim: claim, raw: "bad", final: "bad")
+      }
+      #expect(try store.record(id: claim.recordID) == before)
+      #expect(try store.audio(id: claim.recordID) == audio)
+    }
+
+    // .delivered
+    try withTemporaryStoreDirectory { rootURL in
+      let store = DictationStore(rootURL: rootURL)
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+      let claim = try store.begin(owner: owner, language: "en")
+      try store.finishCapture(claim: claim)
+      try store.saveText(raw: "raw", final: "final", claim: claim)
+      try store.finishDelivery(claim: claim)
+      let before = try #require(try store.record(id: claim.recordID))
+
+      expectStoreError(
+        .invalidStateTransition(
+          recordID: claim.recordID,
+          from: .delivered,
+          operation: "finishDelivery(claim:raw:final:)"
+        )
+      ) {
+        try store.finishDelivery(claim: claim, raw: "bad", final: "bad")
+      }
+      #expect(try store.record(id: claim.recordID) == before)
     }
   }
 }

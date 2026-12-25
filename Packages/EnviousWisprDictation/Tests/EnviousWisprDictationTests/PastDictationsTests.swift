@@ -8,7 +8,10 @@ import Testing
   let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let polisher = FakePolisher()
 
-  isolated deinit { try? FileManager.default.removeItem(at: folder) }
+  isolated deinit {
+    lockFolders(false)
+    try? FileManager.default.removeItem(at: folder)
+  }
 
   var store: DictationStore { DictationStore(rootURL: folder, staleAfter: 0) }
 
@@ -35,6 +38,15 @@ import Testing
     try store.fail(reason: "transcriptionFailed", claim: claim)
   }
 
+  /// Locked folders stand in for an iPhone that is full.
+  func lockFolders(_ isLocked: Bool) {
+    let folders = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+    for name in folders {
+      try? FileManager.default.setAttributes(
+        [.immutable: isLocked], ofItemAtPath: folder.appending(path: name).path)
+    }
+  }
+
   @Test func findsWordsWhateverTheirCapitalsAndAccents() async throws {
     try dictated("lunch at the cafe", "Lunch at the café.")
     try dictated("see you there", "See you there.")
@@ -49,7 +61,7 @@ import Testing
     let past = await past(.failure(.languageNotInstalled), .success("Um, we all met on tuesday."))
     let item = try #require(past.all?.first)
     #expect(item.displayText.isEmpty)
-    #expect(await past.tryAgain(item) == .languageNotReady)
+    #expect(await past.tryAgain(item) == .speech(.languageNotReady))
     #expect(past.all?.map(\.status) == [.failed])
     #expect(await past.tryAgain(item) == nil)
     #expect(past.all?.map(\.status) == [.delivered])
@@ -63,7 +75,7 @@ import Testing
     try failed()
     let past = await past(.success("Um."))
     let item = try #require(past.all?.first)
-    #expect(await past.tryAgain(item) == .nothingHeard)
+    #expect(await past.tryAgain(item) == .speech(.nothingHeard))
     #expect(past.all?.map(\.hasSavedAudio) == [true])
   }
 
@@ -88,12 +100,14 @@ import Testing
     #expect(polisher.texts == ["we all met tuesday"])
   }
 
-  @Test func whenPolishFailsTheWordsStayAsTheyWere() async throws {
+  @Test(arguments: [CloudPolishFallbackReason.timedOut, .outputRejected])
+  func whenPolishFailsTheWordsStayAsTheyWere(reason: CloudPolishFallbackReason) async throws {
     try dictated("um we all met tuesday", "We met on Tuesday.")
     let past = await past()
     let item = try #require(past.all?.first)
-    polisher.fail(.timedOut, keeping: "we all met tuesday")
-    #expect(await past.writeAgain(item)?.reason == .timedOut)
+    polisher.fail(reason, keeping: "we all met tuesday")
+    let problem = PolishProblem(provider: .claude, reason: reason)
+    #expect(await past.writeAgain(item) == .polish(problem))
     #expect(past.all?.map(\.displayText) == ["We met on Tuesday."])
   }
 
@@ -101,8 +115,36 @@ import Testing
     for text in ["One.", "Two.", "Three."] { try dictated(text, text) }
     let past = await past()
     let two = try #require(past.matching("two").first)
-    await past.delete([two.id])
+    #expect(await past.delete([two.id]))
     #expect(past.all?.map(\.displayText) == ["Three.", "One."])
     #expect(await self.past().all?.count == 2)
+  }
+
+  @Test func wordsThatWaitInTheKeyboardAreLeftToIt() async throws {
+    let claim = try store.begin(owner: DictationOwner(kind: .keyboard), language: "en_US")
+    try store.finishCapture(claim: claim)
+    try store.saveText(raw: "um we all met tuesday", final: "We all met tuesday.", claim: claim)
+    let before = try store.record(id: claim.recordID)
+    let past = await past()
+    let item = try #require(past.all?.first)
+    #expect(!item.canBeWrittenAgain)
+    #expect(await past.writeAgain(item) == nil)
+    #expect(try store.record(id: claim.recordID) == before)
+    #expect(polisher.texts.isEmpty)
+  }
+
+  @Test func aFullIPhoneIsToldAndLosesNothing() async throws {
+    polisher.choose(nil)
+    try dictated("um we all met tuesday", "We met.")
+    try failed()
+    let past = await past(.success("Never asked for."))
+    let before = past.all
+    let recording = try #require(before?.first)
+    let words = try #require(before?.last)
+    lockFolders(true)
+    #expect(await past.tryAgain(recording) == .notSaved)
+    #expect(await past.writeAgain(words) == .notSaved)
+    #expect(await !past.delete([recording.id, words.id]))
+    #expect(past.all == before)
   }
 }

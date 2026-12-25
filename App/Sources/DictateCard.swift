@@ -18,8 +18,10 @@ struct DictateCard: View {
           .buttonStyle(.borderedProminent)
           .foregroundStyle(Color(Palette.onAccent))
           .disabled(session.isWriting)
-        if session.isRecording || session.isWriting || session.unfinishedAudio != nil {
+        if session.isRecording || session.isWriting {
           Button("Cancel", action: dictation.cancel)
+        } else if session.unfinishedAudio != nil {
+          Button("Keep in History", action: dictation.cancel)
         }
       }
       if let status {

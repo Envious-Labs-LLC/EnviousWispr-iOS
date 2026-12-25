@@ -35,7 +35,9 @@ extension PolishProblem {
     case .networkError, .redirectBlocked, .invalidResponse:
       String(localized: "Could not reach \(name).")
     case .providerServerError: String(localized: "\(name) is having problems right now.")
-    case .emptyResponse, .outputTruncated, .emptyInput, .cancelled, .outputRejected:
+    case .outputRejected:
+      String(localized: "The answer changed what you said, so it was not used. Try again.")
+    case .emptyResponse, .outputTruncated, .emptyInput, .cancelled:
       String(localized: "\(name) sent no usable text.")
     }
   }

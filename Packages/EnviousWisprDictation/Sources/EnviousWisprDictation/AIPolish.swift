@@ -49,14 +49,17 @@ public struct PolishProblem: Equatable, Sendable {
   public let provider: CloudPolishProvider
   public let reason: CloudPolishFallbackReason
 
-  /// Nil when there is nothing worth telling: the polish worked, was stopped, or was turned down
-  /// because it changed what was said.
+  public init(provider: CloudPolishProvider, reason: CloudPolishFallbackReason) {
+    self.provider = provider
+    self.reason = reason
+  }
+
+  /// Nil when there is nothing worth telling someone who dictates: the polish worked, was stopped,
+  /// or was turned down because it changed what was said.
   public init?(provider: CloudPolishProvider, result: CloudPolishResult) {
     switch result.fallbackReason {
     case nil, .emptyInput, .cancelled, .outputRejected: return nil
-    case let reason?:
-      self.provider = provider
-      self.reason = reason
+    case let reason?: self.init(provider: provider, reason: reason)
     }
   }
 }

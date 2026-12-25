@@ -10,6 +10,7 @@ struct HistoryView: View {
     cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher)
   @State private var search = ""
   @State private var isDeletingAll = false
+  @State private var couldNotDelete = false
 
   var body: some View {
     let found = past.matching(search)
@@ -57,6 +58,14 @@ struct HistoryView: View {
     }
     // The keyboard adds to it while the app is away.
     .task(id: scenePhase) { if scenePhase == .active { await past.refresh() } }
+    // So does a dictation in the app, which goes on while this page is open.
+    .onChange(of: AppDictation.shared.session.isWriting) { _, isWriting in
+      if !isWriting { Task { await past.refresh() } }
+    }
+    .alert("Not everything could be deleted", isPresented: $couldNotDelete) {
+    } message: {
+      Text("Your iPhone may be full. Free up some space, then try again.")
+    }
   }
 
   private static let day = {
@@ -78,7 +87,9 @@ struct HistoryView: View {
     }
   }
 
-  private func delete(_ ids: [UUID]) { Task { await past.delete(ids) } }
+  private func delete(_ ids: [UUID]) {
+    Task { couldNotDelete = await !past.delete(ids) }
+  }
 }
 
 private struct PastDictationRow: View {
@@ -119,8 +130,13 @@ private struct PastDictationView: View {
       if let item = past.all?.first(where: { $0.id == id }) {
         if item.isWritten { words(of: item) } else { recording(of: item) }
         Button("Delete", role: .destructive) {
-          Task { await past.delete([id]) }
-          dismiss()
+          Task {
+            if await past.delete([id]) {
+              dismiss()
+            } else {
+              note = String(localized: "That could not be deleted. Your iPhone may be full.")
+            }
+          }
         }
         .listRowBackground(Color(Palette.surface))
       }
@@ -140,13 +156,13 @@ private struct PastDictationView: View {
         UIPasteboard.general.string = item.displayText
         copied = item.displayText
       }
-      if item.canReprocessText {
+      if item.canBeWrittenAgain {
         again(DictationSetup.polisher.chosenModel == nil ? "Clean up again" : "Polish again") {
           let before = item.displayText
           let problem = await past.writeAgain(item)
           let after = past.all?.first { $0.id == id }?.displayText
           note =
-            problem?.explanation
+            problem.map(explanation)
             ?? (after == before ? String(localized: "The words stay the same.") : nil)
         }
       }
@@ -200,13 +216,15 @@ private struct PastDictationView: View {
     .disabled(past.writing.contains(id))
   }
 
-  private func explanation(_ problem: DictationSession.Problem) -> String {
+  private func explanation(_ problem: PastDictations.Problem) -> String {
     switch problem {
-    case .nothingHeard: String(localized: "Nothing was heard in this recording.")
-    case .languageNotReady:
+    case .polish(let problem): problem.explanation
+    case .notSaved: String(localized: "That could not be saved. Your iPhone may be full.")
+    case .speech(.nothingHeard): String(localized: "Nothing was heard in this recording.")
+    case .speech(.languageNotReady):
       String(localized: "Download your speech language on the first page, then try again.")
-    case .languageNotSupported: problem.explanation
-    default: String(localized: "That did not work.")
+    case .speech(.languageNotSupported): DictationSession.Problem.languageNotSupported.explanation
+    case .speech: String(localized: "That did not work.")
     }
   }
 }

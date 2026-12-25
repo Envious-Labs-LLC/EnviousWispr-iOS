@@ -66,6 +66,7 @@ final class KeyboardViewController: UIInputViewController {
     // Asks iOS to leave out its own microphone key. It ignores this when set earlier, and
     // sometimes here too.
     hasDictationKey = true
+    keys.options = typingOptions()
     keys.fieldChanged()
     setNeedsUpdateProperties()
   }
@@ -123,6 +124,14 @@ final class KeyboardViewController: UIInputViewController {
   func insert(_ text: String) {
     keys.insert { InsertionSpacing.text(text, after: $0) }
     UIAccessibility.announce(text)
+  }
+
+  /// The app's Typing page, read once each time the keyboard comes up.
+  private func typingOptions() -> TypingOptions {
+    let settings = TypingSettingsStore(appGroup: appGroup)?.read() ?? TypingSettings()
+    return TypingOptions(
+      autocorrects: settings.autocorrect, capitalizes: settings.automaticCapitals,
+      typesPeriodOnDoubleSpace: settings.doubleSpacePeriod, vibrates: settings.keyVibration)
   }
 
   private func microphoneState(in phase: DictationSession.Phase) -> MicrophoneKeyState {

@@ -230,6 +230,21 @@ final class TypingKeyboardViewTests: XCTestCase {
     }
   }
 
+  func testKeyVibrationOffClicksAndDropsTheTapEngine() throws {
+    let view = makeKeyboard(FixtureTextTarget(), hasFullAccess: true)
+    var clicks = 0
+    view.feedback.playClick = { clicks += 1 }
+    try press(.character("a"), in: view)
+    XCTAssertNotNil(view.feedback.ticks)
+    view.options = TypingOptions(vibrates: false)
+    XCTAssertNil(view.feedback.ticks)
+    try press(.character("a"), in: view)
+    view.feedback.prepare()
+    view.feedback.selectionChanged()
+    XCTAssertEqual(clicks, 2)
+    XCTAssertNil(view.feedback.ticks)
+  }
+
   // MARK: VoiceOver
 
   func testVoiceOverFindsEveryKeyWithAName() throws {

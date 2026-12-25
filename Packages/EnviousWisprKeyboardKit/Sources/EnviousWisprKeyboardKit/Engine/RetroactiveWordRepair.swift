@@ -343,8 +343,8 @@ extension TypingEngine {
     var space: CGPoint
   }
 
-  /// `point` is where the space was tapped, `before` the text up to and with the period and its
-  /// space, `previous` the word the period went in after.
+  /// `point` is where the space was tapped, `before` the text up to and with what it typed (the
+  /// period and its space, or a second space), `previous` the word it went in after.
   struct PeriodSpace {
     var point: CGPoint
     var before: String

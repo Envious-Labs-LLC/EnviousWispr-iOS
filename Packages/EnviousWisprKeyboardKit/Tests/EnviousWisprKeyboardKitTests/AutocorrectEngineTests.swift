@@ -238,6 +238,7 @@ final class AutocorrectEngineTests: XCTestCase {
     let cases: [(String, String)] = [
       ("were running late ", "we're running late "),
       ("were not sure ", "we're not sure "),
+      ("i think were lost ", "I think we're lost "),
       ("water it while were away ", "water it while we're away "),
       ("i told him were not going ", "I told him we're not going "),
       ("guess what were having for dinner ", "guess what we're having for dinner "),
@@ -252,6 +253,12 @@ final class AutocorrectEngineTests: XCTestCase {
       ("the shed needs a roof ", "the shed needs a roof "),
       ("she shed a tear ", "she shed a tear "),
       ("shed some light on this ", "shed some light on this "),
+      ("were all the doors locked ", "were all the doors locked "),
+      ("why were shipping costs so high ", "why were shipping costs so high "),
+      ("the people i thought were coming ", "the people I thought were coming "),
+      ("the people i told you were coming ", "the people I told you were coming "),
+      ("shed just five pounds ", "shed just five pounds "),
+      ("my dogs molt and shed like crazy ", "my dogs molt and shed like crazy "),
     ]
     for (typed, expected) in cases {
       XCTAssertEqual(try typedWithContext(typed), expected, typed)

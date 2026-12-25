@@ -7,32 +7,39 @@ extension AutocorrectEngine {
   /// never "because were".
   private static let clauseOpeners: Set<String> = [
     "because", "cause", "cuz", "while", "if", "since", "until", "unless", "although", "though",
-    "think", "thinks", "thought", "hope", "guess", "wish", "bet", "say", "says", "said", "knows",
-    "knew", "sorry", "sure", "maybe",
+    "sorry", "maybe",
   ]
 
-  /// "she" often follows these too, but so does "were" ("they came and were happy").
+  /// So does it after these, but only in the sentence's own first clause ("I thought we're"):
+  /// in "the people I thought were coming" the word before "I" is what "were" belongs to.
+  private static let thinkingVerbs: Set<String> = [
+    "think", "thinks", "thought", "hope", "guess", "wish", "bet", "say", "says", "said", "knows",
+    "knew",
+  ]
+
+  /// "she'd" often follows these. Not "and" or "that": "dogs that shed like crazy".
   private static let looseClauseOpeners: Set<String> = [
-    "and", "but", "so", "that", "what", "how", "why", "where", "when", "know", "before", "after",
+    "but", "so", "what", "how", "why", "where", "when", "know", "before", "after",
   ]
 
   static let questionWords: Set<String> = ["what", "where", "when", "how", "why"]
 
-  /// "told him we're late": what was said follows the person it was said to.
+  /// "told him we're late": what was said follows the person it was said to. Not "me" or
+  /// "you": "the people you told me were coming".
   private static let tellingVerbs: Set<String> = [
     "tell", "tells", "told", "telling", "remind", "reminded", "warn", "warned", "promise",
-    "promised", "text", "texted", "ask", "asked",
+    "promised", "text", "texted",
   ]
   private static let toldPeople: Set<String> = [
-    "me", "you", "him", "her", "them", "everyone", "everybody", "mom", "dad",
+    "him", "her", "them", "everyone", "everybody", "mom", "dad",
   ]
 
   private static let pronouns: Set<String> = ["i", "you", "he", "she", "it", "we", "they", "who"]
 
   /// What follows "we're" at the start of a sentence, where "Were" would ask about someone
-  /// ("Were you", "Were the kids").
+  /// ("Were you", "Were the kids"). Not "a" or "all": "Were all the doors locked".
   private static let weAreFollowers: Set<String> = [
-    "a", "about", "all", "almost", "already", "also", "always", "an", "at", "away", "back",
+    "about", "almost", "already", "also", "always", "at", "away", "back",
     "closed", "done", "down", "excited", "finally", "fine", "gonna", "good", "great", "happy",
     "here", "home", "in", "just", "late", "lost", "never", "not", "off", "on", "only", "open",
     "out", "over", "probably", "proud", "ready", "really", "so", "sorry", "still", "stuck",
@@ -48,27 +55,31 @@ extension AutocorrectEngine {
   /// What follows "she'd" and hardly ever the verb or the noun "shed".
   private static let sheWouldFollowers: Set<String> = [
     "already", "always", "be", "been", "better", "call", "come", "do", "forget", "forgotten",
-    "get", "give", "go", "gone", "have", "help", "just", "know", "left", "like", "love", "make",
+    "get", "give", "go", "gone", "have", "help", "know", "left", "like", "love", "make",
     "need", "never", "prefer", "probably", "rather", "really", "said", "say", "see", "stop",
     "take", "tell", "told", "want",
   ]
 
   /// "we're" for "were" or "she'd" for "shed" when the words around it leave no other reading,
-  /// else nil. `earlier` is the word before `previous`.
+  /// else nil. `earlier` is the word before `previous`; `inFirstClause` says that `previous`
+  /// is the sentence's first or second word.
   static func clauseContraction(
-    for word: String, earlier: String?, previous: String?, next: String, startsSentence: Bool
+    for word: String, earlier: String?, previous: String?, next: String, startsSentence: Bool,
+    inFirstClause: Bool
   ) -> String? {
     let toldSomeone =
       previous.map(toldPeople.contains) == true && earlier.map(tellingVerbs.contains) == true
-    let opensClause = toldSomeone || previous.map(clauseOpeners.contains) == true
+    let opensClause =
+      toldSomeone || previous.map(clauseOpeners.contains) == true
+      || inFirstClause && previous.map(thinkingVerbs.contains) == true
     switch word {
     case "were":
       guard !pronouns.contains(next) else { return nil }
       if opensClause { return "we're" }
       let isDoing = next.count > 4 && next.hasSuffix("ing") && !namesInIng.contains(next)
       if startsSentence { return isDoing || weAreFollowers.contains(next) ? "we're" : nil }
-      let asks = previous.map(questionWords.contains) == true
-      return asks && isDoing ? "we're" : nil
+      // "guess what we're having", but "why were shipping costs so high".
+      return isDoing && ["what", "where", "when"].contains(previous) ? "we're" : nil
     case "shed":
       guard sheWouldFollowers.contains(next) else { return nil }
       let follows = opensClause || previous.map(looseClauseOpeners.contains) == true

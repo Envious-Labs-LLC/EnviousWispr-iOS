@@ -279,13 +279,18 @@ extension AutocorrectEngine {
     }
     let previous = Self.previousWord(before, token: word)
     let startsSentence = Self.startsSentence(before: before, token: word)
-    let earlier = previous.flatMap { previous in
-      let upToPrevious = String(before.dropLast(word.count + 1))
-      return Self.previousWord(upToPrevious, token: String(upToPrevious.suffix(previous.count)))
-    }
+    let upToPrevious = String(before.dropLast(word.count + 1))
+    let previousAsTyped = String(upToPrevious.suffix(previous?.count ?? 0))
+    let earlier = Self.previousWord(upToPrevious, token: previousAsTyped)
+    let upToEarlier = String(upToPrevious.dropLast(previousAsTyped.count + 1))
+    let inFirstClause =
+      Self.startsSentence(before: upToPrevious, token: previousAsTyped)
+      || earlier.map {
+        Self.startsSentence(before: upToEarlier, token: String(upToEarlier.suffix($0.count)))
+      } == true
     let byGrammar = Self.clauseContraction(
       for: word.lowercased(), earlier: earlier, previous: previous, next: nextWord.lowercased(),
-      startsSentence: startsSentence)
+      startsSentence: startsSentence, inFirstClause: inFirstClause)
     let choice =
       byGrammar.flatMap { isKeptOrYours(word) ? nil : Self.matchContextCase(of: word, onto: $0) }
       ?? contextChoice(

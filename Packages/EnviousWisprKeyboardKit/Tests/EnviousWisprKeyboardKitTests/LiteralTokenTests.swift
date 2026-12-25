@@ -195,8 +195,15 @@ final class LiteralTokenTests: XCTestCase {
       "We're")
     XCTAssertEqual(
       ac.revision(
-        of: "Its", before: "Its", next: "like", field: .text, autocorrectionType: .default), "It's")
-    for (word, next) in [("Were", "you"), ("Were", "the"), ("Well", "done"), ("Its", "color")] {
+        of: "Its", before: "Its", next: "not", field: .text, autocorrectionType: .default), "It's")
+    XCTAssertEqual(
+      ac.revision(
+        of: "Its", before: "Its", middle: "like", next: "a", field: .text,
+        autocorrectionType: .default), "It's")
+    let asked = [
+      ("Were", "you"), ("Were", "the"), ("Well", "done"), ("Its", "color"), ("Its", "like"),
+    ]
+    for (word, next) in asked {
       XCTAssertNil(
         ac.revision(of: word, before: word, next: next, field: .text, autocorrectionType: .default),
         word + " " + next)

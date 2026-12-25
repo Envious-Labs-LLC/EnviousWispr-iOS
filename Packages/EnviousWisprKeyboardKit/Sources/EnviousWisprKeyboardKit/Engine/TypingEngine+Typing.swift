@@ -48,13 +48,16 @@ extension TypingEngine {
     let token = AutocorrectEngine.wordAtCursor(in: before)
     let prefix = before?.dropLast(token?.count ?? 0)
     let taps = currentTokenTaps
+    // Read now: typing the space forgets the finished word.
+    let earlier = finishedWord?.asEarlier
     autocorrect.decoderTaps = taps
     if !afterSwipe, applyTextReplacement(ending: ending) {
       lastSpaceAt = now
       return
     }
     if !afterSwipe, finishWord(ending: ending) {
-      rememberFinishedWord(typed: token, taps: taps, space: point, after: prefix)
+      rememberFinishedWord(
+        typed: token, taps: taps, space: point, after: prefix, following: earlier)
       lastSpaceAt = now
       layerState.didInsert(" ", field: field)
       rebuildLayoutIfNeeded()
@@ -63,7 +66,8 @@ extension TypingEngine {
     }
     insert(ending)
     if !afterSwipe, let token {
-      rememberFinishedWord(typed: token, taps: taps, space: point, after: prefix)
+      rememberFinishedWord(
+        typed: token, taps: taps, space: point, after: prefix, following: earlier)
     }
     lastSpaceAt = now
   }
@@ -132,7 +136,7 @@ extension TypingEngine {
     }
     rememberFinishedWord(
       typed: restored, taps: tapped.taps + [tapped.space], space: space,
-      after: before.dropLast(finished.text.count + 1))
+      after: before.dropLast(finished.text.count + 1), following: finished.earlier)
     lastSpaceAt = now
     layerState.didInsert(" ", field: field)
     rebuildLayoutIfNeeded()

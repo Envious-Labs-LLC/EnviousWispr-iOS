@@ -335,6 +335,29 @@ extension TypingEngine {
     /// Nil when it was split ("ofthe") or joined, so the keys aren't this one word's.
     var tapped: TappedWord?
     var candidates: [RetroactiveWordRepair.Candidate]
+    /// The word committed just before this one, while the text still reads as the two were typed.
+    var earlier: EarlierWord?
+
+    /// This word as the one before the next, when the keyboard typed every letter of it: a
+    /// word you found in the field is never changed from two words on.
+    var asEarlier: EarlierWord? {
+      guard taps?.count == typed.count else { return nil }
+      return EarlierWord(
+        text: text, typed: typed, rawWord: rawWord, before: before,
+        startsSentence: startsSentence, document: document, selectionEpoch: selectionEpoch, at: at)
+    }
+  }
+
+  /// A word two back from the one being typed, which that one may still settle ("were all set").
+  struct EarlierWord {
+    var text: String
+    var typed: String
+    var rawWord: String
+    var before: String
+    var startsSentence: Bool
+    var document: UUID?
+    var selectionEpoch: UInt64
+    var at: TimeInterval
   }
 
   struct TappedWord {
@@ -353,9 +376,11 @@ extension TypingEngine {
     var document: UUID?
   }
 
-  /// `prefix` is the text before the word as it was typed.
+  /// `prefix` is the text before the word as it was typed. `previousWord` is the finished word
+  /// before this one, kept only if the text is still the two of them in a row.
   func rememberFinishedWord(
-    typed: String?, taps: [CGPoint]?, space: CGPoint?, after prefix: Substring?
+    typed: String?, taps: [CGPoint]?, space: CGPoint?, after prefix: Substring?,
+    following previousWord: EarlierWord? = nil
   ) {
     guard let typed, let before = typingContext, before.last == " ",
       let word = AutocorrectEngine.wordAtCursor(in: String(before.dropLast()))
@@ -386,6 +411,13 @@ extension TypingEngine {
     let doc = target.documentIdentifier
     let after = target.documentContextAfterInput
     let epoch = retroactiveRepair.selectionEpoch
+    let earlier = previousWord.flatMap { earlier in
+      let elapsed = now - earlier.at
+      return earlier.document == doc && earlier.selectionEpoch == epoch
+        && elapsed >= 0 && elapsed <= RetroactiveWordRepair.State.maxAgeSeconds
+        && before == earlier.before + word + " "
+        && rawBefore.hasSuffix(earlier.rawWord + " " + rawWord + " ") ? earlier : nil
+    }
 
     var tapped: TappedWord?
     if let taps, let space, before.dropLast(word.count + 1) == prefix {
@@ -396,7 +428,8 @@ extension TypingEngine {
       finishedWord = FinishedWord(
         text: word, typed: word, before: before, rawBefore: rawBefore, rawWord: rawWord,
         previous: previous, startsSentence: startsSentence, after: after, document: doc,
-        selectionEpoch: epoch, at: now, taps: nil, space: nil, tapped: tapped, candidates: []
+        selectionEpoch: epoch, at: now, taps: nil, space: nil, tapped: tapped, candidates: [],
+        earlier: earlier
       )
       return
     }
@@ -422,14 +455,15 @@ extension TypingEngine {
       text: word, typed: typed, before: before, rawBefore: rawBefore, rawWord: rawWord,
       previous: previous, startsSentence: startsSentence, after: after, document: doc,
       selectionEpoch: epoch, at: now, taps: taps, space: space, tapped: tapped,
-      candidates: candidates
+      candidates: candidates, earlier: earlier
     )
   }
 
-  private func isProtectedFromRetroactive(_ finished: FinishedWord) -> Bool {
-    let word = finished.text
+  private func isProtectedFromRetroactive(
+    _ word: String, typed: String, startsSentence: Bool
+  ) -> Bool {
     let lower = word.lowercased()
-    if finished.typed.contains("'") || finished.typed.contains("\u{2019}") { return true }
+    if typed.contains("'") || typed.contains("\u{2019}") { return true }
     if retroactiveRepair.isSuppressed(wrong: lower) { return true }
     if autocorrect.suppressedInSession.contains(lower)
       || AutocorrectEngine.shorthandAllowlist.contains(lower)
@@ -444,7 +478,7 @@ extension TypingEngine {
     }
     // ALL-CAPS, camelCase, or mid-sentence capitalized proper nouns stay untouched.
     if word.dropFirst().contains(where: \.isUppercase) { return true }
-    if word.first?.isUppercase == true, !finished.startsSentence, word.count > 1,
+    if word.first?.isUppercase == true, !startsSentence, word.count > 1,
       word != "I", !word.hasPrefix("I'"), !word.hasPrefix("I\u{2019}")
     {
       return true
@@ -454,9 +488,11 @@ extension TypingEngine {
 
   /// The checks before touching the field: plain prose, nothing selected, the same place and
   /// document within five seconds, a word that may change, and text that reads exactly as
-  /// expected with a safe character before it.
+  /// expected with a safe character before it. With `earlier`, the word to change is that one,
+  /// two back, and the text rewritten runs from it.
   func canRewriteFinishedWord(
     _ finished: FinishedWord,
+    changing earlier: EarlierWord? = nil,
     plainToken: String,
     ending: String,
     before: String
@@ -500,7 +536,10 @@ extension TypingEngine {
     }
 
     // 4. Explicit-intent & vocabulary/suppression lock.
-    guard !isProtectedFromRetroactive(finished),
+    guard
+      !isProtectedFromRetroactive(
+        earlier?.text ?? finished.text, typed: earlier?.typed ?? finished.typed,
+        startsSentence: earlier?.startsSentence ?? finished.startsSentence),
       before == finished.before + plainToken
     else {
       return nil
@@ -514,7 +553,8 @@ extension TypingEngine {
     }
     let rawToken = String(rawBefore.suffix(plainToken.count))
     guard SmartPunctuation.plain(rawToken) == plainToken else { return nil }
-    let oldRawSpan = finished.rawWord + " " + rawToken
+    let words = [earlier?.rawWord, finished.rawWord].compactMap { $0 }
+    let oldRawSpan = words.joined(separator: " ") + " " + rawToken
     guard oldRawSpan.count == oldRawSpan.utf16.count,
       oldRawSpan.utf16.count <= RetroactiveWordRepair.State.maxSpanUTF16,
       !oldRawSpan.unicodeScalars.contains(where: {
@@ -542,7 +582,7 @@ extension TypingEngine {
       }
     }
 
-    // 6. Safe left boundary before `w_{t-1}` (protects @mentions, #channels, /paths, URLs,
+    // 6. Safe left boundary before the word to change (protects @mentions, #channels, /paths, URLs,
     //    inline code backticks, NSAttachment pills, and adjacent multi-scalar emojis).
     let prefixBeforeSpan = rawBefore.dropLast(oldRawSpan.count)
     let charBeforeSpan = prefixBeforeSpan.last
@@ -563,13 +603,51 @@ extension TypingEngine {
   struct Revision {
     var from: String
     var to: String
+    /// The words between `from` and the one being finished, each with its space.
+    var between = ""
     var rawBefore: String
     var oldRawSpan: String
     var charBeforeSpan: Character?
   }
 
-  /// The word before `plainToken` revised now that `nextWord` follows it, or nil to leave it.
+  /// The word before `plainToken` revised now that `nextWord` follows it, else the word two
+  /// back now that both do, or nil to leave them.
   func retroactiveRevision(
+    of finished: FinishedWord,
+    plainToken: String,
+    nextWord: String,
+    ending: String,
+    before: String
+  ) -> Revision? {
+    previousWordRevision(
+      of: finished, plainToken: plainToken, nextWord: nextWord, ending: ending, before: before)
+      ?? twoBackRevision(
+        of: finished, plainToken: plainToken, nextWord: nextWord, ending: ending, before: before)
+  }
+
+  /// The word two back, which needed both words after it ("were all set", "its time to").
+  private func twoBackRevision(
+    of finished: FinishedWord,
+    plainToken: String,
+    nextWord: String,
+    ending: String,
+    before: String
+  ) -> Revision? {
+    guard let earlier = finished.earlier,
+      let fixed = autocorrect.revision(
+        of: earlier.text, before: String(earlier.before.dropLast()), middle: finished.text,
+        next: nextWord, field: field, autocorrectionType: target.autocorrectionType),
+      fixed != earlier.text,
+      !retroactiveRepair.isSuppressed(wrong: earlier.text, right: fixed),
+      let verified = canRewriteFinishedWord(
+        finished, changing: earlier, plainToken: plainToken, ending: ending, before: before)
+    else { return nil }
+    return Revision(
+      from: earlier.text, to: fixed, between: finished.text + " ", rawBefore: verified.rawBefore,
+      oldRawSpan: verified.oldRawSpan, charBeforeSpan: verified.charBeforeSpan)
+  }
+
+  private func previousWordRevision(
     of finished: FinishedWord,
     plainToken: String,
     nextWord: String,
@@ -601,6 +679,7 @@ extension TypingEngine {
     }
     if let contextFixed = autocorrect.revision(
       of: finished.text, before: beforeFirstWord, next: nextWord,
+      beforeMark: ending.first.map(SmartPunctuation.clauseClosing.contains) ?? false,
       field: field, autocorrectionType: target.autocorrectionType
     ), contextFixed != finished.text,
       !retroactiveRepair.isSuppressed(wrong: finished.text, right: contextFixed)
@@ -691,9 +770,9 @@ extension TypingEngine {
     before: String
   ) {
     retroactiveRepair.clearTransient()
-    let original = revised.from + " " + (fix?.original ?? token)
-    let correctedPlain = revised.to + " " + word
-    let restoredPlain = revised.from + " " + word
+    let original = revised.from + " " + revised.between + (fix?.original ?? token)
+    let correctedPlain = revised.to + " " + revised.between + word
+    let restoredPlain = revised.from + " " + revised.between + word
     let prefixPlain = String(before.dropLast(original.count))
     let renderedCorrectedFull = smartened(
       correctedPlain + ending, after: .some(revised.charBeforeSpan))

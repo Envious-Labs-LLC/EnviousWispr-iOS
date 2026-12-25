@@ -1,14 +1,15 @@
 import UIKit
 
 /// English words chosen by the words around them rather than as typos: the same letters
-/// with and without an apostrophe ("id" or "I'd", "were" or "we're", "well" or "we'll",
-/// "its" or "it's"), and words that sound alike ("your", "there", "then").
+/// with and without an apostrophe ("id" or "I'd", "were" or "we're", "well" or "we'll"),
+/// and words that sound alike ("your", "there", "then"). "its" or "it's" is not chosen here:
+/// see `itsIsItIs`.
 @MainActor
 extension AutocorrectEngine {
   static let contextGroups: [[String]] = [
     ["id", "I'd"], ["ill", "I'll"], ["hell", "he'll"], ["shell", "she'll"],
     ["wed", "we'd"], ["lets", "let's"], ["well", "we'll"], ["were", "we're"],
-    ["its", "it's"], ["your", "you're"], ["there", "their", "they're"], ["then", "than"],
+    ["your", "you're"], ["there", "their", "they're"], ["then", "than"],
   ]
 
   /// The typing model's word pairs barely spell contractions (its books split "I'd" into
@@ -42,7 +43,7 @@ extension AutocorrectEngine {
   /// "Were there any…", "Were your…") rather than "We're …".
   private static let wereQuestionFollowers: Set<String> = [
     "you", "they", "we", "there", "these", "those", "the", "your", "their",
-    "his", "her", "my", "our", "any", "both", "some", "many", "two", "three",
+    "his", "her", "my", "our", "any", "both", "some", "many", "two", "three", "people", "things",
   ]
 
   /// Sentence-initial discourse continuations after "Well …" ("Well then", "Well no",
@@ -62,6 +63,44 @@ extension AutocorrectEngine {
     // A modal or infinitival marker takes a bare verb, never a second finite
     // subject+verb contraction ("will wed her", "can well imagine", "to wed").
     "can", "could", "will", "would", "shall", "should", "may", "might", "must", "to",
+  ]
+
+  /// "let's" takes a verb, so before who or what is let the word is "lets".
+  private static let letsObjects: Set<String> = [
+    "a", "an", "anyone", "her", "him", "his", "it", "me", "my", "our", "people", "someone", "the",
+    "their", "them", "us", "users", "you", "your",
+  ]
+
+  /// "I'd" comes before a verb or an adverb, and "id" is only taken for it before one of these.
+  private static let wouldOrHadFollowers: Set<String> = [
+    "actually", "agree", "already", "also", "appreciate", "ask", "be", "been", "bet", "better",
+    "bring", "call", "come", "definitely", "do", "done", "drive", "forgotten", "get", "give",
+    "gladly", "go", "gone", "gotten", "grab", "guess", "happily", "hate", "have", "help", "hope",
+    "just", "keep", "leave", "like", "love", "make", "need", "never", "not", "offer", "order",
+    "pay", "personally", "prefer", "probably", "put", "rather", "really", "recommend", "run",
+    "said", "say", "see", "seen", "send", "start", "stay", "suggest", "take", "tell", "think",
+    "thought", "totally", "try", "wait", "walk", "want",
+  ]
+
+  /// What follows "id" when it is the word itself (an identifier or a card).
+  private static let idNounFollowers: Set<String> = [
+    "a", "an", "and", "are", "as", "card", "check", "column", "field", "for", "from", "identifies",
+    "in", "is", "isnt", "label", "matches", "number", "of", "on", "or", "so", "system", "that",
+    "the", "to", "value", "was", "with",
+  ]
+
+  /// "she'll" likewise: "shell" is also a thing ("shell script").
+  private static let sheWillFollowers: Set<String> = [
+    "also", "ask", "be", "call", "come", "definitely", "do", "find", "get", "go", "have", "just",
+    "know", "let", "like", "likely", "love", "make", "meet", "need", "never", "not", "probably",
+    "say", "see", "take", "tell", "text", "try", "want",
+  ]
+
+  /// Words "ill" describes ("ill health"), so "I'll" may be taken back before them.
+  private static let illNounFollowers: Set<String> = [
+    "advised", "conceived", "effects", "equipped", "fame", "fate", "fated", "feeling", "feelings",
+    "fitting", "gains", "gotten", "health", "humor", "humour", "luck", "manners", "prepared",
+    "repute", "suited", "temper", "timed", "treatment", "use", "will", "wind",
   ]
 
   /// Whether `token`, at the end of `before`, starts a sentence.
@@ -105,6 +144,18 @@ extension AutocorrectEngine {
     model: TypingDecoderModel
   ) -> Double? {
     let cl = candidate.lowercased()
+    if !isLiteral {
+      if cl == "i'd", !Self.wouldOrHadFollowers.contains(next) { return nil }
+      if cl == "she'll", !Self.sheWillFollowers.contains(next) { return nil }
+      if cl == "let's", Self.letsObjects.contains(next) { return nil }
+      // The model has few pairs for "will", so a missing one says nothing: "I'll" goes back to
+      // "ill" only where the model knows "ill" before the next word.
+      if literalLower == "i'll", cl == "ill", !model.hasPair(cl, next),
+        !Self.illNounFollowers.contains(next)
+      {
+        return nil
+      }
+    }
     guard let expanded = Self.contractionWords[cl] else {
       let cost =
         Self.calibratedPairCost(of: cl, after: previous, model: model)
@@ -220,8 +271,9 @@ extension AutocorrectEngine {
 
     // Ambiguous words wait for the next word when nothing precedes them ("Were you…",
     // "Well done", "Hell no", "Wed morning"), and require an attested left pair mid-sentence.
-    if ["were", "well", "hell", "wed", "shell"].contains(lower), previous == nil { return nil }
-    guard lower != "were" else { return nil }
+    if ["were", "well", "hell", "wed"].contains(lower), previous == nil { return nil }
+    // "shell" is a thing until a verb follows it.
+    guard lower != "were", lower != "shell" else { return nil }
     if lower == "wed", let previous, model.hasPair(previous, "wed") { return nil }
     if let previous, Self.leftContractionBlockers.contains(previous),
       Self.contractionWords[lower] == nil
@@ -265,37 +317,132 @@ extension AutocorrectEngine {
     return t.uppercased() + target.dropFirst()
   }
 
-  /// The word before the one being finished, revised now that `next` follows it: "well
-  /// see" becomes "we'll see", as Apple's keyboard decides at the next word. `before` is
-  /// the text up to the end of `word`. Nil to leave it.
-  func revision(
-    of word: String, before: String, next: String, field: KeyboardFieldKind,
-    autocorrectionType: UITextAutocorrectionType?
-  ) -> String? {
-    guard field.takesWords, autocorrectionType != .no, word.count >= 2 else { return nil }
-    let isAllCaps = word == word.uppercased() && word != word.lowercased() && !word.hasPrefix("I'")
-    guard !isAllCaps, let nextWord = next.split(separator: " ").first.map(String.init) else {
-      return nil
-    }
-    let previous = Self.previousWord(before, token: word)
-    let startsSentence = Self.startsSentence(before: before, token: word)
+  /// What stands before a finished word, for the grammar rules.
+  private struct Surroundings {
+    var previous: String?
+    var earlier: String?
+    var startsSentence: Bool
+    var inFirstClause: Bool
+    /// The word before, when only `leadWords` stand between the sentence's start and the word.
+    var lead: String?
+  }
+
+  private static func surroundings(of word: String, before: String) -> Surroundings {
+    let previous = previousWord(before, token: word)
     let upToPrevious = String(before.dropLast(word.count + 1))
     let previousAsTyped = String(upToPrevious.suffix(previous?.count ?? 0))
-    let earlier = Self.previousWord(upToPrevious, token: previousAsTyped)
+    let earlier = previousWord(upToPrevious, token: previousAsTyped)
     let upToEarlier = String(upToPrevious.dropLast(previousAsTyped.count + 1))
     let inFirstClause =
-      Self.startsSentence(before: upToPrevious, token: previousAsTyped)
+      startsSentence(before: upToPrevious, token: previousAsTyped)
       || earlier.map {
-        Self.startsSentence(before: upToEarlier, token: String(upToEarlier.suffix($0.count)))
+        startsSentence(before: upToEarlier, token: String(upToEarlier.suffix($0.count)))
       } == true
-    let byGrammar = Self.clauseContraction(
-      for: word.lowercased(), earlier: earlier, previous: previous, next: nextWord.lowercased(),
-      startsSentence: startsSentence, inFirstClause: inFirstClause)
-    let choice =
-      byGrammar.flatMap { isKeptOrYours(word) ? nil : Self.matchContextCase(of: word, onto: $0) }
-      ?? contextChoice(
-        for: word, previous: previous, next: nextWord.lowercased(), startsSentence: startsSentence)
-    guard let choice, mayOffer(choice, after: previous) else { return nil }
+    return Surroundings(
+      previous: previous, earlier: earlier,
+      startsSentence: startsSentence(before: before, token: word), inFirstClause: inFirstClause,
+      lead: leadWord(before: String(before.dropLast(word.count))))
+  }
+
+  /// The last word of `text` when it and every word before it in the sentence are `leadWords`.
+  private static func leadWord(before text: String) -> String? {
+    var rest = Substring(text)
+    var lead: String?
+    while true {
+      while rest.last == " " { rest = rest.dropLast() }
+      var end = rest
+      if end.last == "," { end = end.dropLast() }
+      let word = String(end.reversed().prefix { $0.isLetter }.reversed())
+      guard !word.isEmpty, leadWords.contains(word.lowercased()) else { break }
+      lead = lead ?? word.lowercased()
+      rest = end.dropLast(word.count)
+    }
+    let atStart = AutoCapitalization.shouldCapitalize(
+      mode: .sentences, before: String(rest), hasText: true)
+    return atStart ? lead : nil
+  }
+
+  /// `word` as `choice` if it may change at all, cased as it was.
+  private func mayRevise(_ word: String, to choice: String, after previous: String?) -> String? {
+    guard !isKeptOrYours(word) else { return nil }
+    let cased = Self.matchContextCase(of: word, onto: choice)
+    return mayOffer(cased, after: previous) ? cased : nil
+  }
+
+  /// Whether `word` may be revised at all.
+  private static func mayBeRevised(
+    _ word: String, field: KeyboardFieldKind, autocorrectionType: UITextAutocorrectionType?
+  ) -> Bool {
+    guard field.takesWords, autocorrectionType != .no, word.count >= 2 else { return false }
+    return word != word.uppercased() || word == word.lowercased() || word.hasPrefix("I'")
+  }
+
+  /// The word before the one being finished, revised now that `next` follows it: "well
+  /// see" becomes "we'll see", as Apple's keyboard decides at the next word. `before` is
+  /// the text up to the end of `word`; `beforeMark` says punctuation closed `next`. Nil to
+  /// leave it.
+  func revision(
+    of word: String, before: String, next: String, beforeMark: Bool = false,
+    field: KeyboardFieldKind, autocorrectionType: UITextAutocorrectionType?
+  ) -> String? {
+    guard Self.mayBeRevised(word, field: field, autocorrectionType: autocorrectionType),
+      let nextWord = next.split(separator: " ").first.map({ String($0).lowercased() })
+    else { return nil }
+    let around = Self.surroundings(of: word, before: before)
+    let lower = word.lowercased()
+    let byGrammar: String? =
+      switch lower {
+      case "its":
+        Self.itsIsItIs(
+          earlier: around.earlier, previous: around.previous, next: nextWord,
+          beforeMark: beforeMark,
+          opensClause: Self.opensClause(earlier: around.earlier, previous: around.previous))
+          ? "it's" : nil
+      // Put in at the space, and the next word shows the bare one was meant.
+      case "let's": Self.letsObjects.contains(nextWord) ? "lets" : nil
+      case "i'd": Self.idNounFollowers.contains(nextWord) ? "id" : nil
+      default:
+        Self.clauseContraction(
+          for: lower, earlier: around.earlier, previous: around.previous, next: nextWord,
+          startsSentence: around.startsSentence, inFirstClause: around.inFirstClause,
+          lead: around.lead)
+      }
+    if let byGrammar, let revised = mayRevise(word, to: byGrammar, after: around.previous) {
+      return revised
+    }
+    guard
+      let choice = contextChoice(
+        for: word, previous: around.previous, next: nextWord,
+        startsSentence: around.startsSentence),
+      mayOffer(choice, after: around.previous)
+    else { return nil }
     return choice
+  }
+
+  /// The word two back, revised now that `middle` and then `next` follow it: "were all set"
+  /// becomes "we're all set". `before` is the text up to the end of `word`. Nil to leave it.
+  func revision(
+    of word: String, before: String, middle: String, next: String, field: KeyboardFieldKind,
+    autocorrectionType: UITextAutocorrectionType?
+  ) -> String? {
+    let lower = word.lowercased()
+    guard ["its", "were", "well"].contains(lower),
+      Self.mayBeRevised(word, field: field, autocorrectionType: autocorrectionType),
+      let third = next.split(separator: " ").first.map({ String($0).lowercased() })
+    else { return nil }
+    let around = Self.surroundings(of: word, before: before)
+    let second = middle.lowercased()
+    let choice: String?
+    if lower == "its" {
+      choice =
+        Self.itsIsItIs(previous: around.previous, middle: second, third: third) ? "it's" : nil
+    } else {
+      let startsClause =
+        around.startsSentence || around.lead != nil
+        || Self.opensClause(earlier: around.earlier, previous: around.previous)
+      choice =
+        startsClause ? Self.clauseContraction(for: lower, middle: second, third: third) : nil
+    }
+    return choice.flatMap { mayRevise(word, to: $0, after: around.previous) }
   }
 }

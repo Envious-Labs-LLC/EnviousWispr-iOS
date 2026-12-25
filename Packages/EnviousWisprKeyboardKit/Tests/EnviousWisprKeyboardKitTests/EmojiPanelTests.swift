@@ -63,4 +63,53 @@ final class EmojiPanelTests: XCTestCase {
       missed.isEmpty, "\(what): \(missed.count) points draw nothing, as \(missed.prefix(3))",
       file: file, line: line)
   }
+
+  func testDefaultGlyphRendererBoundsAndPurge() throws {
+    let library = try XCTUnwrap(EmojiLibrary.bundled())
+    let renderer = EmojiGlyphRenderer()
+    XCTAssertEqual(renderer.byteLimit, 1 << 20)
+    XCTAssertEqual(renderer.rendersPerFont, 12)
+    for entry in library.entries.prefix(25) {
+      XCTAssertNotNil(renderer.glyph(for: entry.emoji, size: 29, scale: 3))
+      XCTAssertLessThanOrEqual(renderer.cachedBytes, 1 << 20)
+    }
+    XCTAssertGreaterThanOrEqual(renderer.fontsMade, 2)
+    renderer.purge()
+    XCTAssertEqual(renderer.cachedBytes, 0)
+    XCTAssertEqual(renderer.cachedCount, 0)
+  }
+
+  func testSearchReleasesPanelBitmapsAndRestoresOnEnd() throws {
+    let view = TypingKeyboardView.upright(FixtureTextTarget())
+    view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+    view.layoutIfNeeded()
+    view.plane.setNeedsDisplay()
+    view.plane.layer.display()
+    XCTAssertNotNil(view.plane.layer.contents)
+    view.openEmoji()
+    let panel = try XCTUnwrap(view.emojiPanel)
+    panel.layoutIfNeeded()
+    XCTAssertGreaterThan(panel.glyphs.cachedCount, 0)
+    XCTAssertTrue(view.plane.isHidden)
+    XCTAssertNil(view.plane.layer.contents)
+
+    let grid = try XCTUnwrap(
+      panel.subviews.compactMap { $0 as? UICollectionView }.first {
+        !($0.superview is EmojiRowView)
+      })
+    grid.layoutIfNeeded()
+    XCTAssertTrue(grid.visibleCells.contains { ($0 as? EmojiCell)?.emoji != nil })
+
+    view.openEmoji(search: "cat")
+    XCTAssertTrue(panel.isHidden)
+    XCTAssertFalse(view.plane.isHidden)
+    XCTAssertTrue(grid.visibleCells.allSatisfy { ($0 as? EmojiCell)?.emoji == nil })
+
+    view.endEmojiSearch()
+    panel.layoutIfNeeded()
+    grid.layoutIfNeeded()
+    XCTAssertFalse(panel.isHidden)
+    XCTAssertTrue(view.plane.isHidden)
+    XCTAssertTrue(grid.visibleCells.contains { ($0 as? EmojiCell)?.emoji != nil })
+  }
 }

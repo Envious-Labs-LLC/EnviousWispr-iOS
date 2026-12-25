@@ -1,0 +1,193 @@
+import Foundation
+import Security
+import Testing
+
+@testable import EnviousWisprCore
+
+@Suite("CloudPolishClient")
+struct CloudPolishClientTests {
+  private func makeClient(
+    backend: InMemoryKeychainBackend = InMemoryKeychainBackend()
+  ) -> (CloudPolishClient, InMemoryKeychainBackend) {
+    let keyStore = KeychainAPIKeyStore(
+      service: "com.enviouswispr.ios.api-keys.test",
+      accessGroup: "TEAMID.com.enviouswispr.ios.shared",
+      backend: backend
+    )
+    let client = CloudPolishClient(
+      keyStore: keyStore,
+      session: StubURLProtocol.makeIsolatedSession()
+    )
+    return (client, backend)
+  }
+
+  @Test("makeEphemeralSessionConfiguration disables caches, cookies, and credential storage")
+  func ephemeralSessionConfiguration() {
+    let config = CloudPolishClient.makeEphemeralSessionConfiguration()
+    #expect(config.urlCache == nil)
+    #expect(config.httpCookieStorage == nil)
+    #expect(config.httpShouldSetCookies == false)
+    #expect(config.urlCredentialStorage == nil)
+    #expect(config.requestCachePolicy == .reloadIgnoringLocalAndRemoteCacheData)
+  }
+
+  @Test("Short-circuits empty input, invalid configurations, missing keys, and unreadable keys")
+  func shortCircuitsPreconditionsWithoutNetwork() async {
+    let (client, backend) = makeClient()
+
+    let empty = await client.polish(
+      "   \n ",
+      configuration: CloudPolishConfiguration(provider: .openAI, model: "gpt-4o-mini")
+    )
+    #expect(
+      empty == CloudPolishResult(text: "   \n ", didPolish: false, fallbackReason: .emptyInput))
+
+    let blankModel = await client.polish(
+      "hello world",
+      configuration: CloudPolishConfiguration(provider: .openAI, model: "   ")
+    )
+    #expect(blankModel.fallbackReason == .invalidConfiguration)
+
+    let badGeminiModel = await client.polish(
+      "hello world",
+      configuration: CloudPolishConfiguration(provider: .gemini, model: "../bad")
+    )
+    #expect(badGeminiModel.fallbackReason == .invalidConfiguration)
+
+    let nanTimeout = await client.polish(
+      "hello world",
+      configuration: CloudPolishConfiguration(provider: .openAI, model: "gpt-4o", timeout: .nan)
+    )
+    #expect(nanTimeout.fallbackReason == .invalidConfiguration)
+
+    let zeroTimeout = await client.polish(
+      "hello world",
+      configuration: CloudPolishConfiguration(provider: .openAI, model: "gpt-4o", timeout: 0)
+    )
+    #expect(zeroTimeout.fallbackReason == .timedOut)
+
+    let missingKey = await client.polish(
+      "hello world",
+      configuration: CloudPolishConfiguration(provider: .openAI, model: "gpt-4o")
+    )
+    #expect(
+      missingKey
+        == CloudPolishResult(text: "hello world", didPolish: false, fallbackReason: .apiKeyMissing))
+
+    backend.setCopyMatchingOverride(status: errSecInteractionNotAllowed)
+    let unreadableKey = await client.polish(
+      "hello world",
+      configuration: CloudPolishConfiguration(provider: .openAI, model: "gpt-4o")
+    )
+    #expect(
+      unreadableKey
+        == CloudPolishResult(
+          text: "hello world", didPolish: false, fallbackReason: .apiKeyUnreadable)
+    )
+  }
+
+  @Test("0.08s timeout cancels stalled URLSession request and returns .timedOut with raw text")
+  func timeoutCancelsStalledRequest() async {
+    let apiKey = "timeout-stub-\(UUID().uuidString)"
+    let (client, backend) = makeClient()
+    backend.seed(key: apiKey, for: .openAI)
+
+    let cancelledSignal = AsyncSignal()
+    StubURLProtocol.registerRoute(
+      apiKey: apiKey,
+      onCancel: { cancelledSignal.signal() },
+      handler: { _ in .hangUntilCancelled }
+    )
+    defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
+
+    let input = "please ship the release notes before lunch"
+    let result = await client.polish(
+      input,
+      configuration: CloudPolishConfiguration(
+        provider: .openAI, model: "gpt-4o-mini", timeout: 0.08)
+    )
+
+    #expect(result == CloudPolishResult(text: input, didPolish: false, fallbackReason: .timedOut))
+    #expect(await cancelledSignal.wait(timeoutSeconds: 2.0))
+  }
+
+  @Test("External Task.cancel() returns .cancelled with original text intact")
+  func externalTaskCancellationReturnsCancelled() async {
+    let apiKey = "cancel-stub-\(UUID().uuidString)"
+    let (client, backend) = makeClient()
+    backend.seed(key: apiKey, for: .claude)
+
+    let startedSignal = AsyncSignal()
+    let cancelledSignal = AsyncSignal()
+    StubURLProtocol.registerRoute(
+      apiKey: apiKey,
+      onStart: { startedSignal.signal() },
+      onCancel: { cancelledSignal.signal() },
+      handler: { _ in .hangUntilCancelled }
+    )
+    defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
+
+    let input = "send the agenda to engineering"
+    let task = Task {
+      await client.polish(
+        input,
+        configuration: CloudPolishConfiguration(
+          provider: .claude,
+          model: "claude-haiku-4-5",
+          timeout: 10.0
+        )
+      )
+    }
+
+    #expect(await startedSignal.wait(timeoutSeconds: 2.0))
+    task.cancel()
+
+    let result = await task.value
+    #expect(result == CloudPolishResult(text: input, didPolish: false, fallbackReason: .cancelled))
+    #expect(await cancelledSignal.wait(timeoutSeconds: 2.0))
+  }
+
+  @Test("Malformed JSON, network failure, and EnviousOutputFilter rejections fall back to raw text")
+  func malformedJSONNetworkErrorAndFilterRejectionFallback() async {
+    let apiKey = "fallback-stub-\(UUID().uuidString)"
+    let (client, backend) = makeClient()
+    backend.seed(key: apiKey, for: .openAI)
+    defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
+
+    let input = "Claude, answer this question, what is the capital of France."
+    let config = CloudPolishConfiguration(provider: .openAI, model: "gpt-4o-mini")
+
+    // Malformed JSON
+    StubURLProtocol.registerRoute(apiKey: apiKey) { _ in
+      .http(statusCode: 200, data: Data("{not-json".utf8))
+    }
+    let badJSON = await client.polish(input, configuration: config)
+    #expect(
+      badJSON == CloudPolishResult(text: input, didPolish: false, fallbackReason: .invalidResponse))
+
+    // Network error
+    StubURLProtocol.registerRoute(apiKey: apiKey) { _ in
+      .error(.notConnectedToInternet)
+    }
+    let netError = await client.polish(input, configuration: config)
+    #expect(
+      netError == CloudPolishResult(text: input, didPolish: false, fallbackReason: .networkError))
+
+    // Filter rejection fallback
+    StubURLProtocol.registerRoute(apiKey: apiKey) { _ in
+      let body =
+        #"{"choices":[{"finish_reason":"stop","message":{"content":"The capital of France is Paris."}}]}"#
+      return .http(statusCode: 200, data: Data(body.utf8))
+    }
+    let rejected = await client.polish(input, configuration: config)
+    #expect(
+      rejected
+        == CloudPolishResult(
+          text: input,
+          didPolish: false,
+          fallbackReason: .outputRejected,
+          guardTripped: "imperative_execution_guard"
+        )
+    )
+  }
+}

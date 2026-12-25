@@ -29,7 +29,7 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 
 - **Audio stays on your iPhone:** Local transcription runs on-device without sending voice recordings to Envious Labs.
 - **Allow Full Access:** EnviousWispr requires **Allow Full Access** to enable dictation from the keyboard, and does not transmit what you type.
-- **AI polish is off until you turn it on:** With it on, the text of a dictation and up to 50 words from your dictionary, to help with spelling, go directly from your iPhone to the company you chose, under your own API key and its terms, never through an Envious Labs server. Audio is never sent. The key is kept in the iOS Keychain.
+- **AI polish is off until you turn it on:** With it on, the text of a dictation goes directly from your iPhone to the company you chose, with up to 50 words from your dictionary that look or sound like something in it (and their "Heard as" spellings), under your own API key and its terms, never through an Envious Labs server. Audio is never sent. The key is kept in the iOS Keychain.
 - **Your history is yours:** It is kept on your iPhone and never sent to Envious Labs. Delete one dictation or all of them at any time. A recording's audio is deleted once its words are inserted or put away.
 - **No tracking declared:** Both app and keyboard privacy manifests (`PrivacyInfo.xcprivacy`) declare no tracking and no collected data types.
 - **Privacy Policy:** See the general [EnviousWispr Privacy Policy](https://enviouswispr.com/privacy-policy/) (covers shipping Mac and Android apps; an iPhone section will be added before release).

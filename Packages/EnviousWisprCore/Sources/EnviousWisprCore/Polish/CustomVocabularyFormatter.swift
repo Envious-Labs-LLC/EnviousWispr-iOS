@@ -8,15 +8,15 @@ package enum CustomVocabularyFormatter {
     "CUSTOM VOCABULARY: The following are the user's preferred spellings. "
     + "When the transcript contains similar-sounding words, use these exact spellings:"
 
-  package static func render(_ words: [CustomWordEntry]) -> String? {
-    guard !words.isEmpty else { return nil }
-
+  /// Only the words that could matter for `transcript` are written out.
+  package static func render(
+    _ words: [CustomWordEntry], for transcript: String, language: String?
+  ) -> String? {
     var lines: [String] = []
     var charCount = fullHeader.count
-    var includedWords = 0
 
-    for entry in words {
-      if includedWords >= maxWords { break }
+    for entry in RelevantWords.pick(from: words, heardIn: transcript, language: language) {
+      if lines.count >= maxWords { break }
       let cleanWord = sanitize(entry.word)
       guard !cleanWord.isEmpty else { continue }
 
@@ -31,10 +31,10 @@ package enum CustomVocabularyFormatter {
         line = "- \(cleanWord) (may be misheard as: \(cleanAliases.joined(separator: ", ")))"
       }
 
-      if charCount + 1 + line.count > maxChars { break }
+      // One very long entry must not keep out the ones after it.
+      if charCount + 1 + line.count > maxChars { continue }
       lines.append(line)
       charCount += 1 + line.count
-      includedWords += 1
     }
 
     guard !lines.isEmpty else { return nil }

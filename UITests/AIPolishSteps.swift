@@ -3,7 +3,7 @@ import XCTest
 /// Walks through the app's AI polish screen, the way a person does.
 @MainActor extension XCUIApplication {
   func openAIPolish() {
-    openPage("AI polish")
+    openPage("Cleanup and AI polish")
     XCTAssertTrue(buttons["Off"].waitForExistence(timeout: 10))
   }
 

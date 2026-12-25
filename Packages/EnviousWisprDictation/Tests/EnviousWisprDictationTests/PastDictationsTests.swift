@@ -107,6 +107,32 @@ import Testing
     #expect(past.all?.map(\.status) == [.delivered])
   }
 
+  @Test func writingAgainWithCleanupOffGivesWhatWasHeard() async throws {
+    polisher.choose(nil)
+    try dictated("um we all met tuesday", "We all met Tuesday.")
+    let past = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup(isOn: { false }), polisher: polisher)
+    await past.refresh()
+    let item = try #require(past.all?.first)
+    #expect(await past.writeAgain(item) == nil)
+    #expect(past.all?.map(\.displayText) == ["um we all met tuesday"])
+  }
+
+  /// The switch never changes which dictations are sent.
+  @Test(
+    arguments: [true, false], ["Um, call me tomorrow.", "It costs twenty five dollars."])
+  func writingAgainSendsNothingThatIsTooShort(isCleanupOn: Bool, heard: String) async throws {
+    try dictated(heard, heard)
+    let past = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup(isOn: { isCleanupOn }), polisher: polisher)
+    await past.refresh()
+    let item = try #require(past.all?.first)
+    #expect(await past.writeAgain(item) == nil)
+    #expect(polisher.texts.isEmpty)
+  }
+
   @Test func writingAgainPolishesWhatWasHeard() async throws {
     try dictated("um we all met tuesday", "We all met.")
     let past = await past()

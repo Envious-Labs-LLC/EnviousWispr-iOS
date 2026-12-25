@@ -40,18 +40,32 @@ import XCTest
   /// The choice is made in the app and read by the keyboard's own process.
   func testWithAutocorrectOffTheWordStaysAsTyped() {
     // The other tests expect the switch on, whatever happens here.
-    addTeardownBlock { @MainActor in self.setAutocorrect(on: true) }
-    setAutocorrect(on: false)
+    addTeardownBlock { @MainActor in self.turn("Autocorrect", on: "Typing", to: true) }
+    turn("Autocorrect", on: "Typing", to: false)
     reopen(app)
     showKeyboard()
     for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
     eventually("the word is as typed") { self.typed == "Teh " }
   }
 
-  private func setAutocorrect(on: Bool) {
+  /// Switched off in the app and read by the keyboard's own process.
+  func testWithCleanupOffTheWordsAreAsHeard() {
+    // The other tests expect the switch on, whatever happens here.
+    addTeardownBlock { @MainActor in
+      self.turn("Clean up my words", on: "Cleanup and AI polish", to: true)
+    }
+    turn("Clean up my words", on: "Cleanup and AI polish", to: false)
     reopen(app)
-    app.openPage("Typing")
-    let toggle = app.switches["Autocorrect"]
+    showKeyboard()
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    eventually("the filler stays") { self.typed.hasPrefix("Um, simulator recording") }
+  }
+
+  private func turn(_ name: String, on page: String, to on: Bool) {
+    reopen(app)
+    app.openPage(page)
+    let toggle = app.switches[name]
     XCTAssertTrue(toggle.waitForExistence(timeout: 10))
     let wanted = on ? "1" : "0"
     // A tap on the row's middle leaves a SwiftUI switch as it is.

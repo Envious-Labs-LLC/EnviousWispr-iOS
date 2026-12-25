@@ -372,7 +372,7 @@ import Observation
   /// The text as it was whenever polish is off or goes wrong.
   private func polished(_ words: Transcript) async -> (Transcript, PolishProblem?) {
     guard let polisher, let model = polishModel, model == polisher.chosenModel,
-      AIPolish.isLongEnough(words.text, locale: locale)
+      AIPolish.isLongEnough(words.tidied, locale: locale)
     else { return (words, nil) }
     // A keyboard closed from here on leaves these words, not a recording to begin again with.
     journal?.saveDraft(words)

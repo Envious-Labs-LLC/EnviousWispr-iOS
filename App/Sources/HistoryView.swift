@@ -26,7 +26,7 @@ struct HistoryView: View {
           }
           .onDelete { rows in delete(rows.map { day[$0].id }) }
         } header: {
-          if let date = day.first?.record.createdAt { Text(Self.day.string(from: date)) }
+          if let date = day.first?.record.createdAt { Text(Self.day.string(from: date)).quiet() }
         }
         .listRowBackground(Color(Palette.surface))
       }
@@ -35,7 +35,7 @@ struct HistoryView: View {
       if past.all?.isEmpty == true {
         ContentUnavailableView(
           "Nothing dictated yet", systemImage: "text.bubble",
-          description: Text("Your dictations are kept here, on this iPhone only."))
+          description: Text("Your dictations are kept here, on this iPhone only.").quiet())
       } else if past.all != nil, found.isEmpty {
         ContentUnavailableView.search(text: search)
       }
@@ -123,7 +123,9 @@ private struct PastDictationView: View {
   @Environment(\.dismiss) private var dismiss
   /// The words last copied, so that the button is ready again once they change.
   @State private var copied: String?
-  @State private var note: String?
+  @State private var note: String? {
+    didSet { if let note { UIAccessibility.announce(note) } }
+  }
 
   var body: some View {
     Form {
@@ -138,6 +140,7 @@ private struct PastDictationView: View {
             }
           }
         }
+        .foregroundStyle(Color(Palette.problem))
         .listRowBackground(Color(Palette.surface))
       }
     }
@@ -168,13 +171,16 @@ private struct PastDictationView: View {
       }
     } header: {
       Text(item.record.createdAt, format: .dateTime.weekday(.wide).day().month().hour().minute())
+        .quiet()
     } footer: {
-      if let note { Text(note) }
+      if let note { Text(note).quiet() }
     }
     .listRowBackground(Color(Palette.surface))
     if let heard = item.record.rawText, heard != item.displayText {
-      Section("What was heard") {
+      Section {
         Text(verbatim: heard).textSelection(.enabled)
+      } header: {
+        Text("What was heard").quiet()
       }
       .listRowBackground(Color(Palette.surface))
     }
@@ -190,11 +196,12 @@ private struct PastDictationView: View {
       }
     } header: {
       Text(item.record.createdAt, format: .dateTime.weekday(.wide).day().month().hour().minute())
+        .quiet()
     } footer: {
       if let note {
-        Text(note)
+        Text(note).quiet()
       } else if let end = item.audioExpiresAt {
-        Text("It is kept until \(end, format: .dateTime.day().month(.wide)).")
+        Text("It is kept until \(end, format: .dateTime.day().month(.wide)).").quiet()
       }
     }
     .listRowBackground(Color(Palette.surface))

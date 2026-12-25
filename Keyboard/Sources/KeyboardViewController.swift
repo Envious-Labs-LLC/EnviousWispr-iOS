@@ -108,12 +108,13 @@ final class KeyboardViewController: UIInputViewController {
       : DictationStrip.State(
         phase: phase, hasWaitingText: dictation.waitingText != nil,
         polishProblem: dictation.session?.polishProblem)
-    if let state { strip.show(state) }
+    strip.show(state)
     keys.stripContent = state == nil ? nil : strip
   }
 
   func insert(_ text: String) {
     keys.insert { InsertionSpacing.text(text, after: $0) }
+    UIAccessibility.announce(text)
   }
 
   private func microphoneState(in phase: DictationSession.Phase) -> MicrophoneKeyState {

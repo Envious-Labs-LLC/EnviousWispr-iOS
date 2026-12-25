@@ -7,6 +7,7 @@ struct DictionaryView: View {
   @State private var words = OwnWordList()
   @State private var newWord = ""
   @FocusState private var isAdding: Bool
+  @Environment(\.dynamicTypeSize) private var textSize
 
   var body: some View {
     Form {
@@ -19,15 +20,19 @@ struct DictionaryView: View {
         startOver
       } else {
         Section {
-          HStack {
-            TextField("Add a name or word", text: $newWord)
+          // Side by side, large text leaves no room to see what is typed.
+          let row =
+            textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+          row {
+            TextField("Name or word", text: $newWord)
               .focused($isAdding)
               .autocorrectionDisabled()
               .submitLabel(.done)
               .onSubmit(add)
             Button("Add", action: add).disabled(newWord.allSatisfy(\.isWhitespace))
           }
-          if let problem = words.problem { Text(problem).foregroundStyle(.red) }
+          if let problem = words.problem { Text(problem).foregroundStyle(Color(Palette.problem)) }
         }
         .listRowBackground(Color(Palette.surface))
         Section {
@@ -62,7 +67,7 @@ struct DictionaryView: View {
       Text("Your dictionary could not be read.")
       Button("Start a new one", action: words.startOver)
     } footer: {
-      Text("The old file is kept on this iPhone.")
+      Text("The old file is kept on this iPhone.").quiet()
     }
     .listRowBackground(Color(Palette.surface))
   }
@@ -92,8 +97,10 @@ private struct WordView: View {
 
   var body: some View {
     Form {
-      Section("How it should be written") {
+      Section {
         TextField("Name or word", text: $word)
+      } header: {
+        Text("How it should be written").quiet()
       }
       .listRowBackground(Color(Palette.surface))
       Section {
@@ -101,18 +108,20 @@ private struct WordView: View {
           .accessibilityLabel("Heard as")
           .accessibilityIdentifier("heard as")
       } header: {
-        Text("Heard as")
+        Text("Heard as").quiet()
       } footer: {
         Text(
           "If EnviousWispr still writes it another way, add that here. Put a comma between two of them."
         )
+        .quiet()
       }
       .listRowBackground(Color(Palette.surface))
-      if let problem = words.problem { Text(problem).foregroundStyle(.red) }
+      if let problem = words.problem { Text(problem).foregroundStyle(Color(Palette.problem)) }
       Button("Delete", role: .destructive) {
         words.remove([record.id])
         dismiss()
       }
+      .foregroundStyle(Color(Palette.problem))
       .listRowBackground(Color(Palette.surface))
     }
     .autocorrectionDisabled()
@@ -135,7 +144,7 @@ private struct WordView: View {
 
   private(set) var records: [CustomWordRecord] = []
   private(set) var isUnreadable = false
-  private(set) var problem: LocalizedStringKey?
+  private(set) var problem: String?
 
   init() { refresh() }
 
@@ -162,10 +171,12 @@ private struct WordView: View {
       try change(store)
       problem = nil
     } catch CustomDictionaryError.duplicateWord(let word) {
-      problem = "\(word) is already in your dictionary."
+      problem = String(localized: "\(word) is already in your dictionary.")
     } catch {
-      problem = "That could not be saved. Try again."
+      problem = String(localized: "That could not be saved. Try again.")
     }
+    // Here, because the same problem twice does not change the page.
+    if let problem { UIAccessibility.announce(problem) }
     refresh()
     return problem == nil
   }

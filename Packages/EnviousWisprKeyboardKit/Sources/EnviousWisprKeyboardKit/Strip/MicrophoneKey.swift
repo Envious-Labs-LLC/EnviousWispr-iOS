@@ -44,7 +44,6 @@ final class MicrophoneKey: UIControl {
     spinner.isUserInteractionEnabled = false
     for view in [capsule, symbol, spinner] { addSubview(view) }
     isAccessibilityElement = true
-    accessibilityTraits = .button
     accessibilityIdentifier = "microphone"
     addTarget(self, action: #selector(pressed(_:event:)), for: .touchDown)
     addTarget(self, action: #selector(lifted(_:event:)), for: .touchUpInside)
@@ -114,6 +113,8 @@ final class MicrophoneKey: UIControl {
     if case .listening(let loudness) = dictation { level = CGFloat(min(max(loudness, 0), 1)) }
     let swell = 1 + 0.12 * level
     capsule.transform = CGAffineTransform(scaleX: swell, y: swell)
+    // The tap that starts it quiets VoiceOver, or the microphone would hear it.
+    accessibilityTraits = dictation == .ready ? [.button, .startsMediaSession] : .button
     accessibilityLabel =
       isRecording ? String(localized: "Finish dictation") : String(localized: "Start dictation")
     accessibilityValue =

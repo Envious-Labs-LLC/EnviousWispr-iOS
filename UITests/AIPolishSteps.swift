@@ -7,18 +7,6 @@ import XCTest
     XCTAssertTrue(buttons["Off"].waitForExistence(timeout: 10))
   }
 
-  /// Closes the app and starts it. On GitHub's Mac closing can outlast the minute XCTest allows, so
-  /// it may fail once.
-  func reopen() {
-    let options = XCTExpectedFailure.Options()
-    options.isStrict = false
-    options.issueMatcher = { $0.compactDescription.contains("Failed to terminate") }
-    XCTExpectFailure("The Mac is slow to close the app", options: options) {
-      terminate()
-    }
-    launch()
-  }
-
   /// One of the pages at the bottom of the app's first screen.
   func openPage(_ name: String) {
     let link = buttons[name]

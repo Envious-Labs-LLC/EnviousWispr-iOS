@@ -24,7 +24,8 @@ struct SetupView: View {
             // Not while a finger drags the keyboard away.
             if now > before { showPractice(on: page) }
           }
-          // The step above gets shorter while the person is in the field below it.
+          // The steps above come, go and get shorter while the person is in the field below them.
+          .onChange(of: language) { showPractice(on: page) }
           .onChange(of: isKeyboardReady) { showPractice(on: page) }
           // Also when the Action button started it and iOS had to open the app.
           .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in

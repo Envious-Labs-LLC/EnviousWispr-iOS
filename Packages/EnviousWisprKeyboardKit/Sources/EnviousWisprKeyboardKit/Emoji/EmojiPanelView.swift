@@ -664,6 +664,12 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
     deleteUp()
     tonePicker.show(nil)
     callout.show(nil, label: "")
+    glyphs.purge()
+    sections.removeAll()
+    suggestions.removeAll()
+    sectionStarts.removeAll()
+    layoutKey = nil
+    grid.reloadData()
   }
 }
 

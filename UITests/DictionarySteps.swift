@@ -6,28 +6,29 @@ import XCTest
 
   func openDictionary() {
     openPage("Dictionary")
-    XCTAssertTrue(dictionaryField.waitForExistence(timeout: 10))
+    XCTAssertTrue(dictionaryField.appears(within: 10))
   }
 
   func addToDictionary(_ word: String) {
     type(word + "\n", into: dictionaryField)
-    XCTAssertTrue(buttons[word].waitForExistence(timeout: 5))
+    XCTAssertTrue(buttons[word].appears(within: 5))
   }
 
   func changeInDictionary(_ word: String, heardAs: String) {
     buttons[word].tap()
     let field = descendants(matching: .any)["heard as"].firstMatch
-    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertTrue(field.appears(within: 5))
     type(heardAs, into: field)
     buttons["Save"].tap()
-    XCTAssertTrue(buttons["\(word), Instead of \(heardAs)"].waitForExistence(timeout: 5))
+    XCTAssertTrue(buttons["\(word), Instead of \(heardAs)"].appears(within: 5))
   }
 
   func deleteFromDictionary(_ word: String) {
     let row = buttons.matching(NSPredicate(format: "label BEGINSWITH %@", word)).firstMatch
-    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    XCTAssertTrue(row.appears(within: 5))
     row.tap()
     buttons["Delete"].tap()
+    // Not `appears`: the second gives the row time to go, before the check that it has.
     XCTAssertTrue(dictionaryField.waitForExistence(timeout: 5))
     XCTAssertFalse(row.exists)
   }

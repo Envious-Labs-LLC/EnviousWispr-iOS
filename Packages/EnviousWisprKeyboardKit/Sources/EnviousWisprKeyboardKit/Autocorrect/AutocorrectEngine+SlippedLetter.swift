@@ -11,19 +11,23 @@ extension AutocorrectEngine {
       return nil
     }
     let typed = token.lowercased()
-    // The model has few contractions: "ant" after "I" is "can't".
-    if let letter = decoder.letter(nearest: space, keys: keys),
-      let contraction = Self.unambiguousFixes[String(letter) + typed], contraction.contains("'"),
-      mayOffer(contraction, after: previous)
-    {
-      return contraction
-    }
+    let isWord = knowsAsTyped(typed)
     guard
       let word = decoder.restoring(
-        .first, at: space, to: typed, taps: taps, previous: previous,
-        typedIsValid: knowsAsTyped(typed), keys: keys), mayOffer(word, after: previous)
+        .first, at: space, to: typed, taps: taps, previous: previous, typedIsValid: isWord,
+        keys: keys), mayOffer(word, after: previous),
+      !isWord || isPair(previous, word)
     else { return nil }
     return cased(word, typed: typed)
+  }
+
+  /// Whether `word` commonly follows `previous`. A sentence can start with a word of its own
+  /// ("It hurts. Ant"), so only such a pair takes the period away: "call back", "we can't". The
+  /// model has no pairs with a contraction.
+  private func isPair(_ previous: String?, _ word: String) -> Bool {
+    guard let previous else { return false }
+    return decoder?.model.hasPair(previous, word) == true
+      || word.contains("'") && Self.pronouns.contains(previous)
   }
 
   /// The word meant by `typed` when the space after it was its last letter: "agai" is "again".

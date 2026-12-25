@@ -261,6 +261,7 @@ extension TypingEngine {
     tokenTaps.removeAll()
     swipedWord = nil
     finishedWord = nil
+    periodSpace = nil
     retroactiveRepair.cursorMoved()
   }
 

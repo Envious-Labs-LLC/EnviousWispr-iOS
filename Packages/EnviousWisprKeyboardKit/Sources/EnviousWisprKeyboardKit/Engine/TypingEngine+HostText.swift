@@ -207,6 +207,12 @@ extension TypingEngine {
 
   /// Records what our own edit leaves before the cursor: `before`, then `inserted`.
   func rememberTypingContext(before: String?, inserted: String) {
+    // Only letters typed on after the period can be the rest of a word that began on the space bar.
+    if hasSelection || before != typingContext || inserted.count != 1
+      || inserted.first?.isLetter != true
+    {
+      periodSpace = nil
+    }
     let kept = before ?? ""
     let rawKept = String((rawTypingContext ?? "").prefix(kept.count))
     hostShadow = HostShadowText(
@@ -236,6 +242,7 @@ extension TypingEngine {
   /// Clears shadow state when moving the cursor or handing control to an external path.
   func forgetTypingContext() {
     hostShadow = nil
+    periodSpace = nil
   }
 
   /// Marks `hostShadow` settled once the host catches up, keeping it so duplicate UIKit

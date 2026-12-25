@@ -868,9 +868,29 @@ final class AutocorrectEngineTests: XCTestCase {
     edgeSpace(under: "n")
     type(" ")
     XCTAssertTrue(target.text.hasSuffix(" can't again "), target.text)
+    tap(.delete)
+    engine.acceptSuggestion(engine.suggestions[0])
+    XCTAssertTrue(target.text.hasSuffix(" can't agai"), "the revert: \(target.text)")
 
-    type("your  all ")
-    XCTAssertTrue(target.text.hasSuffix(" again your. all "), "two real spaces: \(target.text)")
+    type(" your  all ")
+    XCTAssertTrue(target.text.hasSuffix(" your. all "), "two real spaces: \(target.text)")
+
+    // A word of its own after a period stays, unless the two words often go together.
+    type("hurts ")
+    edgeSpace(under: "c")
+    type("ant ")
+    XCTAssertTrue(target.text.hasSuffix(" hurts. ant "), target.text)
+    type("call ")
+    edgeSpace(under: "b")
+    type("ack ")
+    XCTAssertTrue(target.text.hasSuffix(" call back "), target.text)
+
+    // The slip is forgotten once its space is deleted, even when another takes its place.
+    type("grab ")
+    edgeSpace(under: "c")
+    tap(.delete)
+    type(" offee ")
+    XCTAssertFalse(target.text.hasSuffix(" grab coffee "), target.text)
   }
 
   /// A space tapped at the space bar's top edge, under a letter the word needed, joins the words at

@@ -1135,16 +1135,6 @@ nonisolated struct TypingDecoder: Sendable {
     return model.word(best.word)
   }
 
-  /// The bottom-row letter a space tapped at `space` was nearest to, or nil when the tap was too
-  /// far from that row to have been meant for it.
-  func letter(nearest space: CGPoint, keys: Keys) -> Character? {
-    guard let reach = rowCost(of: space, keys: keys), reach <= parameters.mergeReach else {
-      return nil
-    }
-    return keys.centres.filter { abs($0.value.y - keys.bottomRowY) < 1 }
-      .min { abs($0.value.x - space.x) < abs($1.value.x - space.x) }?.key
-  }
-
   /// A word that may stand alone in a split: two or more letters, or a common one-letter
   /// word ("a" and "i").
   private func canStandAlone(_ i: Int) -> Bool {

@@ -32,8 +32,11 @@ public enum KeyPresence: Equatable, Sendable {
   case unreadable(KeychainError)
 }
 
+/// A saved choice holds one of these, so a case no listed model uses any more must stay: without it
+/// the choice would not load and AI polish would turn itself off.
 public enum CloudPolishThinkingMode: Equatable, Hashable, Codable, Sendable {
   case openAIEffort(String)
+  /// Only choices saved for Gemini 2.5 Flash still hold this.
   case geminiBudget(Int)
   case geminiLevel(String)
   case claudeDisabled
@@ -62,30 +65,32 @@ public struct CloudPolishModel: Identifiable, Codable, Equatable, Hashable, Send
     self.isRecommended = isRecommended
   }
 
+  /// The models on offer, checked against each company's own pages on 2026-12-25. None had an
+  /// announced switch-off date in the months ahead. The settings are ones those pages accept; none
+  /// sends a temperature. The recommended one is each company's fit for a short, quick rewrite:
+  ///
+  /// - OpenAI: GPT-6 Luna, "most efficient" for focused high-volume work and the cheapest.
+  /// - Gemini: 3.8 Flash at its lowest thinking level, answering in about a second on the Mac.
+  /// - Claude: Haiku 5.5, which Anthropic lists as its fastest and cheapest, with thinking off.
   public static func choices(for provider: CloudPolishProvider) -> [CloudPolishModel] {
     switch provider {
     case .openAI:
       return [
         CloudPolishModel(
           provider: .openAI,
-          id: "gpt-5.6-luna",
+          id: "gpt-6-luna",
           thinkingMode: .openAIEffort("none"),
-          temperature: nil,
           isRecommended: true
         ),
         CloudPolishModel(
           provider: .openAI,
-          id: "gpt-5.6-terra",
-          thinkingMode: .openAIEffort("none"),
-          temperature: nil,
-          isRecommended: false
+          id: "gpt-5.6-luna",
+          thinkingMode: .openAIEffort("none")
         ),
         CloudPolishModel(
           provider: .openAI,
-          id: "gpt-4.1-mini",
-          thinkingMode: nil,
-          temperature: 0.0,
-          isRecommended: false
+          id: "gpt-6.1-terra",
+          thinkingMode: .openAIEffort("none")
         ),
       ]
     case .gemini:
@@ -94,22 +99,17 @@ public struct CloudPolishModel: Identifiable, Codable, Equatable, Hashable, Send
           provider: .gemini,
           id: "gemini-3.8-flash",
           thinkingMode: .geminiLevel("low"),
-          temperature: 0.0,
           isRecommended: true
         ),
         CloudPolishModel(
           provider: .gemini,
           id: "gemini-3.6-flash",
-          thinkingMode: .geminiLevel("minimal"),
-          temperature: 0.0,
-          isRecommended: false
+          thinkingMode: .geminiLevel("minimal")
         ),
         CloudPolishModel(
           provider: .gemini,
-          id: "gemini-2.5-flash",
-          thinkingMode: .geminiBudget(0),
-          temperature: 0.0,
-          isRecommended: false
+          id: "gemini-3.5-flash-lite",
+          thinkingMode: .geminiLevel("minimal")
         ),
       ]
     case .claude:
@@ -118,22 +118,18 @@ public struct CloudPolishModel: Identifiable, Codable, Equatable, Hashable, Send
           provider: .claude,
           id: "claude-haiku-5-5",
           thinkingMode: .claudeDisabled,
-          temperature: nil,
           isRecommended: true
         ),
+        // Sonnet 5.6 cannot turn thinking off. Low effort is the least it does.
         CloudPolishModel(
           provider: .claude,
-          id: "claude-sonnet-5",
-          thinkingMode: .claudeDisabled,
-          temperature: nil,
-          isRecommended: false
+          id: "claude-sonnet-5-6",
+          thinkingMode: .claudeEffortLow
         ),
         CloudPolishModel(
           provider: .claude,
           id: "claude-sonnet-5-5",
-          thinkingMode: .claudeBetweenTools,
-          temperature: nil,
-          isRecommended: false
+          thinkingMode: .claudeBetweenTools
         ),
       ]
     }

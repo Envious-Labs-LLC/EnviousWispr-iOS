@@ -159,16 +159,24 @@ extension InverseTextNormalizer {
   ///     "not an ordinary word" joins nothing.
   func joinedAddresses(
     _ t: String, savedAddresses: Set<String>,
-    words: OrdinaryEnglishWords? = .shared
+    words: OrdinaryEnglishWords? = nil,
+    resolveWords: (() -> OrdinaryEnglishWords?)? = nil
   ) -> String {
     let matches = reMatches(Self.joinedAddressPattern, t)
     guard let ns = matches.first?.ns else { return t }
+    let resolve: () -> OrdinaryEnglishWords? =
+      words.map { explicit in { explicit } }
+      ?? resolveWords
+      ?? { [loadOrdinaryEnglishWords] in loadOrdinaryEnglishWords() }
     let saved = Set(savedAddresses.map { $0.lowercased() })
     var out = ""
     var copied = 0
     var previousJoinEnd: Int?
     for m in matches {
-      guard joins(m, previousJoinEnd: previousJoinEnd, saved: saved, words: words) else {
+      guard
+        joins(
+          m, previousJoinEnd: previousJoinEnd, saved: saved, resolveWords: resolve)
+      else {
         continue
       }
       let range = m.result.range
@@ -188,7 +196,10 @@ extension InverseTextNormalizer {
   }
 
   private func joins(
-    _ m: Match, previousJoinEnd: Int?, saved: Set<String>, words: OrdinaryEnglishWords?
+    _ m: Match,
+    previousJoinEnd: Int?,
+    saved: Set<String>,
+    resolveWords: () -> OrdinaryEnglishWords?
   ) -> Bool {
     let ns = m.ns
     let start = m.result.range.location
@@ -246,7 +257,7 @@ extension InverseTextNormalizer {
     {
       return false
     }
-    func isOrdinary(_ word: String) -> Bool { words?.contains(word) ?? true }
+    func isOrdinary(_ word: String) -> Bool { resolveWords()?.contains(word) ?? true }
     if !previous.isEmpty, !broke, !hasCue() {
       // Two capitals in a row are a full name, but not when the first one opens a sentence, unless
       // the dictation is only that ("Charlie Brown at gmail.com").
@@ -296,12 +307,18 @@ extension InverseTextNormalizer {
       labels.suffix(2).joined(separator: "."))
     if labels.count != (isTwoPart ? 3 : 2) { return false }
     // 10. The whole dictation is this phrase.
-    let ordinary = isOrdinary(lower)
+    var cachedOrdinaryLower: Bool?
+    func isOrdinaryLower() -> Bool {
+      if let cachedOrdinaryLower { return cachedOrdinaryLower }
+      let value = isOrdinary(lower)
+      cachedOrdinaryLower = value
+      return value
+    }
     if previousRange == nil && nothingFollows {
-      return Self.joinsAlone(lower, host: host, ordinary: ordinary)
+      return Self.joinsAlone(lower, host: host, ordinary: isOrdinaryLower())
     }
     // 11. A second "at" before the name.
-    if previous == "at" && (Self.mailboxWords.contains(lower) || !ordinary) { return true }
+    if previous == "at" && (Self.mailboxWords.contains(lower) || !isOrdinaryLower()) { return true }
     // 12. "hello", unless "say hello".
     if lower == "hello" {
       return
@@ -331,7 +348,7 @@ extension InverseTextNormalizer {
         || Self.webVerbs.contains(lower) || Self.mailboxWords.contains(lower))
     }
     // 17. Not an ordinary word. 18. Otherwise it stays as said.
-    return !name.contains("-") && !ordinary && !followsDeterminer
+    return !name.contains("-") && !isOrdinaryLower() && !followsDeterminer
       && !Self.webVerbs.contains(previous) && !Self.prepositions.contains(previous)
       && name.unicodeScalars.filter({ ("A"..."Z").contains($0) }).count < 2
   }

@@ -58,12 +58,15 @@
       #expect(text.contains("amsterdam"))
     }
 
-    /// The list, the download and the transcription must all mean the same language.
-    @Test(arguments: ["en-US", "en-GB", "es-ES", "es-MX", "nl-NL"])
-    func hearsEachListedLanguageAsItself(id: String) async {
+    /// The list, the download and the transcription must all mean the same language. Which
+    /// languages there are differs by system version, so none is named here.
+    @Test func hearsEachListedLanguageAsItself() async {
       let apple = AppleLanguages()
-      #expect(await apple.supported().map(\.bcp47).contains(id))
-      #expect(await apple.heard(as: Locale(identifier: id))?.bcp47 == id)
+      let listed = await apple.supported()
+      #expect(!listed.isEmpty)
+      for locale in listed {
+        #expect(await apple.heard(as: locale)?.bcp47 == locale.bcp47)
+      }
     }
 
     @Test func refusesALanguageNobodySupports() async {

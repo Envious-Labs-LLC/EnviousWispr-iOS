@@ -160,7 +160,7 @@ private struct PastDictationView: View {
         copied = item.displayText
       }
       if item.canBeWrittenAgain {
-        again(DictationSetup.polisher.chosenModel == nil ? "Clean up again" : "Polish again") {
+        again(DictationSetup.polisher.chosenModel == nil ? "Write again" : "Polish again") {
           let before = item.displayText
           let problem = await past.writeAgain(item)
           let after = past.all?.first { $0.id == id }?.displayText

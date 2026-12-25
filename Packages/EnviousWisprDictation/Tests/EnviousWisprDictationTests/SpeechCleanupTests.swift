@@ -1,5 +1,6 @@
 import EnviousWisprCore
 import Foundation
+import Synchronization
 import Testing
 
 @testable import EnviousWisprDictation
@@ -39,7 +40,7 @@ import Testing
       CustomWordEntry(word: "Zephyrly"), CustomWordEntry(word: "flex"),
     ]
     let words = await SpeechCleanup { own }.clean(heard, locale: Locale(identifier: "en_US"))
-    #expect(words == Transcript(heard: heard, text: written))
+    #expect(words == Transcript(heard: heard, text: written, tidied: written))
   }
 
   @Test(arguments: ["Please send this to Christine.", "Daniel is here.", "March is cold."])
@@ -52,6 +53,34 @@ import Testing
   @Test func leavesWordsOfOtherLanguagesAlone() async {
     #expect(await cleaned("Um dia de sol.", "pt_BR") == "Um dia de sol.")
     #expect(await cleaned("Er kommt um acht.", "de_DE") == "Er kommt um acht.")
+  }
+
+  @Test(arguments: [
+    ("Um, meet at three thirty pm.", "en_US"),
+    ("It costs twenty five dollars.", "en_US"),
+    ("Er, um, wir treffen uns um acht.", "de_DE"),
+    ("Um.", "en_US"),
+  ])
+  func offLeavesTheWordsAsTheyWereHeard(heard: String, language: String) async {
+    let cleanup = SpeechCleanup(isOn: { false })
+    #expect(await cleanup.clean(heard, locale: Locale(identifier: language)).text == heard)
+  }
+
+  @Test func offStillSpellsTheirOwnWordsTheirWay() async {
+    let cleanup = SpeechCleanup(
+      ownWords: { [CustomWordEntry(word: "kubectl", aliases: ["kube control"])] },
+      isOn: { false })
+    let words = await cleanup.clean("Um, kube control runs.", locale: Locale(identifier: "en_US"))
+    #expect(words.text == "Um, kubectl runs.")
+  }
+
+  @Test func theSwitchIsAskedForEachDictation() async {
+    let isOn = Mutex(true)
+    let cleanup = SpeechCleanup(isOn: { isOn.withLock { $0 } })
+    let locale = Locale(identifier: "en_US")
+    #expect(await cleanup.clean("Um, we left.", locale: locale).text == "We left.")
+    isOn.withLock { $0 = false }
+    #expect(await cleanup.clean("Um, we left.", locale: locale).text == "Um, we left.")
   }
 
   @Test func aRecordingOfNothingButHesitationIsNothingHeard() async {

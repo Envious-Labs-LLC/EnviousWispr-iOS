@@ -25,7 +25,7 @@ enum RelevantWords {
   static func pick(
     from words: [CustomWordEntry], heardIn transcript: String, language: String?
   ) -> [CustomWordEntry] {
-    let heard = tokens(in: transcript)
+    let heard = tokens(in: transcript).flatMap(runs)
     guard !heard.isEmpty, !words.isEmpty else { return [] }
     let isEnglish = LanguageNormalizer.baseCode(language).map { $0 == "en" } ?? true
     let ordinaryWords = isEnglish ? OrdinaryEnglishWords.shared : nil
@@ -66,8 +66,9 @@ enum RelevantWords {
     for (text, piece) in pieces {
       let said = WordCorrector.ScoringSurface(text)
       let bar = piece.isOrdinary ? closeEnoughForOrdinaryWords : closeEnough
-      // "shawn" and "Sean" look little alike and sound the same.
-      let bySound = isEnglish && piece.isOneWord && !piece.isOrdinary
+      // "shawn" and "Sean" look little alike and sound the same. The sound code skips digits, so
+      // it says nothing about a part number such as "A1234".
+      let bySound = isEnglish && piece.isOneWord && !piece.isOrdinary && text.allSatisfy(\.isLetter)
       for index in words.indices where closeness[index] < 1 {
         for saved in spellings[index] {
           closeness[index] = max(
@@ -79,13 +80,11 @@ enum RelevantWords {
 
     // A script that joins words hides a name inside a longer run of letters.
     let everything = heard.joined()
-    let isJoined = joinsWords(everything)
-    for index in words.indices {
-      let isInside = spellings[index].contains { saved in
-        (joinsWords(saved.text) || (isJoined && saved.characters.count > 3))
-          && everything.contains(saved.text)
-      }
-      if isInside { closeness[index] = 1 }
+    for index in words.indices
+    where spellings[index].contains(where: {
+      joinsWords($0.text) && everything.contains($0.text)
+    }) {
+      closeness[index] = 1
     }
 
     return words.indices
@@ -106,7 +105,9 @@ enum RelevantWords {
     guard shorter > 3, shorter * 2 >= longer else { return 0 }
     let score = WordCorrector.score(said, saved, scratch: &scratch)
     if score >= bar { return score }
-    return bySound && said.soundex == saved.soundex ? closeEnough : 0
+    let soundsTheSame =
+      bySound && said.soundex == saved.soundex && saved.text.allSatisfy(\.isLetter)
+    return soundsTheSame ? closeEnough : 0
   }
 
   /// The words of a text as they are compared: lower case, no accents, no punctuation and no
@@ -126,12 +127,25 @@ enum RelevantWords {
       }
   }
 
+  /// A heard word cut where such a script meets another, so "posthog" in "posthogの画面" is a word
+  /// of its own and "mark" is not found inside "marketing".
+  private static func runs(in word: String) -> [String] {
+    guard joinsWords(word) else { return [word] }
+    return word.reduce(into: []) { runs, letter in
+      if let last = runs.last?.last, joinsWords(String(last)) == joinsWords(String(letter)) {
+        runs[runs.count - 1].append(letter)
+      } else {
+        runs.append(String(letter))
+      }
+    }
+  }
+
   /// Chinese, Japanese, Korean, Thai, Lao, Khmer and Burmese letters.
   private static func joinsWords(_ text: String) -> Bool {
     text.unicodeScalars.contains { scalar in
       switch scalar.value {
       case 0x0E00...0x0EFF, 0x1000...0x109F, 0x1100...0x11FF, 0x1780...0x17FF,
-        0x3040...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xAC00...0xD7AF:
+        0x3005...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xAC00...0xD7AF:
         true
       default: false
       }

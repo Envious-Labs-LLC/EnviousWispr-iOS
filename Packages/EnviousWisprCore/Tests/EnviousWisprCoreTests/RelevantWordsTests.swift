@@ -84,6 +84,14 @@ struct RelevantWordsTests {
     #expect(picked("田中さんに送ってください", from: names, language: "ja") == ["田中"])
     #expect(picked("민수에게 보내 주세요", from: names, language: "ko") == ["민수"])
     #expect(picked("これはPostHogの画面です", from: names, language: "ja") == ["PostHog"])
+    #expect(picked("これはPostHokの画面です", from: names, language: "ja") == ["PostHog"])
+    #expect(picked("明日のmarketing会議です", from: ["Mark"], language: "ja").isEmpty)
+  }
+
+  @Test("A part number is not a sound-alike of another one")
+  func numbersDoNotSoundAlike() {
+    #expect(picked("please order part a9876 today", from: ["A1234"]).isEmpty)
+    #expect(picked("please order part a1234 today", from: ["A1234"]) == ["A1234"])
   }
 
   @Test("The closest word comes first, and an empty dictation picks nothing")

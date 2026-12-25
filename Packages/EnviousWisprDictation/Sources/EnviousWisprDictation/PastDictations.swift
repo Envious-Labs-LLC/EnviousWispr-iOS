@@ -65,8 +65,9 @@ import Observation
     else { return nil }
     defer { writing.remove(item.id) }
     let locale = Locale(identifier: item.record.language)
-    var text = await cleanup.clean(heard, locale: locale).text
-    if let model = polisher.chosenModel, AIPolish.isLongEnough(text, locale: locale) {
+    let words = await cleanup.clean(heard, locale: locale)
+    var text = words.text
+    if let model = polisher.chosenModel, AIPolish.isLongEnough(words.tidied, locale: locale) {
       let result = await polisher.polish(text, with: model, locale: locale) { [pause] in
         try await pause(DictationSession.Limits().polish)
       }

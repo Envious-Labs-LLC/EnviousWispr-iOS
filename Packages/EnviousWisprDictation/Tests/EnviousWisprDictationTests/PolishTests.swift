@@ -98,6 +98,31 @@ final class StuckPolisher: TextPolishing {
     microphone.send(.stopped)
   }
 
+  /// Cleanup off changes what polish gets, not which dictations are sent to it.
+  @Test(arguments: [
+    // Three words once cleanup has had them, whether or not it may.
+    ("Um, call me tomorrow.", [String]()),
+    ("It costs twenty five dollars.", [String]()),
+    ("Um, please call me tomorrow.", ["Um, please call me tomorrow."]),
+  ])
+  func withCleanupOffOnlyLongEnoughWordsAreSent(heard: String, sent: [String]) async {
+    session = DictationSession(
+      microphone: microphone, speech: FakeSpeech(.success(heard)),
+      cleanup: SpeechCleanup(isOn: { false }), polisher: polisher, journal: journal)
+    session.deliver = { [weak self] text in
+      self?.typed.append(text)
+      return true
+    }
+    dictate()
+    if !sent.isEmpty {
+      #expect(await eventually { self.session.phase == .polishing })
+      polisher.succeed("Please call me tomorrow.")
+    }
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(polisher.texts == sent)
+    #expect(typed == [sent.isEmpty ? heard : "Please call me tomorrow."])
+  }
+
   @Test func polishedWordsAreTyped() async throws {
     dictate()
     #expect(await eventually { self.session.phase == .polishing })

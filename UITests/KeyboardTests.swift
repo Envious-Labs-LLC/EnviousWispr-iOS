@@ -74,7 +74,8 @@ import XCTest
     newest.tap()
     XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 5))
     XCTAssertEqual(app.staticTexts["words"].label, words)
-    app.navigationBars.buttons.firstMatch.tap()
+    // At the top, or at the side on a folded iPhone Duo.
+    app.buttons["BackButton"].tap()
     app.buttons["Delete all"].tap()
     let question = app.sheets["Delete everything you dictated from this iPhone?"]
     XCTAssertTrue(question.waitForExistence(timeout: 5))

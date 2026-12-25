@@ -1,0 +1,138 @@
+import AVFAudio
+import EnviousWisprDictation
+import SwiftUI
+
+/// Everything a person needs before their first dictation, and a place to try it.
+struct SetupView: View {
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.openURL) private var openURL
+  @State private var microphone = AVAudioApplication.shared.recordPermission
+  @State private var fullAccessSeen = KeyboardStatus().fullAccessSeenAt != nil
+  @State private var language = SpeechLanguage.Readiness.ready
+  @State private var practice = ""
+  @FocusState private var isPractising: Bool
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          Text("Speak anywhere you can type.")
+            .font(.title2.weight(.semibold))
+          step(
+            "Microphone", isDone: microphone == .granted,
+            detail: "Your audio is turned into text on this iPhone and never leaves it.",
+            action: microphone == .denied ? "Open Settings" : "Allow",
+            perform: allowMicrophone)
+          step(
+            "Keyboard", isDone: fullAccessSeen,
+            detail:
+              "In Settings, tap Keyboards, turn on EnviousWispr, then turn on Allow Full Access. iOS needs Full Access before a keyboard can use the microphone.",
+            action: "Open Settings", perform: openSettings)
+          if language != .ready { languageStep }
+          practiceField
+        }
+        .padding(20)
+      }
+      .background(Color(Palette.background))
+      .foregroundStyle(Color(Palette.text))
+      .navigationTitle("EnviousWispr")
+      .scrollDismissesKeyboard(.interactively)
+    }
+    .tint(Color(Palette.accent))
+    .task { language = await SpeechLanguage.readiness(of: .current) }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { refresh() }
+    }
+    .onChange(of: isPractising) { refresh() }
+  }
+
+  private func step(
+    _ title: LocalizedStringKey, isDone: Bool, detail: LocalizedStringKey,
+    action: LocalizedStringKey, perform: @escaping () -> Void
+  ) -> some View {
+    card {
+      HStack {
+        Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
+          .foregroundStyle(Color(isDone ? Palette.accent : Palette.secondaryText))
+          .accessibilityHidden(true)
+        Text(title).font(.headline)
+        Spacer()
+        if isDone { Text("Done").foregroundStyle(Color(Palette.secondaryText)) }
+      }
+      .accessibilityElement(children: .combine)
+      if !isDone {
+        Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
+        Button(action, action: perform)
+          .buttonStyle(.borderedProminent)
+          .foregroundStyle(Color(Palette.onAccent))
+      }
+    }
+  }
+
+  private var languageStep: some View {
+    card {
+      Text("Speech language").font(.headline)
+      switch language {
+      case .unsupported:
+        Text("This iPhone cannot turn speech into text in your language yet.")
+      case .downloading:
+        ProgressView("Downloading from Apple")
+      case .needsDownload:
+        Text("Apple's speech files for your language need to download once.")
+        Button("Download", action: installLanguage)
+          .buttonStyle(.borderedProminent)
+          .foregroundStyle(Color(Palette.onAccent))
+      case .ready:
+        EmptyView()
+      }
+    }
+  }
+
+  private var practiceField: some View {
+    card {
+      Text("Try it").font(.headline)
+      Text("Tap below, hold the globe key and choose EnviousWispr, then tap the microphone.")
+        .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
+      TextField("Your words appear here", text: $practice, axis: .vertical)
+        .lineLimit(3...8)
+        .focused($isPractising)
+        .accessibilityIdentifier("practice")
+        .padding(12)
+        .background(Color(Palette.background), in: .rect(cornerRadius: 12))
+    }
+  }
+
+  private func card(@ViewBuilder _ content: () -> some View) -> some View {
+    VStack(alignment: .leading, spacing: 10, content: content)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(16)
+      .background(Color(Palette.surface), in: .rect(cornerRadius: 16))
+  }
+
+  private func refresh() {
+    microphone = AVAudioApplication.shared.recordPermission
+    fullAccessSeen = KeyboardStatus().fullAccessSeenAt != nil
+  }
+
+  private func allowMicrophone() {
+    guard microphone == .undetermined else { return openSettings() }
+    Task {
+      _ = await AVAudioApplication.requestRecordPermission()
+      refresh()
+    }
+  }
+
+  private func installLanguage() {
+    language = .downloading
+    Task {
+      try? await SpeechLanguage.install(.current)
+      language = await SpeechLanguage.readiness(of: .current)
+    }
+  }
+
+  private func openSettings() {
+    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+  }
+}
+
+#Preview { SetupView() }

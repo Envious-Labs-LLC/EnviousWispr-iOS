@@ -1,0 +1,163 @@
+import Foundation
+import Testing
+
+@testable import EnviousWisprDictation
+
+@MainActor struct DictationSessionTests {
+  let microphone = FakeMicrophone()
+  let pause = ManualPause()
+  let english = Locale(identifier: "en_US")
+
+  func session(_ speech: FakeSpeech, longest: Int = 300) -> DictationSession {
+    var limits = DictationSession.Limits()
+    limits.longestSeconds = longest
+    return DictationSession(
+      microphone: microphone, speech: speech, limits: limits,
+      pause: { [pause] in try await pause($0) })
+  }
+
+  @Test func speechBecomesText() async {
+    let speech = FakeSpeech(.success("Hello there."))
+    let session = session(speech)
+    var texts: [String] = []
+    session.onText = { texts.append($0) }
+
+    session.start(locale: english)
+    #expect(session.phase == .starting)
+    microphone.speak()
+    #expect(session.phase == .listening)
+    session.finish()
+    #expect(session.phase == .transcribing)
+    microphone.speak(seconds: 0.5)
+    microphone.send(.stopped)
+
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["Hello there."])
+    #expect(speech.heardByteCounts == [48_000], "audio that arrives while stopping is kept")
+  }
+
+  @Test func isNotListeningUntilAudioArrives() {
+    let session = session(FakeSpeech())
+    session.start(locale: english)
+    microphone.send(.available(true))
+    #expect(session.phase == .starting)
+  }
+
+  @Test func finishingBeforeAnyAudioLetsTheMicrophoneGo() {
+    let session = session(FakeSpeech())
+    session.start(locale: english)
+    session.finish()
+    #expect(session.phase == .idle)
+    #expect(microphone.calls == [.start, .cancel])
+    microphone.speak()
+    #expect(session.phase == .idle, "late audio does not revive it")
+  }
+
+  @Test func cancelDiscardsTheWords() {
+    let speech = FakeSpeech()
+    let session = session(speech)
+    session.start(locale: english)
+    microphone.speak()
+    session.cancel()
+    microphone.send(.stopped)
+    #expect(session.phase == .idle)
+    #expect(speech.heardByteCounts.isEmpty)
+  }
+
+  @Test func cancelDuringTranscriptionInsertsNothing() async {
+    let speech = FakeSpeech(.success("Too late."), .success("Second."))
+    let session = session(speech)
+    var texts: [String] = []
+    session.onText = { texts.append($0) }
+    session.start(locale: english)
+    microphone.speak()
+    session.finish()
+    microphone.send(.stopped)
+    session.cancel()
+
+    session.start(locale: english)
+    microphone.speak()
+    session.finish()
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts.count == 1)
+  }
+
+  @Test func anInterruptionStillTurnsWordsIntoText() async {
+    let session = session(FakeSpeech(.success("Half a thought")))
+    var texts: [String] = []
+    session.onText = { texts.append($0) }
+    session.start(locale: english)
+    microphone.speak()
+    microphone.send(.interrupted)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["Half a thought"])
+  }
+
+  @Test func aRecorderThatHangsOnStopIsSwitchedOffAndNothingIsLost() async {
+    let session = session(FakeSpeech(.success("Kept.")))
+    var texts: [String] = []
+    session.onText = { texts.append($0) }
+    session.start(locale: english)
+    microphone.speak()
+    session.finish()
+    pause.elapse(.seconds(2))
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["Kept."])
+    #expect(microphone.calls == [.start, .stop, .cancel])
+  }
+
+  @Test func aSilentMicrophoneIsReportedNotShownAsListening() async {
+    let session = session(FakeSpeech())
+    session.start(locale: english)
+    pause.elapse(.seconds(8))
+    #expect(await eventually { session.phase == .failed(.microphoneSilent) })
+    #expect(microphone.calls == [.start, .cancel])
+  }
+
+  @Test func failedTranscriptionKeepsTheAudioForRetry() async {
+    let speech = FakeSpeech(.failure(.unreadableAudio), .success("Second time lucky."))
+    let session = session(speech)
+    var texts: [String] = []
+    session.onText = { texts.append($0) }
+    session.start(locale: english)
+    microphone.speak()
+    session.finish()
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.transcriptionFailed) })
+
+    session.retry()
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["Second time lucky."])
+    #expect(speech.heardByteCounts == [32_000, 32_000])
+  }
+
+  @Test func theLongestRecordingEndsByItself() {
+    let session = session(FakeSpeech(.success("Long.")), longest: 2)
+    session.start(locale: english)
+    microphone.speak()
+    #expect(session.phase == .listening)
+    microphone.speak()
+    #expect(session.phase == .transcribing)
+    #expect(microphone.calls == [.start, .stop])
+  }
+
+  @Test func aRefusedMicrophoneSaysSo() {
+    let session = session(FakeSpeech())
+    session.start(locale: english)
+    microphone.send(.failed("NotAllowedError"))
+    #expect(session.phase == .failed(.microphoneRefused))
+  }
+
+  @Test func aKeyboardThatCannotRecordNeverOpensTheMicrophone() {
+    let session = session(FakeSpeech())
+    microphone.send(.available(false))
+    session.start(locale: english)
+    #expect(session.phase == .failed(.cannotRecord))
+    #expect(microphone.calls.isEmpty)
+  }
+
+  @Test func waitingGivesUp() async {
+    #expect(await eventually(within: .milliseconds(20)) { false } == false)
+  }
+}

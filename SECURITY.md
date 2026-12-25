@@ -17,6 +17,7 @@ Do not include dictated or polished text, audio clips, credentials, API keys, pr
 - Cloud AI polish is direct BYOK and may send text only after explicit provider selection by the user.
 - API keys and sensitive secrets belong in the iOS Keychain, never in `UserDefaults`, shared App Group files, or logs.
 - Telemetry must be consented, content-free, and strictly schema allowlisted.
-- Custom Keyboard Extension sandboxing and memory limits must not be bypassed; microphone capture belongs exclusively in the containing app.
+- The keyboard records only through the system web view, only after a tap on its microphone key, and always shows that it is recording. It keeps audio in memory until it becomes text, and never sends it anywhere.
+- The keyboard stores nothing about what people type, and never opens other apps.
 
 This file is a reporting and engineering policy, not a warranty or response-time SLA.

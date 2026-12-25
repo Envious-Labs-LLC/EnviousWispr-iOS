@@ -1,0 +1,100 @@
+import Foundation
+import Observation
+import Synchronization
+
+@testable import EnviousWisprDictation
+
+@MainActor final class FakeMicrophone: Microphone {
+  enum Call: Equatable { case start, stop, cancel }
+  var onEvent: ((MicrophoneEvent) -> Void)?
+  private(set) var calls: [Call] = []
+  private(set) var signs = 0
+
+  func start() { calls.append(.start) }
+  func stop() { calls.append(.stop) }
+  func cancel() { calls.append(.cancel) }
+  func keepAlive() { signs += 1 }
+
+  func send(_ event: MicrophoneEvent) { onEvent?(event) }
+  func speak(seconds: Double = 1) {
+    send(.audio(Data(count: Int(seconds * Double(SpeechAudio.bytesPerSecond))), level: 0.5))
+  }
+}
+
+final class FakeSpeech: SpeechTranscribing {
+  private let answers: Mutex<[Result<String, SpeechFailure>]>
+  private let heard = Mutex<[Int]>([])
+  var heardByteCounts: [Int] { heard.withLock { $0 } }
+
+  init(_ answers: Result<String, SpeechFailure>...) { self.answers = Mutex(answers) }
+
+  func transcribe(_ audio: Data, locale: Locale) async throws -> String {
+    heard.withLock { $0.append(audio.count) }
+    return try answers.withLock { $0.removeFirst() }.get()
+  }
+}
+
+/// Stands in for elapsed time: a pause ends only when the test says so.
+final class ManualPause: Sendable {
+  private struct State {
+    var waiting: [(id: UUID, length: Duration, resume: CheckedContinuation<Void, any Error>)] = []
+    var passes: [Duration] = []
+    var cancelled: Set<UUID> = []
+  }
+  private let state = Mutex(State())
+
+  func callAsFunction(_ length: Duration) async throws {
+    let id = UUID()
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { (resume: CheckedContinuation<Void, any Error>) in
+        let answer: Result<Void, any Error>? = state.withLock { state in
+          if state.cancelled.contains(id) { return .failure(CancellationError()) }
+          if let pass = state.passes.firstIndex(of: length) {
+            state.passes.remove(at: pass)
+            return .success(())
+          }
+          state.waiting.append((id, length, resume))
+          return nil
+        }
+        if let answer { resume.resume(with: answer) }
+      }
+    } onCancel: {
+      let resume = state.withLock { state -> CheckedContinuation<Void, any Error>? in
+        state.cancelled.insert(id)
+        guard let index = state.waiting.firstIndex(where: { $0.id == id }) else { return nil }
+        return state.waiting.remove(at: index).resume
+      }
+      resume?.resume(throwing: CancellationError())
+    }
+  }
+
+  /// Lets one pause of this length end, whether it has begun yet or not.
+  func elapse(_ length: Duration) {
+    let resume = state.withLock { state -> CheckedContinuation<Void, any Error>? in
+      guard let index = state.waiting.firstIndex(where: { $0.length == length }) else {
+        state.passes.append(length)
+        return nil
+      }
+      return state.waiting.remove(at: index).resume
+    }
+    resume?.resume()
+  }
+}
+
+/// Waits for an observable change. Returns false if it never comes.
+@MainActor func eventually(
+  within deadline: Duration = .seconds(10), _ condition: @escaping @MainActor () -> Bool
+) async -> Bool {
+  let (changes, changed) = AsyncStream.makeStream(of: Void.self)
+  let giveUp = Task {
+    try? await Task.sleep(for: deadline)  // deadline-fallback: bounds the signal wait below
+    changed.finish()
+  }
+  defer { giveUp.cancel() }
+  var iterator = changes.makeAsyncIterator()
+  while true {
+    let isMet = withObservationTracking(condition) { changed.yield() }
+    if isMet { return true }
+    if await iterator.next() == nil { return false }
+  }
+}

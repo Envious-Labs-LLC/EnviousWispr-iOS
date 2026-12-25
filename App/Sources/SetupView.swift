@@ -90,9 +90,10 @@ struct SetupView: View {
           detail: Text(
             "Turn what you said into clean writing, with your own OpenAI, Gemini or Claude key.")
         ) { PolishView() }
-        NavigationLink("Acknowledgements") { AcknowledgementsView() }
-          .font(.footnote)
-          .foregroundStyle(Color(Palette.accent))
+        page(
+          "Help and privacy",
+          detail: Text("What to do when something goes wrong, and what happens to your words.")
+        ) { HelpView() }
       }
       .padding(20)
     }

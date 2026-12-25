@@ -43,7 +43,7 @@ nonisolated struct SwipeDecoder: Sendable {
     var endSigma = 0.3
     var startStraySigma = 0.8
     var endStraySigma = 0.9
-    var stray = 0.05
+    var stray = 0.15
     /// Nats per mean squared pitch between paths, and per mean squared unit-box shape distance.
     var locationWeight = 29.0
     var shapeWeight = 50.0

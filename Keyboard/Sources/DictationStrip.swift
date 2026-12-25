@@ -57,7 +57,12 @@ final class DictationStrip: UIView {
 
   @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
-  func show(_ state: State) {
+  /// Nil while the strip is away, so that a message which comes back is read again.
+  func show(_ state: State?) {
+    guard let state else {
+      status.text = nil
+      return
+    }
     if status.text != state.message {
       status.text = state.message
       // Nobody using VoiceOver would otherwise know. Never while recording: it would be heard.

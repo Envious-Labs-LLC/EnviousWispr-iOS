@@ -58,7 +58,6 @@ struct DictionaryView: View {
     .background(Color(Palette.background))
     .navigationTitle("Dictionary")
     .navigationBarTitleDisplayMode(.inline)
-    .announcing(words.problem)
     // Or iOS brings the keyboard back up when the person returns from a word.
     .onDisappear { isAdding = false }
   }
@@ -176,6 +175,8 @@ private struct WordView: View {
     } catch {
       problem = String(localized: "That could not be saved. Try again.")
     }
+    // Here, because the same problem twice does not change the page.
+    if let problem { UIAccessibility.announce(problem) }
     refresh()
     return problem == nil
   }

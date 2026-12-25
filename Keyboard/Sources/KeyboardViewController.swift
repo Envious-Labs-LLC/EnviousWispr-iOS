@@ -108,7 +108,7 @@ final class KeyboardViewController: UIInputViewController {
       : DictationStrip.State(
         phase: phase, hasWaitingText: dictation.waitingText != nil,
         polishProblem: dictation.session?.polishProblem)
-    if let state { strip.show(state) }
+    strip.show(state)
     keys.stripContent = state == nil ? nil : strip
   }
 

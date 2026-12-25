@@ -38,8 +38,6 @@ struct PolishView: View {
     .navigationTitle("AI polish")
     .navigationBarTitleDisplayMode(.inline)
     .announcing(setup.provider != nil && setup.hasKey == nil ? nil : status)
-    .announcing(setup.keyProblem)
-    .announcing(setup.answer)
   }
 
   private var status: String {
@@ -161,10 +159,14 @@ extension CloudPolishProvider {
   /// Nil until the Keychain has answered.
   private(set) var hasKey: Bool?
   private(set) var isChangingKey = false
-  private(set) var keyProblem: String?
+  private(set) var keyProblem: String? {
+    didSet { if let keyProblem { UIAccessibility.announce(keyProblem) } }
+  }
   private(set) var isTrying = false
   /// What came back from the trial, or why nothing did.
-  private(set) var answer: String?
+  private(set) var answer: String? {
+    didSet { if let answer { UIAccessibility.announce(answer) } }
+  }
 
   init() {
     provider = settings?.provider

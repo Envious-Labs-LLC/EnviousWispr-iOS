@@ -123,7 +123,9 @@ private struct PastDictationView: View {
   @Environment(\.dismiss) private var dismiss
   /// The words last copied, so that the button is ready again once they change.
   @State private var copied: String?
-  @State private var note: String?
+  @State private var note: String? {
+    didSet { if let note { UIAccessibility.announce(note) } }
+  }
 
   var body: some View {
     Form {
@@ -146,7 +148,6 @@ private struct PastDictationView: View {
     .background(Color(Palette.background))
     .navigationTitle("Dictation")
     .navigationBarTitleDisplayMode(.inline)
-    .announcing(note)
   }
 
   @ViewBuilder private func words(of item: DictationHistoryItem) -> some View {

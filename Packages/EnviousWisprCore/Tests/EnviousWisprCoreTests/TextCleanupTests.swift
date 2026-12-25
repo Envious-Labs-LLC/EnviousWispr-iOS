@@ -499,6 +499,12 @@ struct TextCleanupTests {
       #expect(cleanup.clean("Um, march is cold.") == "March is cold.")
       #expect(cleanup.clean("Um, alex@example.com") == "alex@example.com")
       #expect(cleanup.clean("Um, https://example.com") == "https://example.com")
+      #expect(cleanup.clean("Um, package.json is missing.") == "package.json is missing.")
+      #expect(cleanup.clean("Um, package.json.") == "package.json.")
+      #expect(cleanup.clean("Um, src/main.swift is open.") == "src/main.swift is open.")
+      #expect(cleanup.clean("Um, foo_bar runs.") == "foo_bar runs.")
+      #expect(cleanup.clean("Um, k8s works.") == "k8s works.")
+      #expect(cleanup.clean("Um, hello.") == "Hello.")
     }
   }
 

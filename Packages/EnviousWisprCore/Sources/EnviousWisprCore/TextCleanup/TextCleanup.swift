@@ -208,8 +208,13 @@ public struct TextCleanup: Sendable {
       return text
     }
     let firstWord = text[firstIndex...].prefix(while: { !$0.isWhitespace })
-    guard !firstWord.contains("@"),
-      !firstWord.contains("://"),
+    let strippedFirstWord = WordCorrector.stripPunctuationStatic(String(firstWord))
+    guard !strippedFirstWord.contains("@"),
+      !strippedFirstWord.contains("://"),
+      !strippedFirstWord.contains("."),
+      !strippedFirstWord.contains("/"),
+      !strippedFirstWord.contains("_"),
+      !strippedFirstWord.contains(where: \.isNumber),
       !firstWord.contains(where: \.isUppercase)
     else {
       return text

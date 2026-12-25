@@ -262,11 +262,7 @@ public final class DictationStore: Sendable {
       claim: claim,
       allowedStates: [.delivering, .ready],
       operation: "finishDelivery"
-    ) { record, currentNow in
-      record.state = .delivered
-      record.heartbeatAt = currentNow
-      record.updatedAt = currentNow
-    }
+    )
   }
 
   public func finishDelivery(claim: DictationClaim, raw: String, final: String) throws {
@@ -274,13 +270,36 @@ public final class DictationStore: Sendable {
       claim: claim,
       allowedStates: [.captured, .failed, .ready],
       operation: "finishDelivery(claim:raw:final:)"
-    ) { record, currentNow in
-      record.state = .delivered
+    ) { record in
       record.rawText = raw
       record.finalText = final
       record.failureReason = nil
-      record.heartbeatAt = currentNow
-      record.updatedAt = currentNow
+    }
+  }
+
+  package func commitRepolish(
+    _ final: String,
+    expected: DictationRecord,
+    owner: DictationOwner
+  ) throws -> DictationRecord {
+    guard FileManager.default.fileExists(atPath: recordURL(for: expected.id).path) else {
+      throw DictationStoreError.recordNotFound(expected.id)
+    }
+
+    return try withRecordLock(id: expected.id) { [self] in
+      var record = try loadExistingRecordCleaningOrphanLock(id: expected.id)
+      guard record == expected else {
+        throw DictationHistoryError.recordChanged(expected.id)
+      }
+
+      record.owner = owner
+      record.claimNumber += 1
+      let timestamp = now()
+      record.heartbeatAt = timestamp
+      record.updatedAt = timestamp
+      record.finalText = final
+      try writeRecord(record)
+      return record
     }
   }
 
@@ -288,7 +307,7 @@ public final class DictationStore: Sendable {
     claim: DictationClaim,
     allowedStates: Set<DictationState>,
     operation: String,
-    _ updateRecord: @escaping @Sendable (inout DictationRecord, Date) -> Void
+    extraMutation: (@Sendable (inout DictationRecord) -> Void)? = nil
   ) throws {
     let recURL = recordURL(for: claim.recordID)
     guard FileManager.default.fileExists(atPath: recURL.path) else {
@@ -308,7 +327,10 @@ public final class DictationStore: Sendable {
       }
 
       let currentNow = now()
-      updateRecord(&record, currentNow)
+      record.state = .delivered
+      record.heartbeatAt = currentNow
+      record.updatedAt = currentNow
+      extraMutation?(&record)
       try writeRecord(record)
 
       // Delete audio immediately (best-effort) inside the same flock right after durable .delivered commit.

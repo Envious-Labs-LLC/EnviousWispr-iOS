@@ -150,7 +150,6 @@ public final class CustomDictionaryStore: Sendable {
         updatedAt: timestamp
       )
       file.words.append(record)
-      file.words = Self.sortedRecords(file.words)
       try saveFile(file)
       return record
     }
@@ -195,7 +194,6 @@ public final class CustomDictionaryStore: Sendable {
         result = created
       }
 
-      file.words = Self.sortedRecords(file.words)
       try saveFile(file)
       return result
     }
@@ -230,7 +228,6 @@ public final class CustomDictionaryStore: Sendable {
         updatedAt: now()
       )
       file.words[index] = updated
-      file.words = Self.sortedRecords(file.words)
       try saveFile(file)
       return updated
     }
@@ -251,7 +248,6 @@ public final class CustomDictionaryStore: Sendable {
         return false
       }
       file.words.remove(at: index)
-      file.words = Self.sortedRecords(file.words)
       try saveFile(file)
       return true
     }
@@ -265,10 +261,6 @@ public final class CustomDictionaryStore: Sendable {
     }
 
     return try withFileLock { [self] in
-      let fm = FileManager.default
-      guard fm.fileExists(atPath: fileURL.path) else {
-        return nil
-      }
       do {
         _ = try readFileIfPresent()
         return nil
@@ -276,7 +268,7 @@ public final class CustomDictionaryStore: Sendable {
         let backupURL = fileURL.deletingLastPathComponent().appendingPathComponent(
           "\(fileURL.lastPathComponent).corrupted-\(UUID().uuidString)"
         )
-        try fm.moveItem(at: fileURL, to: backupURL)
+        try FileManager.default.moveItem(at: fileURL, to: backupURL)
         DurableFileIO.syncDirectoryBestEffort(fileURL.deletingLastPathComponent())
         return backupURL
       }
@@ -340,8 +332,10 @@ public final class CustomDictionaryStore: Sendable {
   }
 
   private func saveFile(_ file: CustomDictionaryFile) throws {
+    var sorted = file
+    sorted.words = Self.sortedRecords(sorted.words)
     try DurableFileIO.writeJSONAtomically(
-      file,
+      sorted,
       to: fileURL,
       tempPrefix: ".\(fileURL.lastPathComponent)"
     )

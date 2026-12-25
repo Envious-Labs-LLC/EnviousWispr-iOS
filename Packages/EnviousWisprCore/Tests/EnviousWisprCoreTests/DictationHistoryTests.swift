@@ -278,6 +278,54 @@ struct DictationHistoryTests {
   }
 
   @Test(
+    "beginAudioRetry on stale .recording transitions to .captured so saveText and markDelivered succeed"
+  )
+  func beginAudioRetryOnStaleRecordingTransitionsToCaptured() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let store = DictationStore(rootURL: rootURL, staleAfter: 10, now: { clock.now })
+      let history = DictationHistory(
+        store: store,
+        owner: DictationOwner(kind: .app, instanceID: "history-app")
+      )
+      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+
+      // Path A: stale .recording -> beginAudioRetry -> saveText
+      let claimA = try store.begin(owner: kbOwner, language: "en-US")
+      let audioA = makeEvenPCM(byte: 0x21, byteCount: 32)
+      try store.appendAudio(audioA, claim: claimA)
+      clock.advance(by: 12)
+
+      let retryA = try history.beginAudioRetry(id: claimA.recordID)
+      #expect(retryA.audio == audioA)
+      #expect(try store.record(id: claimA.recordID)?.state == .captured)
+
+      try store.saveText(raw: "retried raw", final: "Retried final.", claim: retryA.claim)
+      let savedA = try #require(try store.record(id: claimA.recordID))
+      #expect(savedA.state == .ready)
+      #expect(savedA.finalText == "Retried final.")
+
+      // Path B: stale .recording -> beginAudioRetry -> markDelivered(claim:raw:final:)
+      let claimB = try store.begin(owner: kbOwner, language: "en-US")
+      let audioB = makeEvenPCM(byte: 0x22, byteCount: 32)
+      try store.appendAudio(audioB, claim: claimB)
+      clock.advance(by: 12)
+
+      let retryB = try history.beginAudioRetry(id: claimB.recordID)
+      #expect(retryB.audio == audioB)
+      #expect(try store.record(id: claimB.recordID)?.state == .captured)
+
+      try history.markDelivered(claim: retryB.claim, raw: "direct raw", final: "Direct final.")
+      let deliveredB = try #require(try store.record(id: claimB.recordID))
+      #expect(deliveredB.state == .delivered)
+      #expect(deliveredB.rawText == "direct raw")
+      #expect(deliveredB.finalText == "Direct final.")
+      let piecesB = try store.audioPieceURLs(id: claimB.recordID)
+      #expect(piecesB.isEmpty)
+    }
+  }
+
+  @Test(
     "reclean updates finalText while preserving .ready vs .delivered state and guards invalid states"
   )
   func recleanPreservesStateAndValidatesInputs() throws {
@@ -451,6 +499,179 @@ struct DictationHistoryTests {
           configuration: config
         )
       }
+    }
+  }
+
+  @Test(
+    "repolish rejects concurrent modification with recordChanged without clobbering newer text"
+  )
+  func repolishRejectsConcurrentRecordModification() async throws {
+    try await withTemporaryStoreDirectoryAsync { rootURL in
+      let clock = TestClock()
+      let store = DictationStore(rootURL: rootURL, staleAfter: 10, now: { clock.now })
+      let history = DictationHistory(
+        store: store,
+        owner: DictationOwner(kind: .app, instanceID: "history-app")
+      )
+      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+
+      let claim = try store.begin(owner: kbOwner, language: "en")
+      try store.appendAudio(makeEvenPCM(byte: 0x31, byteCount: 24), claim: claim)
+      try store.finishCapture(claim: claim)
+      try store.saveText(raw: "initial raw", final: "Initial final.", claim: claim)
+
+      let apiKey = "repolish-conflict-\(UUID().uuidString)"
+      let (client, backend) = makeClient()
+      backend.seed(key: apiKey, for: .openAI)
+      defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
+
+      let startedSignal = AsyncSignal()
+      let releaseSemaphore = DispatchSemaphore(value: 0)
+      StubURLProtocol.registerRoute(
+        apiKey: apiKey,
+        handler: { _ in
+          startedSignal.signal()
+          // deadline-fallback: released immediately after concurrent store update finishes.
+          _ = releaseSemaphore.wait(timeout: .now() + 3.0)
+          let body =
+            #"{"choices":[{"finish_reason":"stop","message":{"content":"Stale polished output."}}]}"#
+          return .http(statusCode: 200, data: Data(body.utf8))
+        }
+      )
+
+      let config = CloudPolishConfiguration(provider: .openAI, model: "gpt-4o-mini", timeout: 5.0)
+      let repolishTask = Task {
+        try await history.repolish(id: claim.recordID, client: client, configuration: config)
+      }
+
+      // deadline-fallback: bounds wait for stub HTTP handler entry.
+      #expect(await startedSignal.wait(timeoutSeconds: 2.0))
+
+      // Mutate record concurrently via beginAudioRetry + saveText while await client.polish is in flight.
+      let retry = try history.beginAudioRetry(id: claim.recordID)
+      clock.advance(by: 2)
+      try store.saveText(raw: "newer raw", final: "Newer final.", claim: retry.claim)
+
+      releaseSemaphore.signal()
+      await expectHistoryErrorAsync(.recordChanged(claim.recordID)) {
+        _ = try await repolishTask.value
+      }
+
+      let stored = try #require(try store.record(id: claim.recordID))
+      #expect(stored.rawText == "newer raw")
+      #expect(stored.finalText == "Newer final.")
+    }
+  }
+
+  @Test(
+    "repolish throws recordNotFound when record is deleted in flight on both polish success and fallback paths"
+  )
+  func repolishThrowsRecordNotFoundWhenDeletedInFlight() async throws {
+    for statusCode in [200, 500] {
+      try await withTemporaryStoreDirectoryAsync { rootURL in
+        let store = DictationStore(rootURL: rootURL)
+        let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
+        let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+
+        let claim = try store.begin(owner: kbOwner, language: "en")
+        try store.finishCapture(claim: claim)
+        try store.saveText(raw: "delete me", final: "Delete me.", claim: claim)
+
+        let apiKey = "repolish-delete-\(statusCode)-\(UUID().uuidString)"
+        let (client, backend) = makeClient()
+        backend.seed(key: apiKey, for: .openAI)
+        defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
+
+        let startedSignal = AsyncSignal()
+        let releaseSemaphore = DispatchSemaphore(value: 0)
+        StubURLProtocol.registerRoute(
+          apiKey: apiKey,
+          handler: { _ in
+            startedSignal.signal()
+            // deadline-fallback: released immediately after record deletion completes.
+            _ = releaseSemaphore.wait(timeout: .now() + 3.0)
+            if statusCode == 200 {
+              let body =
+                #"{"choices":[{"finish_reason":"stop","message":{"content":"Should not save."}}]}"#
+              return .http(statusCode: 200, data: Data(body.utf8))
+            }
+            return .http(statusCode: statusCode, data: Data("{}".utf8))
+          }
+        )
+
+        let config = CloudPolishConfiguration(
+          provider: .openAI, model: "gpt-4o-mini", timeout: 5.0
+        )
+        let repolishTask = Task {
+          try await history.repolish(id: claim.recordID, client: client, configuration: config)
+        }
+
+        // deadline-fallback: bounds wait for stub HTTP handler entry.
+        #expect(await startedSignal.wait(timeoutSeconds: 2.0))
+        try history.delete(id: claim.recordID)
+        releaseSemaphore.signal()
+
+        do {
+          _ = try await repolishTask.value
+          Issue.record("Expected DictationStoreError.recordNotFound for statusCode \(statusCode)")
+        } catch let error as DictationStoreError {
+          #expect(error == .recordNotFound(claim.recordID))
+        } catch {
+          Issue.record("Expected DictationStoreError.recordNotFound, got \(error)")
+        }
+      }
+    }
+  }
+
+  @Test(
+    "repolish does not overwrite finalText when cancelled even when cleanup is provided"
+  )
+  func repolishPreservesFinalTextWhenCancelledWithCleanup() async throws {
+    try await withTemporaryStoreDirectoryAsync { rootURL in
+      let store = DictationStore(rootURL: rootURL)
+      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
+      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+
+      let claim = try store.begin(owner: kbOwner, language: "en")
+      try store.finishCapture(claim: claim)
+      try store.saveText(raw: "um keep original", final: "Original final.", claim: claim)
+
+      let apiKey = "repolish-cancel-\(UUID().uuidString)"
+      let (client, backend) = makeClient()
+      backend.seed(key: apiKey, for: .openAI)
+      defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
+
+      let startedSignal = AsyncSignal()
+      let cancelledSignal = AsyncSignal()
+      StubURLProtocol.registerRoute(
+        apiKey: apiKey,
+        onStart: { startedSignal.signal() },
+        onCancel: { cancelledSignal.signal() },
+        handler: { _ in .hangUntilCancelled }
+      )
+
+      let config = CloudPolishConfiguration(provider: .openAI, model: "gpt-4o-mini", timeout: 10.0)
+      let cleanup = TextCleanup(options: TextCleanupOptions(language: "en"))
+      let task = Task {
+        try await history.repolish(
+          id: claim.recordID,
+          client: client,
+          configuration: config,
+          cleanup: cleanup
+        )
+      }
+
+      // deadline-fallback: bounds wait for stub HTTP request start.
+      #expect(await startedSignal.wait(timeoutSeconds: 2.0))
+      task.cancel()
+      // deadline-fallback: bounds wait for URLSession task cancellation callback.
+      #expect(await cancelledSignal.wait(timeoutSeconds: 2.0))
+
+      let (record, polishResult) = try await task.value
+      #expect(polishResult.didPolish == false)
+      #expect(polishResult.fallbackReason == .cancelled)
+      #expect(record.finalText == "Original final.")
+      #expect(try store.record(id: claim.recordID)?.finalText == "Original final.")
     }
   }
 

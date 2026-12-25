@@ -20,6 +20,7 @@ public enum DictationHistoryError: Error, Equatable, Sendable {
   case noSavedAudio(UUID)
   case noRawText(UUID)
   case invalidState(recordID: UUID, state: DictationState)
+  case recordChanged(UUID)
 }
 
 public struct DictationHistoryItem: Identifiable, Equatable, Sendable {
@@ -175,6 +176,9 @@ public final class DictationHistory: Sendable {
     guard !audio.isEmpty else {
       throw DictationHistoryError.noSavedAudio(id)
     }
+    if claimedRecord.state == .recording {
+      try store.finishCapture(claim: claim)
+    }
     return (claim: claim, audio: audio, language: claimedRecord.language)
   }
 
@@ -234,23 +238,18 @@ public final class DictationHistory: Sendable {
     let baseText = cleanup?.clean(initialRaw) ?? initialRaw
     let polishResult = await client.polish(baseText, configuration: configuration)
 
-    guard polishResult.didPolish || cleanup != nil else {
-      let currentRecord = try store.record(id: id) ?? initialRecord
+    guard polishResult.fallbackReason != .cancelled, polishResult.didPolish || cleanup != nil else {
+      guard let currentRecord = try store.record(id: id) else {
+        throw DictationStoreError.recordNotFound(id)
+      }
       return (record: currentRecord, polishResult: polishResult)
     }
 
-    let claim = try store.claim(id: id, owner: owner)
-    guard let claimedRecord = try store.record(id: id) else {
-      throw DictationStoreError.recordNotFound(id)
-    }
-    guard claimedRecord.state == .ready || claimedRecord.state == .delivered else {
-      throw DictationHistoryError.invalidState(recordID: id, state: claimedRecord.state)
-    }
-
-    try store.updateFinalText(polishResult.text, claim: claim)
-    guard let updated = try store.record(id: id) else {
-      throw DictationStoreError.recordNotFound(id)
-    }
+    let updated = try store.commitRepolish(
+      polishResult.text,
+      expected: initialRecord,
+      owner: owner
+    )
     return (record: updated, polishResult: polishResult)
   }
 

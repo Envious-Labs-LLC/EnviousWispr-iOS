@@ -54,8 +54,14 @@ struct PolishView: View {
       return String(localized: "Looking for your \(provider.name) key.")
     }
     return hasKey
-      ? String(localized: "Choose a model to turn on AI polish. Dictation works without it.")
-      : String(localized: "Add your \(provider.name) key to go on. Dictation works without it.")
+      ? String(
+        localized:
+          "Choose a model to turn on AI polish. The text of each dictation then goes straight to \(provider.name), with words from your dictionary. Your audio never does. Dictation works without AI polish."
+      )
+      : String(
+        localized:
+          "Add your \(provider.name) key to go on. Once AI polish is on, the text of each dictation goes straight to \(provider.name), with words from your dictionary. Your audio never does. Dictation works without AI polish."
+      )
   }
 
   private func key(for provider: CloudPolishProvider, isSaved: Bool) -> some View {

@@ -17,10 +17,15 @@ run() {
 # Built before the simulator starts, because GitHub's Mac is too small for both at once.
 run build-for-testing
 xcrun simctl bootstatus "$device" -b >/dev/null
-# On a new simulator this service always quits ("Simulator is not supported"), and Settings
+# On a new simulator the first service always quits ("Simulator is not supported"), and Settings
 # waits for it forever before it opens an app's page. Without the service Settings moves on.
-xcrun simctl spawn "$device" launchctl bootout \
-  "user/$(id -u)/com.apple.managedappdistributiond" 2>/dev/null || true
+# The others draw wallpapers and widgets, which takes a third of all the work a new simulator does
+# in its first minute.
+for service in managedappdistributiond PosterBoard contacts.postersyncd amsengagementd \
+  healthappd newsd weatherd; do
+  xcrun simctl spawn "$device" launchctl bootout \
+    "user/$(id -u)/com.apple.$service" 2>/dev/null || true
+done
 # A new simulator says it is ready while it is still busy setting itself up, and then an app can
 # take minutes to start, longer than a test may wait. It is ready once an app starts quickly.
 for _ in {1..20}; do
@@ -32,5 +37,11 @@ for _ in {1..20}; do
 done
 xcrun simctl terminate "$device" com.apple.Preferences || true
 rm -rf build/ui-tests.xcresult
-run -resultBundlePath build/ui-tests.xcresult -parallel-testing-enabled NO "${@:2}" \
-  test-without-building
+if ! run -resultBundlePath build/ui-tests.xcresult -parallel-testing-enabled NO "${@:2}" \
+  test-without-building; then
+  echo "== What the iPhone noted about the keyboard"
+  xcrun simctl spawn "$device" log show --last 1h --style compact --predicate \
+    '(process == "EnviousWisprKeyboard" OR eventMessage CONTAINS "enviouswispr.ios.keyboard")
+      AND (messageType == error OR messageType == fault)' | tail -300 | cut -c1-400 || true
+  exit 1
+fi

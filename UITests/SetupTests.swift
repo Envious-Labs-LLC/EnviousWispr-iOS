@@ -3,7 +3,7 @@ import XCTest
 @MainActor final class SetupTests: XCTestCase {
   func testSetupOffersTheStepsAndAPlaceToPractise() {
     let app = XCUIApplication()
-    app.launch()
+    reopen(app)
     XCTAssertTrue(app.staticTexts["Microphone"].waitForExistence(timeout: 20))
     XCTAssertTrue(app.staticTexts["Keyboard"].exists)
     XCTAssertTrue(app.descendants(matching: .any)["practice"].exists)
@@ -11,26 +11,26 @@ import XCTest
 
   func testAWordIsInTheDictionaryOnceUntilItIsDeleted() {
     let app = XCUIApplication()
-    app.launch()
+    reopen(app)
     app.openDictionary()
     app.addToDictionary("Zephyrly")
     app.dictionaryField.typeText("zephyrly\n")
     XCTAssertTrue(
       app.staticTexts["Zephyrly is already in your dictionary."].waitForExistence(timeout: 5))
 
-    app.launch()
+    reopen(app)
     app.openDictionary()
     app.deleteFromDictionary("Zephyrly")
   }
 
   func testAIPolishIsOnOnceAKeyAndAModelAreThereAndStaysOn() {
     let app = XCUIApplication()
-    app.launch()
+    reopen(app)
     app.openAIPolish()
     XCTAssertTrue(app.polishStatus("AI polish is off").exists)
     app.turnOnAIPolish(key: "not-a-real-key")
 
-    app.launch()
+    reopen(app)
     app.openAIPolish()
     app.waitForPolishStatus("AI polish is on")
     // Below the fold on the smallest iPhone.

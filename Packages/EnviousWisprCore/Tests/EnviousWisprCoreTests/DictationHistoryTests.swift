@@ -670,4 +670,83 @@ struct DictationHistoryTests {
       #expect(Set(try store.allRecords().map(\.id)) == expectedIDs)
     }
   }
+
+  @Test(
+    "Legacy v1 delivered records stored in records/ still appear in history, migrate on update, and delete cleanly"
+  )
+  func legacyDeliveredRecordInRecordsStillAppearsAndDeletes() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let store = DictationStore(rootURL: rootURL, now: { clock.now })
+      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
+      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-legacy")
+      let recordsDir = rootURL.appendingPathComponent("records", isDirectory: true)
+      let deliveredDir = rootURL.appendingPathComponent("delivered", isDirectory: true)
+
+      func makeLegacyDeliveredRecord(raw: String, final: String) throws -> UUID {
+        let claim = try store.begin(owner: kbOwner, language: "en")
+        try store.finishCapture(claim: claim)
+        try store.saveText(raw: raw, final: final, claim: claim)
+        try store.finishDelivery(claim: claim)
+
+        let deliveredFile = deliveredDir.appendingPathComponent("\(claim.recordID.uuidString).json")
+        let legacyFile = recordsDir.appendingPathComponent("\(claim.recordID.uuidString).json")
+        try FileManager.default.moveItem(at: deliveredFile, to: legacyFile)
+        return claim.recordID
+      }
+
+      // 1. Legacy v1 .delivered record in records/<id>.json only (no delivered/<id>.json)
+      let legacyID1 = try makeLegacyDeliveredRecord(raw: "legacy 1", final: "Legacy 1.")
+
+      let pending1 = try store.records()
+      #expect(pending1.isEmpty)
+      #expect(try store.record(id: legacyID1)?.state == .delivered)
+      #expect(try store.allRecords().map(\.id) == [legacyID1])
+
+      let items1 = try history.items(now: clock.now)
+      #expect(items1.map(\.id) == [legacyID1])
+      #expect(items1.first?.status == .delivered)
+      #expect(items1.first?.hasSavedAudio == false)
+
+      // 2. Migrates cleanly into delivered/<id>.json when claimed and updated
+      let appClaim = try store.claim(
+        id: legacyID1, owner: DictationOwner(kind: .app, instanceID: "app-migrate"))
+      try store.updateFinalText("Migrated", claim: appClaim)
+
+      let migratedDeliveredFile = deliveredDir.appendingPathComponent(
+        "\(legacyID1.uuidString).json")
+      let legacyPendingFile = recordsDir.appendingPathComponent("\(legacyID1.uuidString).json")
+      let legacyLockFile = recordsDir.appendingPathComponent("\(legacyID1.uuidString).lock")
+      #expect(FileManager.default.fileExists(atPath: migratedDeliveredFile.path))
+      #expect(FileManager.default.fileExists(atPath: legacyPendingFile.path) == false)
+      #expect(FileManager.default.fileExists(atPath: legacyLockFile.path) == false)
+      #expect(try store.record(id: legacyID1)?.finalText == "Migrated")
+      let pendingAfterMigrate = try store.records()
+      #expect(pendingAfterMigrate.isEmpty)
+      #expect(try store.deliveredRecords().map(\.id) == [legacyID1])
+
+      // 3. Second and third legacy .delivered records delete cleanly via delete(id:) and deleteAll()
+      clock.advance(by: 1)
+      let legacyID2 = try makeLegacyDeliveredRecord(raw: "legacy 2", final: "Legacy 2.")
+      clock.advance(by: 1)
+      let legacyID3 = try makeLegacyDeliveredRecord(raw: "legacy 3", final: "Legacy 3.")
+
+      try history.delete(id: legacyID2)
+      #expect(try store.record(id: legacyID2) == nil)
+      #expect(
+        FileManager.default.fileExists(
+          atPath: recordsDir.appendingPathComponent("\(legacyID2.uuidString).json").path) == false)
+
+      let deletedRemaining = try history.deleteAll(now: clock.now)
+      #expect(deletedRemaining == 2)
+      #expect(try store.record(id: legacyID1) == nil)
+      #expect(try store.record(id: legacyID3) == nil)
+      let allAfterDelete = try store.allRecords()
+      #expect(allAfterDelete.isEmpty)
+      let recordsLeft = try FileManager.default.contentsOfDirectory(atPath: recordsDir.path)
+      let deliveredLeft = try FileManager.default.contentsOfDirectory(atPath: deliveredDir.path)
+      #expect(recordsLeft.isEmpty)
+      #expect(deliveredLeft.isEmpty)
+    }
+  }
 }

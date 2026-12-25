@@ -46,11 +46,70 @@ import Testing
     #expect(session.phase == .starting)
   }
 
-  @Test func finishingBeforeAnyAudioSaysThatNothingWasHeard() {
+  @Test func theMicrophoneStaysOnForTheLastWord() async {
+    let speech = FakeSpeech(.success("See you tomorrow."))
+    let session = session(speech)
+    session.start(locale: english)
+    microphone.speak()
+    session.finish()
+    session.finish()
+    #expect(microphone.calls == [.start], "a second tap changes nothing")
+    microphone.speak(seconds: 0.25)
+    pause.elapse(.milliseconds(300))
+    #expect(await eventually { microphone.calls == [.start, .stop] })
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(speech.heardByteCounts == [40_000])
+  }
+
+  @Test(arguments: [false, true])
+  func aRecordingNobodyCanSeeStopsAtOnce(afterTheTap: Bool) async {
+    let speech = FakeSpeech(.success("On my way."))
+    let session = session(speech)
+    session.start(locale: english)
+    microphone.speak()
+    if afterTheTap { session.finish() }
+    session.finish(atOnce: true)
+    #expect(microphone.calls == [.start, .stop])
+    session.finish(atOnce: true)
+    pause.elapse(.milliseconds(300))
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(microphone.calls == [.start, .stop], "it is told once")
+    #expect(speech.heardByteCounts == [32_000])
+  }
+
+  @Test func aMicrophoneRefusedRightAfterFinishStillSaysSo() {
     let session = session(FakeSpeech())
     session.start(locale: english)
     session.finish()
-    #expect(microphone.calls == [.start, .stop])
+    microphone.send(.failed("NotAllowedError"))
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(session.phase == .failed(.microphoneRefused))
+    #expect(microphone.calls == [.start])
+  }
+
+  @Test func cancellingRightAfterFinishKeepsNothing() {
+    let speech = FakeSpeech()
+    let session = session(speech)
+    session.start(locale: english)
+    microphone.speak()
+    session.finish()
+    session.cancel()
+    session.finish(atOnce: true)
+    microphone.speak()
+    #expect(session.phase == .idle)
+    #expect(microphone.calls == [.start, .cancel])
+    #expect(speech.heardByteCounts.isEmpty)
+  }
+
+  @Test func finishingBeforeAnyAudioSaysThatNothingWasHeard() async {
+    let session = session(FakeSpeech())
+    session.start(locale: english)
+    session.finish()
+    pause.elapse(.milliseconds(300))
+    #expect(await eventually { microphone.calls == [.start, .stop] })
     microphone.send(.stopped)
     #expect(session.phase == .failed(.nothingHeard))
     microphone.speak()
@@ -78,6 +137,7 @@ import Testing
     let session = session(FakeSpeech())
     session.start(locale: english)
     session.finish()
+    pause.elapse(.milliseconds(300))
     pause.elapse(.seconds(2))
     #expect(await eventually { session.phase == .failed(.nothingHeard) })
     #expect(microphone.calls == [.start, .stop, .cancel])
@@ -140,6 +200,7 @@ import Testing
     session.start(locale: english)
     microphone.speak()
     session.finish()
+    pause.elapse(.milliseconds(300))
     pause.elapse(.seconds(2))
     #expect(await eventually { session.phase == .idle })
     #expect(texts == ["Kept."])
@@ -207,14 +268,15 @@ import Testing
     #expect((session.unfinishedAudio != nil) == keeps)
   }
 
-  @Test func theLongestRecordingEndsByItself() {
+  @Test func theLongestRecordingEndsByItself() async {
     let session = session(FakeSpeech(.success("Long.")), longest: 2)
     session.start(locale: english)
     microphone.speak()
     #expect(session.phase == .listening)
     microphone.speak()
     #expect(session.phase == .transcribing)
-    #expect(microphone.calls == [.start, .stop])
+    pause.elapse(.milliseconds(300))
+    #expect(await eventually { microphone.calls == [.start, .stop] })
   }
 
   @Test func aRefusedMicrophoneSaysSo() {

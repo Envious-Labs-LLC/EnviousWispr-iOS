@@ -41,6 +41,7 @@ final class DictationStrip: UIView {
     insert.configuration?.baseBackgroundColor = Palette.accent
     insert.configuration?.baseForegroundColor = Palette.onAccent
     insert.setContentCompressionResistancePriority(.required, for: .horizontal)
+    insert.setContentHuggingPriority(.required, for: .horizontal)
     insert.addAction(UIAction { [weak self] _ in self?.onInsert?() }, for: .touchUpInside)
 
     let row = UIStackView(arrangedSubviews: [close, status, insert])
@@ -49,9 +50,11 @@ final class DictationStrip: UIView {
     row.frame = bounds
     row.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(row)
+    // The message gets all the width the buttons leave.
+    status.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
     // The strip has no width until the keyboard is laid out.
     let width = close.widthAnchor.constraint(equalToConstant: 44)
-    width.priority = .defaultHigh
+    width.priority = .required - 1
     width.isActive = true
   }
 
@@ -99,9 +102,9 @@ extension DictationStrip.State {
   private static func message(for problem: DictationSession.Problem) -> String {
     switch problem {
     case .cannotRecord:
-      String(localized: "This keyboard cannot record here. Dictate in the EnviousWispr app")
+      String(localized: "Cannot record here. Dictate in the EnviousWispr app")
     case .notEnoughMemory:
-      String(localized: "Not enough memory to record here. Dictate in the EnviousWispr app")
+      String(localized: "Not enough memory. Dictate in the EnviousWispr app")
     case .microphoneRefused: String(localized: "Allow the microphone in the EnviousWispr app")
     case .microphoneSilent:
       String(localized: "The microphone did not start. Tap it to try again")
@@ -111,7 +114,7 @@ extension DictationStrip.State {
     case .languageNotSupported:
       String(localized: "Dictation is not available in your language yet")
     case .transcriptionFailed:
-      String(localized: "That did not work. Tap the microphone to try your words again")
+      String(localized: "That failed. Tap the microphone to try your words again")
     }
   }
 }

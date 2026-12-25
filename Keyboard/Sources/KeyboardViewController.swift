@@ -47,8 +47,8 @@ final class KeyboardViewController: UIInputViewController {
     keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
     strip.onClose = { [weak self] in self?.closeStrip() }
     strip.onInsert = { [weak self] in
-      guard let self, let text = dictation.takeWaitingText() else { return }
-      insert(text)
+      guard let self else { return }
+      dictation.insertWaitingText(in: self)
     }
     NotificationCenter.default.addObserver(
       self, selector: #selector(leaving), name: .NSExtensionHostWillResignActive, object: nil)

@@ -3,13 +3,13 @@ import Observation
 import UIKit
 
 /// The one dictation this keyboard process runs. iOS makes a new controller each time the
-/// keyboard comes up, often in the same process, so the recorder and any waiting words live here.
+/// keyboard comes up, often in the same process, so the recorder lives here.
 @MainActor @Observable final class KeyboardDictation {
   static let shared = KeyboardDictation()
 
   private(set) var session: DictationSession?
   /// Words from a recording the person left, until they tap Insert.
-  private(set) var waitingText: String?
+  var waitingText: String? { session?.waitingText }
 
   @ObservationIgnored private var microphone: WebMicrophone?
   /// The keyboard on screen.
@@ -28,6 +28,7 @@ import UIKit
     } else {
       prepareToRecord(in: keyboard.view)
     }
+    Task { await session?.recover() }
   }
 
   /// Leaving mid-sentence keeps the words. They wait behind Insert, even back in the same field.
@@ -62,7 +63,8 @@ import UIKit
 
   /// Ends what the strip is showing: a dictation, a message about one, or words that wait.
   func dismiss() {
-    if let session, session.phase != .idle { session.cancel() } else { waitingText = nil }
+    guard let session else { return }
+    if session.phase == .idle { session.forgetWaitingText() } else { session.cancel() }
   }
 
   /// Puts a message away, unless it is about words that can still be saved.
@@ -71,9 +73,8 @@ import UIKit
     session.cancel()
   }
 
-  func takeWaitingText() -> String? {
-    defer { waitingText = nil }
-    return waitingText
+  func insertWaitingText(in keyboard: KeyboardViewController) {
+    session?.insertWaitingText { keyboard.insert($0) }
   }
 
   private func prepareToRecord(in view: UIView) {
@@ -83,17 +84,20 @@ import UIKit
     #else
       let speech = AppleSpeech()
     #endif
-    let session = DictationSession(microphone: microphone, speech: speech)
-    session.onText = { [weak self] in self?.deliver($0) }
+    let session = DictationSession(
+      microphone: microphone, speech: speech,
+      journal: DictationJournal(appGroup: "group.com.enviouswispr.ios", owner: .keyboard))
+    session.deliver = { [weak self] in self?.typeIntoField($0) ?? false }
     self.microphone = microphone
     self.session = session
   }
 
-  private func deliver(_ text: String) {
-    if let keyboard, keyboard.textDocumentProxy.documentIdentifier == field {
-      keyboard.insert(text)
-    } else {
-      waitingText = (waitingText ?? "") + InsertionSpacing.text(text, after: waitingText)
+  /// False when the field the recording began in is gone.
+  private func typeIntoField(_ text: String) -> Bool {
+    guard let keyboard, let field, keyboard.textDocumentProxy.documentIdentifier == field else {
+      return false
     }
+    keyboard.insert(text)
+    return true
   }
 }

@@ -1,25 +1,9 @@
+import EnviousWisprCore
 import Foundation
 import Testing
 
-@testable import EnviousWisprCore
-
 @Suite("DictationHistory")
 struct DictationHistoryTests {
-  private func makeClient(
-    backend: InMemoryKeychainBackend = InMemoryKeychainBackend()
-  ) -> (CloudPolishClient, InMemoryKeychainBackend) {
-    let keyStore = KeychainAPIKeyStore(
-      service: "com.enviouswispr.ios.api-keys.test",
-      accessGroup: "TEAMID.com.enviouswispr.ios.shared",
-      backend: backend
-    )
-    let client = CloudPolishClient(
-      keyStore: keyStore,
-      session: StubURLProtocol.makeIsolatedSession()
-    )
-    return (client, backend)
-  }
-
   private func expectHistoryError(
     _ expected: DictationHistoryError,
     sourceLocation: SourceLocation = #_sourceLocation,
@@ -41,36 +25,15 @@ struct DictationHistoryTests {
     }
   }
 
-  private func expectHistoryErrorAsync(
-    _ expected: DictationHistoryError,
-    sourceLocation: SourceLocation = #_sourceLocation,
-    operation: () async throws -> Void
-  ) async {
-    do {
-      try await operation()
-      Issue.record(
-        "Expected DictationHistoryError.\(expected), but operation succeeded",
-        sourceLocation: sourceLocation
-      )
-    } catch let actual as DictationHistoryError {
-      #expect(actual == expected, sourceLocation: sourceLocation)
-    } catch {
-      Issue.record(
-        "Expected DictationHistoryError.\(expected), got \(error)",
-        sourceLocation: sourceLocation
-      )
-    }
-  }
-
   @Test("init?(appGroup:) returns nil for empty identifier")
   func failableAppGroupInitializer() {
     #expect(DictationHistory(appGroup: "") == nil)
   }
 
   @Test(
-    "items(filter:search:includeActive:now:) classifies statuses, filters, searches diacritic-insensitively, and computes audioExpiresAt"
+    "items(now:) lists delivered and pending records newest first, excludes .active, and computes status and audio expiry"
   )
-  func itemsFilteringSearchAndAudioExpiry() throws {
+  func itemsListsBothFoldersExcludesActiveAndComputesStatus() throws {
     try withTemporaryStoreDirectory { rootURL in
       let clock = TestClock()
       let retention: TimeInterval = 7 * 86_400
@@ -117,7 +80,7 @@ struct DictationHistoryTests {
       try store.saveText(raw: "delivering raw", final: "Delivering final", claim: deliveringClaim)
       try store.beginDelivery(claim: deliveringClaim)
 
-      // 6. Delivered
+      // 6. Delivered (stored in delivered/<id>.json)
       clock.advance(by: 1)
       let deliveredClaim = try store.begin(owner: kbOwner, language: "en")
       try store.appendAudio(makeEvenPCM(byte: 0x04, byteCount: 16), claim: deliveredClaim)
@@ -125,16 +88,14 @@ struct DictationHistoryTests {
       try store.saveText(raw: "raw alpha bravo", final: "Final Alpha Bravo.", claim: deliveredClaim)
       try store.finishDelivery(claim: deliveredClaim)
 
-      // 7. Active fresh recording (< 10s)
+      // 7. Active fresh recording (< 10s) - excluded from items(now:)
       clock.advance(by: 1)
       let activeClaim = try store.begin(owner: kbOwner, language: "en")
 
       let checkNow = clock.now
-
-      // .all excludes active by default
-      let allDefault = try history.items(filter: .all, includeActive: false, now: checkNow)
+      let items = try history.items(now: checkNow)
       #expect(
-        allDefault.map(\.id) == [
+        items.map(\.id) == [
           deliveredClaim.recordID,
           deliveringClaim.recordID,
           readyClaim.recordID,
@@ -144,7 +105,7 @@ struct DictationHistoryTests {
         ]
       )
       #expect(
-        allDefault.map(\.status) == [
+        items.map(\.status) == [
           .delivered,
           .deliveryUncertain,
           .readyToInsert,
@@ -154,67 +115,37 @@ struct DictationHistoryTests {
         ]
       )
 
-      // .all with includeActive: true surfaces the active recording
-      let allWithActive = try history.items(filter: .all, includeActive: true, now: checkNow)
-      #expect(allWithActive.first?.id == activeClaim.recordID)
-      #expect(allWithActive.first?.status == .active)
+      let deliveredItem = try #require(items.first { $0.id == deliveredClaim.recordID })
+      #expect(deliveredItem.hasSavedAudio == false)
+      #expect(deliveredItem.audioExpiresAt == nil)
+      #expect(deliveredItem.displayText == "Final Alpha Bravo.")
+      #expect(deliveredItem.canRetryTranscription == false)
+      #expect(deliveredItem.canReprocessText == true)
 
-      // .delivered
-      let deliveredItems = try history.items(filter: .delivered, now: checkNow)
-      #expect(deliveredItems.map(\.id) == [deliveredClaim.recordID])
-      #expect(deliveredItems.first?.hasSavedAudio == false)
-      #expect(deliveredItems.first?.audioExpiresAt == nil)
-      #expect(deliveredItems.first?.canRetryTranscription == false)
-      #expect(deliveredItems.first?.canReprocessText == true)
+      let readyItem = try #require(items.first { $0.id == readyClaim.recordID })
+      #expect(readyItem.hasSavedAudio == true)
+      #expect(readyItem.audioExpiresAt == nil)
+      #expect(readyItem.displayText == "Meeting at Café.")
+      #expect(readyItem.canRetryTranscription == true)
+      #expect(readyItem.canReprocessText == true)
 
-      // .recoverable includes readyToInsert, interrupted, deliveryUncertain, failed
-      let recoverable = try history.items(filter: .recoverable, now: checkNow)
-      #expect(
-        recoverable.map(\.id) == [
-          deliveringClaim.recordID,
-          readyClaim.recordID,
-          failedNoAudioClaim.recordID,
-          failedWithAudioClaim.recordID,
-          interruptedClaim.recordID,
-        ]
-      )
+      let failedWithAudio = try #require(items.first { $0.id == failedWithAudioClaim.recordID })
+      #expect(failedWithAudio.hasSavedAudio == true)
+      #expect(failedWithAudio.audioExpiresAt == failedWithAudioAt.addingTimeInterval(retention))
+      #expect(failedWithAudio.canRetryTranscription == true)
+      #expect(failedWithAudio.canReprocessText == false)
 
-      // .failed and audioExpiresAt only on .failed with saved audio
-      let failedItems = try history.items(filter: .failed, now: checkNow)
-      #expect(
-        failedItems.map(\.id) == [failedNoAudioClaim.recordID, failedWithAudioClaim.recordID])
-
-      let failedNoAudio = try #require(
-        failedItems.first { $0.id == failedNoAudioClaim.recordID }
-      )
+      let failedNoAudio = try #require(items.first { $0.id == failedNoAudioClaim.recordID })
       #expect(failedNoAudio.hasSavedAudio == false)
       #expect(failedNoAudio.audioExpiresAt == nil)
       #expect(failedNoAudio.canRetryTranscription == false)
 
-      let failedWithAudio = try #require(
-        failedItems.first { $0.id == failedWithAudioClaim.recordID }
-      )
-      #expect(failedWithAudio.hasSavedAudio == true)
-      #expect(failedWithAudio.audioExpiresAt == failedWithAudioAt.addingTimeInterval(retention))
-      #expect(failedWithAudio.canRetryTranscription == true)
+      let interruptedItem = try #require(items.first { $0.id == interruptedClaim.recordID })
+      #expect(interruptedItem.hasSavedAudio == true)
+      #expect(interruptedItem.canRetryTranscription == true)
 
-      let readyItem = try #require(try history.item(id: readyClaim.recordID, now: checkNow))
-      #expect(readyItem.hasSavedAudio == true)
-      #expect(readyItem.audioExpiresAt == nil)
-      #expect(readyItem.canRetryTranscription == true)
-      #expect(readyItem.canReprocessText == true)
-      #expect(readyItem.displayText == "Meeting at Café.")
-
-      // Search matches case/diacritic-insensitively across finalText, rawText, and failureReason.
-      let cafeSearch = try history.items(filter: .all, search: "  cafe  ", now: checkNow)
-      #expect(cafeSearch.map(\.id) == [readyClaim.recordID])
-
-      let rawSearch = try history.items(filter: .all, search: "alpha bravo", now: checkNow)
-      #expect(rawSearch.map(\.id) == [deliveredClaim.recordID])
-
-      let reasonSearch = try history.items(filter: .all, search: "timeout", now: checkNow)
-      #expect(reasonSearch.map(\.id) == [failedWithAudioClaim.recordID])
-
+      let activeItem = try #require(try history.item(id: activeClaim.recordID, now: checkNow))
+      #expect(activeItem.status == .active)
       #expect(try history.item(id: UUID(), now: checkNow) == nil)
     }
   }
@@ -278,7 +209,7 @@ struct DictationHistoryTests {
   }
 
   @Test(
-    "beginAudioRetry on stale .recording transitions to .captured so saveText and markDelivered succeed"
+    "beginAudioRetry on stale .recording transitions to .captured so saveText and finishDelivery succeed"
   )
   func beginAudioRetryOnStaleRecordingTransitionsToCaptured() throws {
     try withTemporaryStoreDirectory { rootURL in
@@ -305,7 +236,7 @@ struct DictationHistoryTests {
       #expect(savedA.state == .ready)
       #expect(savedA.finalText == "Retried final.")
 
-      // Path B: stale .recording -> beginAudioRetry -> markDelivered(claim:raw:final:)
+      // Path B: stale .recording -> beginAudioRetry -> finishDelivery(claim:raw:final:)
       let claimB = try store.begin(owner: kbOwner, language: "en-US")
       let audioB = makeEvenPCM(byte: 0x22, byteCount: 32)
       try store.appendAudio(audioB, claim: claimB)
@@ -315,7 +246,7 @@ struct DictationHistoryTests {
       #expect(retryB.audio == audioB)
       #expect(try store.record(id: claimB.recordID)?.state == .captured)
 
-      try history.markDelivered(claim: retryB.claim, raw: "direct raw", final: "Direct final.")
+      try store.finishDelivery(claim: retryB.claim, raw: "direct raw", final: "Direct final.")
       let deliveredB = try #require(try store.record(id: claimB.recordID))
       #expect(deliveredB.state == .delivered)
       #expect(deliveredB.rawText == "direct raw")
@@ -325,400 +256,8 @@ struct DictationHistoryTests {
     }
   }
 
-  @Test(
-    "reclean updates finalText while preserving .ready vs .delivered state and guards invalid states"
-  )
-  func recleanPreservesStateAndValidatesInputs() throws {
-    try withTemporaryStoreDirectory { rootURL in
-      let clock = TestClock()
-      let store = DictationStore(rootURL: rootURL, staleAfter: 10, now: { clock.now })
-      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
-      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
-      let cleanup = TextCleanup(
-        dictionary: [CustomWordEntry(word: "SwiftUI")],
-        options: TextCleanupOptions(language: "en")
-      )
-
-      // 1. .ready preserves .ready
-      let readyClaim = try store.begin(owner: kbOwner, language: "en")
-      try store.finishCapture(claim: readyClaim)
-      try store.saveText(raw: "um I use swiftui", final: "um I use swiftui", claim: readyClaim)
-      let recleanedReady = try history.reclean(id: readyClaim.recordID, cleanup: cleanup)
-      #expect(recleanedReady.state == .ready)
-      #expect(recleanedReady.finalText == "I use SwiftUI")
-
-      // 2. .delivered preserves .delivered
-      let deliveredClaim = try store.begin(owner: kbOwner, language: "en")
-      try store.finishCapture(claim: deliveredClaim)
-      try store.saveText(raw: "uh open swiftui", final: "uh open swiftui", claim: deliveredClaim)
-      try store.finishDelivery(claim: deliveredClaim)
-      let recleanedDelivered = try history.reclean(id: deliveredClaim.recordID, cleanup: cleanup)
-      #expect(recleanedDelivered.state == .delivered)
-      #expect(recleanedDelivered.finalText == "open SwiftUI")
-
-      // 3. .failed throws .invalidState
-      let failedClaim = try store.begin(owner: kbOwner, language: "en")
-      try store.fail(reason: "boom", claim: failedClaim)
-      expectHistoryError(.invalidState(recordID: failedClaim.recordID, state: .failed)) {
-        _ = try history.reclean(id: failedClaim.recordID, cleanup: cleanup)
-      }
-
-      // 4. Stale .recording throws .invalidState
-      let recordingClaim = try store.begin(owner: kbOwner, language: "en")
-      clock.advance(by: 12)
-      expectHistoryError(.invalidState(recordID: recordingClaim.recordID, state: .recording)) {
-        _ = try history.reclean(id: recordingClaim.recordID, cleanup: cleanup)
-      }
-
-      // 5. Missing/whitespace rawText throws .noRawText
-      let emptyRawClaim = try store.begin(owner: kbOwner, language: "en")
-      try store.finishCapture(claim: emptyRawClaim)
-      try store.saveText(raw: "   ", final: "something", claim: emptyRawClaim)
-      expectHistoryError(.noRawText(emptyRawClaim.recordID)) {
-        _ = try history.reclean(id: emptyRawClaim.recordID, cleanup: cleanup)
-      }
-    }
-  }
-
-  @Test(
-    "repolish updates finalText without holding flock across await and preserves finalText on fallback"
-  )
-  func repolishSuccessFallbackAndNoLockAcrossAwait() async throws {
-    try await withTemporaryStoreDirectoryAsync { rootURL in
-      let clock = TestClock()
-      let store = DictationStore(
-        rootURL: rootURL, staleAfter: 10, lockTimeout: 0.2, now: { clock.now })
-      let history = DictationHistory(
-        store: store,
-        owner: DictationOwner(kind: .app, instanceID: "history-app")
-      )
-      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
-
-      let readyClaim = try store.begin(owner: kbOwner, language: "en")
-      try store.finishCapture(claim: readyClaim)
-      try store.saveText(
-        raw: "um ship the release notes", final: "Existing final text.", claim: readyClaim)
-
-      let deliveredClaim = try store.begin(owner: kbOwner, language: "en")
-      try store.finishCapture(claim: deliveredClaim)
-      try store.saveText(raw: "send the update", final: "Old delivered.", claim: deliveredClaim)
-      try store.finishDelivery(claim: deliveredClaim)
-
-      let apiKey = "repolish-stub-\(UUID().uuidString)"
-      let (client, backend) = makeClient()
-      backend.seed(key: apiKey, for: .openAI)
-      defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
-
-      let config = CloudPolishConfiguration(
-        provider: .openAI,
-        model: "gpt-4o-mini",
-        timeout: 5.0
-      )
-
-      // 1. Slow stub proves NO flock is held while awaiting client.polish(...).
-      let startedSignal = AsyncSignal()
-      let releaseSemaphore = DispatchSemaphore(value: 0)
-      StubURLProtocol.registerRoute(
-        apiKey: apiKey,
-        handler: { _ in
-          startedSignal.signal()
-          // deadline-fallback: unblocked as soon as non-blocking flock probe finishes.
-          _ = releaseSemaphore.wait(timeout: .now() + 3.0)
-          let body =
-            #"{"choices":[{"finish_reason":"stop","message":{"content":"Ship the release notes."}}]}"#
-          return .http(statusCode: 200, data: Data(body.utf8))
-        }
-      )
-
-      let repolishTask = Task {
-        try await history.repolish(id: readyClaim.recordID, client: client, configuration: config)
-      }
-
-      // deadline-fallback: bounds wait for stub HTTP handler entry.
-      #expect(await startedSignal.wait(timeoutSeconds: 2.0))
-
-      // Verify non-blocking flock succeeds immediately on records/<id>.lock while repolish is awaiting.
-      let lockURL =
-        rootURL
-        .appendingPathComponent("records", isDirectory: true)
-        .appendingPathComponent("\(readyClaim.recordID.uuidString).lock")
-      let fd = lockURL.path.withCString { path in
-        Foundation.open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-      }
-      try #require(fd >= 0)
-      defer { close(fd) }
-      let flockResult = flock(fd, LOCK_EX | LOCK_NB)
-      #expect(flockResult == 0, "DictationStore lock must NOT be held across await client.polish")
-      if flockResult == 0 {
-        _ = flock(fd, LOCK_UN)
-      }
-      #expect(try store.record(id: readyClaim.recordID)?.finalText == "Existing final text.")
-
-      releaseSemaphore.signal()
-      let (readyUpdated, readyPolishResult) = try await repolishTask.value
-      #expect(readyPolishResult.didPolish == true)
-      #expect(readyUpdated.state == .ready)
-      #expect(readyUpdated.finalText == "Ship the release notes.")
-
-      // 2. Fallback preserves existing finalText when cleanup == nil.
-      StubURLProtocol.registerRoute(apiKey: apiKey) { _ in
-        .http(statusCode: 500, data: Data("{}".utf8))
-      }
-      let (fallbackRecord, fallbackResult) = try await history.repolish(
-        id: readyClaim.recordID,
-        client: client,
-        configuration: config
-      )
-      #expect(fallbackResult.didPolish == false)
-      #expect(fallbackRecord.finalText == "Ship the release notes.")
-
-      // 3. repolish on .delivered with cleanup updates text and preserves .delivered.
-      StubURLProtocol.registerRoute(apiKey: apiKey) { _ in
-        let body =
-          #"{"choices":[{"finish_reason":"stop","message":{"content":"Send the update."}}]}"#
-        return .http(statusCode: 200, data: Data(body.utf8))
-      }
-      let cleanup = TextCleanup(options: TextCleanupOptions(language: "en"))
-      let (deliveredUpdated, deliveredResult) = try await history.repolish(
-        id: deliveredClaim.recordID,
-        client: client,
-        configuration: config,
-        cleanup: cleanup
-      )
-      #expect(deliveredResult.didPolish == true)
-      #expect(deliveredUpdated.state == .delivered)
-      #expect(deliveredUpdated.finalText == "Send the update.")
-
-      // 4. Failed state throws .invalidState without calling network.
-      let failedClaim = try store.begin(owner: kbOwner, language: "en")
-      try store.fail(reason: "err", claim: failedClaim)
-      await expectHistoryErrorAsync(.invalidState(recordID: failedClaim.recordID, state: .failed)) {
-        _ = try await history.repolish(
-          id: failedClaim.recordID,
-          client: client,
-          configuration: config
-        )
-      }
-    }
-  }
-
-  @Test(
-    "repolish rejects concurrent modification with recordChanged without clobbering newer text"
-  )
-  func repolishRejectsConcurrentRecordModification() async throws {
-    try await withTemporaryStoreDirectoryAsync { rootURL in
-      let clock = TestClock()
-      let store = DictationStore(rootURL: rootURL, staleAfter: 10, now: { clock.now })
-      let history = DictationHistory(
-        store: store,
-        owner: DictationOwner(kind: .app, instanceID: "history-app")
-      )
-      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
-
-      let claim = try store.begin(owner: kbOwner, language: "en")
-      try store.appendAudio(makeEvenPCM(byte: 0x31, byteCount: 24), claim: claim)
-      try store.finishCapture(claim: claim)
-      try store.saveText(raw: "initial raw", final: "Initial final.", claim: claim)
-
-      let apiKey = "repolish-conflict-\(UUID().uuidString)"
-      let (client, backend) = makeClient()
-      backend.seed(key: apiKey, for: .openAI)
-      defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
-
-      let startedSignal = AsyncSignal()
-      let releaseSemaphore = DispatchSemaphore(value: 0)
-      StubURLProtocol.registerRoute(
-        apiKey: apiKey,
-        handler: { _ in
-          startedSignal.signal()
-          // deadline-fallback: released immediately after concurrent store update finishes.
-          _ = releaseSemaphore.wait(timeout: .now() + 3.0)
-          let body =
-            #"{"choices":[{"finish_reason":"stop","message":{"content":"Stale polished output."}}]}"#
-          return .http(statusCode: 200, data: Data(body.utf8))
-        }
-      )
-
-      let config = CloudPolishConfiguration(provider: .openAI, model: "gpt-4o-mini", timeout: 5.0)
-      let repolishTask = Task {
-        try await history.repolish(id: claim.recordID, client: client, configuration: config)
-      }
-
-      // deadline-fallback: bounds wait for stub HTTP handler entry.
-      #expect(await startedSignal.wait(timeoutSeconds: 2.0))
-
-      // Mutate record concurrently via beginAudioRetry + saveText while await client.polish is in flight.
-      let retry = try history.beginAudioRetry(id: claim.recordID)
-      clock.advance(by: 2)
-      try store.saveText(raw: "newer raw", final: "Newer final.", claim: retry.claim)
-
-      releaseSemaphore.signal()
-      await expectHistoryErrorAsync(.recordChanged(claim.recordID)) {
-        _ = try await repolishTask.value
-      }
-
-      let stored = try #require(try store.record(id: claim.recordID))
-      #expect(stored.rawText == "newer raw")
-      #expect(stored.finalText == "Newer final.")
-    }
-  }
-
-  @Test(
-    "repolish throws recordNotFound when record is deleted in flight on both polish success and fallback paths"
-  )
-  func repolishThrowsRecordNotFoundWhenDeletedInFlight() async throws {
-    for statusCode in [200, 500] {
-      try await withTemporaryStoreDirectoryAsync { rootURL in
-        let store = DictationStore(rootURL: rootURL)
-        let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
-        let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
-
-        let claim = try store.begin(owner: kbOwner, language: "en")
-        try store.finishCapture(claim: claim)
-        try store.saveText(raw: "delete me", final: "Delete me.", claim: claim)
-
-        let apiKey = "repolish-delete-\(statusCode)-\(UUID().uuidString)"
-        let (client, backend) = makeClient()
-        backend.seed(key: apiKey, for: .openAI)
-        defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
-
-        let startedSignal = AsyncSignal()
-        let releaseSemaphore = DispatchSemaphore(value: 0)
-        StubURLProtocol.registerRoute(
-          apiKey: apiKey,
-          handler: { _ in
-            startedSignal.signal()
-            // deadline-fallback: released immediately after record deletion completes.
-            _ = releaseSemaphore.wait(timeout: .now() + 3.0)
-            if statusCode == 200 {
-              let body =
-                #"{"choices":[{"finish_reason":"stop","message":{"content":"Should not save."}}]}"#
-              return .http(statusCode: 200, data: Data(body.utf8))
-            }
-            return .http(statusCode: statusCode, data: Data("{}".utf8))
-          }
-        )
-
-        let config = CloudPolishConfiguration(
-          provider: .openAI, model: "gpt-4o-mini", timeout: 5.0
-        )
-        let repolishTask = Task {
-          try await history.repolish(id: claim.recordID, client: client, configuration: config)
-        }
-
-        // deadline-fallback: bounds wait for stub HTTP handler entry.
-        #expect(await startedSignal.wait(timeoutSeconds: 2.0))
-        try history.delete(id: claim.recordID)
-        releaseSemaphore.signal()
-
-        do {
-          _ = try await repolishTask.value
-          Issue.record("Expected DictationStoreError.recordNotFound for statusCode \(statusCode)")
-        } catch let error as DictationStoreError {
-          #expect(error == .recordNotFound(claim.recordID))
-        } catch {
-          Issue.record("Expected DictationStoreError.recordNotFound, got \(error)")
-        }
-      }
-    }
-  }
-
-  @Test(
-    "repolish does not overwrite finalText when cancelled even when cleanup is provided"
-  )
-  func repolishPreservesFinalTextWhenCancelledWithCleanup() async throws {
-    try await withTemporaryStoreDirectoryAsync { rootURL in
-      let store = DictationStore(rootURL: rootURL)
-      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
-      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
-
-      let claim = try store.begin(owner: kbOwner, language: "en")
-      try store.finishCapture(claim: claim)
-      try store.saveText(raw: "um keep original", final: "Original final.", claim: claim)
-
-      let apiKey = "repolish-cancel-\(UUID().uuidString)"
-      let (client, backend) = makeClient()
-      backend.seed(key: apiKey, for: .openAI)
-      defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
-
-      let startedSignal = AsyncSignal()
-      let cancelledSignal = AsyncSignal()
-      StubURLProtocol.registerRoute(
-        apiKey: apiKey,
-        onStart: { startedSignal.signal() },
-        onCancel: { cancelledSignal.signal() },
-        handler: { _ in .hangUntilCancelled }
-      )
-
-      let config = CloudPolishConfiguration(provider: .openAI, model: "gpt-4o-mini", timeout: 10.0)
-      let cleanup = TextCleanup(options: TextCleanupOptions(language: "en"))
-      let task = Task {
-        try await history.repolish(
-          id: claim.recordID,
-          client: client,
-          configuration: config,
-          cleanup: cleanup
-        )
-      }
-
-      // deadline-fallback: bounds wait for stub HTTP request start.
-      #expect(await startedSignal.wait(timeoutSeconds: 2.0))
-      task.cancel()
-      // deadline-fallback: bounds wait for URLSession task cancellation callback.
-      #expect(await cancelledSignal.wait(timeoutSeconds: 2.0))
-
-      let (record, polishResult) = try await task.value
-      #expect(polishResult.didPolish == false)
-      #expect(polishResult.fallbackReason == .cancelled)
-      #expect(record.finalText == "Original final.")
-      #expect(try store.record(id: claim.recordID)?.finalText == "Original final.")
-    }
-  }
-
-  @Test("markDelivered transitions .ready and .captured directly to .delivered and deletes audio")
-  func markDeliveredTransitionsFromReadyAndCaptured() throws {
-    try withTemporaryStoreDirectory { rootURL in
-      let clock = TestClock()
-      let store = DictationStore(rootURL: rootURL, now: { clock.now })
-      let history = DictationHistory(store: store)
-      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
-
-      // 1. markDelivered(claim:) directly from .ready
-      let readyClaim = try store.begin(owner: kbOwner, language: "en")
-      try store.appendAudio(makeEvenPCM(byte: 0x05, byteCount: 16), claim: readyClaim)
-      try store.finishCapture(claim: readyClaim)
-      try store.saveText(raw: "ready raw", final: "Ready final.", claim: readyClaim)
-      try history.markDelivered(claim: readyClaim)
-
-      let readyItem = try #require(try history.item(id: readyClaim.recordID))
-      #expect(readyItem.status == .delivered)
-      #expect(readyItem.hasSavedAudio == false)
-      #expect(readyItem.canReprocessText == true)
-      #expect(readyItem.displayText == "Ready final.")
-
-      // 2. markDelivered(claim:raw:final:) directly from .captured
-      let capturedClaim = try store.begin(owner: kbOwner, language: "en")
-      try store.appendAudio(makeEvenPCM(byte: 0x06, byteCount: 16), claim: capturedClaim)
-      try store.finishCapture(claim: capturedClaim)
-      try history.markDelivered(
-        claim: capturedClaim,
-        raw: "captured raw",
-        final: "Captured final."
-      )
-
-      let capturedItem = try #require(try history.item(id: capturedClaim.recordID))
-      #expect(capturedItem.status == .delivered)
-      #expect(capturedItem.hasSavedAudio == false)
-      #expect(capturedItem.canReprocessText == true)
-      #expect(capturedItem.record.rawText == "captured raw")
-      #expect(capturedItem.displayText == "Captured final.")
-    }
-  }
-
-  @Test(
-    "delete protects active recordings and .delivering unless forced; clearDelivered and purgeExpired clean selectively"
-  )
-  func deleteClearDeliveredAndPurgeExpired() throws {
+  @Test("purgeExpired removes expired .failed records while keeping recent .failed and .delivered")
+  func purgeExpiredViaHistory() throws {
     try withTemporaryStoreDirectory { rootURL in
       let clock = TestClock()
       let retention: TimeInterval = 7 * 86_400
@@ -731,20 +270,226 @@ struct DictationHistoryTests {
       let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
       let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
 
-      // Expired failed record (>= 7 days old)
-      let expiredFailedClaim = try store.begin(owner: kbOwner, language: "en")
-      try store.appendAudio(makeEvenPCM(byte: 0x10, byteCount: 16), claim: expiredFailedClaim)
-      try store.fail(reason: "old failure", claim: expiredFailedClaim)
+      let expiredFailed = try store.begin(owner: kbOwner, language: "en")
+      try store.appendAudio(makeEvenPCM(byte: 0x10, byteCount: 16), claim: expiredFailed)
+      try store.fail(reason: "old failure", claim: expiredFailed)
+
+      let agedDelivered = try store.begin(owner: kbOwner, language: "en")
+      try store.finishCapture(claim: agedDelivered)
+      try store.saveText(raw: "old deliv", final: "Old delivered.", claim: agedDelivered)
+      try store.finishDelivery(claim: agedDelivered)
 
       clock.advance(by: retention + 1)
 
-      // Fresh failed record
-      let recentFailedClaim = try store.begin(owner: kbOwner, language: "en")
+      let recentFailed = try store.begin(owner: kbOwner, language: "en")
       let recentAudio = makeEvenPCM(byte: 0x20, byteCount: 16)
-      try store.appendAudio(recentAudio, claim: recentFailedClaim)
-      try store.fail(reason: "recent failure", claim: recentFailedClaim)
+      try store.appendAudio(recentAudio, claim: recentFailed)
+      try store.fail(reason: "recent failure", claim: recentFailed)
 
-      // Delivered records
+      let purged = try history.purgeExpired(now: clock.now)
+      #expect(purged == 1)
+      #expect(try store.record(id: expiredFailed.recordID) == nil)
+      #expect(try store.record(id: agedDelivered.recordID)?.state == .delivered)
+      #expect(try store.record(id: recentFailed.recordID)?.state == .failed)
+      #expect(try store.audio(id: recentFailed.recordID) == recentAudio)
+    }
+  }
+
+  // MARK: - Delivered Folder Isolation, Recovery, Re-polish, and Fast Deletion
+
+  @Test("store.records() and store.purgeExpired() never enumerate or open delivered/")
+  func deliveredFolderIsolationProof() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let store = DictationStore(
+        rootURL: rootURL,
+        staleAfter: 10,
+        retentionInterval: 7 * 86_400,
+        now: { clock.now }
+      )
+      let owner = DictationOwner(kind: .app, instanceID: "app-1")
+
+      let deliveredClaim = try store.begin(owner: owner, language: "en")
+      try store.finishCapture(claim: deliveredClaim)
+      try store.saveText(raw: "done", final: "Done.", claim: deliveredClaim)
+      try store.finishDelivery(claim: deliveredClaim)
+
+      let readyClaim = try store.begin(owner: owner, language: "en")
+      try store.finishCapture(claim: readyClaim)
+      try store.saveText(raw: "pending", final: "Pending.", claim: readyClaim)
+
+      let deliveredDir = rootURL.appendingPathComponent("delivered", isDirectory: true)
+      let deliveredJSON = deliveredDir.appendingPathComponent(
+        "\(deliveredClaim.recordID.uuidString).json")
+
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o000], ofItemAtPath: deliveredJSON.path)
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o111], ofItemAtPath: deliveredDir.path)
+      defer {
+        try? FileManager.default.setAttributes(
+          [.posixPermissions: 0o700], ofItemAtPath: deliveredDir.path)
+        try? FileManager.default.setAttributes(
+          [.posixPermissions: 0o600], ofItemAtPath: deliveredJSON.path)
+      }
+
+      let activePending = try store.records()
+      #expect(activePending.map(\.id) == [readyClaim.recordID])
+
+      clock.advance(by: 30)
+      #expect(try store.purgeExpired() == 0)
+    }
+  }
+
+  @Test(
+    "Mid-crash duplicate in both records/ and delivered/ resolves cleanly to .delivered and purges leftover"
+  )
+  func midCrashDuplicateRecovery() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let store = DictationStore(rootURL: rootURL)
+      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+
+      let claim = try store.begin(owner: owner, language: "en")
+      let pcm = makeEvenPCM(byte: 0x2A, byteCount: 16)
+      try store.appendAudio(pcm, claim: claim)
+      try store.finishCapture(claim: claim)
+      try store.saveText(raw: "crash dup", final: "Crash dup.", claim: claim)
+
+      let pendingJSON =
+        rootURL
+        .appendingPathComponent("records", isDirectory: true)
+        .appendingPathComponent("\(claim.recordID.uuidString).json")
+      let savedPendingBytes = try Data(contentsOf: pendingJSON)
+
+      // Move cleanly into delivered/, then re-create leftover records/<id>.json + audio/<id>/ to simulate mid-move crash.
+      try store.finishDelivery(claim: claim)
+      try savedPendingBytes.write(to: pendingJSON, options: .atomic)
+      let leftoverAudioDir =
+        rootURL
+        .appendingPathComponent("audio", isDirectory: true)
+        .appendingPathComponent(claim.recordID.uuidString, isDirectory: true)
+      try FileManager.default.createDirectory(
+        at: leftoverAudioDir, withIntermediateDirectories: true)
+      try pcm.write(to: leftoverAudioDir.appendingPathComponent("00000001.pcm"), options: .atomic)
+
+      #expect(try store.record(id: claim.recordID)?.state == .delivered)
+      let pendingRecords = try store.records()
+      #expect(pendingRecords.isEmpty)
+      let all = try store.allRecords()
+      #expect(all.map(\.id) == [claim.recordID])
+      #expect(all.first?.state == .delivered)
+
+      let items = try history.items()
+      #expect(items.map(\.id) == [claim.recordID])
+      #expect(items.first?.status == .delivered)
+      #expect(items.first?.hasSavedAudio == false)
+
+      let cleaned = try store.purgeExpired()
+      #expect(cleaned >= 1)
+      #expect(FileManager.default.fileExists(atPath: pendingJSON.path) == false)
+      #expect(FileManager.default.fileExists(atPath: leftoverAudioDir.path) == false)
+      #expect(try store.record(id: claim.recordID)?.state == .delivered)
+    }
+  }
+
+  @Test(
+    "Claim and updateFinalText on delivered record update delivered/<id>.json with zero leftover lock or tmp files"
+  )
+  func repolishFlowOnDeliveredRecordLeavesRecordsClean() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let store = DictationStore(rootURL: rootURL)
+      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+      let appOwner = DictationOwner(kind: .app, instanceID: "app-repolish")
+
+      let startClaim = try store.begin(owner: kbOwner, language: "en")
+      try store.finishCapture(claim: startClaim)
+      try store.saveText(raw: "um polish this", final: "polish this", claim: startClaim)
+      try store.finishDelivery(claim: startClaim)
+
+      let appClaim = try store.claim(id: startClaim.recordID, owner: appOwner)
+      try store.updateFinalText("Polished", claim: appClaim)
+
+      let updated = try #require(try store.record(id: startClaim.recordID))
+      #expect(updated.state == .delivered)
+      #expect(updated.finalText == "Polished")
+
+      let pending = try store.records()
+      #expect(pending.isEmpty)
+
+      let recordsDir = rootURL.appendingPathComponent("records", isDirectory: true)
+      let recordsDirContents = try FileManager.default.contentsOfDirectory(atPath: recordsDir.path)
+      #expect(recordsDirContents.isEmpty)
+    }
+  }
+
+  @Test("history.delete(id:) on delivered record succeeds without touching records/")
+  func claimlessFastDeleteSingleDelivered() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let store = DictationStore(rootURL: rootURL)
+      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+
+      let claim = try store.begin(owner: owner, language: "en")
+      try store.finishCapture(claim: claim)
+      try store.saveText(raw: "del", final: "Del.", claim: claim)
+      try store.finishDelivery(claim: claim)
+
+      let recordsDir = rootURL.appendingPathComponent("records", isDirectory: true)
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o500], ofItemAtPath: recordsDir.path)
+      defer {
+        try? FileManager.default.setAttributes(
+          [.posixPermissions: 0o700], ofItemAtPath: recordsDir.path)
+      }
+
+      try history.delete(id: claim.recordID)
+      #expect(try store.record(id: claim.recordID) == nil)
+      let remaining = try store.deliveredRecords()
+      #expect(remaining.isEmpty)
+    }
+  }
+
+  @Test("history.deleteAll() on delivered records succeeds without touching records/")
+  func claimlessFastDeleteAllDelivered() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let store = DictationStore(rootURL: rootURL)
+      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+
+      for index in 1...3 {
+        let claim = try store.begin(owner: owner, language: "en")
+        try store.finishCapture(claim: claim)
+        try store.saveText(raw: "r\(index)", final: "F\(index)", claim: claim)
+        try store.finishDelivery(claim: claim)
+      }
+
+      let recordsDir = rootURL.appendingPathComponent("records", isDirectory: true)
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o500], ofItemAtPath: recordsDir.path)
+      defer {
+        try? FileManager.default.setAttributes(
+          [.posixPermissions: 0o700], ofItemAtPath: recordsDir.path)
+      }
+
+      let deletedCount = try history.deleteAll()
+      #expect(deletedCount == 3)
+      let remaining = try store.deliveredRecords()
+      #expect(remaining.isEmpty)
+    }
+  }
+
+  @Test(
+    "delete protects active recordings and .delivering unless forced; deleteAll deletes non-active matrix while keeping active and skipping busy"
+  )
+  func deleteGuardsAndDeleteAllMatrix() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let store = DictationStore(rootURL: rootURL, staleAfter: 10, now: { clock.now })
+      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
+      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+
+      // Non-active records to delete:
       let delivered1 = try store.begin(owner: kbOwner, language: "en")
       try store.finishCapture(claim: delivered1)
       try store.saveText(raw: "d1", final: "D1", claim: delivered1)
@@ -755,66 +500,174 @@ struct DictationHistoryTests {
       try store.saveText(raw: "d2", final: "D2", claim: delivered2)
       try store.finishDelivery(claim: delivered2)
 
-      // Ready record
       let readyClaim = try store.begin(owner: kbOwner, language: "en")
+      try store.appendAudio(makeEvenPCM(byte: 0x31, byteCount: 16), claim: readyClaim)
       try store.finishCapture(claim: readyClaim)
       try store.saveText(raw: "ready", final: "Ready", claim: readyClaim)
 
-      // Delivering record (initially fresh, then stale >= staleAfter)
-      let deliveringClaim = try store.begin(owner: kbOwner, language: "en")
-      try store.finishCapture(claim: deliveringClaim)
-      try store.saveText(raw: "deliv", final: "Deliv", claim: deliveringClaim)
-      try store.beginDelivery(claim: deliveringClaim)
+      let failedClaim = try store.begin(owner: kbOwner, language: "en")
+      try store.appendAudio(makeEvenPCM(byte: 0x32, byteCount: 16), claim: failedClaim)
+      try store.fail(reason: "network down", claim: failedClaim)
 
-      // Fresh .delivering cannot be deleted even with forceActiveDeliveryDeletion: true.
+      let staleRecordingClaim = try store.begin(owner: kbOwner, language: "en")
+      try store.appendAudio(makeEvenPCM(byte: 0x33, byteCount: 16), claim: staleRecordingClaim)
+
+      let staleDeliveringClaim = try store.begin(owner: kbOwner, language: "en")
+      try store.finishCapture(claim: staleDeliveringClaim)
+      try store.saveText(raw: "sd", final: "Stale deliv", claim: staleDeliveringClaim)
+      try store.beginDelivery(claim: staleDeliveringClaim)
+
+      // Advance past staleAfter so the two records above become stale, then create 3 fresh active records.
+      clock.advance(by: 12)
+
+      let activeRecordingAudio = makeEvenPCM(byte: 0x41, byteCount: 16)
+      let activeRecording = try store.begin(owner: kbOwner, language: "en")
+      try store.appendAudio(activeRecordingAudio, claim: activeRecording)
+
+      let activeCapturedAudio = makeEvenPCM(byte: 0x42, byteCount: 16)
+      let activeCaptured = try store.begin(owner: kbOwner, language: "en")
+      try store.appendAudio(activeCapturedAudio, claim: activeCaptured)
+      try store.finishCapture(claim: activeCaptured)
+
+      let activeDeliveringAudio = makeEvenPCM(byte: 0x43, byteCount: 16)
+      let activeDelivering = try store.begin(owner: kbOwner, language: "en")
+      try store.appendAudio(activeDeliveringAudio, claim: activeDelivering)
+      try store.finishCapture(claim: activeDelivering)
+      try store.saveText(raw: "ad", final: "Active deliv", claim: activeDelivering)
+      try store.beginDelivery(claim: activeDelivering)
+
+      // Single delete(id:) still protects active records and stale .delivering without force.
       expectStoreError(
         .activeRecordLockedByAnotherOwner(
-          recordID: deliveringClaim.recordID,
-          currentState: .delivering
-        )
+          recordID: activeRecording.recordID, currentState: .recording)
       ) {
-        try history.delete(id: deliveringClaim.recordID, forceActiveDeliveryDeletion: true)
+        try history.delete(id: activeRecording.recordID)
       }
-
-      // Advance past staleAfter so .delivering is stale, then begin a fresh active recording.
-      clock.advance(by: 11)
-      let activeClaim = try store.begin(owner: kbOwner, language: "en")
-
-      // Active recording cannot be deleted.
       expectStoreError(
-        .activeRecordLockedByAnotherOwner(recordID: activeClaim.recordID, currentState: .recording)
+        .activeRecordLockedByAnotherOwner(
+          recordID: activeDelivering.recordID, currentState: .delivering)
       ) {
-        try history.delete(id: activeClaim.recordID)
+        try history.delete(id: activeDelivering.recordID, forceActiveDeliveryDeletion: true)
       }
-      #expect(try store.record(id: activeClaim.recordID) != nil)
-
-      // Stale .delivering requires forceActiveDeliveryDeletion: true.
-      expectStoreError(.deliveryRecoveryRequiresExplicitForce(recordID: deliveringClaim.recordID)) {
-        try history.delete(id: deliveringClaim.recordID)
+      expectStoreError(
+        .deliveryRecoveryRequiresExplicitForce(recordID: staleDeliveringClaim.recordID)
+      ) {
+        try history.delete(id: staleDeliveringClaim.recordID)
       }
-      #expect(try store.record(id: deliveringClaim.recordID) != nil)
 
-      try history.delete(id: deliveringClaim.recordID, forceActiveDeliveryDeletion: true)
-      #expect(try store.record(id: deliveringClaim.recordID) == nil)
+      // deleteAll removes all 6 non-active records and leaves all 3 active records + audio intact.
+      let deletedCount = try history.deleteAll(now: clock.now)
+      #expect(deletedCount == 6)
 
-      // purgeExpired removes expired failed audio while preserving recent failed audio.
-      let purged = try history.purgeExpired(now: clock.now)
-      #expect(purged >= 1)
-      #expect(try store.audioPieceURLs(id: expiredFailedClaim.recordID).isEmpty)
-      #expect(try store.audio(id: recentFailedClaim.recordID) == recentAudio)
+      for removedID in [
+        delivered1.recordID,
+        delivered2.recordID,
+        readyClaim.recordID,
+        failedClaim.recordID,
+        staleRecordingClaim.recordID,
+        staleDeliveringClaim.recordID,
+      ] {
+        #expect(try store.record(id: removedID) == nil)
+        let audioDir =
+          rootURL
+          .appendingPathComponent("audio", isDirectory: true)
+          .appendingPathComponent(removedID.uuidString, isDirectory: true)
+        #expect(FileManager.default.fileExists(atPath: audioDir.path) == false)
+        let lockFile =
+          rootURL
+          .appendingPathComponent("records", isDirectory: true)
+          .appendingPathComponent("\(removedID.uuidString).lock")
+        #expect(FileManager.default.fileExists(atPath: lockFile.path) == false)
+      }
 
-      // clearDelivered removes only .delivered records.
-      let clearedCount = try history.clearDelivered()
-      #expect(clearedCount == 2)
-      #expect(try store.record(id: delivered1.recordID) == nil)
-      #expect(try store.record(id: delivered2.recordID) == nil)
-      #expect(try store.record(id: readyClaim.recordID) != nil)
-      #expect(try store.record(id: recentFailedClaim.recordID) != nil)
-      #expect(try store.record(id: activeClaim.recordID) != nil)
+      #expect(try store.record(id: activeRecording.recordID)?.state == .recording)
+      #expect(try store.audio(id: activeRecording.recordID) == activeRecordingAudio)
+      #expect(try store.record(id: activeCaptured.recordID)?.state == .captured)
+      #expect(try store.audio(id: activeCaptured.recordID) == activeCapturedAudio)
+      #expect(try store.record(id: activeDelivering.recordID)?.state == .delivering)
+      #expect(try store.audio(id: activeDelivering.recordID) == activeDeliveringAudio)
+    }
 
-      // Delivered / failed / ready / stale recording delete cleanly via delete(id:).
-      try history.delete(id: recentFailedClaim.recordID)
-      #expect(try store.record(id: recentFailedClaim.recordID) == nil)
+    // Verify .busy locked record in records/ is skipped without failing deleteAll().
+    try withTemporaryStoreDirectory { rootURL in
+      let store = DictationStore(rootURL: rootURL, lockTimeout: 0.05)
+      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+
+      let lockedReady = try store.begin(owner: owner, language: "en")
+      try store.finishCapture(claim: lockedReady)
+      try store.saveText(raw: "busy", final: "Busy.", claim: lockedReady)
+
+      let unlockedDelivered = try store.begin(owner: owner, language: "en")
+      try store.finishCapture(claim: unlockedDelivered)
+      try store.saveText(raw: "free", final: "Free.", claim: unlockedDelivered)
+      try store.finishDelivery(claim: unlockedDelivered)
+
+      let lockURL =
+        rootURL
+        .appendingPathComponent("records", isDirectory: true)
+        .appendingPathComponent("\(lockedReady.recordID.uuidString).lock")
+      let fd = lockURL.path.withCString { path in
+        Foundation.open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+      }
+      try #require(fd >= 0)
+      defer { close(fd) }
+      try #require(flock(fd, LOCK_EX) == 0)
+      var unlocked = false
+      defer {
+        if !unlocked {
+          _ = flock(fd, LOCK_UN)
+        }
+      }
+
+      let deletedWithBusy = try history.deleteAll()
+      #expect(deletedWithBusy == 1)
+      #expect(try store.record(id: unlockedDelivered.recordID) == nil)
+      #expect(try store.record(id: lockedReady.recordID)?.state == .ready)
+
+      #expect(flock(fd, LOCK_UN) == 0)
+      unlocked = true
+    }
+  }
+
+  @Test(
+    "Concurrent allRecords() never drops or duplicates records moving from records/ to delivered/"
+  )
+  func concurrentAllRecordsDuringFinishDeliveryNeverDropsOrDuplicates() async throws {
+    try await withTemporaryStoreDirectoryAsync { rootURL in
+      let store = DictationStore(rootURL: rootURL, lockTimeout: 5.0)
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+
+      let claims: [DictationClaim] = try (0..<12).map { index in
+        let claim = try store.begin(owner: owner, language: "en")
+        try store.finishCapture(claim: claim)
+        try store.saveText(raw: "raw-\(index)", final: "Final-\(index)", claim: claim)
+        return claim
+      }
+      let expectedIDs = Set(claims.map(\.recordID))
+
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        group.addTask {
+          for claim in claims {
+            try store.finishDelivery(claim: claim)
+          }
+        }
+        for _ in 0..<2 {
+          group.addTask {
+            for _ in 0..<40 {
+              let snapshot = try store.allRecords()
+              #expect(snapshot.count == expectedIDs.count)
+              #expect(Set(snapshot.map(\.id)) == expectedIDs)
+            }
+          }
+        }
+        try await group.waitForAll()
+      }
+
+      let pending = try store.records()
+      #expect(pending.isEmpty)
+      #expect(Set(try store.deliveredRecords().map(\.id)) == expectedIDs)
+      #expect(Set(try store.allRecords().map(\.id)) == expectedIDs)
     }
   }
 }

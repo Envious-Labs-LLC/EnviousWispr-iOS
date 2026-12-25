@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 enum DurableStorageError: Error, Sendable, Equatable {
   case busy
@@ -209,6 +210,23 @@ enum DurableFileIO {
     activityReason: String = defaultLockActivityReason,
     _ body: @escaping @Sendable () throws -> T
   ) throws -> T {
+    try withExclusiveLock(
+      lockURL: lockURL,
+      timeout: timeout,
+      expiringActivityRunner: expiringActivityRunner,
+      activityReason: activityReason
+    ) { _ in
+      try body()
+    }
+  }
+
+  static func withExclusiveLock<T: Sendable>(
+    lockURL: URL,
+    timeout: TimeInterval = 1.0,
+    expiringActivityRunner: @escaping ExpiringActivityRunner = defaultExpiringActivityRunner,
+    activityReason: String = defaultLockActivityReason,
+    _ body: @escaping @Sendable (_ requestUnlink: @Sendable () -> Void) throws -> T
+  ) throws -> T {
     try ExpiringLockBox<T>().run(
       reason: activityReason,
       using: expiringActivityRunner
@@ -225,48 +243,80 @@ enum DurableFileIO {
         deadlineUptime: deadline,
         isExpired: isExpired
       ) {
-        let fd = lockURL.path.withCString { path in
-          Foundation.open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        }
-        guard fd >= 0 else {
-          throw posixError(path: lockURL.path)
-        }
-        defer { close(fd) }
-
-        applyFileProtectionBestEffort(at: lockURL)
-
         while true {
           if isExpired() {
             throw DurableStorageError.busy
           }
-          if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-            break
-          }
-          let currentErrno = errno
-          if currentErrno == EINTR {
-            if ProcessInfo.processInfo.systemUptime >= deadline {
-              throw DurableStorageError.busy
-            }
-            continue
-          }
-          if currentErrno == EWOULDBLOCK || currentErrno == EAGAIN {
-            let remaining = deadline - ProcessInfo.processInfo.systemUptime
-            if remaining <= 0 {
-              throw DurableStorageError.busy
-            }
-            let sleepSeconds = min(0.001, remaining)
-            var req = timespec(
-              tv_sec: 0,
-              tv_nsec: max(1, Int((sleepSeconds * 1_000_000_000).rounded(.down)))
-            )
-            _ = nanosleep(&req, nil)
-            continue
-          }
-          throw posixError(path: lockURL.path)
-        }
-        defer { _ = flock(fd, LOCK_UN) }
 
-        return try body()
+          let fd = lockURL.path.withCString { path in
+            Foundation.open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+          }
+          guard fd >= 0 else {
+            throw posixError(path: lockURL.path)
+          }
+
+          applyFileProtectionBestEffort(at: lockURL)
+
+          var acquired = false
+          while true {
+            if isExpired() {
+              close(fd)
+              throw DurableStorageError.busy
+            }
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+              if isSameInode(fd: fd, lockURL: lockURL) {
+                acquired = true
+                break
+              }
+              _ = flock(fd, LOCK_UN)
+              close(fd)
+              if ProcessInfo.processInfo.systemUptime >= deadline {
+                throw DurableStorageError.busy
+              }
+              break
+            }
+            let currentErrno = errno
+            if currentErrno == EINTR {
+              if ProcessInfo.processInfo.systemUptime >= deadline {
+                close(fd)
+                throw DurableStorageError.busy
+              }
+              continue
+            }
+            if currentErrno == EWOULDBLOCK || currentErrno == EAGAIN {
+              let remaining = deadline - ProcessInfo.processInfo.systemUptime
+              if remaining <= 0 {
+                close(fd)
+                throw DurableStorageError.busy
+              }
+              let sleepSeconds = min(0.001, remaining)
+              var req = timespec(
+                tv_sec: 0,
+                tv_nsec: max(1, Int((sleepSeconds * 1_000_000_000).rounded(.down)))
+              )
+              _ = nanosleep(&req, nil)
+              continue
+            }
+            let error = posixError(path: lockURL.path)
+            close(fd)
+            throw error
+          }
+
+          guard acquired else { continue }
+
+          let shouldUnlink = OSAllocatedUnfairLock(initialState: false)
+          defer {
+            if shouldUnlink.withLock({ $0 }) {
+              unlinkIfSameInode(fd: fd, lockURL: lockURL)
+            }
+            _ = flock(fd, LOCK_UN)
+            close(fd)
+          }
+
+          return try body {
+            shouldUnlink.withLock { $0 = true }
+          }
+        }
       }
     }
   }
@@ -304,11 +354,39 @@ enum DurableFileIO {
       }
       defer { _ = flock(fd, LOCK_UN) }
 
+      guard isSameInode(fd: fd, lockURL: lockURL) else {
+        return false
+      }
       guard !FileManager.default.fileExists(atPath: recordURL.path) else {
         return false
       }
-      return (try? FileManager.default.removeItem(at: lockURL)) != nil
+      return unlinkIfSameInode(fd: fd, lockURL: lockURL)
     }) ?? false
+  }
+
+  private static func isSameInode(fd: Int32, lockURL: URL) -> Bool {
+    var fdStat = stat()
+    guard fstat(fd, &fdStat) == 0 else {
+      return false
+    }
+    var pathStat = stat()
+    let statResult = lockURL.path.withCString { path in
+      Foundation.lstat(path, &pathStat)
+    }
+    guard statResult == 0 else {
+      return false
+    }
+    return fdStat.st_dev == pathStat.st_dev && fdStat.st_ino == pathStat.st_ino
+  }
+
+  @discardableResult
+  private static func unlinkIfSameInode(fd: Int32, lockURL: URL) -> Bool {
+    guard isSameInode(fd: fd, lockURL: lockURL) else {
+      return false
+    }
+    return lockURL.path.withCString { path in
+      Foundation.unlink(path) == 0
+    }
   }
 
   static func writeTempFile(
@@ -388,6 +466,24 @@ enum DurableFileIO {
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     let data = try encoder.encode(value)
     try writeAtomically(data: data, to: destinationURL, tempPrefix: tempPrefix, fullSync: true)
+  }
+
+  static func writeJSONAtomically<Value: Encodable>(
+    _ value: Value,
+    to destinationURL: URL,
+    stagingIn stagingDirectory: URL,
+    tempPrefix: String
+  ) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let data = try encoder.encode(value)
+    let tmpURL = try writeTempFile(
+      data: data,
+      in: stagingDirectory,
+      tempPrefix: tempPrefix,
+      fullSync: true
+    )
+    try renameTempFile(tmpURL, to: destinationURL, fullSyncDirectory: true)
   }
 
   static func syncDirectoryBestEffort(_ directory: URL) {

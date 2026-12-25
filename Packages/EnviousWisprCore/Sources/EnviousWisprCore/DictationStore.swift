@@ -71,11 +71,11 @@ public final class DictationStore: Sendable {
       audioByteCount: 0
     )
 
-    try withRecordLock(id: id) { [self] in
+    try withRecordLock(id: id) { [self] requestUnlink in
       do {
         try writeRecord(record)
       } catch {
-        try? FileManager.default.removeItem(at: lockURL(for: id))
+        requestUnlink()
         throw error
       }
     }
@@ -96,21 +96,24 @@ public final class DictationStore: Sendable {
       return
     }
 
-    let recURL = recordURL(for: claim.recordID)
-    guard FileManager.default.fileExists(atPath: recURL.path) else {
+    guard recordExists(id: claim.recordID) else {
       throw DictationStoreError.recordNotFound(claim.recordID)
     }
 
     guard pcm16kMono.count % 2 == 0 else {
-      // Validate claim/state ordering when possible before rejecting odd byte count.
-      try withRecordLock(id: claim.recordID) { [self] in
-        let record = try loadExistingRecordCleaningOrphanLock(id: claim.recordID)
+      try withRecordLock(id: claim.recordID) { [self] requestUnlink in
+        let record = try loadExistingRecordCleaningOrphanLock(
+          id: claim.recordID,
+          requestUnlink: requestUnlink
+        )
+        if record.state == .delivered {
+          requestUnlink()
+        }
         try validateAppendableAudio(record, claim: claim)
       }
       throw DictationStoreError.invalidAudioData(byteCount: pcm16kMono.count)
     }
 
-    // Pre-validate claim & state before creating audio/<id>/ or writing any temp file.
     let preflightRecord = try loadExistingRecord(id: claim.recordID)
     try validateAppendableAudio(preflightRecord, claim: claim)
 
@@ -124,13 +127,18 @@ public final class DictationStore: Sendable {
     )
 
     do {
-      try withRecordLock(id: claim.recordID) { [self] in
+      try withRecordLock(id: claim.recordID) { [self] requestUnlink in
         var committedPieceURL: URL?
         do {
-          var record = try loadExistingRecordCleaningOrphanLock(id: claim.recordID)
+          var record = try loadExistingRecordCleaningOrphanLock(
+            id: claim.recordID,
+            requestUnlink: requestUnlink
+          )
+          if record.state == .delivered {
+            requestUnlink()
+          }
           try validateAppendableAudio(record, claim: claim)
 
-          // Ensure audioDir still exists (e.g. if a concurrent operation altered it).
           try DurableFileIO.prepareDirectory(at: audioDir)
           let nextIndex = try maxAudioPieceIndex(in: audioDir) + 1
           let destinationURL = audioDir.appendingPathComponent(
@@ -277,45 +285,25 @@ public final class DictationStore: Sendable {
     }
   }
 
-  package func commitRepolish(
-    _ final: String,
-    expected: DictationRecord,
-    owner: DictationOwner
-  ) throws -> DictationRecord {
-    guard FileManager.default.fileExists(atPath: recordURL(for: expected.id).path) else {
-      throw DictationStoreError.recordNotFound(expected.id)
-    }
-
-    return try withRecordLock(id: expected.id) { [self] in
-      var record = try loadExistingRecordCleaningOrphanLock(id: expected.id)
-      guard record == expected else {
-        throw DictationHistoryError.recordChanged(expected.id)
-      }
-
-      record.owner = owner
-      record.claimNumber += 1
-      let timestamp = now()
-      record.heartbeatAt = timestamp
-      record.updatedAt = timestamp
-      record.finalText = final
-      try writeRecord(record)
-      return record
-    }
-  }
-
   private func finishDeliveryLocked(
     claim: DictationClaim,
     allowedStates: Set<DictationState>,
     operation: String,
     extraMutation: (@Sendable (inout DictationRecord) -> Void)? = nil
   ) throws {
-    let recURL = recordURL(for: claim.recordID)
-    guard FileManager.default.fileExists(atPath: recURL.path) else {
+    guard recordExists(id: claim.recordID) else {
       throw DictationStoreError.recordNotFound(claim.recordID)
     }
+    try ensureBaseDirectories()
 
-    try withRecordLock(id: claim.recordID) { [self] in
-      var record = try loadExistingRecordCleaningOrphanLock(id: claim.recordID)
+    try withRecordLock(id: claim.recordID) { [self] requestUnlink in
+      var record = try loadExistingRecordCleaningOrphanLock(
+        id: claim.recordID,
+        requestUnlink: requestUnlink
+      )
+      if record.state == .delivered {
+        requestUnlink()
+      }
       try validateClaim(claim, against: record)
 
       guard allowedStates.contains(record.state) else {
@@ -333,9 +321,9 @@ public final class DictationStore: Sendable {
       extraMutation?(&record)
       try writeRecord(record)
 
-      // Delete audio immediately (best-effort) inside the same flock right after durable .delivered commit.
       let audioDir = audioDirectoryURL(for: claim.recordID)
       try? FileManager.default.removeItem(at: audioDir)
+      requestUnlink()
     }
   }
 
@@ -360,25 +348,25 @@ public final class DictationStore: Sendable {
 
   public func cancel(claim: DictationClaim) throws {
     let id = claim.recordID
-    let recURL = recordURL(for: id)
-    guard FileManager.default.fileExists(atPath: recURL.path) else {
+    guard recordExists(id: id) else {
       throw DictationStoreError.recordNotFound(id)
     }
 
-    let lockFile = lockURL(for: id)
-
-    try withRecordLock(id: id) { [self] in
-      let record = try loadExistingRecordCleaningOrphanLock(id: id)
+    try withRecordLock(id: id) { [self] requestUnlink in
+      let record = try loadExistingRecordCleaningOrphanLock(
+        id: id,
+        requestUnlink: requestUnlink
+      )
+      if record.state == .delivered {
+        requestUnlink()
+      }
       try validateClaim(claim, against: record)
 
-      if FileManager.default.fileExists(atPath: recURL.path) {
-        try FileManager.default.removeItem(at: recURL)
-      }
+      try Self.removeFileIfPresent(at: deliveredRecordURL(for: id))
+      try Self.removeFileIfPresent(at: recordURL(for: id))
       try? FileManager.default.removeItem(at: audioDirectoryURL(for: id))
+      requestUnlink()
     }
-
-    // Remove companion lock file best-effort after unlocking and closing.
-    try? FileManager.default.removeItem(at: lockFile)
   }
 
   public func claim(
@@ -386,14 +374,22 @@ public final class DictationStore: Sendable {
     owner: DictationOwner,
     forceUserDeliveryRecovery: Bool = false
   ) throws -> DictationClaim {
-    try ensureBaseDirectories()
-
-    guard FileManager.default.fileExists(atPath: recordURL(for: id).path) else {
+    guard recordExists(id: id) else {
       throw DictationStoreError.recordNotFound(id)
     }
+    try ensureBaseDirectories()
 
-    return try withRecordLock(id: id) { [self] in
-      var record = try loadExistingRecordCleaningOrphanLock(id: id)
+    return try withRecordLock(id: id) { [self] requestUnlink in
+      var record = try loadExistingRecordCleaningOrphanLock(
+        id: id,
+        requestUnlink: requestUnlink
+      )
+      defer {
+        if record.state == .delivered {
+          requestUnlink()
+        }
+      }
+
       let currentNow = now()
 
       if forceUserDeliveryRecovery && record.state != .delivering {
@@ -457,6 +453,45 @@ public final class DictationStore: Sendable {
 
     var loaded: [DictationRecord] = []
     for url in urls where url.pathExtension == "json" {
+      let stem = url.deletingPathExtension().lastPathComponent
+      if let uuid = UUID(uuidString: stem),
+        fileManager.fileExists(atPath: deliveredRecordURL(for: uuid).path)
+      {
+        continue
+      }
+      do {
+        let data = try Data(contentsOf: url)
+        let record = try JSONDecoder().decode(DictationRecord.self, from: data)
+        guard record.state != .delivered else { continue }
+        loaded.append(record)
+      } catch is DecodingError {
+        continue
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        continue
+      } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == ENOENT
+      {
+        continue
+      }
+    }
+
+    return Self.sortedNewestFirst(loaded)
+  }
+
+  public func deliveredRecords() throws -> [DictationRecord] {
+    let fileManager = FileManager.default
+    let dir = deliveredDirectoryURL
+    guard fileManager.fileExists(atPath: dir.path) else {
+      return []
+    }
+
+    let urls = try fileManager.contentsOfDirectory(
+      at: dir,
+      includingPropertiesForKeys: [.isRegularFileKey],
+      options: [.skipsHiddenFiles]
+    )
+
+    var loaded: [DictationRecord] = []
+    for url in urls where url.pathExtension == "json" {
       do {
         let data = try Data(contentsOf: url)
         let record = try JSONDecoder().decode(DictationRecord.self, from: data)
@@ -471,32 +506,35 @@ public final class DictationStore: Sendable {
       }
     }
 
-    loaded.sort { lhs, rhs in
-      if lhs.createdAt != rhs.createdAt {
-        return lhs.createdAt > rhs.createdAt
-      }
-      return lhs.id.uuidString < rhs.id.uuidString
+    return Self.sortedNewestFirst(loaded)
+  }
+
+  public func allRecords() throws -> [DictationRecord] {
+    let active = try records()
+    let delivered = try deliveredRecords()
+
+    var byID: [UUID: DictationRecord] = [:]
+    byID.reserveCapacity(active.count + delivered.count)
+    for record in active {
+      byID[record.id] = record
     }
-    return loaded
+    for record in delivered {
+      byID[record.id] = record
+    }
+
+    return Self.sortedNewestFirst(Array(byID.values))
   }
 
   public func record(id: UUID) throws -> DictationRecord? {
-    let url = recordURL(for: id)
-    guard FileManager.default.fileExists(atPath: url.path) else {
-      return nil
-    }
     do {
-      let data = try Data(contentsOf: url)
-      return try JSONDecoder().decode(DictationRecord.self, from: data)
-    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-      return nil
-    } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == ENOENT {
+      return try loadExistingRecord(id: id)
+    } catch DictationStoreError.recordNotFound {
       return nil
     }
   }
 
   public func audioPieceURLs(id: UUID) throws -> [URL] {
-    guard FileManager.default.fileExists(atPath: recordURL(for: id).path) else {
+    guard recordExists(id: id) else {
       throw DictationStoreError.recordNotFound(id)
     }
 
@@ -531,6 +569,176 @@ public final class DictationStore: Sendable {
     return combined
   }
 
+  // MARK: - Fast History Deletion Seams
+
+  package func deleteRecord(
+    id: UUID,
+    forceActiveDeliveryDeletion: Bool = false,
+    now: Date? = nil
+  ) throws {
+    let fileManager = FileManager.default
+    let deliveredURL = deliveredRecordURL(for: id)
+    let pendingURL = recordURL(for: id)
+
+    if fileManager.fileExists(atPath: deliveredURL.path) {
+      if forceActiveDeliveryDeletion {
+        throw DictationStoreError.invalidStateTransition(
+          recordID: id,
+          from: .delivered,
+          operation: "claim(forceUserDeliveryRecovery: true)"
+        )
+      }
+      guard try Self.removeFileIfPresent(at: deliveredURL) else {
+        throw DictationStoreError.recordNotFound(id)
+      }
+      try? FileManager.default.removeItem(at: pendingURL)
+      try? FileManager.default.removeItem(at: audioDirectoryURL(for: id))
+      return
+    }
+
+    guard fileManager.fileExists(atPath: pendingURL.path) else {
+      throw DictationStoreError.recordNotFound(id)
+    }
+
+    let currentNow = now ?? self.now()
+    try withRecordLock(id: id) { [self] requestUnlink in
+      if FileManager.default.fileExists(atPath: deliveredURL.path) {
+        if forceActiveDeliveryDeletion {
+          requestUnlink()
+          throw DictationStoreError.invalidStateTransition(
+            recordID: id,
+            from: .delivered,
+            operation: "claim(forceUserDeliveryRecovery: true)"
+          )
+        }
+        _ = try Self.removeFileIfPresent(at: deliveredURL)
+        try? FileManager.default.removeItem(at: pendingURL)
+        try? FileManager.default.removeItem(at: audioDirectoryURL(for: id))
+        requestUnlink()
+        return
+      }
+
+      let record = try loadExistingRecordCleaningOrphanLock(
+        id: id,
+        requestUnlink: requestUnlink
+      )
+
+      if forceActiveDeliveryDeletion && record.state != .delivering {
+        if record.state == .delivered {
+          requestUnlink()
+        }
+        throw DictationStoreError.invalidStateTransition(
+          recordID: record.id,
+          from: record.state,
+          operation: "claim(forceUserDeliveryRecovery: true)"
+        )
+      }
+
+      switch record.state {
+      case .ready, .failed, .delivered:
+        break
+      case .recording, .captured:
+        guard currentNow.timeIntervalSince(record.heartbeatAt) >= staleAfter else {
+          throw DictationStoreError.activeRecordLockedByAnotherOwner(
+            recordID: record.id,
+            currentState: record.state
+          )
+        }
+      case .delivering:
+        guard currentNow.timeIntervalSince(record.heartbeatAt) >= staleAfter else {
+          throw DictationStoreError.activeRecordLockedByAnotherOwner(
+            recordID: record.id,
+            currentState: record.state
+          )
+        }
+        guard forceActiveDeliveryDeletion else {
+          throw DictationStoreError.deliveryRecoveryRequiresExplicitForce(recordID: record.id)
+        }
+      }
+
+      _ = try Self.removeFileIfPresent(at: pendingURL)
+      try? FileManager.default.removeItem(at: audioDirectoryURL(for: id))
+      requestUnlink()
+    }
+  }
+
+  @discardableResult
+  package func deleteAllNonActive(now: Date? = nil) throws -> Int {
+    let currentNow = now ?? self.now()
+    let fileManager = FileManager.default
+    var deletedIDs = Set<UUID>()
+
+    // Pass 1: delete delivered/ directly without claim writes or lock creation.
+    if fileManager.fileExists(atPath: deliveredDirectoryURL.path) {
+      let deliveredURLs = try fileManager.contentsOfDirectory(
+        at: deliveredDirectoryURL,
+        includingPropertiesForKeys: [.isRegularFileKey],
+        options: [.skipsHiddenFiles]
+      )
+      for url in deliveredURLs where url.pathExtension == "json" {
+        let stem = url.deletingPathExtension().lastPathComponent
+        guard let id = UUID(uuidString: stem) else { continue }
+        if try Self.removeFileIfPresent(at: url) {
+          try? fileManager.removeItem(at: recordURL(for: id))
+          try? fileManager.removeItem(at: audioDirectoryURL(for: id))
+          deletedIDs.insert(id)
+        }
+      }
+    }
+
+    // Pass 2: delete non-active records in records/, protecting active (< staleAfter) and busy items.
+    if fileManager.fileExists(atPath: recordsDirectoryURL.path) {
+      let pendingURLs = try fileManager.contentsOfDirectory(
+        at: recordsDirectoryURL,
+        includingPropertiesForKeys: [.isRegularFileKey],
+        options: [.skipsHiddenFiles]
+      )
+      for url in pendingURLs where url.pathExtension == "json" {
+        let stem = url.deletingPathExtension().lastPathComponent
+        guard let id = UUID(uuidString: stem), !deletedIDs.contains(id) else { continue }
+
+        do {
+          let didDelete = try withRecordLock(id: id) { [self] requestUnlink in
+            let record: DictationRecord
+            do {
+              record = try loadExistingRecordCleaningOrphanLock(
+                id: id,
+                requestUnlink: requestUnlink
+              )
+            } catch DictationStoreError.recordNotFound {
+              requestUnlink()
+              return false
+            } catch is DecodingError {
+              return false
+            }
+
+            switch record.state {
+            case .recording, .captured, .delivering:
+              if currentNow.timeIntervalSince(record.heartbeatAt) < staleAfter {
+                return false
+              }
+            case .ready, .failed, .delivered:
+              break
+            }
+
+            _ = try Self.removeFileIfPresent(at: recordURL(for: id))
+            _ = try Self.removeFileIfPresent(at: deliveredRecordURL(for: id))
+            try? FileManager.default.removeItem(at: audioDirectoryURL(for: id))
+            requestUnlink()
+            return true
+          }
+          if didDelete {
+            deletedIDs.insert(id)
+          }
+        } catch DictationStoreError.busy {
+          continue
+        }
+      }
+    }
+
+    return deletedIDs.count
+  }
+
   // MARK: - Maintenance
 
   @discardableResult
@@ -539,8 +747,7 @@ public final class DictationStore: Sendable {
     let fileManager = FileManager.default
     var cleanedCount = 0
 
-    // (c) Orphan audio/<uuid>/ directories with no matching records/<uuid>.json
-    // Run before sweeping .tmp files inside audio/ so removing a .tmp doesn't bump the orphan directory's mtime.
+    // (a) Orphan audio/<uuid>/ directories (never walks deliveredDirectoryURL).
     if fileManager.fileExists(atPath: audioRootURL.path) {
       let audioEntries = try fileManager.contentsOfDirectory(
         at: audioRootURL,
@@ -554,9 +761,13 @@ public final class DictationStore: Sendable {
         guard values?.isDirectory == true else { continue }
         let dirName = entry.lastPathComponent
         guard let uuid = UUID(uuidString: dirName) else { continue }
-        let expectedRecord = recordURL(for: uuid)
-        guard !fileManager.fileExists(atPath: expectedRecord.path) else { continue }
-        if let modDate = values?.contentModificationDate,
+        guard !fileManager.fileExists(atPath: recordURL(for: uuid).path) else { continue }
+
+        if fileManager.fileExists(atPath: deliveredRecordURL(for: uuid).path) {
+          if (try? fileManager.removeItem(at: entry)) != nil {
+            cleanedCount += 1
+          }
+        } else if let modDate = values?.contentModificationDate,
           currentNow.timeIntervalSince(modDate) >= staleAfter
         {
           if (try? fileManager.removeItem(at: entry)) != nil {
@@ -566,7 +777,7 @@ public final class DictationStore: Sendable {
       }
     }
 
-    // (b) Orphan .tmp files in records/ and audio/**, plus orphan records/<id>.lock files
+    // (b) Orphan .tmp files in records/ and audio/**, plus orphan records/<id>.lock files.
     if fileManager.fileExists(atPath: recordsDirectoryURL.path) {
       let recordEntries = try fileManager.contentsOfDirectory(
         at: recordsDirectoryURL,
@@ -634,7 +845,7 @@ public final class DictationStore: Sendable {
       }
     }
 
-    // (a) Expired .failed audio (re-checking state == .failed under brief flock)
+    // (c) Expired .failed records and crash-leftover duplicates in records/ (never walks delivered/).
     if fileManager.fileExists(atPath: recordsDirectoryURL.path) {
       let recordEntries = try fileManager.contentsOfDirectory(
         at: recordsDirectoryURL,
@@ -644,34 +855,97 @@ public final class DictationStore: Sendable {
       for entry in recordEntries where entry.pathExtension == "json" {
         let stem = entry.deletingPathExtension().lastPathComponent
         guard let id = UUID(uuidString: stem) else { continue }
+        let deliveredURL = deliveredRecordURL(for: id)
+        let pendingURL = recordURL(for: id)
         let audioDir = audioDirectoryURL(for: id)
-        guard fileManager.fileExists(atPath: audioDir.path) else { continue }
 
-        let didRemove = try withRecordLock(id: id) { [self] in
+        if fileManager.fileExists(atPath: deliveredURL.path) {
+          let didCleanDuplicate = try withRecordLock(id: id) { requestUnlink in
+            guard FileManager.default.fileExists(atPath: deliveredURL.path) else {
+              return false
+            }
+            var cleaned = false
+            if (try? Self.removeFileIfPresent(at: pendingURL)) == true {
+              cleaned = true
+            }
+            if FileManager.default.fileExists(atPath: audioDir.path) {
+              try? FileManager.default.removeItem(at: audioDir)
+              cleaned = true
+            }
+            requestUnlink()
+            return cleaned
+          }
+          if didCleanDuplicate {
+            cleanedCount += 1
+          }
+          continue
+        }
+
+        let preflightRecord: DictationRecord
+        do {
+          let data = try Data(contentsOf: entry)
+          preflightRecord = try JSONDecoder().decode(DictationRecord.self, from: data)
+        } catch is DecodingError {
+          continue
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+          continue
+        } catch let error as NSError
+          where error.domain == NSPOSIXErrorDomain && error.code == ENOENT
+        {
+          continue
+        }
+
+        let shouldInspectUnderLock =
+          (preflightRecord.state == .failed
+            && currentNow.timeIntervalSince(preflightRecord.updatedAt) >= retentionInterval)
+          || preflightRecord.state == .delivered
+        guard shouldInspectUnderLock else { continue }
+
+        let didPurge = try withRecordLock(id: id) { [self] requestUnlink in
+          if FileManager.default.fileExists(atPath: deliveredURL.path) {
+            var cleaned = false
+            if (try? Self.removeFileIfPresent(at: pendingURL)) == true {
+              cleaned = true
+            }
+            if FileManager.default.fileExists(atPath: audioDir.path) {
+              try? FileManager.default.removeItem(at: audioDir)
+              cleaned = true
+            }
+            requestUnlink()
+            return cleaned
+          }
+
           let record: DictationRecord
           do {
-            record = try loadExistingRecordCleaningOrphanLock(id: id)
+            record = try decodeRecordFile(at: pendingURL, id: id)
           } catch DictationStoreError.recordNotFound {
+            requestUnlink()
             return false
           } catch is DecodingError {
             return false
           }
-          let shouldRemove: Bool
+
           switch record.state {
-          case .delivered:
-            shouldRemove = true
           case .failed:
-            shouldRemove = currentNow.timeIntervalSince(record.updatedAt) >= retentionInterval
+            guard currentNow.timeIntervalSince(record.updatedAt) >= retentionInterval else {
+              return false
+            }
+            _ = try Self.removeFileIfPresent(at: pendingURL)
+            try? FileManager.default.removeItem(at: audioDir)
+            requestUnlink()
+            return true
+          case .delivered:
+            requestUnlink()
+            if FileManager.default.fileExists(atPath: audioDir.path) {
+              try? FileManager.default.removeItem(at: audioDir)
+              return true
+            }
+            return false
           case .recording, .captured, .ready, .delivering:
-            shouldRemove = false
-          }
-          guard shouldRemove, FileManager.default.fileExists(atPath: audioDir.path) else {
             return false
           }
-          try FileManager.default.removeItem(at: audioDir)
-          return true
         }
-        if didRemove {
+        if didPurge {
           cleanedCount += 1
         }
       }
@@ -686,12 +960,20 @@ public final class DictationStore: Sendable {
     rootURL.appendingPathComponent("records", isDirectory: true)
   }
 
+  private var deliveredDirectoryURL: URL {
+    rootURL.appendingPathComponent("delivered", isDirectory: true)
+  }
+
   private var audioRootURL: URL {
     rootURL.appendingPathComponent("audio", isDirectory: true)
   }
 
   private func recordURL(for id: UUID) -> URL {
     recordsDirectoryURL.appendingPathComponent("\(id.uuidString).json")
+  }
+
+  private func deliveredRecordURL(for id: UUID) -> URL {
+    deliveredDirectoryURL.appendingPathComponent("\(id.uuidString).json")
   }
 
   private func lockURL(for id: UUID) -> URL {
@@ -705,12 +987,13 @@ public final class DictationStore: Sendable {
   private func ensureBaseDirectories() throws {
     try DurableFileIO.prepareDirectory(at: rootURL)
     try DurableFileIO.prepareDirectory(at: recordsDirectoryURL)
+    try DurableFileIO.prepareDirectory(at: deliveredDirectoryURL)
     try DurableFileIO.prepareDirectory(at: audioRootURL, excludeFromBackup: true)
   }
 
   private func withRecordLock<T: Sendable>(
     id: UUID,
-    _ body: @escaping @Sendable () throws -> T
+    _ body: @escaping @Sendable (_ requestUnlink: @Sendable () -> Void) throws -> T
   ) throws -> T {
     do {
       return try DurableFileIO.withExclusiveLock(
@@ -728,31 +1011,70 @@ public final class DictationStore: Sendable {
     claim: DictationClaim,
     _ body: @escaping @Sendable (inout DictationRecord) throws -> Void
   ) throws {
-    guard FileManager.default.fileExists(atPath: recordURL(for: claim.recordID).path) else {
+    guard recordExists(id: claim.recordID) else {
       throw DictationStoreError.recordNotFound(claim.recordID)
     }
-    try withRecordLock(id: claim.recordID) { [self] in
-      var record = try loadExistingRecordCleaningOrphanLock(id: claim.recordID)
+    try withRecordLock(id: claim.recordID) { [self] requestUnlink in
+      var record = try loadExistingRecordCleaningOrphanLock(
+        id: claim.recordID,
+        requestUnlink: requestUnlink
+      )
+      defer {
+        if record.state == .delivered {
+          requestUnlink()
+        }
+      }
       try validateClaim(claim, against: record)
       try body(&record)
       try writeRecord(record)
     }
   }
 
-  private func loadExistingRecordCleaningOrphanLock(id: UUID) throws -> DictationRecord {
+  private func recordExists(id: UUID) -> Bool {
+    let fileManager = FileManager.default
+    return fileManager.fileExists(atPath: deliveredRecordURL(for: id).path)
+      || fileManager.fileExists(atPath: recordURL(for: id).path)
+  }
+
+  private func loadExistingRecordCleaningOrphanLock(
+    id: UUID,
+    requestUnlink: @Sendable () -> Void
+  ) throws -> DictationRecord {
     do {
       return try loadExistingRecord(id: id)
     } catch DictationStoreError.recordNotFound {
-      try? FileManager.default.removeItem(at: lockURL(for: id))
+      requestUnlink()
       throw DictationStoreError.recordNotFound(id)
     }
   }
 
   private func loadExistingRecord(id: UUID) throws -> DictationRecord {
-    let url = recordURL(for: id)
-    guard FileManager.default.fileExists(atPath: url.path) else {
-      throw DictationStoreError.recordNotFound(id)
+    let deliveredURL = deliveredRecordURL(for: id)
+    if FileManager.default.fileExists(atPath: deliveredURL.path) {
+      do {
+        return try decodeRecordFile(at: deliveredURL, id: id)
+      } catch DictationStoreError.recordNotFound {
+        // Fall through to check records/ and then throw recordNotFound if absent everywhere.
+      }
     }
+
+    let pendingURL = recordURL(for: id)
+    if FileManager.default.fileExists(atPath: pendingURL.path) {
+      do {
+        return try decodeRecordFile(at: pendingURL, id: id)
+      } catch DictationStoreError.recordNotFound {
+        // Re-check delivered/ once in case finishDelivery moved it concurrently.
+      }
+    }
+
+    if FileManager.default.fileExists(atPath: deliveredURL.path) {
+      return try decodeRecordFile(at: deliveredURL, id: id)
+    }
+
+    throw DictationStoreError.recordNotFound(id)
+  }
+
+  private func decodeRecordFile(at url: URL, id: UUID) throws -> DictationRecord {
     do {
       let data = try Data(contentsOf: url)
       return try JSONDecoder().decode(DictationRecord.self, from: data)
@@ -788,11 +1110,46 @@ public final class DictationStore: Sendable {
   }
 
   private func writeRecord(_ record: DictationRecord) throws {
-    try DurableFileIO.writeJSONAtomically(
-      record,
-      to: recordURL(for: record.id),
-      tempPrefix: ".\(record.id.uuidString)"
-    )
+    if record.state == .delivered {
+      try DurableFileIO.prepareDirectory(at: deliveredDirectoryURL)
+      try DurableFileIO.writeJSONAtomically(
+        record,
+        to: deliveredRecordURL(for: record.id),
+        stagingIn: recordsDirectoryURL,
+        tempPrefix: ".\(record.id.uuidString)"
+      )
+      try? FileManager.default.removeItem(at: recordURL(for: record.id))
+    } else {
+      try DurableFileIO.writeJSONAtomically(
+        record,
+        to: recordURL(for: record.id),
+        tempPrefix: ".\(record.id.uuidString)"
+      )
+    }
+  }
+
+  @discardableResult
+  private static func removeFileIfPresent(at url: URL) throws -> Bool {
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      return false
+    }
+    do {
+      try FileManager.default.removeItem(at: url)
+      return true
+    } catch let error as CocoaError where error.code == .fileNoSuchFile {
+      return false
+    } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == ENOENT {
+      return false
+    }
+  }
+
+  private static func sortedNewestFirst(_ records: [DictationRecord]) -> [DictationRecord] {
+    records.sorted { lhs, rhs in
+      if lhs.createdAt != rhs.createdAt {
+        return lhs.createdAt > rhs.createdAt
+      }
+      return lhs.id.uuidString < rhs.id.uuidString
+    }
   }
 
   private func maxAudioPieceIndex(in directory: URL) throws -> Int {

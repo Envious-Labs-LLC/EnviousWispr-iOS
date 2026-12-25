@@ -10,6 +10,8 @@ final class DictationStrip: UIView {
     var isBusy = false
     var offersInsert = false
     var language: LanguageSwitch?
+    /// False for what VoiceOver has been told already.
+    var isSpoken = true
   }
 
   var onClose: (() -> Void)?
@@ -92,7 +94,7 @@ final class DictationStrip: UIView {
     if status.text != state.message {
       status.text = state.message
       // Nobody using VoiceOver would otherwise know. Never while recording: it would be heard.
-      if !state.isBusy { UIAccessibility.announce(state.message) }
+      if !state.isBusy, state.isSpoken { UIAccessibility.announce(state.message) }
     }
     close.accessibilityLabel =
       state.isBusy ? String(localized: "Cancel dictation") : String(localized: "Dismiss")
@@ -108,20 +110,39 @@ final class DictationStrip: UIView {
 
 extension DictationStrip.State {
   /// Nothing to say while dictation rests: the suggestions show.
-  init?(phase: DictationSession.Phase, hasWaitingText: Bool, polishProblem: PolishProblem?) {
+  init?(
+    phase: DictationSession.Phase, hasWaitingText: Bool, polishProblem: PolishProblem?,
+    timeLimit: DictationSession.TimeLimit?
+  ) {
+    func limited(_ message: String) -> String { LimitWording.before(message, timeLimit) }
     switch phase {
     case .idle where hasWaitingText:
-      self.init(message: String(localized: "Your words are ready"), offersInsert: true)
-    case .idle:
-      guard let polishProblem else { return nil }
       self.init(
-        message: String(localized: "Typed without AI polish. \(polishProblem.explanation)"))
+        message: limited(String(localized: "Your words are ready")), offersInsert: true)
+    case .idle:
+      if let polishProblem {
+        // Both do not fit, so the limit takes the place of why polish failed.
+        self.init(
+          message: timeLimit == .reached
+            ? limited(String(localized: "Typed without AI polish."))
+            : String(localized: "Typed without AI polish. \(polishProblem.explanation)"))
+      } else if timeLimit == .reached {
+        // Spoken as the microphone went off.
+        self.init(message: LimitWording.reached, isSpoken: false)
+      } else {
+        return nil
+      }
     case .starting: self.init(message: String(localized: "Starting"), isBusy: true)
-    case .listening: self.init(message: String(localized: "Listening"), isBusy: true)
-    case .transcribing: self.init(message: String(localized: "Writing"), isBusy: true)
-    case .polishing: self.init(message: String(localized: "Polishing"), isBusy: true)
+    case .listening:
+      self.init(
+        message: timeLimit == .near ? LimitWording.near : String(localized: "Listening"),
+        isBusy: true)
+    case .transcribing:
+      self.init(message: limited(String(localized: "Writing")), isBusy: true)
+    case .polishing:
+      self.init(message: limited(String(localized: "Polishing")), isBusy: true)
     case .failed(let problem):
-      self.init(message: Self.message(for: problem), offersInsert: hasWaitingText)
+      self.init(message: limited(Self.message(for: problem)), offersInsert: hasWaitingText)
     }
   }
 

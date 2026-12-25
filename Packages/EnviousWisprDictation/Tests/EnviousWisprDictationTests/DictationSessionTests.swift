@@ -8,9 +8,10 @@ import Testing
   let pause = ManualPause()
   let english = Locale(identifier: "en_US")
 
-  func session(_ speech: FakeSpeech, longest: Int = 300) -> DictationSession {
+  func session(_ speech: FakeSpeech, longest: Int = 300, warning: Int = 60) -> DictationSession {
     var limits = DictationSession.Limits()
     limits.longestSeconds = longest
+    limits.warningSeconds = warning
     return DictationSession(
       microphone: microphone, speech: speech, limits: limits,
       pause: { [pause] in try await pause($0) })
@@ -314,6 +315,66 @@ import Testing
     #expect(session.phase == .transcribing)
     pause.elapse(.milliseconds(300))
     #expect(await eventually { microphone.calls == [.start, .stop] })
+  }
+
+  @Test func theEndIsAnnouncedAheadAndTheLimitOnlyOnceTheMicrophoneIsOff() async {
+    let session = session(FakeSpeech(.success("Long.")), longest: 5, warning: 2)
+    session.deliver = { _ in true }
+    session.start(locale: english)
+    microphone.speak(seconds: 2.5)
+    #expect(session.timeLimit == nil)
+    microphone.speak(seconds: 0.5)
+    #expect(session.timeLimit == .near)
+    session.forgetTimeLimit()
+    #expect(session.timeLimit == .near, "typing does not put the warning away")
+    microphone.speak(seconds: 2)
+    #expect(session.phase == .transcribing)
+    #expect(session.timeLimit != .reached, "the microphone is still on for the last word")
+    pause.elapse(.milliseconds(300))
+    #expect(await eventually { microphone.calls == [.start, .stop] })
+    microphone.send(.stopped)
+    #expect(session.timeLimit == .reached)
+    session.forgetTimeLimit()
+    #expect(session.timeLimit == .reached, "not while it is being written")
+    #expect(await eventually { session.phase == .idle })
+    #expect(session.timeLimit == .reached)
+    session.forgetTimeLimit()
+    #expect(session.timeLimit == nil)
+  }
+
+  @Test(arguments: [false, true])
+  func stoppingBeforeTheLimitSaysNothingAboutIt(cancelled: Bool) async {
+    let session = session(FakeSpeech(.success("Done.")), longest: 5, warning: 2)
+    session.deliver = { _ in true }
+    session.start(locale: english)
+    microphone.speak(seconds: 4)
+    #expect(session.timeLimit == .near)
+    if cancelled {
+      session.cancel()
+    } else {
+      session.finish(atOnce: true)
+      microphone.send(.stopped)
+      #expect(await eventually { session.phase == .idle })
+    }
+    #expect(session.timeLimit == nil)
+  }
+
+  @Test func theLimitStaysWithItsRecordingUntilTheNextOne() async {
+    let speech = FakeSpeech(.failure(.unreadableAudio), .success("Long."))
+    let session = session(speech, longest: 1)
+    session.deliver = { _ in true }
+    session.start(locale: english)
+    microphone.speak()
+    pause.elapse(.milliseconds(300))
+    #expect(await eventually { microphone.calls == [.start, .stop] })
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.transcriptionFailed) })
+    #expect(session.timeLimit == .reached)
+    session.retry()
+    #expect(session.timeLimit == .reached)
+    #expect(await eventually { session.phase == .idle })
+    session.start(locale: english)
+    #expect(session.timeLimit == nil)
   }
 
   @Test func aRefusedMicrophoneSaysSo() {

@@ -90,6 +90,7 @@ import os
       session.forgetWaitingText()
     } else {
       session.forgetPolishProblem()
+      session.forgetTimeLimit()
     }
   }
 
@@ -97,6 +98,7 @@ import os
   func messageSeen() {
     guard let session else { return }
     session.forgetPolishProblem()
+    session.forgetTimeLimit()
     guard case .failed = session.phase, session.unfinishedAudio == nil else { return }
     session.cancel()
   }
@@ -114,6 +116,21 @@ import os
     self.session = session
     // The person may dictate with the Action button while this keyboard is up.
     Announcement.wordsWaiting.whenPosted { [weak session] in Task { await session?.recover() } }
+    Task { [weak self, session] in
+      for await limit in Observations({ session.timeLimit }) { self?.tell(of: limit) }
+    }
+  }
+
+  /// A buzz as the last minute begins, and one more once the limit has turned the microphone off.
+  /// Only the second is also spoken: the microphone would hear VoiceOver, so during the recording
+  /// the buzz and the text on the strip carry the warning.
+  private func tell(of limit: DictationSession.TimeLimit?) {
+    guard let limit, let keyboard else { return }
+    // iOS lets a keyboard vibrate only with Full Access.
+    if keyboard.hasFullAccess {
+      UINotificationFeedbackGenerator(view: keyboard.view).notificationOccurred(.warning)
+    }
+    if limit == .reached { UIAccessibility.announce(LimitWording.reached) }
   }
 
   /// iOS ends a keyboard that uses too much memory, even in the middle of a sentence.

@@ -39,7 +39,7 @@ private struct StatusRow: View {
 
 /// A state in words and pictures.
 private struct Status {
-  let title: LocalizedStringKey
+  let title: String
   let detail: String?
   let icon: String
   var listeningSince: Date?
@@ -48,28 +48,31 @@ private struct Status {
   init(_ context: ActivityViewContext<DictationActivity>) {
     guard !context.isStale else {
       // Only a dictation whose app iOS has closed is ever left standing.
-      title = "Dictation ended"
+      title = String(localized: "Dictation ended")
       detail = String(localized: "What you said is saved in the EnviousWispr keyboard.")
       icon = "mic.slash.fill"
       return
     }
     switch context.state {
     case .starting:
-      title = "Starting"
+      title = String(localized: "Starting")
       detail = nil
       icon = "mic"
-    case .listening(let since):
-      title = "Listening"
+    case .listening(let since, let warning):
+      title = warning ?? String(localized: "Listening")
       detail = nil
-      icon = "mic.fill"
+      icon = warning == nil ? "mic.fill" : "timer"
       listeningSince = since
       canFinish = true
-    case .writing:
-      title = "Writing"
-      detail = nil
+    case .writing(let limit):
+      title = String(localized: "Writing")
+      detail = limit
       icon = "ellipsis"
-    case .ready(let isCopied, let note):
-      title = isCopied ? "Copied" : "Your words are ready"
+    case .ready(let isCopied, let note, let limit):
+      title =
+        limit
+        ?? (isCopied
+          ? String(localized: "Copied") : String(localized: "Your words are ready"))
       detail =
         note
         ?? (isCopied
@@ -77,7 +80,7 @@ private struct Status {
           : String(localized: "Tap Insert in the EnviousWispr keyboard."))
       icon = "checkmark"
     case .failed(let message):
-      title = "No text"
+      title = String(localized: "No text")
       detail = message
       icon = "exclamationmark"
     }

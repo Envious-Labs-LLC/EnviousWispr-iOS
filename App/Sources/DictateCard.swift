@@ -56,11 +56,14 @@ struct DictateCard: View {
     }
   }
 
-  /// Nothing while it records, because the microphone would hear it.
+  /// Nothing while it records, because the microphone would hear it. That also leaves the warning
+  /// before the limit unspoken: the buzz and the text carry it.
   private var outcome: String? {
     switch session.phase {
     case .idle, .failed: status
-    case .starting, .listening, .transcribing, .polishing: nil
+    case .starting, .listening: nil
+    // The microphone is off.
+    case .transcribing, .polishing: session.timeLimit == .reached ? LimitWording.reached : nil
     }
   }
 
@@ -72,6 +75,7 @@ struct DictateCard: View {
   private var icon: String { session.isRecording ? "stop.fill" : "mic.fill" }
 
   private var status: String? {
+    func limited(_ message: String) -> String { LimitWording.before(message, session.timeLimit) }
     switch session.phase {
     case .idle:
       guard dictation.words != nil else { return nil }
@@ -79,12 +83,13 @@ struct DictateCard: View {
         dictation.isCopied
         ? String(localized: "Copied to the clipboard.")
         : String(localized: "Ready to insert from the keyboard.")
-      return [place, dictation.note].compactMap(\.self).joined(separator: " ")
+      return limited([place, dictation.note].compactMap(\.self).joined(separator: " "))
     case .starting: return String(localized: "Starting")
-    case .listening: return String(localized: "Listening")
-    case .transcribing: return String(localized: "Writing")
-    case .polishing: return String(localized: "Polishing")
-    case .failed(let problem): return problem.explanation
+    case .listening:
+      return session.timeLimit == .near ? LimitWording.near : String(localized: "Listening")
+    case .transcribing: return limited(String(localized: "Writing"))
+    case .polishing: return limited(String(localized: "Polishing"))
+    case .failed(let problem): return limited(problem.explanation)
     }
   }
 

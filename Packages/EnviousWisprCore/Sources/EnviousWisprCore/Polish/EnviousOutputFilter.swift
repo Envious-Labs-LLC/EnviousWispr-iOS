@@ -26,15 +26,11 @@ extension String {
         + #"(?:(?:cleaned|corrected|polished|rewritten|edited|revised|updated|fixed|formatted|improved|final|new)(?: up)? )?(?:transcript|text|version):$"#
       let namesWrappedThing =
         trimmedFirst.range(of: wrapperShape, options: .regularExpression) != nil
-      return
-        namesWrappedThing
-        || trimmedFirst.hasPrefix("the corrected")
-        || trimmedFirst.hasPrefix("the cleaned")
-        || trimmedFirst.hasPrefix("the polished")
-        || trimmedFirst.hasPrefix("the rewritten")
-        || trimmedFirst.hasPrefix("corrected version")
-        || trimmedFirst.hasPrefix("cleaned")
-        || trimmedFirst.hasPrefix("polished")
+      let genericLabelShape =
+        #"^(?:(?:the )?(?:cleaned|corrected|polished|rewritten)(?: up)? (?:transcript|text|version)|cleaned|polished):$"#
+      let isGenericLabel =
+        trimmedFirst.range(of: genericLabelShape, options: .regularExpression) != nil
+      return namesWrappedThing || isGenericLabel
     }
 
     func firstSentenceIsStandaloneReply(_ text: String) -> Bool {

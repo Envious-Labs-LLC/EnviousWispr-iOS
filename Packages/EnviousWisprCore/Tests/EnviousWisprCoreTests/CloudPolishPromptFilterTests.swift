@@ -125,6 +125,19 @@ struct CloudPolishPromptFilterTests {
         .strippingLLMPreamble(dictation: selfCorrectedDictation)
         == "Ship the shorter trailer on Friday."
     )
+
+    // Corrected word inside a heading must not match broad preamble prefixes (Round 2 P2).
+    let innerCorrectionDictation =
+      "The polished draft, no, cut:\nShip the shorter trailer on Friday."
+    #expect(
+      selfCorrectedOutput.strippingLLMPreamble(dictation: innerCorrectionDictation)
+        == selfCorrectedOutput
+    )
+    #expect(
+      "The polished text:\nShip the shorter trailer on Friday."
+        .strippingLLMPreamble(dictation: innerCorrectionDictation)
+        == "Ship the shorter trailer on Friday."
+    )
   }
 
   // MARK: - EnviousOutputFilter

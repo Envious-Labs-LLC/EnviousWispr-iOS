@@ -81,6 +81,7 @@ public final class TypingKeyboardView: UIView {
   private var calloutLinger: DispatchWorkItem?
   private var warmUp: DispatchWorkItem?
   private var isWarm = false
+  private var traitChangeRegistration: (any UITraitChangeRegistration)?
 
   /// After the keyboard appears, its first frame is on screen by then. Until it is, iOS shows an
   /// empty panel, and goes back to the previous keyboard when one is slow to draw. So the
@@ -120,7 +121,9 @@ public final class TypingKeyboardView: UIView {
     applyAppearance()
     refreshReturnKey()
     refreshStrip()
-    registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self]) {
+    traitChangeRegistration = registerForTraitChanges([
+      UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self,
+    ]) {
       (view: TypingKeyboardView, _) in
       view.applyAppearance()
       view.setNeedsLayout()
@@ -256,6 +259,46 @@ extension TypingKeyboardView {
     emojiPanel?.glyphs.purge()
   }
 
+  /// Releases subviews, observers, timers, and cached decoder/swipe state when the hosting
+  /// keyboard controller is going away, so any shell UIKit keeps cannot pin the typing tree.
+  public func tearDown() {
+    disappeared()
+    NotificationCenter.default.removeObserver(self)
+    if let traitChangeRegistration {
+      unregisterForTraitChanges(traitChangeRegistration)
+      self.traitChangeRegistration = nil
+    }
+    onMicrophoneTap = nil
+    onMicrophoneHoldEnd = nil
+    onEdit = nil
+    onPreferredHeightChange = nil
+    strip.hostContent = nil
+    strip.onSelect = nil
+    microphone.onTap = nil
+    microphone.onHoldEnd = nil
+    microphone.yieldsTouch = nil
+    globe.removeTarget(self, action: nil, for: .allTouchEvents)
+    plane.tearDown()
+    engine.suggestionWorker.invalidate()
+    engine.letterOdds = nil
+    engine.autocorrect.decoder = nil
+    engine.autocorrect.preparedSuggestions = nil
+    engine.autocorrect.loadLexiconEntries([])
+    engine.autocorrect.setVocabulary([])
+    engine.autocorrect.forgetCorrection()
+    engine.forgetWords()
+    engine.forgetTypingContext()
+    engine.onSelectionStep = nil
+    engine.onTrackpadHaptic = nil
+    engine.onTrackpadMovement = nil
+    engine.onChange = nil
+    engine.onEdit = nil
+    engine.onEmojiKey = nil
+    routedTarget.onSearchReturn = nil
+    emojiLibrary = nil
+    for subview in subviews { subview.removeFromSuperview() }
+  }
+
   private func loadDictionaries() {
     warmUp = nil
     isWarm = true
@@ -348,7 +391,7 @@ extension TypingKeyboardView {
     if let key = layout.key(.globe) { globe.frame = key.hitFrame.offsetBy(dx: 0, dy: lift) }
     globe.isHidden = !showsGlobe
     layoutEmoji(content: content, lift: lift)
-    plane.setNeedsDisplay()
+    plane.invalidateChanges()
     updateCallout()
     if heightChanged { onPreferredHeightChange?() }
   }

@@ -93,7 +93,7 @@ All source commit SHAs below were read from `/Users/m4pro_sv/Developer/EnviousLa
 
 | Mac Source Path | Commit SHA | Destination Path (`Packages/EnviousWisprCore/`) | Adaptation / Notes |
 |---|---|---|---|
-| `Sources/EnviousWisprServices/SettingsDefaultValues.swift` | `26818bf89ee40202e042a06cab94ad87fd3cb048` | `Sources/EnviousWisprCore/TextCleanup/TextCleanup.swift` | Aligned `TextCleanupOptions.init` default `spokenPunctuation` to `false` (`#1794`). |
+| `Sources/EnviousWisprServices/SettingsDefaultValues.swift` | `26818bf89ee40202e042a06cab94ad87fd3cb048` | `Sources/EnviousWisprCore/TextCleanup/TextCleanup.swift` | Aligned `TextCleanupOptions.init` default `spokenPunctuation` to `false` (`#1794`); added lazy known-word fuzzy guard (`firstNames`, English calendar words, and lazy `ordinary-words.txt` for English only) plus leading-capital restoration before sentinel restoration when a capitalized opening filler is removed. |
 | `Sources/EnviousWisprPostProcessing/CustomWordsFileStore.swift` | `211aa4b153a8b325ecdb403e98c718135ca27605` | `Sources/EnviousWisprCore/Dictionary/CustomDictionaryStore.swift` | Ported fail-closed read semantics, lock-free reads (no directory creation or `.lock` files), companion `flock` mutations, unique `.corrupted-<UUID>` quarantine, and atomic temp+rename writes via `DurableFileIO`; adapted to `CustomWordRecord` / `CustomWordEntry` with case-insensitive uniqueness and alias deduplication; stripped `AppLogger`, legacy array migrations, built-in vocabulary packs, and `CustomWordsPersistenceError`. |
 
 ## Third-Party Resource Attribution (SCOWL)

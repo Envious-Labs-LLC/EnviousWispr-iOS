@@ -22,3 +22,13 @@ import XCTest
     if stalled { app.launch() }
   }
 }
+
+@MainActor extension XCUIApplication {
+  /// Types once the keyboard has its keys. When an app closes while its keyboard is still starting,
+  /// iOS keeps that keyboard's process, and crashes it as soon as the next app shows a keyboard.
+  func type(_ text: String, into field: XCUIElement) {
+    field.tap()
+    _ = keys.firstMatch.waitForExistence(timeout: 30)
+    field.typeText(text)
+  }
+}

@@ -10,8 +10,7 @@ import XCTest
   }
 
   func addToDictionary(_ word: String) {
-    dictionaryField.tap()
-    dictionaryField.typeText(word + "\n")
+    type(word + "\n", into: dictionaryField)
     XCTAssertTrue(buttons[word].waitForExistence(timeout: 5))
   }
 
@@ -19,8 +18,7 @@ import XCTest
     buttons[word].tap()
     let field = descendants(matching: .any)["heard as"].firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 5))
-    field.tap()
-    field.typeText(heardAs)
+    type(heardAs, into: field)
     buttons["Save"].tap()
     XCTAssertTrue(buttons["\(word), Instead of \(heardAs)"].waitForExistence(timeout: 5))
   }

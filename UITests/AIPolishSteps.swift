@@ -27,9 +27,7 @@ import XCTest
   func turnOnAIPolish(key: String) {
     buttons["Claude"].tap()
     waitForPolishStatus("Add your Claude key")
-    let field = secureTextFields.firstMatch
-    field.tap()
-    field.typeText(key)
+    type(key, into: secureTextFields.firstMatch)
     buttons["Save key"].tap()
     waitForPolishStatus("Choose a model to turn on")
     buttons["Claude Haiku 5.5, Recommended"].tap()

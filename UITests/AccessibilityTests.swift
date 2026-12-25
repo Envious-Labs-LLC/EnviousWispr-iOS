@@ -20,27 +20,29 @@ import XCTest
   func testVoiceOverFindsAndNamesEverything() throws {
     let app = XCUIApplication()
     func check() throws {
+      // The audit looks for what is wrong, so what a page fills in late has to be there.
+      Thread.sleep(forTimeInterval: 1)  // settle: no one element says that a page is finished
       try app.performAccessibilityAudit(
         for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
     }
     reopen(app)
-    XCTAssertTrue(app.staticTexts["Microphone"].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.staticTexts["Microphone"].appears(within: 20))
     try check()
     app.openPage("History")
-    XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars["History"].appears(within: 10))
     try check()
     reopen(app)
     app.openDictionary()
     try check()
     reopen(app)
     app.openPage("Typing")
-    XCTAssertTrue(app.switches["Autocorrect"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.switches["Autocorrect"].appears(within: 10))
     try check()
     reopen(app)
     app.openLanguages()
     try check()
     app.buttons["Add a language"].tap()
-    XCTAssertTrue(app.navigationBars["Add a language"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars["Add a language"].appears(within: 10))
     try check()
     reopen(app)
     app.openAIPolish()

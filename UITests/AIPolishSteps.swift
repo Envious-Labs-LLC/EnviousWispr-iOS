@@ -4,13 +4,13 @@ import XCTest
 @MainActor extension XCUIApplication {
   func openAIPolish() {
     openPage("AI polish")
-    XCTAssertTrue(buttons["Off"].waitForExistence(timeout: 10))
+    XCTAssertTrue(buttons["Off"].appears(within: 10))
   }
 
   /// One of the pages at the bottom of the app's first screen.
   func openPage(_ name: String) {
     let link = buttons[name]
-    XCTAssertTrue(link.waitForExistence(timeout: 20))
+    XCTAssertTrue(link.appears(within: 20))
     while !link.isHittable { swipeUp() }
     link.tap()
   }
@@ -21,7 +21,7 @@ import XCTest
 
   /// The Keychain can take long to answer on a busy Mac.
   func waitForPolishStatus(_ beginning: String) {
-    XCTAssertTrue(polishStatus(beginning).waitForExistence(timeout: 30), beginning)
+    XCTAssertTrue(polishStatus(beginning).appears(within: 30), beginning)
   }
 
   func turnOnAIPolish(key: String) {
@@ -40,6 +40,7 @@ import XCTest
     buttons["Remove key"].tap()
     waitForPolishStatus("Add your Claude key")
     buttons["Off"].tap()
-    waitForPolishStatus("AI polish is off")
+    // Not `appears`: what was removed gets a second to go, for a test that checks that it has.
+    XCTAssertTrue(polishStatus("AI polish is off").waitForExistence(timeout: 30))
   }
 }

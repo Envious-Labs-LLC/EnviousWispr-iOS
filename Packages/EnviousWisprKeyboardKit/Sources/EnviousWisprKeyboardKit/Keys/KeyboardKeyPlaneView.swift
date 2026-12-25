@@ -997,7 +997,6 @@ final class KeyboardKeyPlaneView: UIView {
     guard let x = engine.touches[id]?.downPoint.x, engine.returnToDelete(id) else { return }
     cancelAccentTimer(for: id)
     beginDelete(id, x: x)
-    onKeyDown?(.delete)
   }
 
   /// Held as long as delete is before it repeats, the press goes back to delete, which repeats on.
@@ -1010,6 +1009,7 @@ final class KeyboardKeyPlaneView: UIView {
         guard self.engine.isLentByDelete(id) else { return }
         self.returnToDelete(id)
         self.deleteStartedAt -= TypingEngine.repeatDelay
+        self.onKeyDown?(.delete)
       }
     }
     accentHoldWork[id] = work

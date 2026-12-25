@@ -24,8 +24,9 @@ struct PolishView: View {
         .pickerStyle(.inline)
         .labelsHidden()
       } footer: {
-        Text(status).accessibilityIdentifier("polish status")
+        Text(status).quiet().accessibilityIdentifier("polish status")
       }
+      .listRowBackground(Color(Palette.surface))
       if let provider = setup.provider, let hasKey = setup.hasKey {
         key(for: provider, isSaved: hasKey)
         if hasKey { model(of: provider) }
@@ -36,27 +37,35 @@ struct PolishView: View {
     .background(Color(Palette.background))
     .navigationTitle("AI polish")
     .navigationBarTitleDisplayMode(.inline)
+    .announcing(setup.provider != nil && setup.hasKey == nil ? nil : status)
+    .announcing(setup.keyProblem)
+    .announcing(setup.answer)
   }
 
-  private var status: LocalizedStringKey {
+  private var status: String {
     guard let provider = setup.provider else {
-      return "AI polish is off. Your words are tidied on this iPhone only."
+      return String(localized: "AI polish is off. Your words are tidied on this iPhone only.")
     }
     if setup.isOn {
-      return
-        "AI polish is on. The text of each dictation goes straight to \(provider.name), with your dictionary to help with spelling. Your audio never does. Nothing goes to Envious Labs."
+      return String(
+        localized:
+          "AI polish is on. The text of each dictation goes straight to \(provider.name), with your dictionary to help with spelling. Your audio never does. Nothing goes to Envious Labs."
+      )
     }
-    guard let hasKey = setup.hasKey else { return "Looking for your \(provider.name) key." }
+    guard let hasKey = setup.hasKey else {
+      return String(localized: "Looking for your \(provider.name) key.")
+    }
     return hasKey
-      ? "Choose a model to turn on AI polish. Dictation works without it."
-      : "Add your \(provider.name) key to go on. Dictation works without it."
+      ? String(localized: "Choose a model to turn on AI polish. Dictation works without it.")
+      : String(localized: "Add your \(provider.name) key to go on. Dictation works without it.")
   }
 
   private func key(for provider: CloudPolishProvider, isSaved: Bool) -> some View {
-    Section("Your \(provider.name) key") {
+    Section {
       if isSaved {
         Label("Saved in this iPhone's Keychain", systemImage: "lock.fill")
         Button("Remove key", role: .destructive) { Task { await setup.removeKey() } }
+          .foregroundStyle(Color(Palette.problem))
           .disabled(setup.isChangingKey)
       } else {
         SecureField("Paste your \(provider.name) API key", text: $setup.typedKey)
@@ -68,13 +77,17 @@ struct PolishView: View {
           .disabled(setup.isChangingKey || setup.typedKey.allSatisfy(\.isWhitespace))
         Link("Get a key from \(provider.name)", destination: provider.keyPage)
       }
-      if let problem = setup.keyProblem { Text(problem).foregroundStyle(.red) }
+      if let problem = setup.keyProblem {
+        Text(problem).foregroundStyle(Color(Palette.problem))
+      }
+    } header: {
+      Text("Your \(provider.name) key").quiet()
     }
     .listRowBackground(Color(Palette.surface))
   }
 
   private func model(of provider: CloudPolishProvider) -> some View {
-    Section("Choose a model") {
+    Section {
       ForEach(setup.models) { model in
         Button {
           setup.model = model
@@ -93,16 +106,20 @@ struct PolishView: View {
         }
         .accessibilityAddTraits(model.id == setup.model?.id ? .isSelected : [])
       }
+    } header: {
+      Text("Choose a model").quiet()
     }
     .listRowBackground(Color(Palette.surface))
   }
 
   private var trial: some View {
-    Section("Try it") {
+    Section {
       Text(verbatim: PolishSetup.sample).foregroundStyle(Color(Palette.secondaryText))
       Button("Polish this") { Task { await setup.tryIt() } }.disabled(setup.isTrying)
       if setup.isTrying { ProgressView("Polishing") }
       if let answer = setup.answer { Text(verbatim: answer) }
+    } header: {
+      Text("Try it").quiet()
     }
     .listRowBackground(Color(Palette.surface))
   }
@@ -144,7 +161,7 @@ extension CloudPolishProvider {
   /// Nil until the Keychain has answered.
   private(set) var hasKey: Bool?
   private(set) var isChangingKey = false
-  private(set) var keyProblem: LocalizedStringKey?
+  private(set) var keyProblem: String?
   private(set) var isTrying = false
   /// What came back from the trial, or why nothing did.
   private(set) var answer: String?
@@ -167,7 +184,9 @@ extension CloudPolishProvider {
   func saveKey() async {
     guard let provider, !typedKey.allSatisfy(\.isWhitespace) else { return }
     let key = typedKey
-    await changeKey(of: provider, to: true, orSay: "Your key could not be saved. Try again.") {
+    await changeKey(
+      of: provider, to: true, orSay: String(localized: "Your key could not be saved. Try again.")
+    ) {
       try await keys.save(key, for: provider)
     }
   }
@@ -175,7 +194,9 @@ extension CloudPolishProvider {
   /// Polish without a key would only fail, so its model goes as well.
   func removeKey() async {
     guard let provider else { return }
-    await changeKey(of: provider, to: false, orSay: "Your key could not be removed. Try again.") {
+    await changeKey(
+      of: provider, to: false, orSay: String(localized: "Your key could not be removed. Try again.")
+    ) {
       try await keys.remove(for: provider)
       settings?.choose(nil, for: provider)
     }
@@ -183,7 +204,7 @@ extension CloudPolishProvider {
 
   /// Another company may be chosen before the Keychain answers. The answer is not about that one.
   private func changeKey(
-    of changed: CloudPolishProvider, to isSaved: Bool, orSay problem: LocalizedStringKey,
+    of changed: CloudPolishProvider, to isSaved: Bool, orSay problem: String,
     _ change: () async throws -> Void
   ) async {
     guard !isChangingKey else { return }

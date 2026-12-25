@@ -114,6 +114,7 @@ final class KeyboardViewController: UIInputViewController {
 
   func insert(_ text: String) {
     keys.insert { InsertionSpacing.text(text, after: $0) }
+    UIAccessibility.announce(text)
   }
 
   private func microphoneState(in phase: DictationSession.Phase) -> MicrophoneKeyState {

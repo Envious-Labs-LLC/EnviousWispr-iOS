@@ -2,7 +2,7 @@ import XCTest
 
 /// Uses the app's dictionary, the way a person does.
 @MainActor extension XCUIApplication {
-  var dictionaryField: XCUIElement { textFields["Add a name or word"] }
+  var dictionaryField: XCUIElement { textFields["Name or word"] }
 
   func openDictionary() {
     openPage("Dictionary")

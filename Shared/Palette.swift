@@ -9,6 +9,8 @@ enum Palette {
   static let surface = dynamic(light: 0xFFFFFF, dark: 0x1F1830)
   static let text = dynamic(light: 0x0F0A1A, dark: 0xF4F0FF)
   static let secondaryText = dynamic(light: 0x5B5470, dark: 0xB5ABC9)
+  /// iOS's own red is too light to read on these backgrounds.
+  static let problem = dynamic(light: 0xC4161C, dark: 0xFF7B7D)
 
   private static func dynamic(light: UInt32, dark: UInt32) -> UIColor {
     UIColor { $0.userInterfaceStyle == .dark ? colour(dark) : colour(light) }

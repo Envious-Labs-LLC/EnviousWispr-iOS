@@ -61,9 +61,7 @@ final class DictationStrip: UIView {
     if status.text != state.message {
       status.text = state.message
       // Nobody using VoiceOver would otherwise know. Never while recording: it would be heard.
-      if !state.isBusy {
-        UIAccessibility.post(notification: .announcement, argument: state.message)
-      }
+      if !state.isBusy { UIAccessibility.announce(state.message) }
     }
     close.accessibilityLabel =
       state.isBusy ? String(localized: "Cancel dictation") : String(localized: "Dismiss")

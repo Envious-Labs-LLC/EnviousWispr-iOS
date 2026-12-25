@@ -68,16 +68,17 @@ import XCTest
     let words = typed
     app.launch()
     app.openPage("History")
-    let newest = app.cells.firstMatch
+    // The day above it is a cell too.
+    let newest = app.cells.buttons.firstMatch
     XCTAssertTrue(newest.waitForExistence(timeout: 10))
     newest.tap()
     XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 5))
     XCTAssertEqual(app.staticTexts["words"].label, words)
     app.navigationBars.buttons.firstMatch.tap()
     app.buttons["Delete all"].tap()
-    let question = app.staticTexts["Delete everything you dictated from this iPhone?"]
+    let question = app.sheets["Delete everything you dictated from this iPhone?"]
     XCTAssertTrue(question.waitForExistence(timeout: 5))
-    app.buttons["Delete all"].tap()
+    question.buttons["Delete all"].tap()
     XCTAssertTrue(app.staticTexts["Nothing dictated yet"].waitForExistence(timeout: 10))
   }
 

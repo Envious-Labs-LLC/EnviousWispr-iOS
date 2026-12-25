@@ -13,6 +13,7 @@ extension TypingEngine {
   /// keyboard does (iOS 27.2), and the strip then offers what you typed (`offeringRevert`).
   /// `isRepeat`: the key is held, so nothing is taken back whole.
   func deleteBackward(isRepeat: Bool = false) {
+    letterTypedAt = nil
     if hasSelection { return deleteSelection() }
     if !isRepeat {
       if undoRetroactiveRepairIfNeeded() { return }

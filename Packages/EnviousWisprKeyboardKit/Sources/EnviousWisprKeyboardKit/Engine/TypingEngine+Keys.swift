@@ -46,11 +46,14 @@ extension TypingEngine {
   }
 
   /// The key a touch going down at `point` presses: the one under it, or a neighbouring letter
-  /// within `letterReach` points that is enough likelier to come next in the word.
+  /// within `letterReach` points that is enough likelier to come next in the word. Delete and shift
+  /// give way only in the middle of a word typed fast: an L tapped low is no delete ("usually").
   func key(at point: CGPoint) -> KeyboardKey? {
     let point = pointOnKeys(point)
     guard let key = layout.hitTest(point) else { return nil }
-    guard key.character != nil, let model = letterOdds, layerState.layer == .letters,
+    let isBesideLetters = key.kind == .delete || key.kind == .shift
+    guard key.character != nil || isBesideLetters && isTypingWordFast, let model = letterOdds,
+      layerState.layer == .letters,
       field.takesWords, target.autocorrectionType != .no, shift.state != .locked
     else { return key }
     let near = layout.keys.filter {
@@ -75,7 +78,9 @@ extension TypingEngine {
       else { return nil }
       return log(mass[Int(code)] + total * 1e-4)
     }
-    guard let own = odds(key) else { return key }
+    guard let own = isBesideLetters ? log(total * Self.deleteOrShiftShare) : odds(key) else {
+      return key
+    }
     var best = (key: key, score: own)
     for other in near {
       guard let theirs = odds(other) else { continue }
@@ -84,6 +89,13 @@ extension TypingEngine {
       if score > best.score { best = (other, score) }
     }
     return best.key
+  }
+
+  /// Whether the last key was a letter of the word being typed, tapped a moment ago. Anyone who
+  /// stops to correct a slip takes longer, and a delete ends it.
+  private var isTypingWordFast: Bool {
+    guard let letterTypedAt, isMidTappedWord else { return false }
+    return clock() - letterTypedAt < Self.fastTypingPause
   }
 
   /// The word list's next-letter frequencies after the word being typed, or nil when they can't

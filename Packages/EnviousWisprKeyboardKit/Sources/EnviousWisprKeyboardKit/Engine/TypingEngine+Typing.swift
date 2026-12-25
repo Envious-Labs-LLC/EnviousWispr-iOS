@@ -11,6 +11,7 @@ extension TypingEngine {
     if dropsSuggestionSpace(before: text) || !correctWord(endingWith: text) {
       insert(text, at: point)
     }
+    letterTypedAt = character.first?.isLetter == true ? clock() : nil
   }
 
   func commitAccentSelection(_ chosen: String) {

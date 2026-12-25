@@ -89,6 +89,50 @@ extension TypingEngineTests {
     XCTAssertEqual(engine.key(at: inE)?.kind, .character("e"), "a field without autocorrect")
   }
 
+  /// An L tapped low lands on delete, an A on shift. In the middle of a word typed fast the likely
+  /// letter still goes in; after a pause, a delete or an unlikely letter, the key does its own job.
+  func testDeleteAndShiftGiveTheirEdgeToALikelyLetterOnlyWhileTypingFast() throws {
+    engine.letterOdds = try XCTUnwrap(TypingDecoderModel.bundled)
+    func edge(of kind: KeyKind, under letter: String) -> CGPoint {
+      let key = engine.layout.key(kind)!.hitFrame
+      let above = engine.layout.key(.character(letter))!.frame
+      let x = (max(key.minX, above.minX) + min(key.maxX, above.maxX)) / 2
+      let point = CGPoint(x: x, y: key.minY + 1.5)
+      XCTAssertEqual(engine.layout.hitTest(point)?.kind, kind)
+      return point
+    }
+    func typeFast(_ text: String) {
+      for ch in text {
+        tap(ch == " " ? .space : .character(String(ch)))
+        now += 0.15
+      }
+    }
+    let delete = edge(of: .delete, under: "l")
+    let shift = edge(of: .shift, under: "a")
+
+    typeFast("usua")
+    XCTAssertEqual(engine.key(at: delete)?.kind, .character("l"), "usually")
+    XCTAssertEqual(engine.key(at: CGPoint(x: delete.x, y: delete.y + 6))?.kind, .delete)
+    engine.touchBegan(id: 1, at: delete)
+    engine.touchEnded(id: 1, at: delete)
+    XCTAssertEqual(target.text, "usual")
+    now += 1
+    XCTAssertEqual(engine.key(at: delete)?.kind, .delete, "after a pause")
+    tap(.delete)
+    XCTAssertEqual(target.text, "usua")
+    XCTAssertEqual(engine.key(at: delete)?.kind, .delete, "right after a delete")
+
+    typeFast(" frid")
+    XCTAssertEqual(engine.key(at: shift)?.kind, .character("a"), "friday")
+    typeFast(" ")
+    XCTAssertEqual(engine.key(at: shift)?.kind, .shift, "between words")
+    typeFast("th")
+    XCTAssertEqual(engine.key(at: delete)?.kind, .delete, "no word goes on with that l")
+    target.autocorrectionType = .no
+    typeFast(" usua")
+    XCTAssertEqual(engine.key(at: delete)?.kind, .delete, "a field without autocorrect")
+  }
+
   /// A sentence as really tapped on a 402 pt iPhone, from "but": each letter near the key they hit,
   /// drawn from where taps meant for the key they wanted land. They typed "but i miss here we mire
   /// than on the buokt in aoplw kwybaird whichnalso sixks". Spatial autocorrect with the

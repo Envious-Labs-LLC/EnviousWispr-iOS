@@ -117,6 +117,11 @@ final class TypingEngine {
   var letterReach: CGFloat = 5
   /// Nats of odds (ln of how many times likelier) a letter needs for each point it claims.
   var letterOddsPerPoint = 0.8
+  /// How often delete or shift is meant rather than a letter in the middle of a word typed fast.
+  static let deleteOrShiftShare = 0.05
+  static let fastTypingPause: TimeInterval = 0.4
+  /// When the last letter was typed, if nothing else was typed or deleted since.
+  var letterTypedAt: TimeInterval?
   var continuationCache: (prefix: [UInt8], mass: [Double]?)?
   /// The first letters' frequencies, the costliest to add up (every word), kept apart.
   var wordStartMass: [Double]??

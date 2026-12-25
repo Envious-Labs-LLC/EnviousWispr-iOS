@@ -119,7 +119,10 @@ import XCTest
     let choice = app.tables.staticTexts["EnviousWispr"]
     // iOS's own tip about changing keyboards, shown once in place of the list.
     let tip = app.buttons["Continue"]
-    for _ in 0..<3 where !dictation.waitForExistence(timeout: 5) {
+    // iOS goes back to its own keyboard after some six seconds when ours is slow to open, as it is
+    // the first time on a new, busy Mac.
+    for _ in 0..<8 where !dictation.waitForExistence(timeout: 10) {
+      XCTAssertTrue(next.waitForExistence(timeout: 10))
       next.press(forDuration: 1.5)
       if choice.waitForExistence(timeout: 5) { choice.tap() } else if tip.exists { tip.tap() }
     }

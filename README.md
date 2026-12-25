@@ -79,3 +79,4 @@ EnviousWispr for iPhone is open source under the [GNU General Public License v3]
 Third-party code and dictionary data attributions are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Copyright (C) 2026 Envious Labs LLC.
+

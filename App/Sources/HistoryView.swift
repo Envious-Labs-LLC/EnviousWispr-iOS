@@ -35,7 +35,7 @@ struct HistoryView: View {
       if past.all?.isEmpty == true {
         ContentUnavailableView(
           "Nothing dictated yet", systemImage: "text.bubble",
-          description: Text("Your dictations are kept here, on this iPhone only.").quiet())
+          description: Text("Your dictations are kept here, on this iPhone.").quiet())
       } else if past.all != nil, found.isEmpty {
         ContentUnavailableView.search(text: search)
       }

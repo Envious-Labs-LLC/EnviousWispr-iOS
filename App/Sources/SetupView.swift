@@ -59,7 +59,7 @@ struct SetupView: View {
           .font(.title2.weight(.semibold))
         step(
           "Microphone", isDone: microphone == .granted,
-          detail: "Your audio is turned into text on this iPhone and never leaves it.",
+          detail: "Your audio is turned into text on this iPhone and is never sent anywhere.",
           action: microphone == .denied ? "Open Settings" : "Allow",
           perform: allowMicrophone)
         step(

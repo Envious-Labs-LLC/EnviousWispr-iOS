@@ -3,7 +3,7 @@ import ProjectDescription
 let appID = "com.enviouswispr.ios"
 let appGroup = "group.com.enviouswispr.ios"
 let microphoneUse: Plist.Value =
-  "EnviousWispr turns what you say into text on this iPhone. Your audio never leaves it."
+  "EnviousWispr turns what you say into text on this iPhone. Your audio is never sent anywhere."
 
 let settings: SettingsDictionary = [
   "MARKETING_VERSION": "0.1.0",

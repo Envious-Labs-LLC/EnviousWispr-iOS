@@ -41,6 +41,23 @@ final class FakePolisher: TextPolishing {
   }
 }
 
+/// Never answers by itself and does not stop when told to, like a Keychain that is stuck.
+final class StuckPolisher: TextPolishing {
+  let chosenModel = CloudPolishModel.choices(for: .claude).first
+  private let (questions, question) = AsyncStream.makeStream(
+    of: CheckedContinuation<Void, Never>.self)
+
+  func polish(
+    _ text: String, with model: CloudPolishModel, locale: Locale
+  ) async -> CloudPolishResult {
+    await withCheckedContinuation { _ = question.yield($0) }
+    return CloudPolishResult(text: "Too late.", didPolish: true)
+  }
+
+  /// Answers after all, once it was asked.
+  func letGo() async { for await waiting in questions { return waiting.resume() } }
+}
+
 @MainActor final class PolishedDictationTests {
   let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let microphone = FakeMicrophone()
@@ -58,11 +75,14 @@ final class FakePolisher: TextPolishing {
 
   isolated deinit { try? FileManager.default.removeItem(at: folder) }
 
-  func session(_ polisher: FakePolisher) -> DictationSession {
+  func session(
+    _ polisher: any TextPolishing,
+    pause: @escaping DictationSession.Pause = { try await Task.sleep(for: $0) }
+  ) -> DictationSession {
     let session = DictationSession(
       microphone: microphone,
       speech: FakeSpeech(.success("We all met tuesday."), .success("Again and again and again.")),
-      polisher: polisher, journal: journal)
+      polisher: polisher, journal: journal, pause: pause)
     session.deliver = { [weak self] text in
       guard let self, hasField else { return false }
       typed.append(text)
@@ -90,6 +110,36 @@ final class FakePolisher: TextPolishing {
     await journal.settled()
     #expect(try saved.map(\.record.rawText) == ["We all met tuesday."])
     #expect(try saved.map(\.displayText) == ["We met on Tuesday."])
+  }
+
+  @Test func theWordsAreTypedWhenPolishIsStuck() async throws {
+    let stuck = StuckPolisher()
+    let pause = ManualPause()
+    session = session(stuck, pause: { try await pause($0) })
+    dictate()
+    #expect(await eventually { self.session.phase == .polishing })
+    #expect(typed.isEmpty)
+    pause.elapse(DictationSession.Limits().polish)
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(typed == ["We all met tuesday."])
+    #expect(session.polishProblem?.reason == .timedOut)
+    await stuck.letGo()
+    await journal.settled()
+    #expect(typed == ["We all met tuesday."])
+    #expect(try saved.map(\.displayText) == ["We all met tuesday."])
+  }
+
+  @Test func aStuckPolishDoesNotHoldUpTheNextDictation() async {
+    let stuck = StuckPolisher()
+    session = session(stuck, pause: { try await ManualPause()($0) })
+    dictate()
+    #expect(await eventually { self.session.phase == .polishing })
+    session.cancel()
+    #expect(session.phase == .idle)
+    session.start(locale: Locale(identifier: "en_US"))
+    #expect(session.isRecording)
+    await stuck.letGo()
+    #expect(typed.isEmpty)
   }
 
   @Test func theWordsAreTypedAnywayWhenPolishFails() async throws {

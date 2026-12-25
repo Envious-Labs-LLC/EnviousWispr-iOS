@@ -22,15 +22,18 @@ import Observation
   @ObservationIgnored private let speech: any SpeechTranscribing
   @ObservationIgnored private let cleanup: SpeechCleanup
   @ObservationIgnored private let polisher: any TextPolishing
+  @ObservationIgnored private let pause: DictationSession.Pause
 
   public init(
     history: DictationHistory?, speech: any SpeechTranscribing, cleanup: SpeechCleanup,
-    polisher: any TextPolishing
+    polisher: any TextPolishing,
+    pause: @escaping DictationSession.Pause = { try await Task.sleep(for: $0) }
   ) {
     self.history = history
     self.speech = speech
     self.cleanup = cleanup
     self.polisher = polisher
+    self.pause = pause
   }
 
   public func matching(_ search: String) -> [DictationHistoryItem] {
@@ -64,7 +67,9 @@ import Observation
     let locale = Locale(identifier: item.record.language)
     var text = await cleanup.clean(heard, locale: locale).text
     if let model = polisher.chosenModel, AIPolish.isLongEnough(text, locale: locale) {
-      let result = await polisher.polish(text, with: model, locale: locale)
+      let result = await polisher.polish(text, with: model, locale: locale) { [pause] in
+        try await pause(DictationSession.Limits().polish)
+      }
       guard result.didPolish else {
         return result.fallbackReason.map {
           .polish(PolishProblem(provider: model.provider, reason: $0))

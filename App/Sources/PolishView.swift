@@ -26,9 +26,9 @@ struct PolishView: View {
       } footer: {
         Text(status).accessibilityIdentifier("polish status")
       }
-      if let provider = setup.provider {
-        key(for: provider)
-        if setup.hasKey { model(of: provider) }
+      if let provider = setup.provider, let hasKey = setup.hasKey {
+        key(for: provider, isSaved: hasKey)
+        if hasKey { model(of: provider) }
         if setup.isOn { trial }
       }
     }
@@ -46,24 +46,26 @@ struct PolishView: View {
       return
         "AI polish is on. The text of each dictation goes straight to \(provider.name), with your dictionary to help with spelling. Your audio never does. Nothing goes to Envious Labs."
     }
-    return setup.hasKey
+    guard let hasKey = setup.hasKey else { return "Looking for your \(provider.name) key." }
+    return hasKey
       ? "Choose a model to turn on AI polish. Dictation works without it."
       : "Add your \(provider.name) key to go on. Dictation works without it."
   }
 
-  private func key(for provider: CloudPolishProvider) -> some View {
+  private func key(for provider: CloudPolishProvider, isSaved: Bool) -> some View {
     Section("Your \(provider.name) key") {
-      if setup.hasKey {
+      if isSaved {
         Label("Saved in this iPhone's Keychain", systemImage: "lock.fill")
-        Button("Remove key", role: .destructive) { setup.removeKey() }
+        Button("Remove key", role: .destructive) { Task { await setup.removeKey() } }
+          .disabled(setup.isChangingKey)
       } else {
         SecureField("Paste your \(provider.name) API key", text: $setup.typedKey)
           .textContentType(.password)
           .autocorrectionDisabled()
           .textInputAutocapitalization(.never)
-          .onSubmit(setup.saveKey)
-        Button("Save key", action: setup.saveKey)
-          .disabled(setup.typedKey.allSatisfy(\.isWhitespace))
+          .onSubmit { Task { await setup.saveKey() } }
+        Button("Save key") { Task { await setup.saveKey() } }
+          .disabled(setup.isChangingKey || setup.typedKey.allSatisfy(\.isWhitespace))
         Link("Get a key from \(provider.name)", destination: provider.keyPage)
       }
       if let problem = setup.keyProblem { Text(problem).foregroundStyle(.red) }
@@ -122,7 +124,7 @@ extension CloudPolishProvider {
     localized: "so i think we should we should meet on tuesday no wait wednesday at noon")
 
   @ObservationIgnored private let settings = PolishSettings(appGroup: appGroup)
-  @ObservationIgnored private let keys = KeychainAPIKeyStore(accessGroup: appGroup)
+  @ObservationIgnored private let keys = PolishKeys(appGroup: appGroup)
 
   var provider: CloudPolishProvider? {
     didSet {
@@ -139,7 +141,9 @@ extension CloudPolishProvider {
     }
   }
   var typedKey = ""
-  private(set) var hasKey = false
+  /// Nil until the Keychain has answered.
+  private(set) var hasKey: Bool?
+  private(set) var isChangingKey = false
   private(set) var keyProblem: LocalizedStringKey?
   private(set) var isTrying = false
   /// What came back from the trial, or why nothing did.
@@ -150,7 +154,7 @@ extension CloudPolishProvider {
     refresh()
   }
 
-  var isOn: Bool { hasKey && model != nil }
+  var isOn: Bool { hasKey == true && model != nil }
 
   /// A model chosen in an older version stays on offer.
   var models: [CloudPolishModel] {
@@ -160,25 +164,36 @@ extension CloudPolishProvider {
     return choices + [model]
   }
 
-  func saveKey() {
+  func saveKey() async {
     guard let provider, !typedKey.allSatisfy(\.isWhitespace) else { return }
-    do {
-      try keys.saveKey(typedKey, for: provider)
-      refresh()
-    } catch {
-      keyProblem = "Your key could not be saved. Try again."
+    let key = typedKey
+    await changeKey(of: provider, to: true, orSay: "Your key could not be saved. Try again.") {
+      try await keys.save(key, for: provider)
     }
   }
 
   /// Polish without a key would only fail, so its model goes as well.
-  func removeKey() {
+  func removeKey() async {
     guard let provider else { return }
+    await changeKey(of: provider, to: false, orSay: "Your key could not be removed. Try again.") {
+      try await keys.remove(for: provider)
+      settings?.choose(nil, for: provider)
+    }
+  }
+
+  /// Another company may be chosen before the Keychain answers. The answer is not about that one.
+  private func changeKey(
+    of changed: CloudPolishProvider, to isSaved: Bool, orSay problem: LocalizedStringKey,
+    _ change: () async throws -> Void
+  ) async {
+    guard !isChangingKey else { return }
+    isChangingKey = true
+    defer { isChangingKey = false }
     do {
-      try keys.deleteKey(for: provider)
-      model = nil
-      refresh()
+      try await change()
+      if changed == provider { show(hasKey: isSaved) }
     } catch {
-      keyProblem = "Your key could not be removed. Try again."
+      if changed == provider { keyProblem = problem }
     }
   }
 
@@ -187,7 +202,8 @@ extension CloudPolishProvider {
     isTrying = true
     answer = nil
     let result = await AIPolish(appGroup: appGroup).polish(
-      Self.sample, with: model, locale: Locale(identifier: "en_US"))
+      Self.sample, with: model, locale: Locale(identifier: "en_US")
+    ) { try await Task.sleep(for: DictationSession.Limits().polish) }
     isTrying = false
     guard model == self.model else { return }
     answer =
@@ -199,10 +215,19 @@ extension CloudPolishProvider {
   }
 
   private func refresh() {
+    show(hasKey: nil)
+    guard let provider else { return }
+    Task {
+      let isSaved = await keys.isSaved(for: provider)
+      if provider == self.provider, hasKey == nil { hasKey = isSaved }
+    }
+  }
+
+  private func show(hasKey: Bool?) {
     typedKey = ""
     keyProblem = nil
     answer = nil
-    hasKey = provider.map { keys.keyPresence(for: $0) == .present } ?? false
+    self.hasKey = hasKey
     model = provider.flatMap { settings?.model(for: $0) }
   }
 }

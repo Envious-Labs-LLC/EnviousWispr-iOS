@@ -9,6 +9,29 @@ public protocol TextPolishing: Sendable {
   ) async -> CloudPolishResult
 }
 
+extension TextPolishing {
+  /// Gives up when the pause ends. The company has a time limit of its own, but nothing limits
+  /// the rest, such as reading the key, and the words must not wait for that.
+  public func polish(
+    _ text: String, with model: CloudPolishModel, locale: Locale,
+    orGiveUpAfter pause: @escaping @Sendable () async throws -> Void
+  ) async -> CloudPolishResult {
+    let (answers, answer) = AsyncStream.makeStream(of: CloudPolishResult.self)
+    // Not a task group, which would itself wait for a polish that is stuck.
+    let polishing = Task { answer.yield(await polish(text, with: model, locale: locale)) }
+    let givingUp = Task {
+      try await pause()
+      answer.yield(CloudPolishResult(text: text, didPolish: false, fallbackReason: .timedOut))
+    }
+    defer {
+      polishing.cancel()
+      givingUp.cancel()
+    }
+    for await result in answers { return result }
+    return CloudPolishResult(text: text, didPolish: false, fallbackReason: .cancelled)
+  }
+}
+
 /// AI polish with the person's own key. Their text goes straight to the company they chose.
 public struct AIPolish: TextPolishing {
   private static let languagesWithoutSpaces: Set<String> = [

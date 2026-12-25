@@ -87,6 +87,8 @@ import Observation
     public var start: Duration = .seconds(8)
     public var sign: Duration = .seconds(1)
     public var stop: Duration = .seconds(2)
+    /// The company's own 8 seconds, and a little more.
+    public var polish: Duration = .seconds(10)
     public var longestSeconds = 300
     public init() {}
   }
@@ -343,8 +345,10 @@ import Observation
     // A keyboard closed from here on leaves these words, not a recording to begin again with.
     journal?.saveDraft(words)
     phase = .polishing
-    let polishing = Task { [locale] in
-      await polisher.polish(words.text, with: model, locale: locale)
+    let polishing = Task { [locale, pause, limits] in
+      await polisher.polish(words.text, with: model, locale: locale) {
+        try await pause(limits.polish)
+      }
     }
     self.polishing = polishing
     let result = await polishing.value

@@ -79,6 +79,17 @@ import Testing
     #expect(speech.heardByteCounts == [32_000])
   }
 
+  @Test func aMicrophoneRefusedRightAfterFinishStillSaysSo() {
+    let session = session(FakeSpeech())
+    session.start(locale: english)
+    session.finish()
+    microphone.send(.failed("NotAllowedError"))
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(session.phase == .failed(.microphoneRefused))
+    #expect(microphone.calls == [.start])
+  }
+
   @Test func cancellingRightAfterFinishKeepsNothing() {
     let speech = FakeSpeech()
     let session = session(speech)

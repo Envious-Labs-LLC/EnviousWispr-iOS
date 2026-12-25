@@ -76,10 +76,9 @@ import UniformTypeIdentifiers
     }
   }
 
-  func finish() {
-    guard session.isRecording else { return }
-    keepRunning()
-    session.finish()
+  func finish(atOnce: Bool = false) {
+    if session.isRecording { keepRunning() }
+    session.finish(atOnce: atOnce)
   }
 
   func cancel() { session.cancel() }
@@ -88,8 +87,7 @@ import UniformTypeIdentifiers
   private func finishIfUnseen() {
     guard !indicator.isShowing, UIApplication.shared.applicationState == .background
     else { return }
-    finish()
-    session.finish(atOnce: true)
+    finish(atOnce: true)
   }
 
   private func take(_ text: String) {

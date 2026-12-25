@@ -384,6 +384,7 @@ import Observation
 
   private func fail(_ problem: Problem) {
     stopTimers()
+    ending = nil
     level = 0
     audio = Data()
     phase = .failed(problem)

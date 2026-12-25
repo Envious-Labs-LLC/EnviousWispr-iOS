@@ -16,7 +16,6 @@ private final class ExpiringLockBox<T: Sendable>: @unchecked Sendable {
   private let semaphore = DispatchSemaphore(value: 0)
   private var started = false
   private var expired = false
-  private var signaled = false
   private var result: Result<T, Error>?
 
   var isExpired: Bool {
@@ -36,10 +35,7 @@ private final class ExpiringLockBox<T: Sendable>: @unchecked Sendable {
           if !started {
             started = true
             result = .failure(DurableStorageError.busy)
-            if !signaled {
-              signaled = true
-              shouldSignal = true
-            }
+            shouldSignal = true
           }
         }
         if shouldSignal {
@@ -61,17 +57,10 @@ private final class ExpiringLockBox<T: Sendable>: @unchecked Sendable {
         try operation { [self] in self.isExpired }
       }
 
-      var shouldSignal = false
       stateLock.withLock {
         result = outcome
-        if !signaled {
-          signaled = true
-          shouldSignal = true
-        }
       }
-      if shouldSignal {
-        semaphore.signal()
-      }
+      semaphore.signal()
     }
 
     semaphore.wait()

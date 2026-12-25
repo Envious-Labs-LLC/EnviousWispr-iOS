@@ -84,13 +84,7 @@ public final class DictationStore: Sendable {
 
     if pcm16kMono.isEmpty {
       try mutateRecord(claim: claim) { [self] record in
-        guard record.state == .recording else {
-          throw DictationStoreError.invalidStateTransition(
-            recordID: record.id,
-            from: record.state,
-            operation: "appendAudio"
-          )
-        }
+        try validateAppendableAudio(record, claim: claim)
         let currentNow = now()
         record.heartbeatAt = currentNow
         record.updatedAt = currentNow
@@ -107,28 +101,14 @@ public final class DictationStore: Sendable {
       // Validate claim/state ordering when possible before rejecting odd byte count.
       try withRecordLock(id: claim.recordID) { [self] in
         let record = try loadExistingRecordCleaningOrphanLock(id: claim.recordID)
-        try validateClaim(claim, against: record)
-        guard record.state == .recording else {
-          throw DictationStoreError.invalidStateTransition(
-            recordID: record.id,
-            from: record.state,
-            operation: "appendAudio"
-          )
-        }
+        try validateAppendableAudio(record, claim: claim)
       }
       throw DictationStoreError.invalidAudioData(byteCount: pcm16kMono.count)
     }
 
     // Pre-validate claim & state before creating audio/<id>/ or writing any temp file.
     let preflightRecord = try loadExistingRecord(id: claim.recordID)
-    try validateClaim(claim, against: preflightRecord)
-    guard preflightRecord.state == .recording else {
-      throw DictationStoreError.invalidStateTransition(
-        recordID: preflightRecord.id,
-        from: preflightRecord.state,
-        operation: "appendAudio"
-      )
-    }
+    try validateAppendableAudio(preflightRecord, claim: claim)
 
     let audioDir = audioDirectoryURL(for: claim.recordID)
     try DurableFileIO.prepareDirectory(at: audioDir)
@@ -144,14 +124,7 @@ public final class DictationStore: Sendable {
         var committedPieceURL: URL?
         do {
           var record = try loadExistingRecordCleaningOrphanLock(id: claim.recordID)
-          try validateClaim(claim, against: record)
-          guard record.state == .recording else {
-            throw DictationStoreError.invalidStateTransition(
-              recordID: record.id,
-              from: record.state,
-              operation: "appendAudio"
-            )
-          }
+          try validateAppendableAudio(record, claim: claim)
 
           // Ensure audioDir still exists (e.g. if a concurrent operation altered it).
           try DurableFileIO.prepareDirectory(at: audioDir)
@@ -344,12 +317,10 @@ public final class DictationStore: Sendable {
       let record = try loadExistingRecordCleaningOrphanLock(id: id)
       try validateClaim(claim, against: record)
 
-      let audioDir = audioDirectoryURL(for: id)
-      try? FileManager.default.removeItem(at: audioDir)
-
       if FileManager.default.fileExists(atPath: recURL.path) {
         try FileManager.default.removeItem(at: recURL)
       }
+      try? FileManager.default.removeItem(at: audioDirectoryURL(for: id))
     }
 
     // Remove companion lock file best-effort after unlocking and closing.
@@ -735,6 +706,17 @@ public final class DictationStore: Sendable {
       throw DictationStoreError.recordNotFound(id)
     } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == ENOENT {
       throw DictationStoreError.recordNotFound(id)
+    }
+  }
+
+  private func validateAppendableAudio(_ record: DictationRecord, claim: DictationClaim) throws {
+    try validateClaim(claim, against: record)
+    guard record.state == .recording else {
+      throw DictationStoreError.invalidStateTransition(
+        recordID: record.id,
+        from: record.state,
+        operation: "appendAudio"
+      )
     }
   }
 

@@ -121,7 +121,8 @@ extension AutocorrectEngine {
       if literalLower == "wed", cl == "we'd", let previous, model.hasPair(previous, "wed") {
         return nil
       }
-      if literalLower == "were", cl == "we're", startsSentence,
+      if literalLower == "were", cl == "we're",
+        startsSentence || previous.map(Self.questionWords.contains) == true,
         Self.wereQuestionFollowers.contains(next)
       {
         return nil
@@ -183,9 +184,7 @@ extension AutocorrectEngine {
       let group = Self.contextGroupOf[word.lowercased()]
     else { return nil }
     let lower = word.lowercased()
-    guard !suppressedInSession.contains(lower),
-      !lexiconTerms.contains(where: { $0.lowercased() == lower }), vocabularyTerm(for: word) == nil
-    else { return nil }
+    guard !isKeptOrYours(word) else { return nil }
 
     if let next {
       var bestChoice: (word: String, gain: Double)?
@@ -249,6 +248,13 @@ extension AutocorrectEngine {
     return Self.matchContextCase(of: word, onto: best.word)
   }
 
+  /// A word you kept after a correction, or one of yours.
+  private func isKeptOrYours(_ word: String) -> Bool {
+    let lower = word.lowercased()
+    return suppressedInSession.contains(lower)
+      || lexiconTerms.contains { $0.lowercased() == lower } || vocabularyTerm(for: word) != nil
+  }
+
   /// `target` cased as `word` reads: a capital first letter carries over (a sentence's
   /// start), except the "I" of "I'd" or "I'll", which comes off ("I'd" to "id").
   private static func matchContextCase(of word: String, onto target: String) -> String {
@@ -272,12 +278,19 @@ extension AutocorrectEngine {
       return nil
     }
     let previous = Self.previousWord(before, token: word)
-    guard
-      let choice = contextChoice(
-        for: word, previous: previous, next: nextWord.lowercased(),
-        startsSentence: Self.startsSentence(before: before, token: word)
-      ), mayOffer(choice, after: previous)
-    else { return nil }
+    let startsSentence = Self.startsSentence(before: before, token: word)
+    let earlier = previous.flatMap { previous in
+      let upToPrevious = String(before.dropLast(word.count + 1))
+      return Self.previousWord(upToPrevious, token: String(upToPrevious.suffix(previous.count)))
+    }
+    let byGrammar = Self.clauseContraction(
+      for: word.lowercased(), earlier: earlier, previous: previous, next: nextWord.lowercased(),
+      startsSentence: startsSentence)
+    let choice =
+      byGrammar.flatMap { isKeptOrYours(word) ? nil : Self.matchContextCase(of: word, onto: $0) }
+      ?? contextChoice(
+        for: word, previous: previous, next: nextWord.lowercased(), startsSentence: startsSentence)
+    guard let choice, mayOffer(choice, after: previous) else { return nil }
     return choice
   }
 }

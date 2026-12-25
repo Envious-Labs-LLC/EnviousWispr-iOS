@@ -26,6 +26,8 @@ extension TypingKeyboardView {
   // MARK: Panel
 
   func emojiKeyTapped() {
+    // The panel would cover the only key that stops a recording.
+    guard !microphone.isRecording else { return }
     if routedTarget.isSearching { endEmojiSearch() } else { openEmojiPanel() }
   }
 

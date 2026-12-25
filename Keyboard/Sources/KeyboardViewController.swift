@@ -1,34 +1,51 @@
 import EnviousWisprDictation
+import EnviousWisprKeyboardKit
 import UIKit
 
+/// Joins the typing keys, the dictation this process runs, and the field they both write in.
 final class KeyboardViewController: UIInputViewController {
-  private let board = KeyboardView()
+  private lazy var keys = TypingKeyboardView(
+    host: self, style: KeyboardStyle(accent: Palette.accent, onAccent: Palette.onAccent))
+  private let strip = DictationStrip()
   private let dictation = KeyboardDictation.shared
+  /// Someone without Full Access tapped the microphone.
+  private var explainsFullAccess = false
+  private lazy var height: NSLayoutConstraint = {
+    let height = view.heightAnchor.constraint(equalToConstant: keys.preferredHeight)
+    height.priority = .init(999)
+    return height
+  }()
+
+  override func loadView() {
+    super.loadView()
+    let system = inputView
+    let input = KeyboardInputView(
+      frame: system?.frame ?? .zero, inputViewStyle: system?.inputViewStyle ?? .keyboard)
+    input.allowsSelfSizing = system?.allowsSelfSizing ?? false
+    input.autoresizingMask = system?.autoresizingMask ?? []
+    input.translatesAutoresizingMaskIntoConstraints =
+      system?.translatesAutoresizingMaskIntoConstraints ?? true
+    inputView = input
+  }
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    board.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(board)
+    keys.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(keys)
     NSLayoutConstraint.activate([
-      board.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      board.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      board.topAnchor.constraint(equalTo: view.topAnchor),
-      board.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      keys.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      keys.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      keys.topAnchor.constraint(equalTo: view.topAnchor),
+      keys.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      height,
     ])
-    board.onMicrophone = { [weak self] in
-      guard let self else { return }
-      dictation.microphoneTapped(in: self)
-    }
-    board.onCancel = { [weak self] in self?.dictation.cancel() }
-    board.onInsert = { [weak self] in
+    keys.onMicrophoneTap = { [weak self] in self?.microphoneTapped() }
+    keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
+    strip.onClose = { [weak self] in self?.closeStrip() }
+    strip.onInsert = { [weak self] in
       guard let self, let text = dictation.takeWaitingText() else { return }
       insert(text)
     }
-    board.onSpace = { [weak self] in self?.textDocumentProxy.insertText(" ") }
-    board.onReturn = { [weak self] in self?.textDocumentProxy.insertText("\n") }
-    board.onDelete = { [weak self] in self?.textDocumentProxy.deleteBackward() }
-    board.nextKeyboard.addTarget(
-      self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
     NotificationCenter.default.addObserver(
       self, selector: #selector(leaving), name: .NSExtensionHostWillResignActive, object: nil)
   }
@@ -38,29 +55,93 @@ final class KeyboardViewController: UIInputViewController {
     // Asks iOS to leave out its own microphone key. It ignores this when set earlier, and
     // sometimes here too.
     hasDictationKey = true
+    keys.fieldChanged()
+    setNeedsUpdateProperties()
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    // iOS holds back touches near the screen's sides in case they start a system gesture, which
+    // makes the outer keys late.
+    for gesture in view.window?.gestureRecognizers ?? [] { gesture.delaysTouchesBegan = false }
+    keys.appeared()
+    // After the keys are drawn: iOS goes back to the last keyboard when one is slow to show.
     dictation.appeared(in: self)
     setNeedsUpdateProperties()
   }
 
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
+    keys.disappeared()
     leaving()
+  }
+
+  override func viewWillLayoutSubviews() {
+    super.viewWillLayoutSubviews()
+    updateHeight()
+  }
+
+  override func textDidChange(_ textInput: (any UITextInput)?) {
+    super.textDidChange(textInput)
+    keys.textChanged()
+    dictation.typed()
+    if explainsFullAccess {
+      explainsFullAccess = false
+      setNeedsUpdateProperties()
+    }
+  }
+
+  override func didReceiveMemoryWarning() {
+    super.didReceiveMemoryWarning()
+    keys.handleMemoryWarning()
   }
 
   override func updateProperties() {
     super.updateProperties()
-    let session = dictation.session
-    board.nextKeyboard.isHidden = !needsInputModeSwitchKey
-    board.show(
-      KeyboardView.State(
-        hasFullAccess: hasFullAccess, phase: session?.phase ?? .idle,
-        canRecord: session?.canRecord != false, level: session?.level ?? 0,
-        hasWaitingText: dictation.waitingText != nil))
+    let phase = dictation.session?.phase ?? .idle
+    keys.microphoneState = microphoneState(in: phase)
+    let state =
+      explainsFullAccess && !hasFullAccess
+      ? .needsFullAccess
+      : DictationStrip.State(phase: phase, hasWaitingText: dictation.waitingText != nil)
+    if let state { strip.show(state) }
+    keys.stripContent = state == nil ? nil : strip
   }
 
   func insert(_ text: String) {
     let before = textDocumentProxy.documentContextBeforeInput
     textDocumentProxy.insertText(InsertionSpacing.text(text, after: before))
+    keys.textChanged()
+  }
+
+  private func microphoneState(in phase: DictationSession.Phase) -> MicrophoneKeyState {
+    guard hasFullAccess, dictation.session?.canRecord != false else { return .unavailable }
+    switch phase {
+    case .idle, .failed: return .ready
+    case .starting: return .starting
+    case .listening: return .listening(level: dictation.session?.level ?? 0)
+    case .transcribing: return .working
+    }
+  }
+
+  private func microphoneTapped() {
+    if hasFullAccess {
+      dictation.microphoneTapped(in: self)
+    } else {
+      explainsFullAccess = true
+      setNeedsUpdateProperties()
+    }
+  }
+
+  private func closeStrip() {
+    explainsFullAccess = false
+    dictation.dismiss()
+    setNeedsUpdateProperties()
+  }
+
+  private func updateHeight() {
+    guard height.constant != keys.preferredHeight else { return }
+    height.constant = keys.preferredHeight
   }
 
   @objc private func leaving() { dictation.left(self) }

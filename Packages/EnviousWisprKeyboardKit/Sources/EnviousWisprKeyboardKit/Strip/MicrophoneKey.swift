@@ -56,7 +56,7 @@ final class MicrophoneKey: UIControl {
     super.point(inside: point, with: event) && (isTracking || yieldsTouch?(point) != true)
   }
 
-  private var isRecording: Bool {
+  var isRecording: Bool {
     switch dictation {
     case .starting, .listening: true
     case .unavailable, .ready, .working: false

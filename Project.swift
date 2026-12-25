@@ -27,7 +27,10 @@ let project = Project(
   name: "EnviousWispr",
   organizationName: "Envious Labs LLC",
   options: .options(automaticSchemesOptions: .disabled, disableSynthesizedResourceAccessors: true),
-  packages: [.local(path: "Packages/EnviousWisprDictation")],
+  packages: [
+    .local(path: "Packages/EnviousWisprDictation"),
+    .local(path: "Packages/EnviousWisprKeyboardKit"),
+  ],
   settings: .settings(base: settings),
   targets: [
     .target(
@@ -48,7 +51,7 @@ let project = Project(
           "ITSAppUsesNonExemptEncryption": false,
         ]) { _, new in new }),
       sources: ["App/Sources/**", "Shared/**"],
-      resources: ["App/Resources/**"],
+      resources: ["App/Resources/**", "THIRD_PARTY_NOTICES.md"],
       entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
       dependencies: [
         .target(name: "EnviousWisprKeyboard"),
@@ -76,8 +79,12 @@ let project = Project(
           ],
         ]) { _, new in new }),
       sources: ["Keyboard/Sources/**", "Shared/**"],
+      resources: ["Keyboard/Resources/**"],
       entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
-      dependencies: [.package(product: "EnviousWisprDictation")]
+      dependencies: [
+        .package(product: "EnviousWisprDictation"),
+        .package(product: "EnviousWisprKeyboardKit"),
+      ]
     ),
     .target(
       name: "EnviousWisprUITests",

@@ -1,6 +1,6 @@
 # Third-party notices
 
-EnviousWispr for iPhone is licensed under the [GNU General Public License v3](LICENSE). Its typing
+EnviousWispr for iPhone is licensed under the [GNU General Public License v3](https://www.gnu.org/licenses/gpl-3.0.html). Its typing
 keyboard (`Packages/EnviousWisprKeyboardKit`) includes the code and data below, each under its own
 licence.
 

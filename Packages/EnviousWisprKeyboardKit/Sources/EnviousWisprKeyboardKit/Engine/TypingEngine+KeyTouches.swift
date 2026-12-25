@@ -27,7 +27,13 @@ extension TypingEngine {
     }
     switch key.kind {
     case .shift:
-      if !capsLockHolds { shift.shiftDown(now: clock()) }
+      if !capsLockHolds {
+        let isVoiceOver = id == KeyboardKeyPlaneView.voiceOverTouch
+        shift.shiftDown(
+          now: clock(),
+          within: isVoiceOver
+            ? ShiftStateMachine.voiceOverWindow : ShiftStateMachine.doubleTapWindow)
+      }
     case .delete:
       deleteBackward()
     case .layerSwitch(let next):

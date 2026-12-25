@@ -13,6 +13,8 @@ nonisolated enum ShiftState: Equatable, Sendable {
 /// (shift down, letter down) types a capital; a quick double tap locks.
 nonisolated struct ShiftStateMachine: Equatable, Sendable {
   static let doubleTapWindow: TimeInterval = 0.35
+  /// VoiceOver takes two taps for each press, so two presses are further apart.
+  static let voiceOverWindow: TimeInterval = 1.5
 
   private(set) var state: ShiftState = .off
   private(set) var isHeld = false
@@ -27,14 +29,14 @@ nonisolated struct ShiftStateMachine: Equatable, Sendable {
 
   var isUppercase: Bool { state != .off || isHeld }
 
-  mutating func shiftDown(now: TimeInterval) {
+  mutating func shiftDown(now: TimeInterval, within window: TimeInterval = doubleTapWindow) {
     isHeld = true
     typedWhileHeld = false
     isAutomatic = false
     if state == .locked {
       state = .off
       lastTapDown = nil
-    } else if let last = lastTapDown, now - last < Self.doubleTapWindow {
+    } else if let last = lastTapDown, now - last < window {
       state = .locked
       lastTapDown = nil
     } else {

@@ -15,7 +15,7 @@ final class SuggestionStripView: UIView {
       guard hostContent !== oldValue else { return }
       if oldValue?.superview === self { oldValue?.removeFromSuperview() }
       if let hostContent {
-        hostContent.frame = bounds
+        hostContent.frame = hostFrame
         addSubview(hostContent)
       }
       refresh()
@@ -86,7 +86,7 @@ final class SuggestionStripView: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    hostContent?.frame = bounds
+    hostContent?.frame = hostFrame
     guard geometry.slots.count == slotButtons.count else { return }
     for (button, slot) in zip(slotButtons, geometry.slots) {
       button.frame = slot
@@ -101,6 +101,14 @@ final class SuggestionStripView: UIView {
       divider.frame = CGRect(
         x: edge - 1, y: geometry.textCenter - height / 2, width: 1, height: height)
     }
+  }
+
+  /// As much of the strip as is centred on the words' line, where the microphone key is too.
+  private var hostFrame: CGRect {
+    let reach = min(geometry.textCenter, bounds.height - geometry.textCenter)
+    guard reach > 0 else { return bounds }
+    return CGRect(
+      x: 0, y: geometry.textCenter - reach, width: bounds.width, height: 2 * reach)
   }
 
   /// Where each divider stands: only between two filled slots, and never beside a bubble in Apple's

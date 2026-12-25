@@ -73,7 +73,7 @@ extension KeyboardKeyPlaneView {
   }
 
   /// No finger's: theirs count up from 0.
-  private static let voiceOverTouch = -1
+  static let voiceOverTouch = -1
 
   /// Marks VoiceOver reads as a pause, or not at all, when they stand alone.
   private static let spokenSymbols: [String: String] = [

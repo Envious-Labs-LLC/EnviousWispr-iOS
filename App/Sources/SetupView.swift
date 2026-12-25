@@ -9,38 +9,55 @@ struct SetupView: View {
   @State private var microphone = AVAudioApplication.shared.recordPermission
   @State private var language = SpeechLanguage.Readiness.ready
   @State private var practice = ""
+  @FocusState private var isPractising: Bool
 
   var body: some View {
     NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          Text("Speak anywhere you can type.")
-            .font(.title2.weight(.semibold))
-          step(
-            "Microphone", isDone: microphone == .granted,
-            detail: "Your audio is turned into text on this iPhone and never leaves it.",
-            action: microphone == .denied ? "Open Settings" : "Allow",
-            perform: allowMicrophone)
-          step(
-            "Keyboard",
-            detail:
-              "In Settings, tap Keyboards, turn on EnviousWispr, then turn on Allow Full Access. iOS needs Full Access before a keyboard can use the microphone. If you land on the main Settings page, tap Apps, then EnviousWispr.",
-            action: "Open Settings", perform: openSettings)
-          if language != .ready { languageStep }
-          practiceField
-        }
-        .padding(20)
+      ScrollViewReader { page in
+        scrollingSteps
+          // A keyboard comes up in steps, and iOS follows only the first.
+          .onReceive(
+            NotificationCenter.default.publisher(
+              for: UIResponder.keyboardDidChangeFrameNotification)
+          ) { _ in
+            if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
+          }
       }
       .background(Color(Palette.background))
       .foregroundStyle(Color(Palette.text))
       .navigationTitle("EnviousWispr")
-      .scrollDismissesKeyboard(.interactively)
     }
     .tint(Color(Palette.accent))
     .task { language = await SpeechLanguage.readiness(of: .current) }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { refresh() }
     }
+  }
+
+  private var scrollingSteps: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        Text("Speak anywhere you can type.")
+          .font(.title2.weight(.semibold))
+        step(
+          "Microphone", isDone: microphone == .granted,
+          detail: "Your audio is turned into text on this iPhone and never leaves it.",
+          action: microphone == .denied ? "Open Settings" : "Allow",
+          perform: allowMicrophone)
+        step(
+          "Keyboard",
+          detail:
+            "In Settings, tap Keyboards, turn on EnviousWispr, then turn on Allow Full Access. iOS needs Full Access before a keyboard can use the microphone. If you land on the main Settings page, tap Apps, then EnviousWispr.",
+          action: "Open Settings", perform: openSettings)
+        if language != .ready { languageStep }
+        practiceField.id("practice")
+        NavigationLink("Acknowledgements") { AcknowledgementsView() }
+          .font(.footnote)
+          .foregroundStyle(Color(Palette.accent))
+      }
+      .padding(20)
+    }
+    .scrollDismissesKeyboard(.interactively)
   }
 
   /// `isDone` is nil for a step the app cannot check: iOS does not say whether a keyboard is on.
@@ -95,6 +112,7 @@ struct SetupView: View {
         .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
       TextField("Your words appear here", text: $practice, axis: .vertical)
         .lineLimit(3...8)
+        .focused($isPractising)
         .accessibilityIdentifier("practice")
         .padding(12)
         .background(Color(Palette.background), in: .rect(cornerRadius: 12))

@@ -1,6 +1,6 @@
 import XCTest
 
-/// Sets the keyboard up through Settings, the way a person does, then dictates with it.
+/// Sets the keyboard up through Settings, the way a person does, then types and dictates with it.
 /// The Simulator has a fake microphone and no speech engine, so this proves that a
 /// recording made inside the keyboard becomes text in the field, not that the words are right.
 @MainActor final class KeyboardTests: XCTestCase {
@@ -23,6 +23,16 @@ import XCTest
     showKeyboard()
   }
 
+  func testTypingIsCorrectedAndDictationFollowsIt() {
+    for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
+    eventually("the misspelling was put right") { self.typed == "The " }
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    eventually("the recording's text follows the typed word") {
+      self.typed.hasPrefix("The Simulator recording")
+    }
+  }
+
   func testDictatingTypesIntoTheField() {
     startListening()
     app.buttons["Finish dictation"].tap()
@@ -34,7 +44,8 @@ import XCTest
   func testCancellingTypesNothing() {
     startListening()
     app.buttons["Cancel dictation"].tap()
-    XCTAssertTrue(app.staticTexts["Tap to speak"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Start dictation"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["Listening"].exists)
     XCTAssertFalse(typed.contains("Simulator recording"))
   }
 
@@ -98,7 +109,7 @@ import XCTest
       next.tap()
     }
     XCTAssertTrue(dictation.waitForExistence(timeout: 10))
-    eventually("the microphone key is ready") { dictation.isEnabled }
+    eventually("the microphone key is ready") { dictation.value as? String != "Unavailable" }
   }
 
   /// Returns as soon as the condition holds, and fails if it never does.

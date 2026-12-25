@@ -41,7 +41,8 @@ import UIKit
   }
 
   func microphoneTapped(in keyboard: KeyboardViewController) {
-    guard let session else { return }
+    if session == nil { appeared(in: keyboard) }
+    guard let session, session.phase != .transcribing else { return }
     if session.isRecording {
       session.finish()
     } else if session.unfinishedAudio != nil {
@@ -53,7 +54,16 @@ import UIKit
     }
   }
 
-  func cancel() { session?.cancel() }
+  /// Ends what the strip is showing: a dictation, a message about one, or words that wait.
+  func dismiss() {
+    if let session, session.phase != .idle { session.cancel() } else { waitingText = nil }
+  }
+
+  /// Typing on puts a message away, unless it is about words that can still be saved.
+  func typed() {
+    guard let session, case .failed = session.phase, session.unfinishedAudio == nil else { return }
+    session.cancel()
+  }
 
   func takeWaitingText() -> String? {
     defer { waitingText = nil }

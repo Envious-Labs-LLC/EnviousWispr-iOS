@@ -1,0 +1,105 @@
+import EnviousWisprDictation
+import UIKit
+
+/// What dictation says above the keys, in the suggestions' place, with a button to stop or
+/// dismiss it and one for words that wait. It decides nothing.
+final class DictationStrip: UIView {
+  struct State: Equatable {
+    var message: String
+    /// What the cross does: end the dictation, or put the message away.
+    var isBusy = false
+    var offersInsert = false
+  }
+
+  var onClose: (() -> Void)?
+  var onInsert: (() -> Void)?
+
+  private let status = UILabel()
+  private let close = UIButton(configuration: .plain())
+  private let insert = UIButton(configuration: .filled())
+
+  init() {
+    super.init(frame: .zero)
+    status.font = .systemFont(ofSize: 15, weight: .medium)
+    status.textColor = .label
+    status.textAlignment = .center
+    status.numberOfLines = 2
+    status.adjustsFontSizeToFitWidth = true
+    status.minimumScaleFactor = 0.8
+    status.accessibilityIdentifier = "status"
+
+    close.configuration?.image = UIImage(
+      systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15))
+    close.configuration?.baseForegroundColor = .label
+    close.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
+
+    insert.configuration?.title = String(localized: "Insert")
+    insert.configuration?.cornerStyle = .capsule
+    insert.configuration?.buttonSize = .small
+    insert.configuration?.baseBackgroundColor = Palette.accent
+    insert.configuration?.baseForegroundColor = Palette.onAccent
+    insert.setContentCompressionResistancePriority(.required, for: .horizontal)
+    insert.addAction(UIAction { [weak self] _ in self?.onInsert?() }, for: .touchUpInside)
+
+    let row = UIStackView(arrangedSubviews: [close, status, insert])
+    row.alignment = .center
+    row.spacing = 4
+    row.frame = bounds
+    row.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    addSubview(row)
+    // The strip has no width until the keyboard is laid out.
+    let width = close.widthAnchor.constraint(equalToConstant: 44)
+    width.priority = .defaultHigh
+    width.isActive = true
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+  func show(_ state: State) {
+    if status.text != state.message {
+      status.text = state.message
+      // Nobody using VoiceOver would otherwise know. Never while recording: it would be heard.
+      if !state.isBusy {
+        UIAccessibility.post(notification: .announcement, argument: state.message)
+      }
+    }
+    close.accessibilityLabel =
+      state.isBusy ? String(localized: "Cancel dictation") : String(localized: "Dismiss")
+    insert.isHidden = !state.offersInsert
+  }
+}
+
+extension DictationStrip.State {
+  /// Nothing to say while dictation rests: the suggestions show.
+  init?(phase: DictationSession.Phase, hasWaitingText: Bool) {
+    switch phase {
+    case .idle:
+      guard hasWaitingText else { return nil }
+      self.init(message: String(localized: "Your words are ready"), offersInsert: true)
+    case .starting: self.init(message: String(localized: "Starting"), isBusy: true)
+    case .listening: self.init(message: String(localized: "Listening"), isBusy: true)
+    case .transcribing: self.init(message: String(localized: "Writing"), isBusy: true)
+    case .failed(let problem):
+      self.init(message: Self.message(for: problem), offersInsert: hasWaitingText)
+    }
+  }
+
+  static let needsFullAccess = Self(
+    message: String(localized: "Turn on Allow Full Access in Settings to dictate"))
+
+  private static func message(for problem: DictationSession.Problem) -> String {
+    switch problem {
+    case .cannotRecord: String(localized: "iOS is not letting this keyboard record")
+    case .microphoneRefused: String(localized: "Allow the microphone in the EnviousWispr app")
+    case .microphoneSilent:
+      String(localized: "The microphone did not start. Tap it to try again")
+    case .nothingHeard: String(localized: "Nothing heard. Tap the microphone to try again")
+    case .languageNotReady:
+      String(localized: "Open the EnviousWispr app to download your language")
+    case .languageNotSupported:
+      String(localized: "Dictation is not available in your language yet")
+    case .transcriptionFailed:
+      String(localized: "That did not work. Tap the microphone to try your words again")
+    }
+  }
+}

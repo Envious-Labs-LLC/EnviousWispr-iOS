@@ -75,6 +75,19 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertEqual(spoken(.working), ["Start dictation", "Writing"])
   }
 
+  func testTheEmojiPanelNeverCoversTheKeyThatStopsARecording() throws {
+    let view = makeKeyboard(FixtureTextTarget())
+    for state in [MicrophoneKeyState.starting, .listening(level: 0)] {
+      view.microphoneState = state
+      try press(.emoji, in: view)
+      XCTAssertNil(view.emojiPanel, "\(state)")
+      XCTAssertFalse(view.microphone.isHidden)
+    }
+    view.microphoneState = .ready
+    try press(.emoji, in: view)
+    XCTAssertNotNil(view.emojiPanel)
+  }
+
   // MARK: Strip
 
   func testTheHostsViewTakesTheSuggestionsPlace() {
@@ -86,8 +99,11 @@ final class TypingKeyboardViewTests: XCTestCase {
     view.layoutIfNeeded()
     XCTAssertTrue(status.isDescendant(of: view))
     XCTAssertEqual(words(in: view), [])
-    XCTAssertEqual(status.frame, view.strip.bounds)
+    XCTAssertEqual(status.frame.width, view.strip.bounds.width)
+    XCTAssertTrue(view.strip.bounds.contains(status.frame))
     let microphone = view.microphone.convert(view.microphone.keycapFrame, to: view)
+    XCTAssertEqual(
+      status.convert(status.bounds, to: view).midY, microphone.midY, accuracy: 0.5)
     XCTAssertFalse(status.convert(status.bounds, to: view).intersects(microphone))
 
     view.stripContent = nil
@@ -169,6 +185,23 @@ final class TypingKeyboardViewTests: XCTestCase {
         XCTAssertTrue(element.accessibilityTraits.contains(.keyboardKey))
       }
     }
+  }
+
+  func testTwoVoiceOverPressesLockShift() throws {
+    let target = FixtureTextTarget(text: "a ")
+    let view = makeKeyboard(target)
+    var now: TimeInterval = 100
+    view.engine.clock = { now }
+    try press(.shift, in: view)
+    now += 1
+    try press(.shift, in: view)
+    XCTAssertEqual(element(.shift, in: view)?.accessibilityValue, "Caps lock")
+    for letter in ["o", "k"] { try press(.character(letter), in: view) }
+    XCTAssertEqual(target.text, "a OK")
+    try press(.shift, in: view)
+    now += 5
+    try press(.shift, in: view)
+    XCTAssertNil(element(.shift, in: view)?.accessibilityValue, "slower presses only turn it on")
   }
 
   func testAVoiceOverPressTypes() throws {

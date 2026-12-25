@@ -401,6 +401,25 @@ struct TextCleanupTests {
     #expect(cleanup.clean("Saoirsa") == "Saoirse")
   }
 
+  @Test("Multi-word fuzzy matching protects changed known words while repairing misspelled tokens")
+  func multiWordFuzzyKnownWordGuard() {
+    let cleanup = TextCleanup(
+      dictionary: [
+        CustomWordEntry(word: "Alexandra Morgan", aliases: ["Alexandra Morgan"])
+      ],
+      options: TextCleanupOptions(language: "en")
+    )
+
+    #expect(
+      cleanup.clean("Please send this to Alexandria Morgan.")
+        == "Please send this to Alexandria Morgan."
+    )
+    #expect(
+      cleanup.clean("Please send this to Alexandra Morgun.")
+        == "Please send this to Alexandra Morgan."
+    )
+  }
+
   @Test("Exact spellings and explicit Heard-as aliases still replace known words and names")
   func exactAndAliasMatchesStillApplyToKnownWords() {
     let cleanup = TextCleanup(
@@ -478,6 +497,8 @@ struct TextCleanupTests {
       #expect(cleanup.clean("Um, flexibility matters.") == "Flexibility matters.")
       #expect(cleanup.clean("Um, flex matters.") == "flex matters.")
       #expect(cleanup.clean("Um, march is cold.") == "March is cold.")
+      #expect(cleanup.clean("Um, alex@example.com") == "alex@example.com")
+      #expect(cleanup.clean("Um, https://example.com") == "https://example.com")
     }
   }
 

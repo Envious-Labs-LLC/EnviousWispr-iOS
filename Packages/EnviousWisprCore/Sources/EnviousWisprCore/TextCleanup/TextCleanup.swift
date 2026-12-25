@@ -136,7 +136,6 @@ public struct TextCleanup: Sendable {
       )
     }
 
-    var didFinalize = false
     let finalize: (String) -> String = { input in
       var out = Self.restoreLeadingCapital(in: input, like: raw)
       if !protectedValues.isEmpty {
@@ -147,7 +146,6 @@ public struct TextCleanup: Sendable {
           suffix: sentinelSuffix
         )
       }
-      didFinalize = true
       return out
     }
 
@@ -156,13 +154,13 @@ public struct TextCleanup: Sendable {
     )
     if isEnglishRoute {
       if options.normalizeText {
-        text = normalizer.normalize(
+        return normalizer.normalize(
           text,
           spokenPunctuation: options.spokenPunctuation,
           restoreSentinels: finalize
         )
       } else if options.spokenPunctuation {
-        text = normalizer.normalizeSpokenPunctuationOnly(
+        return normalizer.normalizeSpokenPunctuationOnly(
           text,
           restoreSentinels: finalize
         )
@@ -197,11 +195,7 @@ public struct TextCleanup: Sendable {
       }
     }
 
-    if !didFinalize {
-      text = finalize(text)
-    }
-
-    return text
+    return finalize(text)
   }
 
   private static func restoreLeadingCapital(in text: String, like heard: String) -> String {
@@ -214,7 +208,10 @@ public struct TextCleanup: Sendable {
       return text
     }
     let firstWord = text[firstIndex...].prefix(while: { !$0.isWhitespace })
-    guard !firstWord.contains(where: \.isUppercase) else {
+    guard !firstWord.contains("@"),
+      !firstWord.contains("://"),
+      !firstWord.contains(where: \.isUppercase)
+    else {
       return text
     }
     return String(text[..<firstIndex])

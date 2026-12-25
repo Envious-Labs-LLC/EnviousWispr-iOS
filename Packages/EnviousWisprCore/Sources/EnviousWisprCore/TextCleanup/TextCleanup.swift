@@ -209,14 +209,12 @@ public struct TextCleanup: Sendable {
     }
     let firstWord = text[firstIndex...].prefix(while: { !$0.isWhitespace })
     let strippedFirstWord = WordCorrector.stripPunctuationStatic(String(firstWord))
-    guard !strippedFirstWord.contains("@"),
-      !strippedFirstWord.contains("://"),
-      !strippedFirstWord.contains("."),
-      !strippedFirstWord.contains("/"),
-      !strippedFirstWord.contains("_"),
-      !strippedFirstWord.contains(where: \.isNumber),
-      !firstWord.contains(where: \.isUppercase)
-    else {
+    let isOrdinaryProseWord =
+      !strippedFirstWord.isEmpty
+      && strippedFirstWord.allSatisfy {
+        $0.isLetter || $0 == "'" || $0 == "\u{2019}" || $0 == "-"
+      }
+    guard isOrdinaryProseWord, !firstWord.contains(where: \.isUppercase) else {
       return text
     }
     return String(text[..<firstIndex])

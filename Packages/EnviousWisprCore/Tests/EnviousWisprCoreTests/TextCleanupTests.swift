@@ -505,6 +505,11 @@ struct TextCleanupTests {
       #expect(cleanup.clean("Um, foo_bar runs.") == "foo_bar runs.")
       #expect(cleanup.clean("Um, k8s works.") == "k8s works.")
       #expect(cleanup.clean("Um, hello.") == "Hello.")
+      #expect(cleanup.clean("Um, docker:latest is ready.") == "docker:latest is ready.")
+      #expect(cleanup.clean("Um, env=prod fails.") == "env=prod fails.")
+      #expect(cleanup.clean("Um, c++ is fast.") == "c++ is fast.")
+      #expect(cleanup.clean("Um, note: check this.") == "Note: check this.")
+      #expect(cleanup.clean("Um, we'll go.") == "We'll go.")
     }
   }
 

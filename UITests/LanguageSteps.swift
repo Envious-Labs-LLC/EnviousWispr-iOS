@@ -4,7 +4,7 @@ import XCTest
 @MainActor extension XCUIApplication {
   func openLanguages() {
     openPage("Speech language")
-    XCTAssertTrue(navigationBars["Speech language"].waitForExistence(timeout: 10))
+    XCTAssertTrue(navigationBars["Speech language"].appears(within: 10))
   }
 
   /// A row on either page. Its label goes on with what there is to say about it.
@@ -21,15 +21,15 @@ import XCTest
       add.tap()
     }
     let search = searchFields.firstMatch
-    XCTAssertTrue(search.waitForExistence(timeout: 10))
+    XCTAssertTrue(search.appears(within: 10))
     if search.value as? String != name { type(name, into: search) }
-    XCTAssertTrue(languageRow(name).waitForExistence(timeout: 10))
+    XCTAssertTrue(languageRow(name).appears(within: 10))
     languageRow(name).tap()
   }
 
   func removeLanguage(_ name: String) {
     let row = languageRow(name)
-    guard row.waitForExistence(timeout: 5) else { return }
+    guard row.appears(within: 5) else { return }
     row.swipeLeft()
     buttons["Delete"].tap()
     XCTAssertTrue(row.waitForNonExistence(timeout: 5))

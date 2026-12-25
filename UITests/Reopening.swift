@@ -28,6 +28,7 @@ import XCTest
   /// iOS keeps that keyboard's process, and crashes it as soon as the next app shows a keyboard.
   func type(_ text: String, into field: XCUIElement) {
     field.tap()
+    // Not `appears`: the second it takes to look is part of what keeps that from happening.
     _ = keys.firstMatch.waitForExistence(timeout: 30)
     field.typeText(text)
   }

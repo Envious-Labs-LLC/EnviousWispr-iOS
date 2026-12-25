@@ -47,7 +47,7 @@ struct PolishView: View {
     if setup.isOn {
       return String(
         localized:
-          "AI polish is on. The text of each dictation goes straight to \(provider.name), with your dictionary to help with spelling. Your audio never does. Nothing goes to Envious Labs."
+          "AI polish is on. The text of each dictation goes straight to \(provider.name), with the words from your dictionary that look or sound like something in it. Your audio never does. Nothing goes to Envious Labs."
       )
     }
     guard let hasKey = setup.hasKey else {
@@ -56,11 +56,11 @@ struct PolishView: View {
     return hasKey
       ? String(
         localized:
-          "Choose a model to turn on AI polish. The text of each dictation then goes straight to \(provider.name), with words from your dictionary. Your audio never does. Dictation works without AI polish."
+          "Choose a model to turn on AI polish. The text of each dictation then goes straight to \(provider.name), with the words from your dictionary that look or sound like something in it. Your audio never does. Dictation works without AI polish."
       )
       : String(
         localized:
-          "Add your \(provider.name) key to go on. Once AI polish is on, the text of each dictation goes straight to \(provider.name), with words from your dictionary. Your audio never does. Dictation works without AI polish."
+          "Add your \(provider.name) key to go on. Once AI polish is on, the text of each dictation goes straight to \(provider.name), with the words from your dictionary that look or sound like something in it. Your audio never does. Dictation works without AI polish."
       )
   }
 

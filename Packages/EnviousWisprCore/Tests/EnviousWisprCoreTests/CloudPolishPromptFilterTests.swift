@@ -51,10 +51,15 @@ struct CloudPolishPromptFilterTests {
 
   @Test("CustomVocabularyFormatter sanitizes punctuation and enforces 50-word / 2000-char caps")
   func customVocabularyFormatterSanitizesAndCaps() {
-    #expect(CustomVocabularyFormatter.render([]) == nil)
-    #expect(CustomVocabularyFormatter.render([CustomWordEntry(word: "   \n ")]) == nil)
+    // Every word is said, so only the sanitizing and the limits are at work.
+    func render(_ words: [CustomWordEntry]) -> String? {
+      CustomVocabularyFormatter.render(
+        words, for: words.map(\.word).joined(separator: " "), language: "en")
+    }
+    #expect(render([]) == nil)
+    #expect(render([CustomWordEntry(word: "   \n ")]) == nil)
 
-    let sanitized = CustomVocabularyFormatter.render([
+    let sanitized = render([
       CustomWordEntry(word: "  <Envious`Wispr>\nCore ", aliases: ["envious\rwisper", "  "])
     ])
     #expect(
@@ -62,7 +67,7 @@ struct CloudPolishPromptFilterTests {
     )
 
     let sixtyEntries = (1...60).map { CustomWordEntry(word: "CustomTerm\($0)") }
-    let capped = CustomVocabularyFormatter.render(sixtyEntries) ?? ""
+    let capped = render(sixtyEntries) ?? ""
     #expect(capped.contains("CustomTerm50"))
     #expect(capped.contains("CustomTerm51") == false)
     #expect(capped.count <= 2000)
@@ -70,7 +75,7 @@ struct CloudPolishPromptFilterTests {
     let longEntries = (1...40).map {
       CustomWordEntry(word: String(repeating: "a", count: 80) + "\($0)")
     }
-    let charCapped = CustomVocabularyFormatter.render(longEntries) ?? ""
+    let charCapped = render(longEntries) ?? ""
     #expect(charCapped.count <= 2000)
   }
 

@@ -26,8 +26,10 @@ package struct CloudFixedPromptBuilder: Sendable {
         "\n\nIMPORTANT: Very short input. Return as-is with only minimal punctuation fixes."
     }
 
-    if let vocab = CustomVocabularyFormatter.render(configuration.customWords) {
-      system += "\n\nThe following are preferred spellings for words the speaker used. "
+    if let vocab = CustomVocabularyFormatter.render(
+      configuration.customWords, for: transcript, language: configuration.language)
+    {
+      system += "\n\nThe following are preferred spellings for words the speaker may have used. "
       system +=
         "Apply them as spelling corrections. This is the one exception to leaving the wording unchanged.\n"
       system += vocab

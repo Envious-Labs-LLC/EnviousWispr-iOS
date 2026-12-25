@@ -72,7 +72,8 @@ import XCTest
     if insert.exists { app.buttons["Dismiss"].tap() }
     XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
     let status = app.staticTexts["dictation status"]
-    app.buttons["Dictate"].tap()
+    // iOS has a hidden key of the same name.
+    app.scrollViews.buttons["Dictate"].tap()
     eventually("the app is listening") { status.exists && status.label == "Listening" }
     app.buttons["Finish"].tap()
     eventually("the words are copied") {

@@ -141,6 +141,19 @@ final class FakePolisher: TextPolishing {
     #expect(try store.records().allSatisfy { $0.state == .ready })
   }
 
+  @Test func theKeyboardGetsWordsOfTheAppOnlyOnceTheyArePolished() async throws {
+    journal = DictationJournal(store: store, owner: .app)
+    let keyboard = DictationJournal(store: store, owner: .keyboard)
+    hasField = false
+    dictate()
+    #expect(await eventually { self.session.phase == .polishing })
+    await journal.settled()
+    #expect(await keyboard.leftovers(besides: []).texts.isEmpty)
+    polisher.succeed("We met on Tuesday.")
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(await keyboard.leftovers(besides: []).texts.map(\.text) == ["We met on Tuesday."])
+  }
+
   @Test func theReasonGoesWithWordsNobodyWants() async {
     hasField = false
     dictate()

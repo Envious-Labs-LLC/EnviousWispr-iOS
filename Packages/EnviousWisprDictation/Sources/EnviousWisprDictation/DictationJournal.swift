@@ -91,10 +91,14 @@ public actor DictationJournal {
     }
   }
 
-  /// The words as they are before AI polish, which can take seconds.
+  /// The words as they are before AI polish, which can take seconds. The app keeps its recording
+  /// instead: a keyboard may be on screen, and would offer the draft next to the words before it.
   nonisolated func saveDraft(_ text: String) {
     inOrder { journal in
-      if let current = journal.current {
+      guard let current = journal.current else { return }
+      if journal.owner.kind == .app {
+        try? journal.store.heartbeat(claim: current)
+      } else {
         try? journal.store.saveText(raw: text, final: text, claim: current)
       }
     }

@@ -50,13 +50,13 @@ import XCTest
   }
 
   func testLeavingMidSentenceKeepsTheWordsBehindInsert() {
-    startListening()
-    // Not the Home button: the simulated iPhone Duo ignores it.
-    settings.activate()
-    XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15))
-    app.activate()
     let insert = app.buttons["Insert"]
-    XCTAssertTrue(insert.waitForExistence(timeout: 15))
+    // Words that an earlier test left would pass for the ones below.
+    if insert.exists { app.buttons["Dismiss"].tap() }
+    XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
+    startListening()
+    leaveAndComeBack()
+    XCTAssertTrue(insert.waitForExistence(timeout: 5))
     XCTAssertFalse(typed.contains("Simulator recording"))
     insert.tap()
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
@@ -74,6 +74,20 @@ import XCTest
   private func startListening() {
     app.buttons["Start dictation"].tap()
     XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 15))
+  }
+
+  private func leaveAndComeBack() {
+    let microphoneKey = app.buttons["Start dictation"]
+    // iOS sometimes tells a test nothing about what is in a keyboard on screen, not even its
+    // letters. Only then does it leave once more.
+    for _ in 0..<3 {
+      // Not the Home button: the simulated iPhone Duo ignores it.
+      settings.activate()
+      XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15))
+      app.activate()
+      if microphoneKey.waitForExistence(timeout: 15) { return }
+    }
+    XCTFail("The keyboard never came back")
   }
 
   private func allowMicrophone() {

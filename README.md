@@ -8,33 +8,32 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 
 ## Why EnviousWispr for iPhone
 
-- **Built right into the keyboard:** Dictate in any app without switching away from what you are writing.
-- **Your voice stays on your phone:** Speech recognition runs locally on your iPhone using Apple's on-device speech engine (`SpeechAnalyzer` and `DictationTranscriber`), without sending audio to Envious Labs.
+- **Built right into the keyboard:** Dictate without leaving the app you are writing in, wherever the EnviousWispr keyboard is available.
+- **Your voice stays on your phone:** Speech recognition runs locally on your iPhone using Apple's on-device speech engine (`SpeechTranscriber` where supported, with `DictationTranscriber` as the fallback), without sending audio to Envious Labs.
 - **Free forever, no account, no subscription:** Open source under GPLv3, with no ads, no paywalls, and no sign-up required.
 - **A complete typing keyboard alongside voice:** Includes letters, numbers, emoji, swipe typing, suggestions, and autocorrect (English), adapted from [Hex](THIRD_PARTY_NOTICES.md).
-- **Never lose words when you switch apps:** If you leave a field or switch apps mid-sentence, finished words wait behind an **Insert** button instead of landing in the wrong place.
+- **Pick up where you left off:** If you switch fields or apps while a recording finishes, completed text waits behind an **Insert** button instead of landing in the wrong place.
 
 ## How it works
 
 1. Open the EnviousWispr app to grant microphone access, enable the keyboard, download your Apple speech language files if needed, and try the built-in practice field.
-2. In any app, switch to the EnviousWispr keyboard and tap the microphone key above the letters.
+2. Switch to the EnviousWispr keyboard, tap the microphone key above the letters, speak, and tap finish when you are done.
 3. The keyboard captures audio in place and turns speech into text locally on your device, then inserts it at your cursor.
-
-iOS requires **Allow Full Access** before any third-party keyboard can access the microphone. EnviousWispr requests Full Access for in-keyboard microphone capture and does not transmit what you type.
 
 ## Privacy design
 
 - **Audio stays on your iPhone:** Local transcription runs on-device without sending voice recordings to Envious Labs.
+- **Allow Full Access:** EnviousWispr requires **Allow Full Access** to enable dictation from the keyboard, and does not transmit what you type.
 - **No tracking declared:** Both app and keyboard privacy manifests (`PrivacyInfo.xcprivacy`) declare no tracking and no collected data types.
 - **Planned BYOK cloud polish:** Optional AI text cleanup using your own API key (straight from your device to your chosen provider, never through an Envious Labs server) is in active development and not yet wired into the keyboard on `main`.
-- **Privacy Policy:** See the [EnviousWispr Privacy Policy](https://enviouswispr.com/privacy-policy/).
+- **Privacy Policy:** See the general [EnviousWispr Privacy Policy](https://enviouswispr.com/privacy-policy/) (covers shipping Mac and Android apps; an iPhone section will be added before release).
 
 ## Current status (pre-release)
 
 EnviousWispr for iPhone is in active pre-release development and is **not yet available on the App Store**.
 
-- **Verified in the Xcode iOS Simulator:** App setup, typing, autocorrect, swipe typing, in-keyboard recording flow, cancellation, and delayed **Insert** recovery pass in `EnviousWisprUITests` and Swift package tests.
-- **Simulator boundary:** The Xcode iOS Simulator uses a synthetic microphone and `SimulatorSpeech` placeholder text because it has no Apple speech engine; `AppleSpeech` transcription code is exercised in macOS package tests.
+- **Simulator and package coverage:** Simulator UI tests (`EnviousWisprUITests`) cover setup, typing, autocorrect, recording, cancellation, and delayed **Insert**. Keyboard package tests cover swipe typing, suggestions, and autocorrect.
+- **Simulator boundary:** The Xcode iOS Simulator uses a synthetic microphone and inserts `SimulatorSpeech` placeholder text because it has no Apple speech engine; macOS package tests for `AppleSpeech` require Apple's speech files to be installed.
 - **Not yet tested on a physical iPhone:** Real-device microphone capture inside a keyboard extension, iOS Jetsam memory headroom, and on-device Neural Engine speech performance have not been verified on physical iPhone hardware yet.
 
 ## Repository layout

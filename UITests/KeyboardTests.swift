@@ -59,6 +59,28 @@ import XCTest
     }
   }
 
+  func testWhatWasTypedIsInTheHistoryUntilItIsDeleted() {
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    eventually("the recording's text is in the field") {
+      self.typed.hasPrefix("Simulator recording")
+    }
+    let words = typed
+    app.launch()
+    app.openPage("History")
+    let newest = app.cells.firstMatch
+    XCTAssertTrue(newest.waitForExistence(timeout: 10))
+    newest.tap()
+    XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.staticTexts["words"].label, words)
+    app.navigationBars.buttons.firstMatch.tap()
+    app.buttons["Delete all"].tap()
+    let question = app.staticTexts["Delete everything you dictated from this iPhone?"]
+    XCTAssertTrue(question.waitForExistence(timeout: 5))
+    app.buttons["Delete all"].tap()
+    XCTAssertTrue(app.staticTexts["Nothing dictated yet"].waitForExistence(timeout: 10))
+  }
+
   func testHoldingTheMicrophoneTypesWhenTheFingerLifts() {
     app.buttons["Start dictation"].press(forDuration: 6)
     eventually("the recording's text is in the field") {

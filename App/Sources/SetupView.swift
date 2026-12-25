@@ -56,11 +56,15 @@ struct SetupView: View {
         if language != .ready { languageStep }
         practiceField.id("practice")
         DictateCard().id("dictate")
+        page("History", detail: "What you dictated, to copy, write again or delete.") {
+          HistoryView()
+        }
         page(
-          "Dictionary", detail: "Names and words EnviousWispr should spell your way."
+          "Dictionary", isOptional: true,
+          detail: "Names and words EnviousWispr should spell your way."
         ) { DictionaryView() }
         page(
-          "AI polish",
+          "AI polish", isOptional: true,
           detail:
             "Turn what you said into clean writing, with your own OpenAI, Gemini or Claude key."
         ) { PolishView() }
@@ -118,9 +122,8 @@ struct SetupView: View {
     }
   }
 
-  /// Something a person can set up when they want it.
   private func page(
-    _ title: LocalizedStringResource, detail: LocalizedStringKey,
+    _ title: LocalizedStringResource, isOptional: Bool = false, detail: LocalizedStringKey,
     @ViewBuilder destination: @escaping () -> some View
   ) -> some View {
     NavigationLink(destination: destination) {
@@ -128,7 +131,7 @@ struct SetupView: View {
         HStack {
           Text(title).font(.headline)
           Spacer()
-          Text("Optional").foregroundStyle(Color(Palette.secondaryText))
+          if isOptional { Text("Optional").foregroundStyle(Color(Palette.secondaryText)) }
           Image(systemName: "chevron.right")
             .foregroundStyle(Color(Palette.secondaryText))
             .accessibilityHidden(true)

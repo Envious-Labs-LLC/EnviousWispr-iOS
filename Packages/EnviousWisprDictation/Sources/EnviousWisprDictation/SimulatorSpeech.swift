@@ -3,7 +3,8 @@
 
   /// The Simulator has no speech engine and a synthetic microphone. This states how much
   /// audio arrived, so the path around the engine can be exercised without pretending to
-  /// recognise anything. It is not compiled for a real iPhone.
+  /// recognise anything. Its "Um" is there to be tidied away. It is not compiled for a real
+  /// iPhone.
   public struct SimulatorSpeech: SpeechTranscribing {
     public init() {}
 
@@ -11,7 +12,7 @@
       guard !audio.isEmpty else { return "" }
       let seconds = SpeechAudio.duration(ofBytes: audio.count)
       return
-        "Simulator recording, \(seconds.formatted(.number.precision(.fractionLength(1)))) seconds."
+        "Um, simulator recording, \(seconds.formatted(.number.precision(.fractionLength(1)))) seconds."
     }
   }
 #endif

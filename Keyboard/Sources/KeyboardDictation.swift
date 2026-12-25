@@ -85,7 +85,7 @@ import UIKit
       let speech = AppleSpeech()
     #endif
     let session = DictationSession(
-      microphone: microphone, speech: speech,
+      microphone: microphone, speech: CleanedSpeech(speech),
       journal: DictationJournal(appGroup: "group.com.enviouswispr.ios", owner: .keyboard))
     session.deliver = { [weak self] in self?.typeIntoField($0) ?? false }
     self.microphone = microphone

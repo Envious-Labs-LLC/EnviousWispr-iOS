@@ -232,6 +232,40 @@ final class AutocorrectEngineTests: XCTestCase {
     XCTAssertEqual(target.text, "ill be there ")
   }
 
+  /// Where grammar allows one reading, "were" and "shed" take their apostrophe, as on Apple's
+  /// keyboard, and stay words everywhere else.
+  func testWereAndShedTakeTheirApostropheOnlyWhereNothingElseFits() throws {
+    let cases: [(String, String)] = [
+      ("were running late ", "we're running late "),
+      ("were not sure ", "we're not sure "),
+      ("i think were lost ", "I think we're lost "),
+      ("water it while were away ", "water it while we're away "),
+      ("i told him were not going ", "I told him we're not going "),
+      ("guess what were having for dinner ", "guess what we're having for dinner "),
+      ("she said shed call back ", "she said she'd call back "),
+      ("shed rather stay ", "she'd rather stay "),
+      ("were the kids asleep ", "were the kids asleep "),
+      ("what were you thinking ", "what were you thinking "),
+      ("how were the pancakes ", "how were the pancakes "),
+      ("some of them were broken ", "some of them were broken "),
+      ("people around me were shouting ", "people around me were shouting "),
+      ("if i were you ", "if I were you "),
+      ("the shed needs a roof ", "the shed needs a roof "),
+      ("she shed a tear ", "she shed a tear "),
+      ("shed some light on this ", "shed some light on this "),
+      ("were all the doors locked ", "were all the doors locked "),
+      ("why were shipping costs so high ", "why were shipping costs so high "),
+      ("what were shipping costs ", "what were shipping costs "),
+      ("the people i thought were coming ", "the people I thought were coming "),
+      ("the people i told you were coming ", "the people I told you were coming "),
+      ("shed just five pounds ", "shed just five pounds "),
+      ("my dogs molt and shed like crazy ", "my dogs molt and shed like crazy "),
+    ]
+    for (typed, expected) in cases {
+      XCTAssertEqual(try typedWithContext(typed), expected, typed)
+    }
+  }
+
   /// The words around its/it's, your/you're, there/their/they're and then/than choose between them
   /// when they're clear, at the word's own space or the next word's.
   func testSoundAlikeWordsFollowTheWordsAroundThem() throws {

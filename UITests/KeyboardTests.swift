@@ -14,7 +14,7 @@ import XCTest
 
   override func setUp() async throws {
     continueAfterFailure = false
-    app.launch()
+    reopen(app)
     if !Self.isSetUp {
       allowMicrophone()
       turnOnKeyboard()
@@ -35,18 +35,18 @@ import XCTest
 
   /// Typed, and said: the word is also heard as what the Simulator always hears.
   func testWordsFromTheDictionaryAreSpelledTheirWay() {
-    app.launch()
+    reopen(app)
     app.openDictionary()
     app.addToDictionary("SimCorder")
     app.changeInDictionary("SimCorder", heardAs: "simulator recording")
-    app.launch()
+    reopen(app)
     showKeyboard()
     for key in "Simcorder".map(String.init) + ["Space"] { app.keys[key].tap() }
     eventually("the typed word has its capitals") { self.typed == "SimCorder " }
     startListening()
     app.buttons["Finish dictation"].tap()
     eventually("so has the spoken one") { self.typed.hasPrefix("SimCorder SimCorder, ") }
-    app.launch()
+    reopen(app)
     app.openDictionary()
     app.deleteFromDictionary("SimCorder")
   }
@@ -66,7 +66,7 @@ import XCTest
       self.typed.hasPrefix("Simulator recording")
     }
     let words = typed
-    app.launch()
+    reopen(app)
     app.openPage("History")
     // The day above it is a cell too.
     let newest = app.cells.buttons.firstMatch
@@ -92,10 +92,10 @@ import XCTest
 
   /// With a key no company knows, and with no network either, the words arrive as they were.
   func testTheWordsAreTypedWhenAIPolishFails() {
-    app.launch()
+    reopen(app)
     app.openAIPolish()
     app.turnOnAIPolish(key: "not-a-real-key")
-    app.launch()
+    reopen(app)
     showKeyboard()
     startListening()
     app.buttons["Finish dictation"].tap()
@@ -103,7 +103,7 @@ import XCTest
       self.typed.hasPrefix("Simulator recording")
     }
     XCTAssertTrue(app.polishStatus("Typed without AI polish.").waitForExistence(timeout: 5))
-    app.launch()
+    reopen(app)
     app.openAIPolish()
     app.turnOffAIPolish()
   }
@@ -150,8 +150,7 @@ import XCTest
 
   func testClosingTheAppEndsTheRecordingAndKeepsTheWords() {
     startListening()
-    app.terminate()
-    app.launch()
+    reopen(app)
     showKeyboard()
     XCTAssertFalse(app.staticTexts["Listening"].exists)
     XCTAssertFalse(app.buttons["Finish dictation"].exists)
@@ -219,7 +218,7 @@ import XCTest
     }
     eventually("Full Access is on") { !access.isOff }
     settings.terminate()
-    app.launch()
+    reopen(app)
   }
 
   private func showKeyboard() {

@@ -20,9 +20,10 @@ struct SetupView: View {
             $0.contentInsets.bottom
           } action: { before, now in
             // Not while a finger drags the keyboard away.
-            guard isPractising, now > before else { return }
-            withAnimation { page.scrollTo("practice", anchor: .bottom) }
+            if now > before { showPractice(on: page) }
           }
+          // The step above comes and goes while the person is in the field below it.
+          .onChange(of: language) { showPractice(on: page) }
           // Also when the Action button started it and iOS had to open the app.
           .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in
             if isRecording { withAnimation { page.scrollTo("dictate", anchor: .center) } }
@@ -37,6 +38,10 @@ struct SetupView: View {
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { refresh() }
     }
+  }
+
+  private func showPractice(on page: ScrollViewProxy) {
+    if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
   }
 
   private var scrollingSteps: some View {

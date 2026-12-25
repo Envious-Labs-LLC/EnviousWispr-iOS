@@ -16,12 +16,14 @@ struct SetupView: View {
       ScrollViewReader { page in
         scrollingSteps
           // A keyboard comes up in steps, and iOS follows only the first.
-          .onReceive(
-            NotificationCenter.default.publisher(
-              for: UIResponder.keyboardDidChangeFrameNotification)
-          ) { _ in
-            if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
+          .onScrollGeometryChange(for: CGFloat.self) {
+            $0.contentInsets.bottom
+          } action: { before, now in
+            // Not while a finger drags the keyboard away.
+            if now > before { showPractice(on: page) }
           }
+          // The step above comes and goes while the person is in the field below it.
+          .onChange(of: language) { showPractice(on: page) }
           // Also when the Action button started it and iOS had to open the app.
           .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in
             if isRecording { withAnimation { page.scrollTo("dictate", anchor: .center) } }
@@ -36,6 +38,10 @@ struct SetupView: View {
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { refresh() }
     }
+  }
+
+  private func showPractice(on page: ScrollViewProxy) {
+    if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
   }
 
   private var scrollingSteps: some View {
@@ -56,11 +62,15 @@ struct SetupView: View {
         if language != .ready { languageStep }
         practiceField.id("practice")
         DictateCard().id("dictate")
+        page("History", detail: "What you dictated, to copy, write again or delete.") {
+          HistoryView()
+        }
         page(
-          "Dictionary", detail: "Names and words EnviousWispr should spell your way."
+          "Dictionary", isOptional: true,
+          detail: "Names and words EnviousWispr should spell your way."
         ) { DictionaryView() }
         page(
-          "AI polish",
+          "AI polish", isOptional: true,
           detail:
             "Turn what you said into clean writing, with your own OpenAI, Gemini or Claude key."
         ) { PolishView() }
@@ -79,17 +89,11 @@ struct SetupView: View {
     action: LocalizedStringKey, perform: @escaping () -> Void
   ) -> some View {
     Card {
-      HStack {
-        Text(title).font(.headline)
-        Spacer()
+      CardTitle(title: Text(title), note: isDone == true ? "Done" : nil) {
         if isDone == true {
-          Text("Done").foregroundStyle(Color(Palette.secondaryText))
-          Image(systemName: "checkmark.circle.fill")
-            .foregroundStyle(Color(Palette.accent))
-            .accessibilityHidden(true)
+          Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(Palette.accent))
         }
       }
-      .accessibilityElement(children: .combine)
       if isDone != true {
         Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
         Button(action, action: perform)
@@ -118,25 +122,18 @@ struct SetupView: View {
     }
   }
 
-  /// Something a person can set up when they want it.
   private func page(
-    _ title: LocalizedStringResource, detail: LocalizedStringKey,
+    _ title: LocalizedStringResource, isOptional: Bool = false, detail: LocalizedStringKey,
     @ViewBuilder destination: @escaping () -> some View
   ) -> some View {
     NavigationLink(destination: destination) {
       Card {
-        HStack {
-          Text(title).font(.headline)
-          Spacer()
-          Text("Optional").foregroundStyle(Color(Palette.secondaryText))
-          Image(systemName: "chevron.right")
-            .foregroundStyle(Color(Palette.secondaryText))
-            .accessibilityHidden(true)
+        CardTitle(title: Text(title), note: isOptional ? "Optional" : nil) {
+          Image(systemName: "chevron.right").foregroundStyle(Color(Palette.secondaryText))
         }
-        Text(detail)
-          .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-          .multilineTextAlignment(.leading)
+        Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
       }
+      .multilineTextAlignment(.leading)
     }
     .accessibilityIdentifier(title.key)
   }

@@ -14,6 +14,15 @@ import Observation
     case languageNotReady
     case languageNotSupported
     case transcriptionFailed
+
+    init(_ error: any Error) {
+      self =
+        switch error as? SpeechFailure {
+        case .languageNotSupported: .languageNotSupported
+        case .languageNotInstalled: .languageNotReady
+        default: .transcriptionFailed
+        }
+    }
   }
 
   public enum Phase: Equatable, Sendable {
@@ -53,6 +62,7 @@ import Observation
 
   @ObservationIgnored private let microphone: any Microphone
   @ObservationIgnored private let speech: any SpeechTranscribing
+  @ObservationIgnored private let cleanup: SpeechCleanup
   @ObservationIgnored private let polisher: (any TextPolishing)?
   @ObservationIgnored private let journal: DictationJournal?
   @ObservationIgnored private let limits: Limits
@@ -83,12 +93,14 @@ import Observation
 
   public init(
     microphone: any Microphone, speech: any SpeechTranscribing,
-    polisher: (any TextPolishing)? = nil, journal: DictationJournal? = nil,
+    cleanup: SpeechCleanup = SpeechCleanup(), polisher: (any TextPolishing)? = nil,
+    journal: DictationJournal? = nil,
     limits: Limits = Limits(),
     pause: @escaping Pause = { try await Task.sleep(for: $0) }
   ) {
     self.microphone = microphone
     self.speech = speech
+    self.cleanup = cleanup
     self.polisher = polisher
     self.journal = journal
     self.limits = limits
@@ -135,7 +147,7 @@ import Observation
     }
   }
 
-  /// Throws the recording away, and any kept after a failure.
+  /// Throws the recording away. One that failed stays in the history, to be tried again there.
   public func cancel() {
     run += 1
     stopTimers()
@@ -143,7 +155,7 @@ import Observation
     polishProblem = nil
     awaitingStop = false
     microphone.cancel()
-    journal?.discard()
+    if unfinishedAudio == nil { journal?.discard() } else { journal?.setAside() }
     audio = Data()
     unfinishedAudio = nil
     level = 0
@@ -162,10 +174,10 @@ import Observation
 
   /// Words no field has taken.
   public var waitingText: String? {
-    waiting.reduce(nil) { ($0 ?? "") + InsertionSpacing.text($1.text, after: $0) }
+    waiting.reduce(nil) { ($0 ?? "") + InsertionSpacing.text($1.words.text, after: $0) }
   }
 
-  /// The saved copy goes only after `type` has put the words in a field.
+  /// They stop being offered only after `type` has put them in a field.
   public func insertWaitingText(_ type: (String) -> Void) {
     guard let waitingText else { return }
     type(waitingText)
@@ -175,7 +187,7 @@ import Observation
   }
 
   public func forgetWaitingText() {
-    journal?.remove(waiting.compactMap(\.claim))
+    journal?.settle(waiting)
     waiting = []
   }
 
@@ -293,57 +305,60 @@ import Observation
     let locale = locale
     audio = Data()
     Task {
-      let result: Result<String, any Error>
+      let result: Result<Transcript, any Error>
       do {
-        result = .success(try await speech.transcribe(recording, locale: locale))
+        let heard = try await speech.transcribe(recording, locale: locale)
+        result = .success(await cleanup.clean(heard, locale: locale))
       } catch {
         result = .failure(error)
       }
       guard current == run else { return }
       switch result {
-      case .success(let text) where text.isEmpty:
+      case .success(let cleaned) where cleaned.text.isEmpty:
         if isLeftover { cancel() } else { fail(.nothingHeard) }
-      case .success(let text):
-        let (words, problem) = await polished(text)
+      case .success(let cleaned):
+        let (words, problem) = await polished(cleaned)
         guard current == run else { return }
-        if !isLeftover, deliver?(words) == true {
-          journal?.discard()
+        if !isLeftover, deliver?(words.text) == true {
+          journal?.delivered(words)
           polishProblem = problem
           phase = .idle
         } else {
           await wait(with: words, problem)
         }
       case .failure(let error):
-        let failure = error as? SpeechFailure
+        let problem = Problem(error)
         // Trying again cannot help here, so the next tap starts afresh.
-        guard failure != .languageNotSupported else { return fail(.languageNotSupported) }
-        unfinishedAudio = recording
-        fail(failure == .languageNotInstalled ? .languageNotReady : .transcriptionFailed)
+        if problem != .languageNotSupported { unfinishedAudio = recording }
+        fail(problem)
       }
     }
   }
 
   /// The text as it was whenever polish is off or goes wrong.
-  private func polished(_ text: String) async -> (String, PolishProblem?) {
+  private func polished(_ words: Transcript) async -> (Transcript, PolishProblem?) {
     guard let polisher, let model = polishModel, model == polisher.chosenModel,
-      AIPolish.isLongEnough(text, locale: locale)
-    else { return (text, nil) }
+      AIPolish.isLongEnough(words.text, locale: locale)
+    else { return (words, nil) }
     // A keyboard closed from here on leaves these words, not a recording to begin again with.
-    journal?.saveDraft(text)
+    journal?.saveDraft(words)
     phase = .polishing
     let polishing = Task { [locale] in
-      await polisher.polish(text, with: model, locale: locale)
+      await polisher.polish(words.text, with: model, locale: locale)
     }
     self.polishing = polishing
     let result = await polishing.value
-    return (result.text, PolishProblem(provider: model.provider, result: result))
+    return (
+      Transcript(heard: words.heard, text: result.text),
+      PolishProblem(provider: model.provider, result: result)
+    )
   }
 
-  private func wait(with text: String, _ problem: PolishProblem?) async {
+  private func wait(with words: Transcript, _ problem: PolishProblem?) async {
     let current = run
-    let kept = if let journal { await journal.keep(text) } else { WaitingText(text: text) }
+    let kept = if let journal { await journal.keep(words) } else { WaitingText(words: words) }
     guard current == run else {
-      journal?.remove([kept?.claim].compactMap(\.self))
+      if let kept { journal?.discard(kept) }
       return
     }
     if var kept {

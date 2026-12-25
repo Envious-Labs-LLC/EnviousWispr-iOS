@@ -14,7 +14,7 @@ import XCTest
 
   override func setUp() async throws {
     continueAfterFailure = false
-    app.launch()
+    reopen(app)
     if !Self.isSetUp {
       allowMicrophone()
       turnOnKeyboard()
@@ -35,18 +35,18 @@ import XCTest
 
   /// Typed, and said: the word is also heard as what the Simulator always hears.
   func testWordsFromTheDictionaryAreSpelledTheirWay() {
-    app.launch()
+    reopen(app)
     app.openDictionary()
     app.addToDictionary("SimCorder")
     app.changeInDictionary("SimCorder", heardAs: "simulator recording")
-    app.launch()
+    reopen(app)
     showKeyboard()
     for key in "Simcorder".map(String.init) + ["Space"] { app.keys[key].tap() }
     eventually("the typed word has its capitals") { self.typed == "SimCorder " }
     startListening()
     app.buttons["Finish dictation"].tap()
     eventually("so has the spoken one") { self.typed.hasPrefix("SimCorder SimCorder, ") }
-    app.launch()
+    reopen(app)
     app.openDictionary()
     app.deleteFromDictionary("SimCorder")
   }
@@ -59,6 +59,30 @@ import XCTest
     }
   }
 
+  func testWhatWasTypedIsInTheHistoryUntilItIsDeleted() {
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    eventually("the recording's text is in the field") {
+      self.typed.hasPrefix("Simulator recording")
+    }
+    let words = typed
+    reopen(app)
+    app.openPage("History")
+    // The day above it is a cell too.
+    let newest = app.cells.buttons.firstMatch
+    XCTAssertTrue(newest.waitForExistence(timeout: 10))
+    newest.tap()
+    XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.staticTexts["words"].label, words)
+    // At the top, or at the side on a folded iPhone Duo.
+    app.buttons["BackButton"].tap()
+    app.buttons["Delete all"].tap()
+    let question = app.sheets["Delete everything you dictated from this iPhone?"]
+    XCTAssertTrue(question.waitForExistence(timeout: 5))
+    question.buttons["Delete all"].tap()
+    XCTAssertTrue(app.staticTexts["Nothing dictated yet"].waitForExistence(timeout: 10))
+  }
+
   func testHoldingTheMicrophoneTypesWhenTheFingerLifts() {
     app.buttons["Start dictation"].press(forDuration: 6)
     eventually("the recording's text is in the field") {
@@ -68,10 +92,10 @@ import XCTest
 
   /// With a key no company knows, and with no network either, the words arrive as they were.
   func testTheWordsAreTypedWhenAIPolishFails() {
-    app.launch()
+    reopen(app)
     app.openAIPolish()
     app.turnOnAIPolish(key: "not-a-real-key")
-    app.launch()
+    reopen(app)
     showKeyboard()
     startListening()
     app.buttons["Finish dictation"].tap()
@@ -79,7 +103,7 @@ import XCTest
       self.typed.hasPrefix("Simulator recording")
     }
     XCTAssertTrue(app.polishStatus("Typed without AI polish.").waitForExistence(timeout: 5))
-    app.launch()
+    reopen(app)
     app.openAIPolish()
     app.turnOffAIPolish()
   }
@@ -126,8 +150,7 @@ import XCTest
 
   func testClosingTheAppEndsTheRecordingAndKeepsTheWords() {
     startListening()
-    app.terminate()
-    app.launch()
+    reopen(app)
     showKeyboard()
     XCTAssertFalse(app.staticTexts["Listening"].exists)
     XCTAssertFalse(app.buttons["Finish dictation"].exists)
@@ -195,7 +218,7 @@ import XCTest
     }
     eventually("Full Access is on") { !access.isOff }
     settings.terminate()
-    app.launch()
+    reopen(app)
   }
 
   private func showKeyboard() {
@@ -220,6 +243,9 @@ import XCTest
     }
     XCTAssertTrue(dictation.waitForExistence(timeout: 10))
     eventually("the microphone key is ready") { dictation.value as? String != "Unavailable" }
+    eventually("the keyboard does not cover the field") {
+      self.practice.frame.maxY <= dictation.frame.minY
+    }
   }
 
   /// Returns as soon as the condition holds, and fails if it never does.
@@ -229,7 +255,8 @@ import XCTest
     // deadline-fallback: the signal is the condition itself, polled by XCTest
     let result = XCTWaiter.wait(for: [holds], timeout: 15)
     // On a busy Mac one look at the app can outlast the whole wait, so a last look decides.
-    XCTAssertTrue(result == .completed || condition(), "Never happened: \(what)")
+    XCTAssertTrue(
+      result == .completed || condition(), "Never happened: \(what)\n\(app.debugDescription)")
   }
 }
 

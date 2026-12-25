@@ -193,8 +193,9 @@ extension CloudPolishProvider {
     answer =
       result.didPolish
       ? result.text
-      : PolishProblem(provider: model.provider, result: result)?.explanation
-        ?? String(localized: "The answer changed what you said, so it was not used. Try again.")
+      : result.fallbackReason.map {
+        PolishProblem(provider: model.provider, reason: $0).explanation
+      }
   }
 
   private func refresh() {

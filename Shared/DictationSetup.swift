@@ -1,19 +1,26 @@
 import EnviousWisprCore
 import EnviousWisprDictation
 
-extension DictationSession {
-  /// The app and the keyboard dictate the same way. Only the microphone differs.
-  convenience init(microphone: any Microphone, owner: DictationActorKind) {
-    let words = { @Sendable in CustomDictionaryStore.words(in: appGroup) }
+/// What the app, the keyboard and the history write with. Only the microphone differs.
+enum DictationSetup {
+  private static let ownWords = { @Sendable in CustomDictionaryStore.words(in: appGroup) }
+
+  static var speech: any SpeechTranscribing {
     #if targetEnvironment(simulator)
-      let speech = SimulatorSpeech()
+      SimulatorSpeech()
     #else
-      let speech = AppleSpeech(ownWords: words)
+      AppleSpeech(ownWords: ownWords)
     #endif
+  }
+  static let cleanup = SpeechCleanup(ownWords: ownWords)
+  static let polisher = AIPolish(appGroup: appGroup)
+}
+
+extension DictationSession {
+  convenience init(microphone: any Microphone, owner: DictationActorKind) {
     self.init(
-      microphone: microphone,
-      speech: CleanedSpeech(speech, ownWords: words),
-      polisher: AIPolish(appGroup: appGroup),
+      microphone: microphone, speech: DictationSetup.speech, cleanup: DictationSetup.cleanup,
+      polisher: DictationSetup.polisher,
       journal: DictationJournal(appGroup: appGroup, owner: owner))
   }
 }

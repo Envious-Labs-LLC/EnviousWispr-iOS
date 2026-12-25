@@ -51,6 +51,10 @@ final class FakePolisher: TextPolishing {
   lazy var session = session(polisher)
 
   var store: DictationStore { DictationStore(rootURL: folder, staleAfter: 0) }
+  /// Everything saved, in the order it was said.
+  var saved: [DictationHistoryItem] {
+    get throws { try DictationHistory(store: store).items().reversed() }
+  }
 
   isolated deinit { try? FileManager.default.removeItem(at: folder) }
 
@@ -84,7 +88,8 @@ final class FakePolisher: TextPolishing {
     #expect(typed == ["We met on Tuesday."])
     #expect(session.polishProblem == nil)
     await journal.settled()
-    #expect(try store.records().isEmpty)
+    #expect(try saved.map(\.record.rawText) == ["We all met tuesday."])
+    #expect(try saved.map(\.displayText) == ["We met on Tuesday."])
   }
 
   @Test func theWordsAreTypedAnywayWhenPolishFails() async throws {
@@ -128,6 +133,7 @@ final class FakePolisher: TextPolishing {
   }
 
   @Test func theAppSaysWhyWordsItLeavesToTheKeyboardWereNotPolished() async throws {
+    journal = DictationJournal(store: store, owner: .app)
     hasField = false
     dictate()
     polisher.fail(.timedOut, keeping: "We all met tuesday.")
@@ -138,7 +144,7 @@ final class FakePolisher: TextPolishing {
     #expect(await eventually { self.session.waitingText == "Again and again." })
     #expect(session.leaveWaitingTextToTheKeyboard() == nil)
     await journal.settled()
-    #expect(try store.records().allSatisfy { $0.state == .ready })
+    #expect(try saved.map(\.status) == [.delivered, .readyToInsert])
   }
 
   @Test func theKeyboardGetsWordsOfTheAppOnlyOnceTheyArePolished() async throws {
@@ -151,7 +157,7 @@ final class FakePolisher: TextPolishing {
     #expect(await keyboard.leftovers(besides: []).texts.isEmpty)
     polisher.succeed("We met on Tuesday.")
     #expect(await eventually { self.session.phase == .idle })
-    #expect(await keyboard.leftovers(besides: []).texts.map(\.text) == ["We met on Tuesday."])
+    #expect(await keyboard.leftovers(besides: []).texts.map(\.words.text) == ["We met on Tuesday."])
   }
 
   @Test func theReasonGoesWithWordsNobodyWants() async {
@@ -222,7 +228,7 @@ final class FakePolisher: TextPolishing {
     #expect(await eventually { self.session.phase == .idle })
     #expect(typed == ["Again!"])
     await journal.settled()
-    #expect(try store.records().isEmpty)
+    #expect(try saved.map(\.displayText) == ["Again!"])
   }
 
   @Test func aKeyboardClosedWhilePolishingLeavesTheWords() async throws {
@@ -244,7 +250,7 @@ final class FakePolisher: TextPolishing {
     #expect(await eventually { self.session.waitingText == "We met on Tuesday." })
     #expect(session.phase == .idle)
     await journal.settled()
-    #expect(try store.records().map(\.finalText) == ["We met on Tuesday."])
+    #expect(try saved.map(\.displayText) == ["We met on Tuesday."])
   }
 }
 

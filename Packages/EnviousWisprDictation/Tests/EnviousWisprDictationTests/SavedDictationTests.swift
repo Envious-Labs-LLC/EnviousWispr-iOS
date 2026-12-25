@@ -62,14 +62,23 @@ import Testing
     _ answers: Result<String, SpeechFailure>..., staleAfter: TimeInterval = 0
   ) -> Keyboard { Keyboard(store(staleAfter: staleAfter), answers) }
 
-  func isEmptyOnDisk() throws -> Bool {
-    try store().records().isEmpty
-      && FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "audio").path)
-        .isEmpty
+  /// What the app's history shows, in the order it was said.
+  func history() throws -> [String] {
+    try DictationHistory(store: store()).items().reversed()
+      .filter { $0.status == .delivered }.map(\.displayText)
   }
 
-  @Test func nothingStaysOnceTheWordsAreInTheField() async throws {
-    let keyboard = keyboard(.success("Hello."))
+  func hasAudioOnDisk() throws -> Bool {
+    try !FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "audio").path)
+      .isEmpty
+  }
+
+  func isEmptyOnDisk() throws -> Bool {
+    try !hasAudioOnDisk() && DictationHistory(store: store()).items().isEmpty
+  }
+
+  @Test func onlyTheWordsStayOnceTheyAreInTheField() async throws {
+    let keyboard = keyboard(.success("Um, hello."))
     keyboard.say()
     await keyboard.saved()
     #expect(try store().records().map(\.state) == [.recording])
@@ -77,7 +86,11 @@ import Testing
     #expect(await eventually { keyboard.session.phase == .idle })
     await keyboard.saved()
     #expect(keyboard.typed == ["Hello."])
-    #expect(try isEmptyOnDisk())
+    #expect(try !hasAudioOnDisk())
+    let saved = try #require(try DictationHistory(store: store()).items().first)
+    #expect(saved.status == .delivered)
+    #expect(saved.displayText == "Hello.")
+    #expect(saved.record.rawText == "Um, hello.")
   }
 
   @Test func aWordThatArrivesWhileStoppingIsSaved() async throws {
@@ -115,7 +128,7 @@ import Testing
     #expect(second.typed == ["One. Two."])
     #expect(second.session.waitingText == nil)
     await second.saved()
-    #expect(try isEmptyOnDisk())
+    #expect(try history() == ["One.", "Two."])
 
     // The first keyboard comes back in the same process, and has nothing to offer twice.
     await first.session.recover()
@@ -147,17 +160,17 @@ import Testing
     #expect(await eventually { second.session.waitingText == "Kept. Two." })
     second.insert()
     await second.saved()
-    #expect(try isEmptyOnDisk())
+    #expect(try history() == ["Kept.", "One.", "Two."])
   }
 
-  @Test func theSavedCopyGoesOnlyAfterTheWordsAreTyped() async throws {
+  @Test func wordsAreOfferedUntilTheyAreTyped() async throws {
     let keyboard = keyboard(.success("Precious."))
     keyboard.hasField = false
     keyboard.say()
     keyboard.finish()
     #expect(await eventually { keyboard.session.waitingText != nil })
 
-    var savedWhileTyping: [String?] = []
+    var offeredWhileTyping: [String] = []
     keyboard.session.insertWaitingText { _ in
       // Whatever was asked of the journal before this moment gets the time to happen.
       let settled = DispatchSemaphore(value: 0)
@@ -166,14 +179,16 @@ import Testing
         settled.signal()
       }
       settled.wait()
-      savedWhileTyping = (try? store().records().map(\.finalText)) ?? []
+      offeredWhileTyping =
+        (try? DictationHistory(store: store()).items().filter { $0.status == .readyToInsert }
+          .map(\.displayText)) ?? []
     }
-    #expect(savedWhileTyping == ["Precious."])
+    #expect(offeredWhileTyping == ["Precious."])
     await keyboard.saved()
-    #expect(try isEmptyOnDisk())
+    #expect(try history() == ["Precious."])
   }
 
-  @Test func dismissedWordsAreRemoved() async throws {
+  @Test func dismissedWordsAreNotOfferedAgain() async throws {
     let first = keyboard(.success("Never mind."))
     first.hasField = false
     first.say()
@@ -185,7 +200,11 @@ import Testing
     second.session.forgetWaitingText()
     #expect(second.session.waitingText == nil)
     await second.saved()
-    #expect(try isEmptyOnDisk())
+    #expect(try history() == ["Never mind."])
+
+    let third = keyboard()
+    await third.session.recover()
+    #expect(third.session.waitingText == nil)
   }
 
   @Test(arguments: [true, false])
@@ -256,6 +275,22 @@ import Testing
     second.session.retry()
     #expect(await eventually { second.session.waitingText == "After the download." })
     #expect(second.speech.heardByteCounts == [96_000])
+  }
+
+  @Test func aFailedRecordingTheyClosedIsOnlyInTheHistory() async throws {
+    let first = keyboard(.failure(.unreadableAudio))
+    first.say()
+    first.finish()
+    #expect(await eventually { first.session.phase == .failed(.transcriptionFailed) })
+    first.session.cancel()
+    await first.saved()
+
+    let second = keyboard()
+    await second.session.recover()
+    #expect(second.session.phase == .idle)
+    let item = try #require(try DictationHistory(store: store()).items().first)
+    #expect(item.status == .failed)
+    #expect(item.hasSavedAudio)
   }
 
   @Test func aRecordingThatClosedTwoKeyboardsIsNotTriedAgainUnasked() async throws {

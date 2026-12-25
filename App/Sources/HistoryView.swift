@@ -1,0 +1,237 @@
+import EnviousWisprCore
+import EnviousWisprDictation
+import SwiftUI
+
+/// Everything dictated on this iPhone, until the person deletes it.
+struct HistoryView: View {
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var past = PastDictations(
+    history: DictationHistory(appGroup: appGroup), speech: DictationSetup.speech,
+    cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher)
+  @State private var search = ""
+  @State private var isDeletingAll = false
+  @State private var couldNotDelete = false
+
+  var body: some View {
+    let found = past.matching(search)
+    List {
+      ForEach(days(of: found), id: \.first?.id) { day in
+        Section {
+          ForEach(day) { item in
+            NavigationLink {
+              PastDictationView(id: item.id, past: past)
+            } label: {
+              PastDictationRow(item: item)
+            }
+          }
+          .onDelete { rows in delete(rows.map { day[$0].id }) }
+        } header: {
+          if let date = day.first?.record.createdAt { Text(Self.day.string(from: date)) }
+        }
+        .listRowBackground(Color(Palette.surface))
+      }
+    }
+    .overlay {
+      if past.all?.isEmpty == true {
+        ContentUnavailableView(
+          "Nothing dictated yet", systemImage: "text.bubble",
+          description: Text("Your dictations are kept here, on this iPhone only."))
+      } else if past.all != nil, found.isEmpty {
+        ContentUnavailableView.search(text: search)
+      }
+    }
+    .searchable(text: $search)
+    .scrollContentBackground(.hidden)
+    .background(Color(Palette.background))
+    .navigationTitle("History")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      if past.all?.isEmpty == false {
+        Button("Delete all") { isDeletingAll = true }
+          .confirmationDialog(
+            "Delete everything you dictated from this iPhone?", isPresented: $isDeletingAll,
+            titleVisibility: .visible
+          ) {
+            Button("Delete all", role: .destructive) { delete(past.all?.map(\.id) ?? []) }
+          }
+      }
+    }
+    // The keyboard adds to it while the app is away.
+    .task(id: scenePhase) { if scenePhase == .active { await past.refresh() } }
+    // So does a dictation in the app, which goes on while this page is open.
+    .onChange(of: AppDictation.shared.session.isWriting) { _, isWriting in
+      if !isWriting { Task { await past.refresh() } }
+    }
+    .alert("Not everything could be deleted", isPresented: $couldNotDelete) {
+    } message: {
+      Text("Your iPhone may be full. Free up some space, then try again.")
+    }
+  }
+
+  private static let day = {
+    let format = DateFormatter()
+    format.dateStyle = .long
+    format.doesRelativeDateFormatting = true
+    return format
+  }()
+
+  private func days(of items: [DictationHistoryItem]) -> [[DictationHistoryItem]] {
+    items.reduce(into: []) { days, item in
+      if let last = days.last?.last,
+        Calendar.current.isDate(last.record.createdAt, inSameDayAs: item.record.createdAt)
+      {
+        days[days.count - 1].append(item)
+      } else {
+        days.append([item])
+      }
+    }
+  }
+
+  private func delete(_ ids: [UUID]) {
+    Task { couldNotDelete = await !past.delete(ids) }
+  }
+}
+
+private struct PastDictationRow: View {
+  let item: DictationHistoryItem
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if item.isWritten {
+        Text(verbatim: item.displayText).lineLimit(3)
+      } else {
+        Text("Not turned into text yet").italic()
+      }
+      Group {
+        if item.status == .readyToInsert {
+          Text("\(item.time), waiting in the keyboard")
+        } else {
+          Text(item.time)
+        }
+      }
+      .font(.footnote).foregroundStyle(Color(Palette.secondaryText))
+    }
+    .accessibilityElement(children: .combine)
+  }
+}
+
+/// One dictation, and what can still be done with it.
+private struct PastDictationView: View {
+  let id: UUID
+  let past: PastDictations
+
+  @Environment(\.dismiss) private var dismiss
+  /// The words last copied, so that the button is ready again once they change.
+  @State private var copied: String?
+  @State private var note: String?
+
+  var body: some View {
+    Form {
+      if let item = past.all?.first(where: { $0.id == id }) {
+        if item.isWritten { words(of: item) } else { recording(of: item) }
+        Button("Delete", role: .destructive) {
+          Task {
+            if await past.delete([id]) {
+              dismiss()
+            } else {
+              note = String(localized: "That could not be deleted. Your iPhone may be full.")
+            }
+          }
+        }
+        .listRowBackground(Color(Palette.surface))
+      }
+    }
+    .scrollContentBackground(.hidden)
+    .background(Color(Palette.background))
+    .navigationTitle("Dictation")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+
+  @ViewBuilder private func words(of item: DictationHistoryItem) -> some View {
+    Section {
+      Text(verbatim: item.displayText)
+        .textSelection(.enabled)
+        .accessibilityIdentifier("words")
+      Button(copied == item.displayText ? "Copied" : "Copy", systemImage: "doc.on.doc") {
+        UIPasteboard.general.string = item.displayText
+        copied = item.displayText
+      }
+      if item.canBeWrittenAgain {
+        again(DictationSetup.polisher.chosenModel == nil ? "Clean up again" : "Polish again") {
+          let before = item.displayText
+          let problem = await past.writeAgain(item)
+          let after = past.all?.first { $0.id == id }?.displayText
+          note =
+            problem.map(explanation)
+            ?? (after == before ? String(localized: "The words stay the same.") : nil)
+        }
+      }
+    } header: {
+      Text(item.record.createdAt, format: .dateTime.weekday(.wide).day().month().hour().minute())
+    } footer: {
+      if let note { Text(note) }
+    }
+    .listRowBackground(Color(Palette.surface))
+    if let heard = item.record.rawText, heard != item.displayText {
+      Section("What was heard") {
+        Text(verbatim: heard).textSelection(.enabled)
+      }
+      .listRowBackground(Color(Palette.surface))
+    }
+  }
+
+  private func recording(of item: DictationHistoryItem) -> some View {
+    Section {
+      Text("This recording was not turned into text yet.")
+      if item.canRetryTranscription {
+        again("Try again") {
+          note = await past.tryAgain(item).map(explanation)
+        }
+      }
+    } header: {
+      Text(item.record.createdAt, format: .dateTime.weekday(.wide).day().month().hour().minute())
+    } footer: {
+      if let note {
+        Text(note)
+      } else if let end = item.audioExpiresAt {
+        Text("It is kept until \(end, format: .dateTime.day().month(.wide)).")
+      }
+    }
+    .listRowBackground(Color(Palette.surface))
+  }
+
+  private func again(
+    _ title: LocalizedStringKey, _ act: @escaping @MainActor () async -> Void
+  ) -> some View {
+    HStack {
+      Button(title, systemImage: "arrow.clockwise") {
+        note = nil
+        Task { await act() }
+      }
+      if past.writing.contains(id) {
+        Spacer()
+        ProgressView()
+      }
+    }
+    .disabled(past.writing.contains(id))
+  }
+
+  private func explanation(_ problem: PastDictations.Problem) -> String {
+    switch problem {
+    case .polish(let problem): problem.explanation
+    case .notSaved: String(localized: "That could not be saved. Your iPhone may be full.")
+    case .speech(.nothingHeard): String(localized: "Nothing was heard in this recording.")
+    case .speech(.languageNotReady):
+      String(localized: "Download your speech language on the first page, then try again.")
+    case .speech(.languageNotSupported): DictationSession.Problem.languageNotSupported.explanation
+    case .speech: String(localized: "That did not work.")
+    }
+  }
+}
+
+extension DictationHistoryItem {
+  fileprivate var isWritten: Bool { !displayText.isEmpty }
+  fileprivate var time: String { record.createdAt.formatted(date: .omitted, time: .shortened) }
+}
+
+#Preview { NavigationStack { HistoryView() } }

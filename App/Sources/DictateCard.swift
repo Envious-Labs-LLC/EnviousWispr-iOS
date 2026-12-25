@@ -20,6 +20,8 @@ struct DictateCard: View {
           .disabled(session.isWriting)
         if session.isRecording || session.isWriting {
           Button("Cancel", action: dictation.cancel)
+        } else if session.unfinishedAudio != nil {
+          Button("Keep in History", action: dictation.cancel)
         }
       }
       if let status {

@@ -1,12 +1,5 @@
 import Foundation
 
-public enum DictationHistoryFilter: String, Equatable, CaseIterable, Sendable {
-  case all
-  case delivered
-  case recoverable
-  case failed
-}
-
 public enum DictationHistoryStatus: String, Equatable, CaseIterable, Sendable {
   case active
   case interrupted
@@ -18,9 +11,7 @@ public enum DictationHistoryStatus: String, Equatable, CaseIterable, Sendable {
 
 public enum DictationHistoryError: Error, Equatable, Sendable {
   case noSavedAudio(UUID)
-  case noRawText(UUID)
   case invalidState(recordID: UUID, state: DictationState)
-  case recordChanged(UUID)
 }
 
 public struct DictationHistoryItem: Identifiable, Equatable, Sendable {
@@ -85,15 +76,9 @@ public final class DictationHistory: Sendable {
     self.init(store: DictationStore(rootURL: rootURL), owner: owner)
   }
 
-  public func items(
-    filter: DictationHistoryFilter = .all,
-    search: String = "",
-    includeActive: Bool = false,
-    now: Date? = nil
-  ) throws -> [DictationHistoryItem] {
+  public func items(now: Date? = nil) throws -> [DictationHistoryItem] {
     let currentNow = now ?? store.currentDate
-    let trimmedSearch = search.trimmingCharacters(in: .whitespacesAndNewlines)
-    let records = try store.records()
+    let records = try store.allRecords()
 
     var results: [DictationHistoryItem] = []
     results.reserveCapacity(records.count)
@@ -102,29 +87,9 @@ public final class DictationHistory: Sendable {
       guard let item = try buildItem(for: record, now: currentNow) else {
         continue
       }
-
-      switch filter {
-      case .all:
-        guard includeActive || item.status != .active else { continue }
-      case .delivered:
-        guard item.status == .delivered else { continue }
-      case .recoverable:
-        guard
-          item.status == .readyToInsert
-            || item.status == .interrupted
-            || item.status == .deliveryUncertain
-            || item.status == .failed
-        else {
-          continue
-        }
-      case .failed:
-        guard item.status == .failed else { continue }
-      }
-
-      if !trimmedSearch.isEmpty && !matchesSearch(item.record, query: trimmedSearch) {
+      guard item.status != .active else {
         continue
       }
-
       results.append(item)
     }
 
@@ -182,114 +147,13 @@ public final class DictationHistory: Sendable {
     return (claim: claim, audio: audio, language: claimedRecord.language)
   }
 
-  public func reclean(id: UUID, cleanup: TextCleanup) throws -> DictationRecord {
-    guard let preRecord = try store.record(id: id) else {
-      throw DictationStoreError.recordNotFound(id)
-    }
-    guard preRecord.state == .ready || preRecord.state == .delivered else {
-      throw DictationHistoryError.invalidState(recordID: id, state: preRecord.state)
-    }
-    guard let raw = preRecord.rawText,
-      !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else {
-      throw DictationHistoryError.noRawText(id)
-    }
-
-    let claim = try store.claim(id: id, owner: owner)
-    guard let claimedRecord = try store.record(id: id) else {
-      throw DictationStoreError.recordNotFound(id)
-    }
-    guard claimedRecord.state == .ready || claimedRecord.state == .delivered else {
-      throw DictationHistoryError.invalidState(recordID: id, state: claimedRecord.state)
-    }
-    guard let claimedRaw = claimedRecord.rawText,
-      !claimedRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else {
-      throw DictationHistoryError.noRawText(id)
-    }
-
-    let cleaned = cleanup.clean(claimedRaw)
-    try store.updateFinalText(cleaned, claim: claim)
-
-    guard let updated = try store.record(id: id) else {
-      throw DictationStoreError.recordNotFound(id)
-    }
-    return updated
-  }
-
-  public func repolish(
-    id: UUID,
-    client: CloudPolishClient,
-    configuration: CloudPolishConfiguration,
-    cleanup: TextCleanup? = nil
-  ) async throws -> (record: DictationRecord, polishResult: CloudPolishResult) {
-    guard let initialRecord = try store.record(id: id) else {
-      throw DictationStoreError.recordNotFound(id)
-    }
-    guard initialRecord.state == .ready || initialRecord.state == .delivered else {
-      throw DictationHistoryError.invalidState(recordID: id, state: initialRecord.state)
-    }
-    guard let initialRaw = initialRecord.rawText,
-      !initialRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else {
-      throw DictationHistoryError.noRawText(id)
-    }
-
-    let baseText = cleanup?.clean(initialRaw) ?? initialRaw
-    let polishResult = await client.polish(baseText, configuration: configuration)
-
-    guard polishResult.fallbackReason != .cancelled, polishResult.didPolish || cleanup != nil else {
-      guard let currentRecord = try store.record(id: id) else {
-        throw DictationStoreError.recordNotFound(id)
-      }
-      return (record: currentRecord, polishResult: polishResult)
-    }
-
-    let updated = try store.commitRepolish(
-      polishResult.text,
-      expected: initialRecord,
-      owner: owner
-    )
-    return (record: updated, polishResult: polishResult)
-  }
-
-  public func markDelivered(claim: DictationClaim) throws {
-    try store.finishDelivery(claim: claim)
-  }
-
-  public func markDelivered(claim: DictationClaim, raw: String, final: String) throws {
-    try store.finishDelivery(claim: claim, raw: raw, final: final)
-  }
-
   public func delete(id: UUID, forceActiveDeliveryDeletion: Bool = false) throws {
-    let claim = try store.claim(
-      id: id,
-      owner: owner,
-      forceUserDeliveryRecovery: forceActiveDeliveryDeletion
-    )
-    try store.cancel(claim: claim)
+    try store.deleteRecord(id: id, forceActiveDeliveryDeletion: forceActiveDeliveryDeletion)
   }
 
   @discardableResult
-  public func clearDelivered() throws -> Int {
-    let records = try store.records()
-    var deletedCount = 0
-
-    for record in records where record.state == .delivered {
-      do {
-        let claim = try store.claim(id: record.id, owner: owner)
-        try store.cancel(claim: claim)
-        deletedCount += 1
-      } catch DictationStoreError.recordNotFound {
-        continue
-      } catch DictationStoreError.activeRecordLockedByAnotherOwner,
-        DictationStoreError.deliveryRecoveryRequiresExplicitForce
-      {
-        continue
-      }
-    }
-
-    return deletedCount
+  public func deleteAll(now: Date? = nil) throws -> Int {
+    try store.deleteAllNonActive(now: now)
   }
 
   @discardableResult
@@ -303,6 +167,16 @@ public final class DictationHistory: Sendable {
     for record: DictationRecord,
     now currentNow: Date
   ) throws -> DictationHistoryItem? {
+    let status = status(for: record, now: currentNow)
+    if record.state == .delivered {
+      return DictationHistoryItem(
+        record: record,
+        status: status,
+        hasSavedAudio: false,
+        audioExpiresAt: nil
+      )
+    }
+
     let pieces: [URL]
     do {
       pieces = try store.audioPieceURLs(id: record.id)
@@ -311,7 +185,6 @@ public final class DictationHistory: Sendable {
     }
 
     let hasSavedAudio = !pieces.isEmpty
-    let status = status(for: record, now: currentNow)
     let audioExpiresAt: Date? =
       (record.state == .failed && hasSavedAudio)
       ? record.updatedAt.addingTimeInterval(store.retentionInterval)
@@ -342,18 +215,5 @@ public final class DictationHistory: Sendable {
     case .failed:
       return .failed
     }
-  }
-
-  private func matchesSearch(_ record: DictationRecord, query: String) -> Bool {
-    if let finalText = record.finalText, finalText.localizedStandardContains(query) {
-      return true
-    }
-    if let rawText = record.rawText, rawText.localizedStandardContains(query) {
-      return true
-    }
-    if let failureReason = record.failureReason, failureReason.localizedStandardContains(query) {
-      return true
-    }
-    return false
   }
 }

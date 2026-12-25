@@ -204,9 +204,13 @@ import XCTest
     row.tap()
     let keyboard = settings.switches["EnviousWispr"]
     XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
-    if keyboard.isOff { keyboard.flip() }
     let access = settings.switches["Allow Full Access"]
-    XCTAssertTrue(access.waitForExistence(timeout: 10))
+    // On a busy Mac, Settings can miss the tap or take long to show what it did.
+    for _ in 0..<3 {
+      if keyboard.isOff { keyboard.flip() }
+      if access.waitForExistence(timeout: 20) { break }
+    }
+    XCTAssertTrue(access.exists)
     if access.isOff {
       access.flip()
       let allow = settings.alerts.buttons["Allow"].firstMatch

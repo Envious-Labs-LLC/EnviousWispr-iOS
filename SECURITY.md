@@ -1,0 +1,22 @@
+# Security policy
+
+## Supported versions
+
+EnviousWispr for iPhone is pre-release. Once builds are published, active TestFlight and App Store releases will receive security fixes; local experiments and superseded builds are not supported releases. A stable supported-version table will be published before public release.
+
+## Report a vulnerability privately
+
+Use [GitHub private vulnerability reporting](https://github.com/Envious-Labs-LLC/EnviousWispr-iOS/security/advisories/new).
+Do not open a public issue for a suspected vulnerability. Include the affected version or build, iOS version, device model, affected component, impact, and sanitized reproduction steps.
+
+Do not include dictated or polished text, audio clips, credentials, API keys, private file paths, device identifiers, raw diagnostics, or crash dumps. If the maintainer needs a sensitive artifact, agree on a private minimum-data transfer method first. Never test against another person's account, device, data, or service without authorization.
+
+## Security boundaries
+
+- Voice audio must remain local on the device.
+- Cloud AI polish is direct BYOK and may send text only after explicit provider selection by the user.
+- API keys and sensitive secrets belong in the iOS Keychain, never in `UserDefaults`, shared App Group files, or logs.
+- Telemetry must be consented, content-free, and strictly schema allowlisted.
+- Custom Keyboard Extension sandboxing and memory limits must not be bypassed; microphone capture belongs exclusively in the containing app.
+
+This file is a reporting and engineering policy, not a warranty or response-time SLA.

@@ -1,0 +1,68 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Xcode, SwiftPM, and project generation
+DerivedData/
+.derivedData/
+Derived/
+*.xcodeproj/
+*.xcworkspace
+xcuserdata/
+*.xcresult
+.build/
+.swiftpm/
+build/
+*.ipa
+*.dSYM
+*.dSYM.zip
+*.mobileprovision
+*.p12
+*.cer
+.cache/
+
+# Editors and Python
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+**/__pycache__/
+**/*.pyc
+.venv/
+venv/
+
+# Private local operating harness (not part of the public product).
+# Directory forms are ignored alongside file forms so nothing private slips through.
+.claude/
+CLAUDE.md
+CLAUDE/
+AGENTS.md
+AGENTS/
+.mcp.json
+.mcp/
+.codex/
+.codex-out/
+.impeccable/
+.validation/
+.scratch/
+docs/internal/
+*.db
+
+# Secrets, local models, audio fixtures, and scratch artifacts
+.env
+.env.*
+!.env.example
+.enviouswispr-keys/
+/Models/
+*.mlmodel
+*.mlpackage
+*.mlmodelc/
+*.gguf
+*.bin
+*.onnx
+.repro-clips/
+/artifacts/
+logs/*.log
+/*.png

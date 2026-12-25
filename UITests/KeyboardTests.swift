@@ -62,7 +62,8 @@ import XCTest
   private func turnOnKeyboard() {
     app.buttons["Open Settings"].firstMatch.tap()
     let row = settings.buttons["Keyboards"]
-    XCTAssertTrue(row.waitForExistence(timeout: 30))
+    if !row.waitForExistence(timeout: 10) { findOurPageByHand() }
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
     row.tap()
     let keyboard = settings.switches["EnviousWispr"]
     XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
@@ -78,6 +79,16 @@ import XCTest
     eventually("Full Access is on") { !access.isOff }
     settings.terminate()
     app.launch()
+  }
+
+  /// On a new iPhone iOS can open the main Settings page instead of ours.
+  private func findOurPageByHand() {
+    let apps = settings.buttons["Apps"]
+    for _ in 0..<6 where !apps.isHittable { settings.swipeUp() }
+    apps.tap()
+    let ours = settings.buttons["EnviousWispr"].firstMatch
+    XCTAssertTrue(ours.waitForExistence(timeout: 10))
+    ours.tap()
   }
 
   private func showKeyboard() {

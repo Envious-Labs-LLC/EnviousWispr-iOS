@@ -26,7 +26,7 @@ struct SetupView: View {
           step(
             "Keyboard", isDone: fullAccessSeen,
             detail:
-              "In Settings, tap Keyboards, turn on EnviousWispr, then turn on Allow Full Access. iOS needs Full Access before a keyboard can use the microphone.",
+              "In Settings, tap Keyboards, turn on EnviousWispr, then turn on Allow Full Access. iOS needs Full Access before a keyboard can use the microphone. If you land on the main Settings page, tap Apps, then EnviousWispr.",
             action: "Open Settings", perform: openSettings)
           if language != .ready { languageStep }
           practiceField

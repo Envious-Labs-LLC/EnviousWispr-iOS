@@ -23,6 +23,10 @@ import XCTest
     showKeyboard()
   }
 
+  func testSetupShowsThatTheKeyboardIsOn() {
+    eventually("the step is done") { self.app.staticTexts["Keyboard, Done"].exists }
+  }
+
   func testTypingIsCorrectedAndDictationFollowsIt() {
     for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
     eventually("the misspelling was put right") { self.typed == "The " }

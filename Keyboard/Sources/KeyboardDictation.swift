@@ -23,6 +23,7 @@ import UIKit
     if self.keyboard !== keyboard { endRecording() }
     self.keyboard = keyboard
     guard keyboard.hasFullAccess else { return }
+    KeyboardSetup.markDone()
     if let microphone {
       microphone.move(to: keyboard.view)
     } else {
@@ -92,7 +93,7 @@ import UIKit
     self.microphone = microphone
     self.session = session
     // The person may dictate with the Action button while this keyboard is up.
-    WordsWaiting.whenAnnounced { [weak session] in Task { await session?.recover() } }
+    Announcement.wordsWaiting.whenPosted { [weak session] in Task { await session?.recover() } }
   }
 
   /// False when the field the recording began in is gone.

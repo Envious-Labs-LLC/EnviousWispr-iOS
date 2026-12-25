@@ -7,6 +7,8 @@ struct WaitingText: Sendable, Equatable {
   var claim: DictationClaim?
   /// False when only this process has the words. The claim is then their recording.
   var isSaved = false
+  /// Why they were not polished, to say once they are typed.
+  var polishProblem: PolishProblem?
 }
 
 /// Saves a dictation while it happens, in the folder the app and the keyboard share, because iOS
@@ -89,10 +91,14 @@ public actor DictationJournal {
     }
   }
 
-  /// The words as they are before AI polish, which can take seconds.
+  /// The words as they are before AI polish, which can take seconds. The app keeps its recording
+  /// instead: a keyboard may be on screen, and would offer the draft next to the words before it.
   nonisolated func saveDraft(_ text: String) {
     inOrder { journal in
-      if let current = journal.current {
+      guard let current = journal.current else { return }
+      if journal.owner.kind == .app {
+        try? journal.store.heartbeat(claim: current)
+      } else {
         try? journal.store.saveText(raw: text, final: text, claim: current)
       }
     }
@@ -104,11 +110,21 @@ public actor DictationJournal {
     guard let current else { return WaitingText(text: text) }
     do {
       try store.saveText(raw: text, final: text, claim: current)
+      if owner.kind == .app { forgetWordsOfTheApp(before: current.recordID) }
       return WaitingText(text: text, claim: current, isSaved: true)
     } catch DictationStoreError.staleClaim, DictationStoreError.recordNotFound {
       return nil
     } catch {
       return WaitingText(text: text, claim: current)
+    }
+  }
+
+  /// The app puts what was said on the clipboard, and that holds only the last thing. The keyboard
+  /// must not offer more, or it would type again what the person has pasted.
+  private func forgetWordsOfTheApp(before newest: UUID) {
+    for record in (try? store.records()) ?? []
+    where record.id != newest && record.state == .ready && record.owner.kind == .app {
+      try? store.cancel(claim: DictationClaim(record))
     }
   }
 
@@ -139,14 +155,11 @@ public actor DictationJournal {
     let records = ((try? store.records()) ?? []).reversed().filter {
       $0.id != current?.recordID && !mine.contains($0.id)
     }
-    // The claim it has now: removing it must not need room for a new one.
     let texts = records.compactMap { record -> WaitingText? in
       guard record.state == .ready, let text = record.finalText else { return nil }
       return WaitingText(
         text: text,
-        claim: DictationClaim(
-          recordID: record.id, owner: record.owner, claimNumber: record.claimNumber),
-        isSaved: true)
+        claim: DictationClaim(record), isSaved: true)
     }
 
     let unfinished = records.filter { $0.state == .recording || $0.state == .captured }
@@ -196,5 +209,12 @@ public actor DictationJournal {
     _ work: @escaping @Sendable (isolated DictationJournal) -> Void
   ) {
     queue.async { self.assumeIsolated(work) }
+  }
+}
+
+extension DictationClaim {
+  /// The claim a record has now: removing it must not need room for a new one.
+  fileprivate init(_ record: DictationRecord) {
+    self.init(recordID: record.id, owner: record.owner, claimNumber: record.claimNumber)
   }
 }

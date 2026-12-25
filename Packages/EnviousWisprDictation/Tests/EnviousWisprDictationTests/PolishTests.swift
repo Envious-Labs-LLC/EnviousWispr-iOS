@@ -112,6 +112,48 @@ final class FakePolisher: TextPolishing {
     #expect(session.polishProblem?.reason == .timedOut)
   }
 
+  @Test func theReasonIsNotLostWhenMoreWordsJoinTheWait() async {
+    hasField = false
+    dictate()
+    polisher.fail(.timedOut, keeping: "We all met tuesday.")
+    #expect(await eventually { self.session.waitingText != nil })
+    dictate()
+    polisher.succeed("Again and again.", time: 1)
+    #expect(
+      await eventually { self.session.waitingText == "We all met tuesday. Again and again." })
+    await session.recover()
+    session.insertWaitingText { typed.append($0) }
+    #expect(typed == ["We all met tuesday. Again and again."])
+    #expect(session.polishProblem?.reason == .timedOut)
+  }
+
+  @Test func theAppSaysWhyWordsItLeavesToTheKeyboardWereNotPolished() async throws {
+    hasField = false
+    dictate()
+    polisher.fail(.timedOut, keeping: "We all met tuesday.")
+    #expect(await eventually { self.session.waitingText != nil })
+    #expect(session.leaveWaitingTextToTheKeyboard()?.reason == .timedOut)
+    dictate()
+    polisher.succeed("Again and again.", time: 1)
+    #expect(await eventually { self.session.waitingText == "Again and again." })
+    #expect(session.leaveWaitingTextToTheKeyboard() == nil)
+    await journal.settled()
+    #expect(try store.records().allSatisfy { $0.state == .ready })
+  }
+
+  @Test func theKeyboardGetsWordsOfTheAppOnlyOnceTheyArePolished() async throws {
+    journal = DictationJournal(store: store, owner: .app)
+    let keyboard = DictationJournal(store: store, owner: .keyboard)
+    hasField = false
+    dictate()
+    #expect(await eventually { self.session.phase == .polishing })
+    await journal.settled()
+    #expect(await keyboard.leftovers(besides: []).texts.isEmpty)
+    polisher.succeed("We met on Tuesday.")
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(await keyboard.leftovers(besides: []).texts.map(\.text) == ["We met on Tuesday."])
+  }
+
   @Test func theReasonGoesWithWordsNobodyWants() async {
     hasField = false
     dictate()

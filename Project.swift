@@ -50,12 +50,16 @@ let project = Project(
             "UIInterfaceOrientationLandscapeRight",
           ],
           "ITSAppUsesNonExemptEncryption": false,
+          "NSSupportsLiveActivities": true,
+          // A dictation started outside the app goes on while another app is on screen.
+          "UIBackgroundModes": ["audio"],
         ]) { _, new in new }),
-      sources: ["App/Sources/**", "Shared/**"],
+      sources: ["App/Sources/**", "Shared/**", "Widgets/Shared/**"],
       resources: ["App/Resources/**", "THIRD_PARTY_NOTICES.md"],
       entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
       dependencies: [
         .target(name: "EnviousWisprKeyboard"),
+        .target(name: "EnviousWisprWidgets"),
         .package(product: "EnviousWisprCore"),
         .package(product: "EnviousWisprDictation"),
       ]
@@ -88,6 +92,21 @@ let project = Project(
         .package(product: "EnviousWisprDictation"),
         .package(product: "EnviousWisprKeyboardKit"),
       ]
+    ),
+    .target(
+      name: "EnviousWisprWidgets",
+      destinations: [.iPhone],
+      product: .appExtension,
+      bundleId: "\(appID).widgets",
+      deploymentTargets: .iOS("26.0"),
+      infoPlist: .extendingDefault(
+        with: [
+          "CFBundleDisplayName": "EnviousWispr",
+          "CFBundleShortVersionString": "$(MARKETING_VERSION)",
+          "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+          "NSExtension": ["NSExtensionPointIdentifier": "com.apple.widgetkit-extension"],
+        ]),
+      sources: ["Widgets/**", "Shared/Palette.swift"]
     ),
     .target(
       name: "EnviousWisprUITests",

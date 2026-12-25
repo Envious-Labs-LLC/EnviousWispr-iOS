@@ -21,9 +21,12 @@ import Testing
     /// Whether the field the recording began in is still there.
     var hasField = true
 
-    init(_ store: DictationStore, _ answers: [Result<String, SpeechFailure>]) {
+    init(
+      _ store: DictationStore, _ answers: [Result<String, SpeechFailure>],
+      owner: DictationActorKind = .keyboard
+    ) {
       speech = FakeSpeech(answers)
-      journal = DictationJournal(store: store, owner: .keyboard)
+      journal = DictationJournal(store: store, owner: owner)
       session = DictationSession(
         microphone: microphone, speech: speech, journal: journal,
         pause: { [pause] in try await pause($0) })
@@ -117,6 +120,34 @@ import Testing
     // The first keyboard comes back in the same process, and has nothing to offer twice.
     await first.session.recover()
     #expect(await eventually { first.session.waitingText == nil })
+  }
+
+  /// The app copies what was said to the clipboard, which holds only the last thing.
+  @Test func theKeyboardOffersOnlyTheLastWordsSaidInTheApp() async throws {
+    let first = keyboard(.success("Kept."))
+    first.hasField = false
+    first.say()
+    first.finish()
+    #expect(await eventually { first.session.waitingText == "Kept." })
+    await first.saved()
+
+    let app = Keyboard(store(), [.success("One."), .success("Two.")], owner: .app)
+    app.hasField = false
+    for text in ["One.", "Two."] {
+      app.say()
+      app.finish()
+      #expect(await eventually { app.session.waitingText == text })
+      #expect(app.session.leaveWaitingTextToTheKeyboard() == nil)
+      #expect(app.session.waitingText == nil)
+    }
+    await app.saved()
+
+    let second = keyboard()
+    await second.session.recover()
+    #expect(await eventually { second.session.waitingText == "Kept. Two." })
+    second.insert()
+    await second.saved()
+    #expect(try isEmptyOnDisk())
   }
 
   @Test func theSavedCopyGoesOnlyAfterTheWordsAreTyped() async throws {

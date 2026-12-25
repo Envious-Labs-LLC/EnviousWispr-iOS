@@ -1,0 +1,132 @@
+import ActivityKit
+import SwiftUI
+import WidgetKit
+
+struct DictationActivityWidget: Widget {
+  var body: some WidgetConfiguration {
+    ActivityConfiguration(for: DictationActivity.self) { context in
+      // No tint: iOS puts buttons of its own on it, which are hard to read on ours.
+      StatusRow(status: Status(context)).padding(16)
+    } dynamicIsland: { context in
+      let status = Status(context)
+      return DynamicIsland {
+        DynamicIslandExpandedRegion(.bottom) { StatusRow(status: status) }
+      } compactLeading: {
+        StatusIcon(status: status)
+      } compactTrailing: {
+        if let since = status.listeningSince {
+          Elapsed(since: since).frame(maxWidth: 44)
+        }
+      } minimal: {
+        StatusIcon(status: status)
+      }
+      .keylineTint(Color(Palette.accent))
+    }
+  }
+}
+
+private struct StatusRow: View {
+  let status: Status
+
+  var body: some View {
+    HStack(spacing: 12) {
+      StatusIcon(status: status).font(.title2)
+      StatusText(status: status)
+      if status.canFinish { FinishButton().fixedSize() }
+    }
+  }
+}
+
+/// A state in words and pictures.
+private struct Status {
+  let title: LocalizedStringKey
+  let detail: String?
+  let icon: String
+  var listeningSince: Date?
+  var canFinish = false
+
+  init(_ context: ActivityViewContext<DictationActivity>) {
+    guard !context.isStale else {
+      // Only a dictation whose app iOS has closed is ever left standing.
+      title = "Dictation ended"
+      detail = String(localized: "What you said is saved in the EnviousWispr keyboard.")
+      icon = "mic.slash.fill"
+      return
+    }
+    switch context.state {
+    case .starting:
+      title = "Starting"
+      detail = nil
+      icon = "mic"
+    case .listening(let since):
+      title = "Listening"
+      detail = nil
+      icon = "mic.fill"
+      listeningSince = since
+      canFinish = true
+    case .writing:
+      title = "Writing"
+      detail = nil
+      icon = "ellipsis"
+    case .ready(let isCopied, let note):
+      title = isCopied ? "Copied" : "Your words are ready"
+      detail =
+        note
+        ?? (isCopied
+          ? String(localized: "Paste your words, or tap Insert in the EnviousWispr keyboard.")
+          : String(localized: "Tap Insert in the EnviousWispr keyboard."))
+      icon = "checkmark"
+    case .failed(let message):
+      title = "No text"
+      detail = message
+      icon = "exclamationmark"
+    }
+  }
+}
+
+private struct StatusIcon: View {
+  let status: Status
+
+  var body: some View {
+    Image(systemName: status.icon)
+      .foregroundStyle(Color(Palette.accent))
+      .accessibilityLabel(status.title)
+  }
+}
+
+private struct StatusText: View {
+  let status: Status
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(status.title).font(.headline)
+      if let since = status.listeningSince {
+        Elapsed(since: since).font(.subheadline)
+      } else if let detail = status.detail {
+        Text(detail).font(.subheadline).lineLimit(3)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+private struct Elapsed: View {
+  let since: Date
+
+  var body: some View {
+    Text(
+      timerInterval: since...since.addingTimeInterval(DictationActivity.longest),
+      countsDown: false
+    )
+    .monospacedDigit()
+  }
+}
+
+private struct FinishButton: View {
+  var body: some View {
+    Button(intent: FinishDictationIntent()) { Label("Stop", systemImage: "stop.fill") }
+      .buttonStyle(.borderedProminent)
+      .tint(Color(Palette.accent))
+      .foregroundStyle(Color(Palette.onAccent))
+  }
+}

@@ -27,7 +27,7 @@ jobs:
       - name: Check formatting
         run: >-
           xcrun swift-format lint --recursive --strict
-          App Keyboard Shared UITests Packages Project.swift Tuist.swift
+          App Keyboard Shared Widgets UITests Packages Project.swift Tuist.swift
       - name: Test the shared packages
         run: scripts/test-packages.sh
 

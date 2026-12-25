@@ -45,8 +45,6 @@ import Observation
 
   /// Oldest first.
   private var waiting: [WaitingText] = []
-  /// Why the newest of them were not polished, to say once they are typed.
-  @ObservationIgnored private var waitingPolishProblem: PolishProblem?
 
   /// Puts the text where the person is writing. False when that place is gone: the words wait.
   @ObservationIgnored public var deliver: ((String) -> Bool)?
@@ -171,7 +169,7 @@ import Observation
   public func insertWaitingText(_ type: (String) -> Void) {
     guard let waitingText else { return }
     type(waitingText)
-    let problem = waitingPolishProblem
+    let problem = waiting.compactMap(\.polishProblem).last
     forgetWaitingText()
     polishProblem = problem
   }
@@ -179,7 +177,13 @@ import Observation
   public func forgetWaitingText() {
     journal?.remove(waiting.compactMap(\.claim))
     waiting = []
-    waitingPolishProblem = nil
+  }
+
+  /// For the app, which has put the words on the clipboard: only their saved copy stays, and the
+  /// keyboard offers it. Says why the newest were not polished.
+  public func leaveWaitingTextToTheKeyboard() -> PolishProblem? {
+    defer { waiting = [] }
+    return waiting.last?.polishProblem
   }
 
   /// Brings back what an earlier keyboard or app was closed on: words nobody took, and a recording
@@ -205,6 +209,11 @@ import Observation
       found = await journal.leftovers(besides: Set(unsaved.compactMap(\.claim?.recordID)))
       found.texts += unsaved
     } while before != waiting
+    // The saved copies do not say why they were not polished.
+    for index in found.texts.indices where found.texts[index].isSaved {
+      let id = found.texts[index].claim?.recordID
+      found.texts[index].polishProblem = before.first { $0.claim?.recordID == id }?.polishProblem
+    }
     waiting = found.texts
     if let id = found.recording {
       if phase == .idle { await takeUp(id, from: journal) } else { mustLookAgain = true }
@@ -337,9 +346,9 @@ import Observation
       journal?.remove([kept?.claim].compactMap(\.self))
       return
     }
-    if let kept {
+    if var kept {
+      kept.polishProblem = problem
       waiting.append(kept)
-      waitingPolishProblem = problem
     }
     phase = .idle
   }

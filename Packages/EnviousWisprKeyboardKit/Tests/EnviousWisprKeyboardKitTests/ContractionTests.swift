@@ -32,6 +32,7 @@ final class ContractionTests: XCTestCase {
     "I'll text you when I land", "we're out of milk", "it's such a nice day",
     "I guess we'll find out", "it's cold and rainy", "it's funny how", "it's weird that",
     "it's late so", "can you believe it's already december",
+    "it's good to see you", "i thought we're all set",
   ]
 
   private static let needNone = [
@@ -50,7 +51,9 @@ final class ContractionTests: XCTestCase {
     "he is doing really well", "where were we", "we were on our way",
     "they were still at the office", "its own rules apply", "every child has its right to exist",
     "the company keeps its cool when asked", "the sink and its hot and cold taps",
-    "the report and its present findings",
+    "the report and its present findings", "the team did its best to win",
+    "the band saved its best for last", "i think its good points outweigh the bad",
+    "the people we thought were all set needed more time",
   ]
 
   func testSentencesThatNeedTheApostropheGetIt() throws {

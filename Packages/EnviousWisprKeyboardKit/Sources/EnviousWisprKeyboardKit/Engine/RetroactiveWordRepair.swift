@@ -638,7 +638,6 @@ extension TypingEngine {
         of: earlier.text, before: String(earlier.before.dropLast()), middle: finished.text,
         next: nextWord, field: field, autocorrectionType: target.autocorrectionType),
       fixed != earlier.text,
-      !retroactiveRepair.isSuppressed(wrong: earlier.text, right: fixed),
       let verified = canRewriteFinishedWord(
         finished, changing: earlier, plainToken: plainToken, ending: ending, before: before)
     else { return nil }

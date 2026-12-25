@@ -6,11 +6,11 @@ import Foundation
 extension AutocorrectEngine {
   /// After these, "its" owns what follows ("on its way", "got its first update").
   private static let itsOwnedAfter: Set<String> = [
-    "about", "at", "blew", "blows", "by", "despite", "during", "earned", "earns", "for", "found",
-    "from", "gave", "gets", "gives", "got", "had", "has", "hate", "hated", "hates", "in", "into",
-    "keeps", "kept", "liked", "lose", "loses", "lost", "love", "loved", "loves", "made", "makes",
-    "miss", "missed", "misses", "of", "on", "reached", "reaches", "showed", "shows", "takes", "to",
-    "took", "with", "within", "without",
+    "about", "at", "blew", "blows", "by", "despite", "did", "do", "does", "doing", "during",
+    "earned", "earns", "for", "found", "from", "gave", "gets", "gives", "got", "had", "has",
+    "hate", "hated", "hates", "in", "into", "keeps", "kept", "liked", "lose", "loses", "lost",
+    "love", "loved", "loves", "made", "makes", "miss", "missed", "misses", "of", "on", "reached",
+    "reaches", "showed", "shows", "takes", "to", "took", "with", "within", "without",
   ]
 
   /// No thing that is owned starts with these, so "its" before one is "it's".
@@ -23,8 +23,8 @@ extension AutocorrectEngine {
 
   /// After a thinking verb or "because" and the like, these say what "it" is.
   private static let itIsPredicates: Set<String> = [
-    "broken", "cool", "done", "fine", "good", "great", "happening", "important", "impossible",
-    "late", "ok", "okay", "over", "possible", "ready",
+    "broken", "cool", "done", "fine", "great", "happening", "important", "impossible", "late",
+    "ok", "okay", "over", "possible", "ready",
   ]
 
   /// These say what "it" is before punctuation ("its fine.") or a word in
@@ -153,8 +153,9 @@ extension AutocorrectEngine {
     "thursday", "tuesday", "wednesday", "winter",
   ]
 
-  /// "its time to" is "it's" only where a clause starts: "cut its time to market".
-  private static let timeStarts: Set<String> = [
+  /// "its time to" and "its best to" are "it's" only where a clause starts: "cut its
+  /// time to market", "saved its best for last".
+  private static let clauseStarts: Set<String> = [
     "actually", "although", "and", "because", "believe", "but", "cause", "finally", "guess", "hey",
     "hope", "if", "like", "maybe", "no", "now", "oh", "ok", "okay", "since", "so", "sorry", "then",
     "think", "though", "unless", "until", "wait", "well", "when", "while", "yeah", "yes",
@@ -175,6 +176,7 @@ extension AutocorrectEngine {
     {
       return true
     }
+    if next == "best", !(previous.map(clauseStarts.contains) ?? true) { return false }
     return beforeMark
       && (itIsAdjectives.contains(next) || itIsPredicates.contains(next)
         || itIsAtTheEnd.contains(next))
@@ -183,8 +185,8 @@ extension AutocorrectEngine {
   /// The same two words on: `middle` alone did not settle it, and `third` now follows.
   static func itsIsItIs(previous: String?, middle: String, third: String) -> Bool {
     if let previous, itsOwnedAfter.contains(previous) { return false }
-    let startsClause = previous.map(timeStarts.contains) ?? true
-    if middle == "time", !startsClause { return false }
+    let startsClause = previous.map(clauseStarts.contains) ?? true
+    if middle == "time" || middle == "best", !startsClause { return false }
     let joinsTwo = third == "and" && !(previous.map(andStarts.contains) ?? true)
     if describingWords.contains(middle), !joinsTwo, !(middle == "cold" && third == "in"),
       afterAdjective.contains(third) || smallWords.contains(third)

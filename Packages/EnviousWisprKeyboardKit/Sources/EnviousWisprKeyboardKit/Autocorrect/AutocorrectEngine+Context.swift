@@ -396,7 +396,9 @@ extension AutocorrectEngine {
         Self.itsIsItIs(
           earlier: around.earlier, previous: around.previous, next: nextWord,
           beforeMark: beforeMark,
-          opensClause: Self.opensClause(earlier: around.earlier, previous: around.previous))
+          // "its" is never a subject, so a thinking verb anywhere opens its clause.
+          opensClause: Self.opensClause(
+            earlier: around.earlier, previous: around.previous, inFirstClause: true))
           ? "it's" : nil
       // Put in at the space, and the next word shows the bare one was meant.
       case "let's": Self.letsObjects.contains(nextWord) ? "lets" : nil
@@ -439,7 +441,9 @@ extension AutocorrectEngine {
     } else {
       let startsClause =
         around.startsSentence || around.lead != nil
-        || Self.opensClause(earlier: around.earlier, previous: around.previous)
+        || Self.opensClause(
+          earlier: around.earlier, previous: around.previous,
+          inFirstClause: around.inFirstClause)
       choice =
         startsClause ? Self.clauseContraction(for: lower, middle: second, third: third) : nil
     }

@@ -84,15 +84,13 @@ extension AutocorrectEngine {
     "take", "tell", "told", "want",
   ]
 
-  /// "told him", "told them": what was said follows.
-  private static func saidTo(earlier: String?, previous: String?) -> Bool {
-    previous.map(toldPeople.contains) == true && earlier.map(tellingVerbs.contains) == true
-  }
-
-  /// Whether a new clause begins after `previous`, in any part of the sentence.
-  static func opensClause(earlier: String?, previous: String?) -> Bool {
-    saidTo(earlier: earlier, previous: previous)
-      || previous.map { clauseOpeners.contains($0) || thinkingVerbs.contains($0) } == true
+  /// Whether a new clause begins after `previous`. `inFirstClause` says that `previous` is
+  /// the sentence's first or second word, where a thinking verb opens one.
+  static func opensClause(earlier: String?, previous: String?, inFirstClause: Bool) -> Bool {
+    let toldSomeone =
+      previous.map(toldPeople.contains) == true && earlier.map(tellingVerbs.contains) == true
+    return toldSomeone || previous.map(clauseOpeners.contains) == true
+      || inFirstClause && previous.map(thinkingVerbs.contains) == true
   }
 
   /// "we're" or "we'll" for the word two back, now that "all set" or "figure it" follows it at
@@ -117,9 +115,8 @@ extension AutocorrectEngine {
     for word: String, earlier: String?, previous: String?, next: String, startsSentence: Bool,
     inFirstClause: Bool, lead: String?
   ) -> String? {
-    let opensClause =
-      saidTo(earlier: earlier, previous: previous) || previous.map(clauseOpeners.contains) == true
-      || inFirstClause && previous.map(thinkingVerbs.contains) == true
+    let opensClause = opensClause(
+      earlier: earlier, previous: previous, inFirstClause: inFirstClause)
     switch word {
     case "were":
       guard !pronouns.contains(next) else { return nil }

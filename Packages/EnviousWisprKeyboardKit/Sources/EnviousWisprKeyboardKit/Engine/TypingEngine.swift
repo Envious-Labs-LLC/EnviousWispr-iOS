@@ -93,6 +93,8 @@ final class TypingEngine {
   var tokenTaps: [CGPoint?] = []
   /// The word before the one being typed, while it may still be revised.
   var finishedWord: FinishedWord?
+  /// The second of two spaces that made a period, until the next word is finished.
+  var periodSpace: PeriodSpace?
   var retroactiveRepair = RetroactiveWordRepair.State()
 
   // MARK: - Next-letter odds

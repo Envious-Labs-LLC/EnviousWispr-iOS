@@ -331,7 +331,25 @@ extension TypingEngine {
     var at: TimeInterval
     var taps: [CGPoint]?
     var space: CGPoint?
+    /// The word's own keys and the space after it, kept when autocorrect changed its length too.
+    var tapped: TappedWord?
     var candidates: [RetroactiveWordRepair.Candidate]
+  }
+
+  struct TappedWord {
+    var typed: String
+    var taps: [CGPoint]
+    var space: CGPoint
+  }
+
+  /// `point` is where the space was tapped, `before` the text up to and with the period and its
+  /// space, `previous` the word the period went in after.
+  struct PeriodSpace {
+    var point: CGPoint
+    var before: String
+    var previous: String?
+    var at: TimeInterval
+    var document: UUID?
   }
 
   func rememberFinishedWord(typed: String?, taps: [CGPoint]?, space: CGPoint?) {
@@ -365,11 +383,15 @@ extension TypingEngine {
     let after = target.documentContextAfterInput
     let epoch = retroactiveRepair.selectionEpoch
 
+    let tapped = taps.flatMap { taps in
+      space.map { TappedWord(typed: typed, taps: taps, space: $0) }
+    }
+
     guard word.filter({ $0 != "'" }).count == typed.count else {
       finishedWord = FinishedWord(
         text: word, typed: word, before: before, rawBefore: rawBefore, rawWord: rawWord,
         previous: previous, startsSentence: startsSentence, after: after, document: doc,
-        selectionEpoch: epoch, at: now, taps: nil, space: nil, candidates: []
+        selectionEpoch: epoch, at: now, taps: nil, space: nil, tapped: tapped, candidates: []
       )
       return
     }
@@ -394,7 +416,8 @@ extension TypingEngine {
     finishedWord = FinishedWord(
       text: word, typed: typed, before: before, rawBefore: rawBefore, rawWord: rawWord,
       previous: previous, startsSentence: startsSentence, after: after, document: doc,
-      selectionEpoch: epoch, at: now, taps: taps, space: space, candidates: candidates
+      selectionEpoch: epoch, at: now, taps: taps, space: space, tapped: tapped,
+      candidates: candidates
     )
   }
 

@@ -829,6 +829,50 @@ final class AutocorrectEngineTests: XCTestCase {
     XCTAssertTrue(target.text.hasSuffix(" number cabin seven become "), target.text)
   }
 
+  /// A letter that hits the space bar's top edge right after or before the real space goes back into
+  /// its word instead of making a period ("grab. offee" is "grab coffee"). Two spaces tapped well inside
+  /// the bar always make one.
+  func testALetterOnTheSpaceBarNextToASpaceMakesNoPeriod() throws {
+    try useDecoder()
+    engine.letterOdds = engine.autocorrect.decoder?.model
+    let space = engine.layout.key(.space)!
+    func edgeSpace(under letter: Character) {
+      let key = engine.layout.key(.character(String(letter)))!.frame
+      tap(at: CGPoint(x: key.midX, y: space.hitFrame.minY + 1))
+    }
+    // `typeTaps` pauses after a word for longer than the double-space shortcut allows.
+    func type(_ text: String) {
+      for ch in text {
+        if ch == " " {
+          tap(at: CGPoint(x: space.frame.midX, y: space.frame.midY))
+        } else {
+          tapCentre(ch)
+        }
+      }
+    }
+    type("grab ")
+    edgeSpace(under: "c")
+    XCTAssertEqual(target.text, "grab. ")
+    type("offee ")
+    XCTAssertEqual(target.text, "grab coffee ")
+    tap(.delete)
+    engine.acceptSuggestion(engine.suggestions[0])
+    XCTAssertEqual(target.text, "grab. offee", "the revert puts back what was typed")
+
+    type(" we ")
+    edgeSpace(under: "c")
+    type("ant ")
+    XCTAssertTrue(target.text.hasSuffix(" we can't "), target.text)
+
+    type("agai")
+    edgeSpace(under: "n")
+    type(" ")
+    XCTAssertTrue(target.text.hasSuffix(" can't again "), target.text)
+
+    type("your  all ")
+    XCTAssertTrue(target.text.hasSuffix(" again your. all "), "two real spaces: \(target.text)")
+  }
+
   /// A space tapped at the space bar's top edge, under a letter the word needed, joins the words at
   /// the next word's space, as the system keyboard does ("deli ate" -> "delicate"); one tapped well
   /// inside the bar never does, and the strip's revert puts back both words.

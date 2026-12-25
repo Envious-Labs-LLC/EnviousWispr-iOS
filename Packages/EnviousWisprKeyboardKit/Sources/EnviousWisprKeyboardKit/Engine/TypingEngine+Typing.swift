@@ -39,7 +39,7 @@ extension TypingEngine {
     let afterSwipe = swipedWord != nil
     swipedWord = nil
     let now = clock()
-    if swallowsSpace(now: now) || typePeriodForSecondSpace(now: now) { return }
+    if swallowsSpace(now: now) || typePeriodForSecondSpace(at: point, now: now) { return }
     let ending = holdsTypedSpace ? "" : " "
     defer { if ending.isEmpty { holdSpaceAfterWord(spaceBar: true) } }
     let token = AutocorrectEngine.wordAtCursor(in: editableContext)
@@ -78,16 +78,54 @@ extension TypingEngine {
     return true
   }
 
-  private func typePeriodForSecondSpace(now: TimeInterval) -> Bool {
+  private func typePeriodForSecondSpace(at point: CGPoint?, now: TimeInterval) -> Bool {
     guard
       DoubleSpacePeriod.shouldReplace(
-        before: editableContext, lastSpaceAt: lastSpaceAt, now: now, field: field),
-      edit(taking: " ", typing: ". ")
+        before: editableContext, lastSpaceAt: lastSpaceAt, now: now, field: field)
     else { return false }
+    if restoreLastLetter(space: point, now: now) { return true }
+    let previous = editableContext.flatMap {
+      AutocorrectEngine.wordAtCursor(in: String($0.dropLast()))
+    }
+    guard edit(taking: " ", typing: ". ") else { return false }
     tokenTaps.removeAll()
     finishedWord = nil
+    periodSpace = point.flatMap { point in
+      editableContext.map {
+        PeriodSpace(
+          point: point, before: $0, previous: previous, at: now,
+          document: target.documentIdentifier)
+      }
+    }
     retroactiveRepair.clearTransient()
     lastSpaceAt = nil
+    layerState.didInsert(" ", field: field)
+    rebuildLayoutIfNeeded()
+    didEdit()
+    return true
+  }
+
+  /// The first of two spaces was the word's last letter ("agai" and two spaces): the word gets
+  /// it back, and the second space is the one after the word.
+  private func restoreLastLetter(space: CGPoint?, now: TimeInterval) -> Bool {
+    guard field.takesWords, target.autocorrectionType != .no,
+      let finished = finishedWord, let tapped = finished.tapped,
+      let before = editableContext, before == finished.before,
+      let word = autocorrect.restoringLastLetter(
+        to: tapped.typed, taps: tapped.taps, space: tapped.space, previous: finished.previous)
+    else { return false }
+    let restored = AutocorrectEngine.matchCase(of: finished.text, onto: word)
+    if restored != finished.text {
+      retroactiveRepair.clearTransient()
+      let rendered = smartened(
+        restored + " ", after: .some(before.dropLast(finished.text.count + 1).last))
+      guard edit(taking: finished.text + " ", typing: rendered) else { return false }
+      recordCorrection(
+        original: finished.text, corrected: restored,
+        changes: [.init(from: finished.text, to: restored)])
+    }
+    rememberFinishedWord(typed: restored, taps: tapped.taps + [tapped.space], space: space)
+    lastSpaceAt = now
     layerState.didInsert(" ", field: field)
     rebuildLayoutIfNeeded()
     didEdit()
@@ -162,7 +200,10 @@ extension TypingEngine {
     let corrects = field.takesWords && target.autocorrectionType != .no
     // Typed again just as it was before autocorrect changed it: it stays.
     if corrects, autocorrect.consumeDismantledRetype(beforeInput: before) != nil { return false }
-    if corrects, !sureOnly, joinWithFinishedWord(token: token, before: before, ending: ending) {
+    if corrects, !sureOnly,
+      takeBackPeriod(token: token, before: before, ending: ending)
+        || joinWithFinishedWord(token: token, before: before, ending: ending)
+    {
       return true
     }
     let fix =
@@ -186,6 +227,23 @@ extension TypingEngine {
     return applyCorrection(
       of: fix.original, to: word, ending: ending, before: before,
       changes: [.init(from: fix.original, to: word)])
+  }
+
+  /// Two spaces made a period, but the second was the next word's first letter ("grab. Offee"
+  /// is "grab coffee").
+  private func takeBackPeriod(token: String, before: String, ending: String) -> Bool {
+    guard let period = periodSpace else { return false }
+    periodSpace = nil
+    guard before == period.before + token, target.documentIdentifier == period.document,
+      clock() - period.at <= 5,
+      let previous = period.previous, before.hasSuffix(previous + ". " + token),
+      let word = autocorrect.restoringFirstLetter(
+        to: token, space: period.point, previous: previous.lowercased())
+    else { return false }
+    retroactiveRepair.clearTransient()
+    return applyCorrection(
+      of: previous + ". " + token, to: previous + " " + word, ending: ending, before: before,
+      changes: [.init(from: token, to: word)])
   }
 
   /// Two words typed with a space hit by mistake between them ("th" "ere") become one.

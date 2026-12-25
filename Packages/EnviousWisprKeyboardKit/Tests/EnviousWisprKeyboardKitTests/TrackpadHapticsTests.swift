@@ -485,6 +485,28 @@ final class TrackpadHapticsTests: XCTestCase {
     XCTAssertFalse(view.feedback.trackpad.hasAllocatedLatchGenerator)
   }
 
+  func testWithKeyVibrationOffTheTrackpadStaysCompletelySilent() {
+    let (view, _, spy) = makeView()
+    view.options = TypingOptions(vibrates: false)
+    let start = spacePoint(in: view)
+    view.plane.began(id: 1, sample: TouchSample(point: start, timestamp: now))
+    now += TypingEngine.trackpadHoldDelay
+    view.engine.holdSpace(forTouch: 1)
+    XCTAssertTrue(view.engine.isTrackpadActive)
+    for step in 1...8 {
+      now += 0.07
+      view.plane.moved(
+        id: 1,
+        sample: TouchSample(
+          point: CGPoint(x: start.x - CGFloat(step * 12), y: start.y), timestamp: now))
+    }
+    view.plane.ended(
+      id: 1, sample: TouchSample(point: CGPoint(x: start.x - 96, y: start.y), timestamp: now + 0.07)
+    )
+    XCTAssertEqual(spy.triggers, [])
+    XCTAssertEqual(spy.prepareCount, 0)
+  }
+
   func testPrepareLifecycleCapAndZeroIdleGeneratorAllocationOnAllExitPaths() {
     // 1. Verify cap <= 3 unfired movement warmups at >= 1.0 s spacing.
     let (view, _, spy) = makeView(text: String(repeating: "a", count: 80))

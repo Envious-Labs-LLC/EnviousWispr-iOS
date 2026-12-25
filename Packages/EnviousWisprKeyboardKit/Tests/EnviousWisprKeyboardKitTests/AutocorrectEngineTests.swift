@@ -791,6 +791,49 @@ final class AutocorrectEngineTests: XCTestCase {
       autocorrect.isOwnCapitals("GitHub", typed: "githib"), "your vocabulary's spelling")
   }
 
+  /// The other side of the same slip: the next word's first letter hit the space bar.
+  func testAFirstLetterOnTheSpaceBarComesBackWithTheDoubleSpacePeriodOff() throws {
+    try useDecoder()
+    engine.letterOdds = engine.autocorrect.decoder?.model
+    engine.options = TypingOptions(typesPeriodOnDoubleSpace: false)
+    let space = engine.layout.key(.space)!
+    let c = engine.layout.key(.character("c"))!.frame
+    for ch in "grab" { tapCentre(ch) }
+    tap(at: CGPoint(x: space.frame.midX, y: space.frame.midY))
+    tap(at: CGPoint(x: c.midX, y: space.hitFrame.minY + 1))
+    XCTAssertEqual(target.text, "grab  ")
+    for ch in "offee" { tapCentre(ch) }
+    tap(at: CGPoint(x: space.frame.midX, y: space.frame.midY))
+    XCTAssertEqual(target.text, "grab coffee ")
+  }
+
+  /// A letter that hit the space bar goes back to its word only with Autocorrect on, with or
+  /// without the double space period.
+  func testTheTypingSwitchesAroundALetterOnTheSpaceBar() throws {
+    try useDecoder()
+    engine.letterOdds = engine.autocorrect.decoder?.model
+    let space = engine.layout.key(.space)!
+    // "agai", an n that hit the space bar's top edge, then a real space.
+    func typeAgain() {
+      for ch in "try" { tapCentre(ch) }
+      tap(at: CGPoint(x: space.frame.midX, y: space.frame.midY))
+      for ch in "agai" { tapCentre(ch) }
+      let n = engine.layout.key(.character("n"))!.frame
+      tap(at: CGPoint(x: n.midX, y: space.hitFrame.minY + 1))
+      tap(at: CGPoint(x: space.frame.midX, y: space.frame.midY))
+      now += 1
+    }
+    engine.options = TypingOptions(typesPeriodOnDoubleSpace: false)
+    typeAgain()
+    XCTAssertEqual(target.text, "try again ")
+    engine.options = TypingOptions(autocorrects: false)
+    typeAgain()
+    XCTAssertEqual(target.text, "try again try agai. ")
+    engine.options = TypingOptions(autocorrects: false, typesPeriodOnDoubleSpace: false)
+    typeAgain()
+    XCTAssertEqual(target.text, "try again try agai. try agai  ")
+  }
+
   private func tapCentre(_ letter: Character) {
     let key = engine.layout.key(.character(String(letter)))!.frame
     tap(at: CGPoint(x: key.midX, y: key.midY))

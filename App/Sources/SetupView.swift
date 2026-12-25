@@ -17,10 +17,12 @@ struct SetupView: View {
       ScrollViewReader { page in
         scrollingSteps
           // A keyboard comes up in steps, and iOS follows only the first.
-          .onReceive(
-            NotificationCenter.default.publisher(
-              for: UIResponder.keyboardDidChangeFrameNotification)
-          ) { _ in showPractice(on: page) }
+          .onScrollGeometryChange(for: CGFloat.self) {
+            $0.contentInsets.bottom
+          } action: { before, now in
+            // Not while a finger drags the keyboard away.
+            if now > before { showPractice(on: page) }
+          }
           // The step above gets shorter while the person is in the field below it.
           .onChange(of: isKeyboardReady) { showPractice(on: page) }
           // Also when the Action button started it and iOS had to open the app.

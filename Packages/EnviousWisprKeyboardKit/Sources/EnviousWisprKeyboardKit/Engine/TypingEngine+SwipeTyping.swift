@@ -1,0 +1,313 @@
+import QuartzCore
+import UIKit
+
+/// The word a swipe types, the readings the strip offers for it, and how a reading is cased. The
+/// touch and decoding side is `SwipeTyping`.
+@MainActor
+extension TypingEngine {
+  /// The word a swipe just typed, until anything else changes the text: delete takes it
+  /// back whole, space never autocorrects it, and the strip offers the swipe's other
+  /// readings, any of which takes its place.
+  struct SwipedWord: Equatable {
+    /// What the swipe put in: a space when one was needed, then the word.
+    var inserted: String
+    var word: String
+    /// The text before and after the cursor right after it went in, as the host should
+    /// report them.
+    var before: String?
+    var after: String?
+    /// Its other readings, cased as the word is, best first.
+    var alternatives: [String]
+  }
+
+  /// Words taken back right after a swipe typed them, at one place in the text: the next swipe
+  /// there types its next reading instead, and the strip may still offer them. One place: the text
+  /// before it is the same, trailing spaces aside, in the same field. Every word taken back there
+  /// in a row counts. Any other edit (a letter, a space, punctuation, a pick from the strip), a
+  /// swipe somewhere else or another field forgets them. Only which reading goes in changes; the
+  /// decoder's readings for a path don't.
+  @MainActor
+  final class SwipeRetries {
+    private var place: String?
+    /// Lowercased, the first taken back first.
+    private var words: [String] = []
+    /// The next edit is this record's own (a swipe here, or a delete taking a swiped word
+    /// back), not one that forgets it.
+    private var ownEdit = false
+
+    /// `readings` with the words taken back where `before` ends moved after the others.
+    func reordered(_ readings: [String], before: String?) -> [String] {
+      guard !words.isEmpty, Self.place(of: before) == place else { return readings }
+      return readings.filter { !words.contains($0.lowercased()) }
+        + readings.filter { words.contains($0.lowercased()) }
+    }
+
+    /// `reordered`, for a swipe going in now; one somewhere else forgets the words.
+    func typing(_ readings: [String], before: String?) -> [String] {
+      guard !readings.isEmpty else { return readings }
+      if Self.place(of: before) == place { ownEdit = true } else { forget() }
+      return reordered(readings, before: before)
+    }
+
+    /// Delete took back the whole word `swiped` typed.
+    func tookBack(_ swiped: SwipedWord) {
+      let place = Self.place(of: swiped.before.map { String($0.dropLast(swiped.inserted.count)) })
+      if place != self.place { words = [] }
+      self.place = place
+      words.append(swiped.word.lowercased())
+      ownEdit = true
+    }
+
+    /// The keys edited the text (`didEdit`).
+    func edited() {
+      if ownEdit { ownEdit = false } else { forget() }
+    }
+
+    func forget() {
+      place = nil
+      words = []
+      ownEdit = false
+    }
+
+    /// A real iPhone reports nothing before the cursor in an empty field (nil, where a
+    /// swipe's record keeps ""): the same place.
+    private static func place(of before: String?) -> String {
+      var text = before ?? ""
+      while text.last == " " { text.removeLast() }
+      return text
+    }
+  }
+
+  /// Whether a letter touch may become a swipe now: on the letters page of a text or web
+  /// search field (not an address or a URL), with no accent menu open.
+  var allowsSwipes: Bool {
+    layerState.layer == .letters && field.takesWords && activeAccentMenu == nil
+  }
+
+  /// The letter keys a swipe is read against, where they're drawn.
+  var swipeKeys: TypingDecoder.Keys {
+    TypingDecoder.Keys(layout: layout)
+      ?? TypingDecoder.Keys(centres: [:], pitch: .zero, bottomRowY: 0)
+  }
+
+  /// Text before a swipe going in now, normalised to end at the word boundary right after
+  /// the committed word (including the implicit pending space the next swipe will insert).
+  var swipeLeftContext: String {
+    let before = typingContext ?? ""
+    return SwipeTyping.needsSpace(before: before) ? before + " " : before
+  }
+
+  /// The word before a swipe's, lowercased, when only spaces (or the one the swipe will
+  /// add) come between them.
+  var swipePreviousWord: String? {
+    AutocorrectEngine.previousWord(swipeLeftContext, token: "")
+  }
+
+  /// Whether a swipe going in now begins a sentence, independent of Shift or the field's
+  /// auto-capitalisation mode.
+  var swipeStartsSentence: Bool {
+    AutoCapitalization.shouldCapitalize(mode: .sentences, before: swipeLeftContext, hasText: true)
+  }
+
+  /// The strip while swiping (the word so far) and right after (the other readings, the
+  /// likeliest in the centre slot); nil otherwise.
+  var swipeSuggestions: [KeyboardSuggestion]? {
+    if isSwiping {
+      return swipePreview.map {
+        [KeyboardSuggestion(displayText: $0, replacement: $0, kind: .primary(autoReplace: true))]
+      } ?? []
+    }
+    guard let swipedWord, activeRetroactiveUndo == nil, activeRetroactiveReapply == nil else {
+      return nil
+    }
+    let items = swipedWord.alternatives.prefix(3).map {
+      KeyboardSuggestion(displayText: $0, replacement: $0, kind: .swiped)
+    }
+    return items.count >= 2 ? [items[1], items[0]] + items.dropFirst(2) : items
+  }
+
+  /// `words` that may be offered after the word before (`AutocorrectEngine.mayOffer`), once each.
+  func swipeReadings(_ words: [String]) -> [String] {
+    let previous = swipePreviousWord
+    var seen = Set<String>()
+    return words.filter {
+      autocorrect.mayOffer($0, after: previous) && seen.insert($0.lowercased()).inserted
+    }
+  }
+
+  /// Whether a swiped word starts with a capital: shift (one-shot, held, caps lock, or
+  /// automatic), or the automatic capital the space the swipe adds brings ("Hi." then a
+  /// swipe types " There").
+  var swipeCapital: Bool {
+    if shift.isUppercase { return true }
+    guard shift.state == .off, !shift.isHeld else { return false }
+    let before = typingContext
+    guard SwipeTyping.needsSpace(before: before) else { return false }
+    return AutoCapitalization.shouldCapitalize(
+      mode: autoCapitalizationMode,
+      before: (before ?? "") + " ",
+      hasText: true
+    )
+  }
+
+  /// A reading as it's typed: all capitals with caps lock, a capital first letter with
+  /// `capital`, else the model's own spelling ("chatgpt" -> "ChatGPT") or a name the
+  /// dictionary only knows capitalised ("monday" -> "Monday").
+  /// One of your own words with a capital that is also a common word (a Contacts name such
+  /// as "Bell" or "Will") is written as the sentence needs it, as Apple's keyboard swipes
+  /// "the bell rang" beside a contact named Bell (`AutocorrectEngine.withoutStrayCapital`).
+  func swipeCased(_ word: String, capital: Bool) -> String {
+    if shift.state == .locked { return word.uppercased() }
+    guard let first = word.first else { return word }
+    if capital { return first.uppercased() + word.dropFirst() }
+    if let spelled = autocorrect.modelSpelling(of: word) { return spelled }
+    if swipeReadsAsName(word) { return first.uppercased() + word.dropFirst() }
+    return autocorrect.withoutStrayCapital(word, typed: "")
+  }
+
+  /// The strip's other readings after a swipe, cased as its word is (`readings` best first,
+  /// the first the one typed). A reading that is a text replacement's shortcut shows as its
+  /// replacement ("home" as "at my house"), the swiped word's first, as Apple's keyboard
+  /// offers one after a swipe (iOS 27.2); space never puts it in.
+  func swipeAlternatives(_ readings: [String], capital: Bool) -> [String] {
+    func replacement(_ reading: String) -> String? {
+      guard target.autocorrectionType != .no else { return nil }
+      let typed = capital ? reading.prefix(1).uppercased() + reading.dropFirst() : reading
+      guard let replaced = autocorrect.textReplacement(before: typed),
+        replaced.typed.count == typed.count
+      else { return nil }
+      return replaced.replacement
+    }
+    var out: [String] = []
+    if let first = readings.first, let phrase = replacement(first) { out.append(phrase) }
+    for reading in readings.dropFirst() {
+      let item = replacement(reading) ?? swipeCased(reading, capital: capital)
+      if !out.contains(item) { out.append(item) }
+    }
+    return Array(out.prefix(3))
+  }
+
+  /// Whether a swipe's reading, as the model spells it (lowercase), is a word the dictionary
+  /// knows only with a capital: a name, day or place ("monday"), or an abbreviation.
+  func swipeReadsAsName(_ word: String) -> Bool {
+    guard word == word.lowercased(), word.count >= 2, let first = word.first else { return false }
+    return autocorrect.checker.isWordValid(first.uppercased() + word.dropFirst())
+      && !autocorrect.checker.isWordValid(word)
+  }
+
+  /// What goes against a swiped word, as on Apple's keyboard: closing punctuation and
+  /// brackets, an apostrophe, a hyphen and a slash (`attachesAfterWord` also joins closing `"`).
+  static let swipeJoiners: Set<Character> = SmartPunctuation.swipeJoiners
+
+  /// A letter touch became a swipe: its key no longer types.
+  func beginSwipe(touchID id: Int) {
+    guard touches.removeValue(forKey: id) != nil else { return }
+    touchOrder.removeAll { $0 == id }
+    isSwiping = true
+    swipePreview = nil
+    refreshSuggestions()
+    onChange?()
+  }
+
+  /// The swipe under way reads as `words` so far (best first): the strip shows the first
+  /// that may be offered.
+  func showSwipePreview(_ words: [String]) {
+    guard isSwiping else { return }
+    let next = swipeRetries.reordered(swipeReadings(words), before: typingContext).first.map {
+      swipeCased($0, capital: swipeCapital)
+    }
+    guard next != swipePreview else { return }
+    swipePreview = next
+    refreshSuggestions()
+  }
+
+  /// A swipe ended. `words` are its readings, best first (none when it was cancelled): the
+  /// first that may be offered goes in, after a space unless the text before ends in one or
+  /// in opening punctuation, as Apple's keyboard types a swiped word, with a capital when
+  /// shift is on (all capitals with caps lock); the next three wait in the strip.
+  func endSwipe(typing words: [String]) {
+    guard isSwiping else { return }
+    isSwiping = false
+    swipePreview = nil
+    // The finger came up off a key: a quick tap on the strip's lower half next is a key.
+    lastKeyTouchAt = clock()
+    let readings = swipeRetries.typing(swipeReadings(words), before: typingContext)
+    guard let first = readings.first else {
+      refreshSuggestions()
+      onChange?()
+      return
+    }
+    let before = typingContext
+    let capital = swipeCapital
+    let word = swipeCased(first, capital: capital)
+    let inserted = (SwipeTyping.needsSpace(before: before) ? " " : "") + word
+    tokenTaps.removeAll()
+    let rendered = smartened(inserted)
+    rememberTypingContext(before: before, inserted: rendered)
+    withOwnEdit { target.insertText(rendered) }
+    finishedWord = nil
+    retroactiveRepair.clearTransient()
+    lastSpaceAt = nil
+    layerState.didInsert(inserted, field: field)
+    if layerState.layer == .letters { shift.didType() }
+    swipedWord = SwipedWord(
+      inserted: inserted,
+      word: word,
+      before: (before ?? "") + SmartPunctuation.plain(rendered),
+      after: target.documentContextAfterInput,
+      alternatives: swipeAlternatives(readings, capital: capital)
+    )
+    didEdit()
+  }
+
+  /// Puts another of the swipe's readings in its word's place; the word joins the others.
+  func replaceSwipedWord(with text: String) {
+    guard var swiped = swipedWord, let before = typingContext, before.hasSuffix(swiped.word) else {
+      swipedWord = nil
+      refreshSuggestions()
+      return
+    }
+    let prefix = String(before.dropLast(swiped.word.count))
+    let rendered = smartened(text, after: .some(prefix.last))
+    let replaced = prefix + SmartPunctuation.plain(rendered)
+    rememberTypingContext(before: prefix, inserted: rendered)
+    replaceCharacters(swiped.word.count, with: rendered)
+    swiped.inserted = String(swiped.inserted.dropLast(swiped.word.count)) + text
+    swiped.alternatives = Array(
+      ([swiped.word] + swiped.alternatives.filter { $0 != text }).prefix(3))
+    swiped.word = text
+    swiped.before = replaced
+    swiped.after = target.documentContextAfterInput
+    swipedWord = swiped
+    lastSpaceAt = nil
+    didEdit()
+  }
+
+  /// Right after a swipe, a tapped letter, digit, opening mark or symbol goes in after a
+  /// space; punctuation in `attachesAfterWord` goes against the word.
+  func spaceAfterSwipedWord(before text: String) {
+    guard let swiped = swipedWord, let first = text.first,
+      let before = typingContext, before.hasSuffix(swiped.word),
+      !Self.attachesAfterWord(first, before: before)
+    else { return }
+    swipedWord = nil
+    rememberTypingContext(before: before, inserted: " ")
+    withOwnEdit { target.insertText(" ") }
+    tokenTaps.removeAll()
+    finishedWord = nil
+    lastSpaceAt = nil
+    if shift.state == .off { refreshAutoCapitalization() }
+  }
+
+  /// Takes back what a swipe typed when it is still right before the cursor.
+  func deleteSwipedWord(_ swiped: SwipedWord) -> Bool {
+    guard let before = typingContext, before.hasSuffix(swiped.inserted) else { return false }
+    rememberShadowDelete(before: before, count: swiped.inserted.count)
+    deleteCharacters(swiped.inserted.count)
+    swipeRetries.tookBack(swiped)
+    tokenTaps.removeAll()
+    lastSpaceAt = nil
+    didEdit()
+    return true
+  }
+}

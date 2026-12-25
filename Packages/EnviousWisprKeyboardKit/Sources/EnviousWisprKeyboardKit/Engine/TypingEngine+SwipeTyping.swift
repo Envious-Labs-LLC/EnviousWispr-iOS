@@ -240,7 +240,16 @@ extension TypingEngine {
     let before = typingContext
     let capital = swipeCapital
     let word = swipeCased(first, capital: capital)
-    let inserted = (SwipeTyping.needsSpace(before: before) ? " " : "") + word
+    let needsSpace = SwipeTyping.needsSpace(before: before)
+    let inserted = (needsSpace ? " " : "") + word
+    if swipedWord == nil, needsSpace, let before,
+      let tappedToken = AutocorrectEngine.wordAtCursor(in: before),
+      let tappedTaps = currentTokenTaps, tappedTaps.count == tappedToken.count
+    {
+      rememberTappedWordBeforeSwipe(
+        token: tappedToken, taps: tappedTaps, before: before, following: finishedWord?.asEarlier)
+    }
+    let preceding = finishedWord
     tokenTaps.removeAll()
     let rendered = smartened(inserted)
     edit(typing: rendered)
@@ -249,10 +258,23 @@ extension TypingEngine {
     lastSpaceAt = nil
     layerState.didInsert(inserted, field: field)
     if layerState.layer == .letters { shift.didType() }
+    var revised = false
+    if options.autocorrects, let preceding, let afterInsert = editableContext,
+      let revision = retroactiveRevision(
+        of: preceding, plainToken: word, nextWord: word, ending: "", before: afterInsert)
+    {
+      commitRetroactiveRevision(
+        revision, token: word, word: word, fix: nil, ending: "", before: afterInsert,
+        holdsSpace: false)
+      revised = true
+    }
+    let currentBefore = editableContext ?? ((before ?? "") + SmartPunctuation.plain(rendered))
+    rememberSwipedFinishedWord(
+      word: word, before: currentBefore, following: revised ? nil : preceding?.asEarlier)
     swipedWord = SwipedWord(
       inserted: inserted,
       word: word,
-      before: (before ?? "") + SmartPunctuation.plain(rendered),
+      before: currentBefore,
       after: target.documentContextAfterInput,
       alternatives: swipeAlternatives(readings, capital: capital)
     )
@@ -263,6 +285,7 @@ extension TypingEngine {
   func replaceSwipedWord(with text: String) {
     let prefix = String((editableContext ?? "").dropLast(swipedWord?.word.count ?? 0))
     let rendered = smartened(text, after: .some(prefix.last))
+    finishedWord = nil
     guard var swiped = swipedWord, edit(taking: swiped.word, typing: rendered) else {
       swipedWord = nil
       refreshSuggestions()
@@ -289,7 +312,7 @@ extension TypingEngine {
     swipedWord = nil
     edit(typing: " ")
     tokenTaps.removeAll()
-    finishedWord = nil
+    if finishedWord?.before != before + " " { finishedWord = nil }
     lastSpaceAt = nil
     if shift.state == .off { refreshAutoCapitalization() }
   }
@@ -298,6 +321,7 @@ extension TypingEngine {
   func deleteSwipedWord(_ swiped: SwipedWord) -> Bool {
     guard edit(taking: swiped.inserted) else { return false }
     swipeRetries.tookBack(swiped)
+    finishedWord = nil
     tokenTaps.removeAll()
     lastSpaceAt = nil
     didEdit()

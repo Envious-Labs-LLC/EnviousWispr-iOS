@@ -679,6 +679,189 @@ extension TypingEngineTests {
     XCTAssertTrue(plane.engine.isUppercase)
     XCTAssertEqual(swipe.ranked(close), ["lakers", "lots"])
   }
+
+  func testSwipedWordOneBackContractionAndPlainWordRepair() throws {
+    let model = try XCTUnwrap(TypingDecoderModel.bundled)
+    func perform(_ readings: [[String]]) throws -> String {
+      let (field, plane) = try swipeKeyboard()
+      plane.engine.autocorrect.decoder = TypingDecoder(model: model)
+      plane.engine.letterOdds = model
+      field.autocapitalizationType = .sentences
+      field.documentIdentifier = UUID()
+      plane.engine.refreshAutoCapitalization()
+      let key = try XCTUnwrap(plane.engine.layout.key(.character("w")))
+      let pt = CGPoint(x: key.frame.midX, y: key.frame.midY)
+      for words in readings {
+        plane.engine.touchBegan(id: 95, at: pt)
+        plane.engine.beginSwipe(touchID: 95)
+        plane.engine.endSwipe(typing: words)
+      }
+      return SmartPunctuation.plain(field.text)
+    }
+
+    XCTAssertEqual(try perform([["were"], ["going"]]), "We're going")
+    XCTAssertEqual(try perform([["were"], ["you"]]), "Were you")
+    XCTAssertEqual(try perform([["well"], ["see"]]), "We'll see")
+    XCTAssertEqual(try perform([["well"], ["done"]]), "Well done")
+    XCTAssertEqual(try perform([["its"], ["been"]]), "It's been")
+    XCTAssertEqual(try perform([["its"], ["color"]]), "Its color")
+    XCTAssertEqual(try perform([["he"], ["let's"], ["me"]]), "He lets me")
+  }
+
+  func testSwipedWordTwoBackRepairAndMixedTapSwipeChain() throws {
+    func swipeWords(_ words: [String], on plane: KeyboardKeyPlaneView) throws {
+      let key = try XCTUnwrap(plane.engine.layout.key(.character("w")))
+      let pt = CGPoint(x: key.frame.midX, y: key.frame.midY)
+      for word in words {
+        plane.engine.touchBegan(id: 96, at: pt)
+        plane.engine.beginSwipe(touchID: 96)
+        plane.engine.endSwipe(typing: [word])
+      }
+    }
+
+    // Two-back swipe -> swipe -> swipe.
+    let (field1, plane1) = try swipeKeyboard()
+    field1.autocapitalizationType = .sentences
+    field1.documentIdentifier = UUID()
+    plane1.engine.refreshAutoCapitalization()
+    try swipeWords(["were", "all"], on: plane1)
+    XCTAssertEqual(field1.text, "Were all")
+    try swipeWords(["set"], on: plane1)
+    XCTAssertEqual(SmartPunctuation.plain(field1.text), "We're all set")
+
+    // Swiped word followed by tapped word + space.
+    let (field2, plane2) = try swipeKeyboard()
+    field2.autocapitalizationType = .sentences
+    field2.documentIdentifier = UUID()
+    plane2.engine.refreshAutoCapitalization()
+    try swipeWords(["were"], on: plane2)
+    for ch in "going" { tap(.character(String(ch)), on: plane2) }
+    tap(.space, on: plane2)
+    XCTAssertEqual(SmartPunctuation.plain(field2.text), "We're going ")
+
+    // Swiped word, tapped space, then swiped next word.
+    let (field3, plane3) = try swipeKeyboard()
+    field3.autocapitalizationType = .sentences
+    field3.documentIdentifier = UUID()
+    plane3.engine.refreshAutoCapitalization()
+    try swipeWords(["were"], on: plane3)
+    tap(.space, on: plane3)
+    try swipeWords(["going"], on: plane3)
+    XCTAssertEqual(SmartPunctuation.plain(field3.text), "We're going")
+
+    // Swiped -> tapped word (no space) -> swiped settles two-back.
+    let (field4, plane4) = try swipeKeyboard()
+    field4.autocapitalizationType = .sentences
+    field4.documentIdentifier = UUID()
+    plane4.engine.refreshAutoCapitalization()
+    try swipeWords(["its"], on: plane4)
+    for ch in "like" { tap(.character(String(ch)), on: plane4) }
+    try swipeWords(["the"], on: plane4)
+    XCTAssertEqual(SmartPunctuation.plain(field4.text), "It's like the")
+  }
+
+  func testDeleteAfterSwipedRetroactiveRepairRestoresWordAndSuppressesReflip() throws {
+    let (field, plane) = try swipeKeyboard()
+    field.autocapitalizationType = .sentences
+    field.documentIdentifier = UUID()
+    plane.engine.refreshAutoCapitalization()
+    let key = try XCTUnwrap(plane.engine.layout.key(.character("w")))
+    let pt = CGPoint(x: key.frame.midX, y: key.frame.midY)
+    for word in ["were", "going"] {
+      plane.engine.touchBegan(id: 97, at: pt)
+      plane.engine.beginSwipe(touchID: 97)
+      plane.engine.endSwipe(typing: [word])
+    }
+    XCTAssertEqual(SmartPunctuation.plain(field.text), "We're going")
+
+    // First delete undoes the retroactive repair while keeping the second swiped word.
+    tap(.delete, on: plane)
+    XCTAssertEqual(SmartPunctuation.plain(field.text), "Were going")
+    let reapply = try XCTUnwrap(
+      plane.engine.suggestions.first {
+        $0.kind == .secondary && $0.replacement == "We're going"
+      })
+    plane.engine.acceptSuggestion(reapply)
+    XCTAssertEqual(SmartPunctuation.plain(field.text), "We're going")
+
+    // Revert pill also restores and suppresses re-flipping; next delete takes the swiped word.
+    let revert = try XCTUnwrap(plane.engine.suggestions.first { $0.kind == .revert })
+    plane.engine.acceptSuggestion(revert)
+    XCTAssertEqual(SmartPunctuation.plain(field.text), "Were going")
+    tap(.delete, on: plane)
+    XCTAssertEqual(field.text, "Were")
+
+    // Re-swiping "going" stays "Were going" because were->we're is suppressed in this session.
+    plane.engine.touchBegan(id: 97, at: pt)
+    plane.engine.beginSwipe(touchID: 97)
+    plane.engine.endSwipe(typing: ["going"])
+    XCTAssertEqual(field.text, "Were going")
+  }
+
+  func testPickedSwipeReadingIsNeverChangedRetroactively() throws {
+    let (field, plane) = try swipeKeyboard()
+    field.autocapitalizationType = .sentences
+    field.documentIdentifier = UUID()
+    plane.engine.refreshAutoCapitalization()
+    let key = try XCTUnwrap(plane.engine.layout.key(.character("w")))
+    let pt = CGPoint(x: key.frame.midX, y: key.frame.midY)
+
+    plane.engine.touchBegan(id: 98, at: pt)
+    plane.engine.beginSwipe(touchID: 98)
+    plane.engine.endSwipe(typing: ["well", "were"])
+    let pick = try XCTUnwrap(plane.engine.suggestions.first { $0.replacement == "Were" })
+    plane.engine.acceptSuggestion(pick)
+    XCTAssertEqual(field.text, "Were")
+
+    plane.engine.touchBegan(id: 98, at: pt)
+    plane.engine.beginSwipe(touchID: 98)
+    plane.engine.endSwipe(typing: ["going"])
+    XCTAssertEqual(field.text, "Were going")
+  }
+
+  func testAutocorrectOffAndDisabledTargetStopSwipedRetroactiveRepair() throws {
+    let keyLayoutWidth: (KeyboardKeyPlaneView, String) throws -> CGPoint = { plane, ch in
+      let key = try XCTUnwrap(plane.engine.layout.key(.character(ch)))
+      return CGPoint(x: key.frame.midX, y: key.frame.midY)
+    }
+
+    let (field1, plane1) = try swipeKeyboard()
+    field1.autocapitalizationType = .sentences
+    field1.documentIdentifier = UUID()
+    plane1.engine.refreshAutoCapitalization()
+    plane1.engine.options = TypingOptions(autocorrects: false)
+    let pt1 = try keyLayoutWidth(plane1, "w")
+    for word in ["were", "going"] {
+      plane1.engine.touchBegan(id: 99, at: pt1)
+      plane1.engine.beginSwipe(touchID: 99)
+      plane1.engine.endSwipe(typing: [word])
+    }
+    XCTAssertEqual(field1.text, "Were going")
+
+    let (field2, plane2) = try swipeKeyboard()
+    field2.autocapitalizationType = .sentences
+    field2.autocorrectionType = .no
+    field2.documentIdentifier = UUID()
+    plane2.engine.refreshAutoCapitalization()
+    let pt2 = try keyLayoutWidth(plane2, "w")
+    for word in ["were", "going"] {
+      plane2.engine.touchBegan(id: 99, at: pt2)
+      plane2.engine.beginSwipe(touchID: 99)
+      plane2.engine.endSwipe(typing: [word])
+    }
+    XCTAssertEqual(field2.text, "Were going")
+  }
+
+  func testPreExistingWordInFieldBeforeSwipeIsNeverChanged() throws {
+    let (field, plane) = try swipeKeyboard("Were")
+    field.documentIdentifier = UUID()
+    let key = try XCTUnwrap(plane.engine.layout.key(.character("g")))
+    let pt = CGPoint(x: key.frame.midX, y: key.frame.midY)
+    plane.engine.touchBegan(id: 100, at: pt)
+    plane.engine.beginSwipe(touchID: 100)
+    plane.engine.endSwipe(typing: ["going"])
+    XCTAssertEqual(field.text, "Were going")
+  }
 }
 
 /// A host whose proxy keeps reporting `stale` until it is cleared, as one that has not caught

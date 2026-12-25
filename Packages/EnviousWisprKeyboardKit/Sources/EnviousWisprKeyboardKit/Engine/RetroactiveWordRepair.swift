@@ -337,11 +337,14 @@ extension TypingEngine {
     var candidates: [RetroactiveWordRepair.Candidate]
     /// The word committed just before this one, while the text still reads as the two were typed.
     var earlier: EarlierWord?
+    /// True when the keyboard produced this word (every letter tapped, or swiped), rather
+    /// than found already in the field; only those may change from two words on.
+    var isKeyboardWord = false
 
-    /// This word as the one before the next, when the keyboard typed every letter of it: a
-    /// word you found in the field is never changed from two words on.
+    /// This word as the one before the next, when the keyboard typed every letter of it (or
+    /// swiped it): a word you found in the field is never changed from two words on.
     var asEarlier: EarlierWord? {
-      guard taps?.count == typed.count else { return nil }
+      guard isKeyboardWord || taps?.count == typed.count else { return nil }
       return EarlierWord(
         text: text, typed: typed, rawWord: rawWord, before: before,
         startsSentence: startsSentence, document: document, selectionEpoch: selectionEpoch, at: at)
@@ -411,13 +414,9 @@ extension TypingEngine {
     let doc = target.documentIdentifier
     let after = target.documentContextAfterInput
     let epoch = retroactiveRepair.selectionEpoch
-    let earlier = previousWord.flatMap { earlier in
-      let elapsed = now - earlier.at
-      return earlier.document == doc && earlier.selectionEpoch == epoch
-        && elapsed >= 0 && elapsed <= RetroactiveWordRepair.State.maxAgeSeconds
-        && before == earlier.before + word + " "
-        && rawBefore.hasSuffix(earlier.rawWord + " " + rawWord + " ") ? earlier : nil
-    }
+    let earlier = earlierWord(
+      following: previousWord, before: before, rawBefore: rawBefore, word: word, rawWord: rawWord,
+      document: doc, selectionEpoch: epoch, now: now)
 
     var tapped: TappedWord?
     if let taps, let space, before.dropLast(word.count + 1) == prefix {
@@ -429,7 +428,7 @@ extension TypingEngine {
         text: word, typed: word, before: before, rawBefore: rawBefore, rawWord: rawWord,
         previous: previous, startsSentence: startsSentence, after: after, document: doc,
         selectionEpoch: epoch, at: now, taps: nil, space: nil, tapped: tapped, candidates: [],
-        earlier: earlier
+        earlier: earlier, isKeyboardWord: taps?.count == word.count
       )
       return
     }
@@ -455,8 +454,96 @@ extension TypingEngine {
       text: word, typed: typed, before: before, rawBefore: rawBefore, rawWord: rawWord,
       previous: previous, startsSentence: startsSentence, after: after, document: doc,
       selectionEpoch: epoch, at: now, taps: taps, space: space, tapped: tapped,
-      candidates: candidates, earlier: earlier
+      candidates: candidates, earlier: earlier, isKeyboardWord: taps?.count == typed.count
     )
+  }
+
+  /// Remembers a swiped word so the next swiped or tapped word can still revise it (or two
+  /// back) via `AutocorrectEngine.revision`, with its pending space modeled in `before`.
+  func rememberSwipedFinishedWord(
+    word: String, before afterInsert: String, following previousWord: EarlierWord? = nil
+  ) {
+    guard afterInsert.hasSuffix(word) else {
+      finishedWord = nil
+      return
+    }
+    let beforeWithSpace = afterInsert + " "
+    let (rawWord, rawBeforeWithSpace) = rawWordAndBeforeWithSpace(
+      for: word, in: afterInsert)
+    let previous = AutocorrectEngine.previousWord(afterInsert, token: word)
+    let startsSentence = AutocorrectEngine.startsSentence(before: afterInsert, token: word)
+    let now = clock()
+    let doc = target.documentIdentifier
+    let after = target.documentContextAfterInput
+    let epoch = retroactiveRepair.selectionEpoch
+    let earlier = earlierWord(
+      following: previousWord, before: beforeWithSpace, rawBefore: rawBeforeWithSpace,
+      word: word, rawWord: rawWord, document: doc, selectionEpoch: epoch, now: now)
+    // Swipe paths cannot type an apostrophe directly, so apostrophes in the top swipe reading
+    // remain revisable when the next word settles grammar ("let's me" -> "lets me").
+    let typed = word.filter { $0 != "'" && $0 != "\u{2019}" }
+    finishedWord = FinishedWord(
+      text: word, typed: typed, before: beforeWithSpace, rawBefore: rawBeforeWithSpace,
+      rawWord: rawWord, previous: previous, startsSentence: startsSentence, after: after,
+      document: doc, selectionEpoch: epoch, at: now, taps: nil, space: nil, tapped: nil,
+      candidates: [], earlier: earlier, isKeyboardWord: true
+    )
+  }
+
+  /// Remembers a tapped word when the user immediately swipes the next word instead of tapping
+  /// space first ("its" -> tap "a" -> swipe "shame").
+  func rememberTappedWordBeforeSwipe(
+    token: String, taps: [CGPoint], before: String, following previousWord: EarlierWord? = nil
+  ) {
+    guard taps.count == token.count, before.hasSuffix(token) else { return }
+    let beforeWithSpace = before + " "
+    let (rawWord, rawBeforeWithSpace) = rawWordAndBeforeWithSpace(for: token, in: before)
+    let previous = AutocorrectEngine.previousWord(before, token: token)
+    let startsSentence = AutocorrectEngine.startsSentence(before: before, token: token)
+    let now = clock()
+    let doc = target.documentIdentifier
+    let after = target.documentContextAfterInput
+    let epoch = retroactiveRepair.selectionEpoch
+    let earlier = earlierWord(
+      following: previousWord, before: beforeWithSpace, rawBefore: rawBeforeWithSpace,
+      word: token, rawWord: rawWord, document: doc, selectionEpoch: epoch, now: now)
+    finishedWord = FinishedWord(
+      text: token, typed: token, before: beforeWithSpace, rawBefore: rawBeforeWithSpace,
+      rawWord: rawWord, previous: previous, startsSentence: startsSentence, after: after,
+      document: doc, selectionEpoch: epoch, at: now, taps: taps, space: nil, tapped: nil,
+      candidates: [], earlier: earlier, isKeyboardWord: true
+    )
+  }
+
+  private func rawWordAndBeforeWithSpace(for word: String, in before: String) -> (String, String) {
+    if let rawReported = target.documentContextBeforeInput, !isHostLagging,
+      rawReported.count >= word.count,
+      SmartPunctuation.plain(String(rawReported.suffix(word.count))) == word
+    {
+      return (String(rawReported.suffix(word.count)), rawReported + " ")
+    }
+    let prefix = before.dropLast(word.count)
+    let curled = smartened(word, after: .some(prefix.last))
+    return (curled, String(prefix) + curled + " ")
+  }
+
+  private func earlierWord(
+    following previousWord: EarlierWord?,
+    before: String,
+    rawBefore: String,
+    word: String,
+    rawWord: String,
+    document: UUID?,
+    selectionEpoch: UInt64,
+    now: TimeInterval
+  ) -> EarlierWord? {
+    previousWord.flatMap { earlier in
+      let elapsed = now - earlier.at
+      return earlier.document == document && earlier.selectionEpoch == selectionEpoch
+        && elapsed >= 0 && elapsed <= RetroactiveWordRepair.State.maxAgeSeconds
+        && before == earlier.before + word + " "
+        && rawBefore.hasSuffix(earlier.rawWord + " " + rawWord + " ") ? earlier : nil
+    }
   }
 
   private func isProtectedFromRetroactive(
@@ -766,7 +853,8 @@ extension TypingEngine {
     word: String,
     fix: (original: String, replacement: String)?,
     ending: String,
-    before: String
+    before: String,
+    holdsSpace: Bool? = nil
   ) {
     retroactiveRepair.clearTransient()
     let original = revised.from + " " + revised.between + (fix?.original ?? token)
@@ -808,7 +896,7 @@ extension TypingEngine {
       expectedBefore: prefixPlain + SmartPunctuation.plain(renderedCorrectedFull),
       restoredExpectedBefore: prefixPlain + SmartPunctuation.plain(renderedRestoredFull),
       charBeforeSpan: revised.charBeforeSpan, after: target.documentContextAfterInput,
-      document: target.documentIdentifier, holdsSpace: ending.isEmpty
+      document: target.documentIdentifier, holdsSpace: holdsSpace ?? ending.isEmpty
     )
   }
 

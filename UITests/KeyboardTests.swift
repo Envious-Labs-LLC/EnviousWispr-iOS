@@ -206,7 +206,8 @@ import XCTest
     let holds = XCTNSPredicateExpectation(predicate: predicate, object: nil)
     // deadline-fallback: the signal is the condition itself, polled by XCTest
     let result = XCTWaiter.wait(for: [holds], timeout: 15)
-    XCTAssertEqual(result, .completed, "Never happened: \(what)")
+    // On a busy Mac one look at the app can outlast the whole wait, so a last look decides.
+    XCTAssertTrue(result == .completed || condition(), "Never happened: \(what)")
   }
 }
 

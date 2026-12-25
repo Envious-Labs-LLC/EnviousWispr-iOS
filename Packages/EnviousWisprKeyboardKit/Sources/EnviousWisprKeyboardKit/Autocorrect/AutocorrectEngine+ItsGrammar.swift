@@ -15,10 +15,10 @@ extension AutocorrectEngine {
 
   /// No thing that is owned starts with these, so "its" before one is "it's".
   private static let itIsAlone: Set<String> = [
-    "a", "actually", "almost", "also", "an", "been", "called", "definitely", "for", "gonna",
-    "gotta", "her", "him", "his", "literally", "me", "my", "not", "nothing", "ok", "okay", "our",
-    "pouring", "probably", "raining", "really", "snowing", "something", "such", "that", "the",
-    "their", "them", "there", "this", "us", "what", "when", "where", "why", "you", "your",
+    "a", "actually", "almost", "already", "also", "an", "been", "called", "definitely", "for",
+    "gonna", "gotta", "her", "him", "his", "literally", "me", "my", "not", "nothing", "ok", "okay",
+    "our", "pouring", "probably", "raining", "really", "snowing", "something", "such", "that",
+    "the", "their", "them", "there", "this", "us", "what", "when", "where", "why", "you", "your",
   ]
 
   /// After a thinking verb or "because" and the like, these say what "it" is.
@@ -84,10 +84,6 @@ extension AutocorrectEngine {
       "a", "about", "an", "because", "done", "empty", "gone", "good", "i", "in", "just", "my",
       "on", "over", "right", "so", "the", "there", "they", "very", "we", "your",
     ],
-    "already": [
-      "a", "an", "been", "done", "gone", "happening", "here", "in", "late", "on", "over", "so",
-      "sold", "the", "time", "too",
-    ],
     "always": ["a", "an", "been", "going", "got", "like", "raining", "so", "something", "the"],
     "coming": ["along", "back", "from", "in", "off", "out", "soon", "to", "together", "up"],
     "freezing": ["here", "in", "out", "outside", "today", "tonight"],
@@ -145,7 +141,7 @@ extension AutocorrectEngine {
     "too": [],
   ]
 
-  /// A day, a month or a part of one: "its already december", "its finally friday".
+  /// A day, a month or a part of one: "its finally friday".
   private static let dates: Set<String> = [
     "afternoon", "april", "august", "autumn", "dark", "december", "evening", "fall", "february",
     "friday", "january", "july", "june", "march", "may", "midnight", "monday", "morning", "night",
@@ -193,7 +189,7 @@ extension AutocorrectEngine {
     {
       return true
     }
-    if middle == "already" || middle == "finally", dates.contains(third) { return true }
+    if middle == "finally", dates.contains(third) { return true }
     if let others = itIsUnless[middle] { return !others.contains(third) }
     if itIsPairs[middle]?.contains(third) == true { return true }
     return itIsAdjectives.contains(middle) && afterAdjective.contains(third)

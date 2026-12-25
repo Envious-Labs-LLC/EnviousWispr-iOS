@@ -113,6 +113,13 @@ final class ContractionTests: XCTestCase {
     XCTAssertEqual(rig.plain, "It's fine.")
   }
 
+  func testAutocorrectOffLeavesTheWordTwoBack() throws {
+    let rig = try Rig()
+    rig.engine.options = TypingOptions(autocorrects: false)
+    rig.type("were all set ")
+    XCTAssertEqual(rig.plain, "Were all set ")
+  }
+
   func testWordFoundInTheFieldIsNeverChangedFromTwoWordsOn() throws {
     for (found, typed) in [("Were ", "all set "), ("Were", " all set ")] {
       let rig = try Rig(holding: found)

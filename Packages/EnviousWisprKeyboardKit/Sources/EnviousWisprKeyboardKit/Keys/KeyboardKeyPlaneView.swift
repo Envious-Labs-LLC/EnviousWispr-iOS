@@ -744,10 +744,10 @@ final class KeyboardKeyPlaneView: UIView {
       active.downTime = sample.timestamp
       engine.touches[id] = active
       let kind = active.key.kind
-      if kind == .delete {
-        startDeleteRepeat()
-        deleteSwipe?.finish()
-        deleteSwipe = DeleteWordSwipe(engine: engine, touchID: id, startX: sample.point.x)
+      if kind == .delete { beginDelete(id, x: sample.point.x) }
+      if engine.isLentByDelete(id) {
+        armDeleteHold(for: id)
+        return
       }
       if case .character = kind { armAccentTimer(for: id) }
       if kind == .space { armTrackpadHold(for: id) }
@@ -768,6 +768,11 @@ final class KeyboardKeyPlaneView: UIView {
       engine.onChange?()
       armTrackpadHold(for: id)
       return
+    }
+    // A letter on delete's edge stays that letter until the finger slides left to delete words.
+    if engine.isLentByDelete(id), let touch = engine.touches[id] {
+      guard touch.downPoint.x - sample.point.x >= engine.layout.letterWidth / 3 else { return }
+      returnToDelete(id)
     }
     // A letter touch that went past the swipe threshold moves the trail, not the keys.
     if let swipe, swipe.moved(id: id, to: sample.point, time: sample.timestamp) {
@@ -979,6 +984,36 @@ final class KeyboardKeyPlaneView: UIView {
 
   private func cancelAccentTimer(for id: Int) {
     accentHoldWork.removeValue(forKey: id)?.cancel()
+  }
+
+  private func beginDelete(_ id: Int, x: CGFloat) {
+    startDeleteRepeat()
+    deleteSwipe?.finish()
+    deleteSwipe = DeleteWordSwipe(engine: engine, touchID: id, startX: x)
+  }
+
+  /// A press on delete's edge that went to a letter is delete's again: it was held or slid left.
+  func returnToDelete(_ id: Int) {
+    guard let x = engine.touches[id]?.downPoint.x, engine.returnToDelete(id) else { return }
+    cancelAccentTimer(for: id)
+    beginDelete(id, x: x)
+    onKeyDown?(.delete)
+  }
+
+  /// Held as long as delete is before it repeats, the press goes back to delete, which repeats on.
+  private func armDeleteHold(for id: Int) {
+    cancelAccentTimer(for: id)
+    let work = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.accentHoldWork.removeValue(forKey: id)
+        guard self.engine.isLentByDelete(id) else { return }
+        self.returnToDelete(id)
+        self.deleteStartedAt -= TypingEngine.repeatDelay
+      }
+    }
+    accentHoldWork[id] = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + TypingEngine.repeatDelay, execute: work)
   }
 
   private func startDeleteRepeat() {

@@ -120,7 +120,8 @@ final class TypingEngine {
   /// How often delete or shift is meant rather than a letter in the middle of a word typed fast.
   static let deleteOrShiftShare = 0.05
   static let fastTypingPause: TimeInterval = 0.4
-  /// When the last letter was typed, if nothing else was typed or deleted since.
+  /// When the last letter was typed, if nothing else was pressed, typed or moved since. Only
+  /// `commitCharacter` sets it.
   var letterTypedAt: TimeInterval?
   var continuationCache: (prefix: [UInt8], mass: [Double]?)?
   /// The first letters' frequencies, the costliest to add up (every word), kept apart.

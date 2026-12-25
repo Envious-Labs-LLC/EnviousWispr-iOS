@@ -35,6 +35,24 @@ extension TypingEngine {
     delete(1, from: before)
   }
 
+  /// Whether a touch went down on delete's edge and the next-letter odds gave it to a letter.
+  func isLentByDelete(_ id: Int) -> Bool {
+    guard let touch = touches[id], touch.claimed, !touch.committed, touch.key.character != nil
+    else { return false }
+    return layout.hitTest(touch.downPoint)?.kind == .delete
+  }
+
+  /// Held or slid left, such a touch was meant for delete: it deletes, as it would have when it
+  /// went down, and stays delete's. False when it is no such touch.
+  func returnToDelete(_ id: Int) -> Bool {
+    guard isLentByDelete(id), let delete = layout.key(.delete) else { return false }
+    touches[id]?.key = delete
+    touches[id]?.claimed = false
+    deleteBackward()
+    onChange?()
+    return true
+  }
+
   func deleteWordBackward() {
     if hasSelection { return deleteSelection() }
     retroactiveRepair.clearTransient()

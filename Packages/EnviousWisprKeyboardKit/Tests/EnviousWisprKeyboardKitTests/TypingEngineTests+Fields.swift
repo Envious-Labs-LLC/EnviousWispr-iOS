@@ -89,24 +89,27 @@ extension TypingEngineTests {
     XCTAssertEqual(engine.key(at: inE)?.kind, .character("e"), "a field without autocorrect")
   }
 
+  /// A point on the top edge of delete or shift, below `letter`.
+  private func edge(of kind: KeyKind, under letter: String) -> CGPoint {
+    let key = engine.layout.key(kind)!.hitFrame
+    let above = engine.layout.key(.character(letter))!.frame
+    let x = (max(key.minX, above.minX) + min(key.maxX, above.maxX)) / 2
+    let point = CGPoint(x: x, y: key.minY + 1.5)
+    XCTAssertEqual(engine.layout.hitTest(point)?.kind, kind)
+    return point
+  }
+
+  private func typeFast(_ text: String) {
+    for ch in text {
+      tap(ch == " " ? .space : .character(String(ch)))
+      now += 0.15
+    }
+  }
+
   /// An L tapped low lands on delete, an A on shift. In the middle of a word typed fast the likely
   /// letter still goes in; after a pause, a delete or an unlikely letter, the key does its own job.
   func testDeleteAndShiftGiveTheirEdgeToALikelyLetterOnlyWhileTypingFast() throws {
     engine.letterOdds = try XCTUnwrap(TypingDecoderModel.bundled)
-    func edge(of kind: KeyKind, under letter: String) -> CGPoint {
-      let key = engine.layout.key(kind)!.hitFrame
-      let above = engine.layout.key(.character(letter))!.frame
-      let x = (max(key.minX, above.minX) + min(key.maxX, above.maxX)) / 2
-      let point = CGPoint(x: x, y: key.minY + 1.5)
-      XCTAssertEqual(engine.layout.hitTest(point)?.kind, kind)
-      return point
-    }
-    func typeFast(_ text: String) {
-      for ch in text {
-        tap(ch == " " ? .space : .character(String(ch)))
-        now += 0.15
-      }
-    }
     let delete = edge(of: .delete, under: "l")
     let shift = edge(of: .shift, under: "a")
 
@@ -128,9 +131,54 @@ extension TypingEngineTests {
     XCTAssertEqual(engine.key(at: shift)?.kind, .shift, "between words")
     typeFast("th")
     XCTAssertEqual(engine.key(at: delete)?.kind, .delete, "no word goes on with that l")
+    typeFast(" frid")
+    tap(.shift)
+    now += 0.1
+    engine.touchBegan(id: 1, at: shift)
+    engine.touchEnded(id: 1, at: shift)
+    XCTAssertEqual(engine.shift.state, .locked, "a quick double tap is still caps lock")
+    tap(.shift)
     target.autocorrectionType = .no
     typeFast(" usua")
     XCTAssertEqual(engine.key(at: delete)?.kind, .delete, "a field without autocorrect")
+  }
+
+  /// A press the odds gave to an L is delete's again once it is held or slides left, and then
+  /// deletes as any press there does. Rolling a few points keeps the L.
+  func testAPressOnDeletesEdgeThatIsHeldOrSlidLeftStillDeletes() throws {
+    engine.letterOdds = try XCTUnwrap(TypingDecoderModel.bundled)
+    let plane = KeyboardKeyPlaneView(engine: engine)
+    let down = edge(of: .delete, under: "l")
+    func at(_ dx: CGFloat) -> TouchSample { sample(CGPoint(x: down.x + dx, y: down.y)) }
+    let step = engine.layout.letterWidth
+
+    typeFast("one usua")
+    plane.began(id: 1, sample: at(0))
+    XCTAssertEqual(target.text, "one usua")
+    plane.moved(id: 1, sample: at(-4))
+    plane.ended(id: 1, sample: at(-4))
+    XCTAssertEqual(target.text, "one usual", "a rolling thumb")
+
+    now += 1
+    tap(.delete)
+    tap(.delete)
+    typeFast("a")
+    plane.began(id: 2, sample: at(0))
+    XCTAssertTrue(engine.isLentByDelete(2))
+    plane.returnToDelete(2)
+    XCTAssertEqual(target.text, "one usu", "held")
+    plane.moved(id: 2, sample: at(-step * 1.2))
+    XCTAssertEqual(target.text, "one ", "then slid left over a word")
+    plane.ended(id: 2, sample: at(-step * 1.2))
+    XCTAssertEqual(target.text, "one ")
+
+    typeFast("usua")
+    plane.began(id: 3, sample: at(0))
+    plane.moved(id: 3, sample: at(-step * 1.2))
+    XCTAssertEqual(target.text, "one ", "slid at once")
+    plane.ended(id: 3, sample: at(-step * 1.2))
+    XCTAssertEqual(target.text, "one ")
+    XCTAssertNil(plane.deleteSwipe)
   }
 
   /// A sentence as really tapped on a 402 pt iPhone, from "but": each letter near the key they hit,

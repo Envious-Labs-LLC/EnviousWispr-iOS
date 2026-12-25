@@ -74,8 +74,26 @@ struct DictationStoreLifecycleTests {
         .appendingPathComponent(startClaim.recordID.uuidString, isDirectory: true)
       #expect(FileManager.default.fileExists(atPath: audioDir.path) == false)
 
-      let listed = try store.records()
-      #expect(listed.map(\.id) == [startClaim.recordID])
+      let pendingRecords = try store.records()
+      #expect(pendingRecords.isEmpty)
+      #expect(try store.deliveredRecords().map(\.id) == [startClaim.recordID])
+      #expect(try store.allRecords().map(\.id) == [startClaim.recordID])
+
+      let deliveredFile =
+        rootURL
+        .appendingPathComponent("delivered", isDirectory: true)
+        .appendingPathComponent("\(startClaim.recordID.uuidString).json")
+      let pendingRecordFile =
+        rootURL
+        .appendingPathComponent("records", isDirectory: true)
+        .appendingPathComponent("\(startClaim.recordID.uuidString).json")
+      let pendingLockFile =
+        rootURL
+        .appendingPathComponent("records", isDirectory: true)
+        .appendingPathComponent("\(startClaim.recordID.uuidString).lock")
+      #expect(FileManager.default.fileExists(atPath: deliveredFile.path))
+      #expect(FileManager.default.fileExists(atPath: pendingRecordFile.path) == false)
+      #expect(FileManager.default.fileExists(atPath: pendingLockFile.path) == false)
     }
   }
 

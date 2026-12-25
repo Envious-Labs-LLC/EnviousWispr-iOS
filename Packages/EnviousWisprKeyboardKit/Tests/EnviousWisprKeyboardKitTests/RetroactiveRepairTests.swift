@@ -160,7 +160,7 @@ final class RetroactiveRepairTests: XCTestCase {
       .init(typedFirst: "well", nextWord: "need", expected: "we'll need "),
       .init(typedFirst: "well", nextWord: "make", expected: "we'll make "),
       .init(typedFirst: "well", nextWord: "take", expected: "we'll take "),
-      .init(typedFirst: "its", nextWord: "going", expected: "it's going "),
+      .init(typedFirst: "its", nextWord: "going to", expected: "it's going to "),
       .init(typedFirst: "its", nextWord: "a", expected: "it's a "),
       .init(
         prefix: "i think ", typedFirst: "its", nextWord: "broken", expected: "i think it's broken "),

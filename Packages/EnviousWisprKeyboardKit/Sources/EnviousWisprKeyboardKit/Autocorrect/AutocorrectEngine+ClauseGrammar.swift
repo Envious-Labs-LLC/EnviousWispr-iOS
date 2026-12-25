@@ -1,6 +1,6 @@
-/// "were" or "we're", "shed" or "she'd", where grammar settles it. The typing model's word
-/// pairs come from books, in which "were running" is common and "we are running" is not, so
-/// they kept "Were running late" as typed.
+/// "were" or "we're", "shed" or "she'd", and "well" two words back, where grammar settles it. The
+/// typing model's word pairs come from books, in which "were running" is common and "we are
+/// running" is not, so they kept "Were running late" as typed.
 @MainActor
 extension AutocorrectEngine {
   /// A new clause follows these, so the next word brings its own subject: "because we're",
@@ -46,6 +46,30 @@ extension AutocorrectEngine {
     "super", "sure", "too", "up", "very",
   ]
 
+  /// Words that may come before "we're" at a sentence's start ("yeah, we're coming"), and the
+  /// ones of them after which it says what someone is doing. "so were shipping costs higher"
+  /// is a question, so "so", "and" and "but" are not among those.
+  static let leadWords: Set<String> = [
+    "yeah", "yes", "no", "ok", "okay", "oh", "hey", "wait", "so", "and", "but", "now", "today",
+    "tonight", "tomorrow",
+  ]
+  private static let greetingWords: Set<String> = [
+    "yeah", "yes", "no", "ok", "okay", "oh", "hey", "wait", "today", "tonight", "tomorrow",
+  ]
+
+  /// Two words before "were" after which "we're" follows ("looks like we're").
+  private static let phrasesBeforeWeAre: Set<String> = [
+    "looks like", "sounds like", "seems like", "feels like", "turns out", "turned out",
+    "pretty sure", "im sure", "i'm sure", "not sure", "dont worry", "don't worry",
+    "cant believe", "can't believe",
+  ]
+
+  /// Words in "-ing" that describe, so "today were amazing" is not about what we are doing.
+  private static let describingInIng: Set<String> = [
+    "amazing", "annoying", "boring", "charming", "confusing", "disappointing", "exciting",
+    "exhausting", "frustrating", "interesting", "outstanding", "relaxing", "surprising",
+  ]
+
   /// Words in "-ing" that name a thing, so they can be what "Were" asks about.
   private static let namesInIng: Set<String> = [
     "anything", "building", "clothing", "evening", "everything", "king", "meeting", "morning",
@@ -60,24 +84,53 @@ extension AutocorrectEngine {
     "take", "tell", "told", "want",
   ]
 
-  /// "we're" for "were" or "she'd" for "shed" when the words around it leave no other reading,
-  /// else nil. `earlier` is the word before `previous`; `inFirstClause` says that `previous`
-  /// is the sentence's first or second word.
-  static func clauseContraction(
-    for word: String, earlier: String?, previous: String?, next: String, startsSentence: Bool,
-    inFirstClause: Bool
-  ) -> String? {
+  /// Whether a new clause begins after `previous`. `inFirstClause` says that `previous` is
+  /// the sentence's first or second word, where a thinking verb opens one.
+  static func opensClause(earlier: String?, previous: String?, inFirstClause: Bool) -> Bool {
     let toldSomeone =
       previous.map(toldPeople.contains) == true && earlier.map(tellingVerbs.contains) == true
-    let opensClause =
-      toldSomeone || previous.map(clauseOpeners.contains) == true
+    return toldSomeone || previous.map(clauseOpeners.contains) == true
       || inFirstClause && previous.map(thinkingVerbs.contains) == true
+  }
+
+  /// "we're" or "we'll" for the word two back, now that "all set" or "figure it" follows it at
+  /// the start of a clause.
+  static func clauseContraction(for word: String, middle: String, third: String) -> String? {
+    switch word {
+    case "were" where middle == "all":
+      let settled = ["set", "good", "here", "ready", "done", "going", "doing", "fine"]
+      return settled.contains(third) ? "we're" : nil
+    case "well" where middle == "figure":
+      return ["it", "something", "out"].contains(third) ? "we'll" : nil
+    default:
+      return nil
+    }
+  }
+
+  /// "we're" for "were" or "she'd" for "shed" when the words around it leave no other reading,
+  /// else nil. `earlier` is the word before `previous`; `inFirstClause` says that `previous`
+  /// is the sentence's first or second word. `lead` is the word before `word` when only
+  /// `leadWords` stand between the sentence's start and `word`.
+  static func clauseContraction(
+    for word: String, earlier: String?, previous: String?, next: String, startsSentence: Bool,
+    inFirstClause: Bool, lead: String?
+  ) -> String? {
+    let opensClause = opensClause(
+      earlier: earlier, previous: previous, inFirstClause: inFirstClause)
     switch word {
     case "were":
       guard !pronouns.contains(next) else { return nil }
       if opensClause { return "we're" }
       let isDoing = next.count > 4 && next.hasSuffix("ing") && !namesInIng.contains(next)
       if startsSentence { return isDoing || weAreFollowers.contains(next) ? "we're" : nil }
+      let isDoingIt = isDoing && !describingInIng.contains(next)
+      let phrase = [earlier, previous].compactMap { $0 }.joined(separator: " ")
+      if let lead, weAreFollowers.contains(next) || isDoingIt && greetingWords.contains(lead) {
+        return "we're"
+      }
+      if phrasesBeforeWeAre.contains(phrase), isDoingIt || weAreFollowers.contains(next) {
+        return "we're"
+      }
       // "guess what we're having", but "what were shipping costs" and "why were ...".
       let isAsked = earlier == nil
       return isDoing && !isAsked && ["what", "where", "when"].contains(previous) ? "we're" : nil

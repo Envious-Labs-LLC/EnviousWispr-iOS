@@ -9,6 +9,7 @@ import WebKit
   @MainActor public final class WebMicrophone: NSObject, Microphone {
     public var onEvent: ((MicrophoneEvent) -> Void)?
 
+    private let page: String
     private var webView: WKWebView?
     private weak var host: UIView?
     private var isLoaded = false
@@ -18,8 +19,13 @@ import WebKit
     private var isStopping = false
     private var converter: (rate: Double, converter: PCMConverter)?
 
-    public init(host: UIView) {
+    public convenience init(host: UIView) {
+      self.init(host: host, page: RecorderPage.html)
+    }
+
+    init(host: UIView, page: String) {
       self.host = host
+      self.page = page
       super.init()
       load()
     }
@@ -84,7 +90,7 @@ import WebKit
       view.accessibilityElementsHidden = true
       view.alpha = 0.02
       host.addSubview(view)
-      view.loadHTMLString(RecorderPage.html, baseURL: URL(string: RecorderPage.origin))
+      view.loadHTMLString(page, baseURL: URL(string: RecorderPage.origin))
       webView = view
     }
 

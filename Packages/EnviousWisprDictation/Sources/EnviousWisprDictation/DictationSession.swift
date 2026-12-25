@@ -80,6 +80,8 @@ import Observation
   @ObservationIgnored private var polishing: Task<CloudPolishResult, Never>?
   /// What the person had chosen when this dictation began. Nothing else may get its words.
   @ObservationIgnored private var polishModel: CloudPolishModel?
+  /// Signs of life given since the last audio.
+  @ObservationIgnored private var signsSinceAudio = 0
   /// What a finished recording still waits for. Audio that arrives until then is kept.
   @ObservationIgnored private var ending: Ending?
   @ObservationIgnored private var timers: [Task<Void, Never>] = []
@@ -91,6 +93,9 @@ import Observation
   public struct Limits: Sendable {
     public var start: Duration = .seconds(8)
     public var sign: Duration = .seconds(1)
+    /// A microphone sends audio several times a second, also when nobody speaks. After this many
+    /// signs without any, it is off.
+    public var signsWithoutAudio = 5
     /// How long the microphone stays on after the person ends the recording.
     public var lastWord: Duration = .milliseconds(300)
     public var stop: Duration = .seconds(2)
@@ -140,6 +145,7 @@ import Observation
     unfinishedAudio = nil
     polishProblem = nil
     level = 0
+    signsSinceAudio = 0
     phase = .starting
     microphone.start()
     startTimers()
@@ -288,6 +294,7 @@ import Observation
     case .audio(let piece, let level):
       guard isRecording || ending != nil else { return }
       if phase == .starting { phase = .listening }
+      signsSinceAudio = 0
       if audio.isEmpty, !piece.isEmpty { journal?.begin(language: locale.identifier) }
       audio.append(piece)
       journal?.add(piece)
@@ -411,6 +418,11 @@ import Observation
       Task { [weak self, pause, limits] in
         while !Task.isCancelled {
           guard let self, run == current, isRecording else { return }
+          if phase == .listening {
+            signsSinceAudio += 1
+            // Never go on showing that it listens. What was said until now becomes text.
+            if signsSinceAudio > limits.signsWithoutAudio { return finish(atOnce: true) }
+          }
           microphone.keepAlive()
           do { try await pause(limits.sign) } catch { return }
         }

@@ -42,7 +42,7 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: '27.2'
-      - name: Test the typing keys in the Simulator
+      - name: Test the typing keys and the recording page in the Simulator
         run: scripts/test-keyboard-kit.sh
 
   app:

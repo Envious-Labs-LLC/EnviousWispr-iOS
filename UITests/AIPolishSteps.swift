@@ -38,6 +38,7 @@ import XCTest
 
   /// Leaves nothing for the next test: no key, no model, no company.
   func turnOffAIPolish() {
+    waitForPolishStatus("AI polish is on")
     buttons["Remove key"].tap()
     waitForPolishStatus("Add your Claude key")
     buttons["Off"].tap()

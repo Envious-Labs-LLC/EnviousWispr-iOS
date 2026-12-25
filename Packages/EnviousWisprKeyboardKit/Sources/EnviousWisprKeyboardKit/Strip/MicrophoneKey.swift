@@ -1,6 +1,6 @@
 import UIKit
 
-/// What the microphone key shows. The app decides it: the key only reports taps.
+/// What the microphone key shows. The app decides it: the key only reports touches.
 public enum MicrophoneKeyState: Equatable, Sendable {
   /// Dictation can't start here. A tap is still reported, so the app can say why.
   case unavailable
@@ -12,10 +12,16 @@ public enum MicrophoneKeyState: Equatable, Sendable {
   case working
 }
 
-/// The microphone key at the trailing end of the strip.
+/// The microphone key at the trailing end of the strip. Tap it to start and again to finish, or
+/// hold it while speaking.
 @MainActor
 final class MicrophoneKey: UIControl {
+  /// A press this long lasts as long as the dictation. It is iOS's own long press.
+  static let holdTime: TimeInterval = 0.5
+
   var onTap: (() -> Void)?
+  /// The finger that started dictation has lifted after a hold, slid away, or was lost.
+  var onHoldEnd: (() -> Void)?
   /// Whether a new touch at this point belongs to the keys under the strip.
   var yieldsTouch: ((CGPoint) -> Bool)?
   var dictation = MicrophoneKeyState.ready { didSet { if dictation != oldValue { refresh() } } }
@@ -23,6 +29,8 @@ final class MicrophoneKey: UIControl {
   /// The drawn capsule inside the control's larger touch target.
   var keycapFrame: CGRect = .zero { didSet { if keycapFrame != oldValue { setNeedsLayout() } } }
 
+  /// When the press that started dictation began.
+  private var holdBegan: TimeInterval?
   private let capsule = UIView()
   private let symbol = UIImageView()
   private let spinner = UIActivityIndicatorView(style: .medium)
@@ -38,12 +46,40 @@ final class MicrophoneKey: UIControl {
     isAccessibilityElement = true
     accessibilityTraits = .button
     accessibilityIdentifier = "microphone"
-    addAction(UIAction { [weak self] _ in self?.onTap?() }, for: .touchUpInside)
+    addTarget(self, action: #selector(pressed(_:event:)), for: .touchDown)
+    addTarget(self, action: #selector(lifted(_:event:)), for: .touchUpInside)
+    addTarget(self, action: #selector(lost), for: [.touchUpOutside, .touchCancel])
     refresh()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// Dictation starts under the finger, so a hold misses no words. Everything else waits for the
+  /// finger to lift, and can be slid away from.
+  func press(at time: TimeInterval) {
+    guard dictation == .ready else { return }
+    holdBegan = time
+    onTap?()
+  }
+
+  func lift(at time: TimeInterval) {
+    guard let began = holdBegan else {
+      onTap?()
+      return
+    }
+    holdBegan = nil
+    if time - began >= Self.holdTime { onHoldEnd?() }
+  }
+
+  @objc func lost() {
+    guard holdBegan != nil else { return }
+    holdBegan = nil
+    onHoldEnd?()
+  }
+
+  @objc private func pressed(_ key: MicrophoneKey, event: UIEvent) { press(at: event.timestamp) }
+  @objc private func lifted(_ key: MicrophoneKey, event: UIEvent) { lift(at: event.timestamp) }
 
   override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { refresh() } } }
 

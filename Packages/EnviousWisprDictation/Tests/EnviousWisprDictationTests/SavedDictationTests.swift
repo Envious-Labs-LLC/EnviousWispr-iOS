@@ -77,6 +77,15 @@ import Testing
     #expect(try isEmptyOnDisk())
   }
 
+  @Test func aWordThatArrivesWhileStoppingIsSaved() async throws {
+    let keyboard = keyboard()
+    keyboard.session.start(locale: Locale(identifier: "en_GB"))
+    keyboard.session.finish()
+    keyboard.microphone.speak()
+    await keyboard.saved()
+    #expect(try store().records().map(\.state) == [.recording])
+  }
+
   @Test func cancellingRemovesTheRecording() async throws {
     let keyboard = keyboard()
     keyboard.say()

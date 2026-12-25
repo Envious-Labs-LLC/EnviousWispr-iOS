@@ -46,14 +46,41 @@ import Testing
     #expect(session.phase == .starting)
   }
 
-  @Test func finishingBeforeAnyAudioLetsTheMicrophoneGo() {
+  @Test func finishingBeforeAnyAudioSaysThatNothingWasHeard() {
     let session = session(FakeSpeech())
     session.start(locale: english)
     session.finish()
-    #expect(session.phase == .idle)
-    #expect(microphone.calls == [.start, .cancel])
+    #expect(microphone.calls == [.start, .stop])
+    microphone.send(.stopped)
+    #expect(session.phase == .failed(.nothingHeard))
     microphone.speak()
-    #expect(session.phase == .idle, "late audio does not revive it")
+    #expect(session.phase == .failed(.nothingHeard), "late audio does not revive it")
+  }
+
+  @Test func aWordSaidBeforeTheFirstAudioArrivesIsKept() async {
+    let speech = FakeSpeech(.success("Yes."))
+    let session = session(speech)
+    var texts: [String] = []
+    session.deliver = {
+      texts.append($0)
+      return true
+    }
+    session.start(locale: english)
+    session.finish()
+    microphone.speak(seconds: 0.5)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["Yes."])
+    #expect(speech.heardByteCounts == [16_000])
+  }
+
+  @Test func aMicrophoneThatNeverAnswersAShortHoldIsLetGo() async {
+    let session = session(FakeSpeech())
+    session.start(locale: english)
+    session.finish()
+    pause.elapse(.seconds(2))
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+    #expect(microphone.calls == [.start, .stop, .cancel])
   }
 
   @Test func cancelDiscardsTheWords() {

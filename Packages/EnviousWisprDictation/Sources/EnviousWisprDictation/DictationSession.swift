@@ -108,10 +108,8 @@ import Observation
   /// Ends the recording and turns what was said into text.
   public func finish() {
     switch phase {
-    case .starting:
-      // Nothing was recorded, and the microphone may still be opening: let it go.
-      cancel()
-    case .listening:
+    case .starting, .listening:
+      // Even before the first audio arrives, the microphone may hold a short word.
       stopTimers()
       phase = .transcribing
       awaitingStop = true
@@ -223,10 +221,8 @@ import Observation
       }
     case .audio(let piece, let level):
       guard isRecording || awaitingStop else { return }
-      if phase == .starting {
-        phase = .listening
-        journal?.begin(language: locale.identifier)
-      }
+      if phase == .starting { phase = .listening }
+      if audio.isEmpty, !piece.isEmpty { journal?.begin(language: locale.identifier) }
       audio.append(piece)
       journal?.add(piece)
       self.level = level

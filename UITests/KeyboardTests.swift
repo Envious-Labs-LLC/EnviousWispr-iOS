@@ -41,6 +41,13 @@ import XCTest
     }
   }
 
+  func testHoldingTheMicrophoneTypesWhenTheFingerLifts() {
+    app.buttons["Start dictation"].press(forDuration: 6)
+    eventually("the recording's text is in the field") {
+      self.typed.hasPrefix("Simulator recording")
+    }
+  }
+
   func testCancellingTypesNothing() {
     startListening()
     app.buttons["Cancel dictation"].tap()

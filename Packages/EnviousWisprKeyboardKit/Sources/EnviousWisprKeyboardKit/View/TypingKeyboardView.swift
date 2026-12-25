@@ -15,8 +15,12 @@ public final class TypingKeyboardView: UIView {
     }
   }
 
-  /// The microphone key was tapped, in any state.
+  /// The microphone key was tapped, in any state. In the `ready` state this comes as the finger
+  /// goes down.
   public var onMicrophoneTap: (() -> Void)?
+
+  /// The finger that started dictation was held down and is gone now.
+  public var onMicrophoneHoldEnd: (() -> Void)?
 
   public var microphoneState: MicrophoneKeyState {
     get { microphone.dictation }
@@ -126,6 +130,7 @@ public final class TypingKeyboardView: UIView {
       self?.feedback.keyDown()
       self?.onMicrophoneTap?()
     }
+    microphone.onHoldEnd = { [weak self] in self?.onMicrophoneHoldEnd?() }
     microphone.yieldsTouch = { [weak self] point in
       guard let self else { return false }
       return engine.takesStripTouch(at: microphone.convert(point, to: plane))

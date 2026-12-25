@@ -43,6 +43,7 @@ final class KeyboardViewController: UIInputViewController {
       height,
     ])
     keys.onMicrophoneTap = { [weak self] in self?.microphoneTapped() }
+    keys.onMicrophoneHoldEnd = { [weak self] in self?.dictation.session?.finish() }
     keys.onEdit = { [weak self] in self?.typed() }
     keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
     strip.onClose = { [weak self] in self?.closeStrip() }

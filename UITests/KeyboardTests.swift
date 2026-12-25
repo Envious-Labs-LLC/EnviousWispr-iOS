@@ -12,6 +12,7 @@ import XCTest
   private var practice: XCUIElement { app.descendants(matching: .any)["practice"] }
   private var typed: String { practice.value as? String ?? "" }
 
+  /// The tests that type call `showKeyboard()`. The others begin on another page of the app.
   override func setUp() async throws {
     continueAfterFailure = false
     reopen(app)
@@ -20,14 +21,11 @@ import XCTest
       turnOnKeyboard()
       Self.isSetUp = true
     }
-    showKeyboard()
-  }
-
-  func testSetupShowsThatTheKeyboardIsOn() {
-    eventually("the step is done") { self.app.staticTexts["Keyboard, Done"].exists }
   }
 
   func testTypingIsCorrectedAndDictationFollowsIt() {
+    showKeyboard()
+    eventually("setup shows the keyboard as on") { self.app.staticTexts["Keyboard, Done"].exists }
     for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
     eventually("the misspelling was put right") { self.typed == "The " }
     startListening()
@@ -66,7 +64,7 @@ import XCTest
     reopen(app)
     app.openPage(page)
     let toggle = app.switches[name]
-    XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+    XCTAssertTrue(toggle.appears(within: 10))
     let wanted = on ? "1" : "0"
     // A tap on the row's middle leaves a SwiftUI switch as it is.
     if toggle.value as? String != wanted { toggle.switches.firstMatch.tap() }
@@ -91,15 +89,8 @@ import XCTest
     app.deleteFromDictionary("SimCorder")
   }
 
-  func testDictatingTypesIntoTheField() {
-    startListening()
-    app.buttons["Finish dictation"].tap()
-    eventually("the recording's text is in the field") {
-      self.typed.hasPrefix("Simulator recording")
-    }
-  }
-
   func testWhatWasTypedIsInTheHistoryUntilItIsDeleted() {
+    showKeyboard()
     startListening()
     app.buttons["Finish dictation"].tap()
     eventually("the recording's text is in the field") {
@@ -110,20 +101,21 @@ import XCTest
     app.openPage("History")
     // The day above it is a cell too.
     let newest = app.cells.buttons.firstMatch
-    XCTAssertTrue(newest.waitForExistence(timeout: 10))
+    XCTAssertTrue(newest.appears(within: 10))
     newest.tap()
-    XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Copy"].appears(within: 5))
     XCTAssertEqual(app.staticTexts["words"].label, words)
     // At the top, or at the side on a folded iPhone Duo.
     app.buttons["BackButton"].tap()
     app.buttons["Delete all"].tap()
     let question = app.sheets["Delete everything you dictated from this iPhone?"]
-    XCTAssertTrue(question.waitForExistence(timeout: 5))
+    XCTAssertTrue(question.appears(within: 5))
     question.buttons["Delete all"].tap()
-    XCTAssertTrue(app.staticTexts["Nothing dictated yet"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Nothing dictated yet"].appears(within: 10))
   }
 
   func testHoldingTheMicrophoneTypesWhenTheFingerLifts() {
+    showKeyboard()
     app.buttons["Start dictation"].press(forDuration: 6)
     eventually("the recording's text is in the field") {
       self.typed.hasPrefix("Simulator recording")
@@ -142,7 +134,7 @@ import XCTest
     eventually("the recording's text is in the field") {
       self.typed.hasPrefix("Simulator recording")
     }
-    XCTAssertTrue(app.polishStatus("Typed without AI polish.").waitForExistence(timeout: 5))
+    XCTAssertTrue(app.polishStatus("Typed without AI polish.").appears(within: 5))
     reopen(app)
     app.openAIPolish()
     app.turnOffAIPolish()
@@ -150,6 +142,7 @@ import XCTest
 
   /// As with the Action button: the app listens while the keyboard is on screen.
   func testWordsDictatedInTheAppAreOfferedInTheKeyboard() {
+    showKeyboard()
     let insert = app.buttons["Insert"]
     if insert.exists { app.buttons["Dismiss"].tap() }
     XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
@@ -162,7 +155,7 @@ import XCTest
       status.exists && status.label == "Copied to the clipboard."
     }
     XCTAssertTrue(app.staticTexts["dictated words"].label.hasPrefix("Simulator recording"))
-    XCTAssertTrue(insert.waitForExistence(timeout: 5))
+    XCTAssertTrue(insert.appears(within: 5))
     insert.tap()
     eventually("the words are in the field") { self.typed.hasPrefix("Simulator recording") }
   }
@@ -179,13 +172,13 @@ import XCTest
     reopen(app)
     app.openLanguages()
     app.pickLanguage("Spanish (Spain)")
-    XCTAssertTrue(app.navigationBars["Speech language"].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.navigationBars["Speech language"].appears(within: 20))
     reopen(app)
     showKeyboard()
 
     startListening()
     app.buttons["Language: Spanish"].tap()
-    XCTAssertTrue(app.buttons["Language: English"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Language: English"].appears(within: 5))
     eventually("the app's page, behind the keyboard, follows") {
       self.app.buttons["Speech language"].label.contains("English")
     }
@@ -193,13 +186,13 @@ import XCTest
     eventually("it was heard in English") { self.typed.hasPrefix("Simulator recording, ") }
     startListening()
     app.buttons["Language: English"].tap()
-    XCTAssertTrue(app.buttons["Language: Spanish"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Language: Spanish"].appears(within: 5))
     app.buttons["Finish dictation"].tap()
     eventually("and then in Spanish") { self.typed.contains("Simulator recording in Spanish") }
 
     reopen(app)
     app.scrollViews.buttons["Dictate"].tap()
-    XCTAssertTrue(app.scrollViews.buttons["Language: Spanish"].waitForExistence(timeout: 15))
+    XCTAssertTrue(app.scrollViews.buttons["Language: Spanish"].appears(within: 15))
     app.buttons["Finish"].tap()
     let words = app.staticTexts["dictated words"]
     eventually("the app hears Spanish too") {
@@ -212,20 +205,24 @@ import XCTest
   }
 
   func testCancellingTypesNothing() {
+    showKeyboard()
     startListening()
     app.buttons["Cancel dictation"].tap()
+    // Not `appears`: the second also gives wrong words time to show, before the checks for none.
     XCTAssertTrue(app.buttons["Start dictation"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.staticTexts["Listening"].exists)
     XCTAssertFalse(typed.contains("Simulator recording"))
   }
 
   func testLeavingMidSentenceKeepsTheWordsBehindInsert() {
+    showKeyboard()
     let insert = app.buttons["Insert"]
     // Words that an earlier test left would pass for the ones below.
     if insert.exists { app.buttons["Dismiss"].tap() }
     XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
     startListening()
     leaveAndComeBack()
+    // Not `appears`: the second also gives wrong words time to show, before the check for none.
     XCTAssertTrue(insert.waitForExistence(timeout: 5))
     XCTAssertFalse(typed.contains("Simulator recording"))
     insert.tap()
@@ -233,21 +230,25 @@ import XCTest
   }
 
   func testClosingTheAppEndsTheRecordingAndKeepsTheWords() {
+    showKeyboard()
     startListening()
     reopen(app)
     showKeyboard()
-    XCTAssertFalse(app.staticTexts["Listening"].exists)
+    // Watched for a while, so that a recording that came back late would still be seen.
+    XCTAssertFalse(app.staticTexts["Listening"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["Finish dictation"].exists)
     // A keyboard that iOS closed with its app leaves its recording to the next one, which waits
     // ten seconds to be sure.
     let insert = app.buttons["Insert"]
-    XCTAssertTrue(insert.waitForExistence(timeout: 30))
+    XCTAssertTrue(insert.appears(within: 30))
     insert.tap()
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
   }
 
   private func startListening() {
     app.buttons["Start dictation"].tap()
+    // Not `appears`: the second it takes to look gives the recording some words to keep, finish
+    // or throw away, as a person who speaks does.
     XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 15))
   }
 
@@ -260,16 +261,17 @@ import XCTest
       settings.activate()
       XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15))
       app.activate()
-      if microphoneKey.waitForExistence(timeout: 15) { return }
+      if microphoneKey.appears(within: 15) { return }
     }
     XCTFail("The keyboard never came back")
   }
 
   private func allowMicrophone() {
     let allow = app.buttons["Allow"]
-    guard allow.waitForExistence(timeout: 5) else { return }
+    guard allow.appears(within: 5) else { return }
     allow.tap()
     let grant = springboard.alerts.buttons["Allow"].firstMatch
+    // Not `appears`: a tap on a permission alert in its first moment does nothing.
     XCTAssertTrue(grant.waitForExistence(timeout: 10))
     grant.tap()
   }
@@ -283,22 +285,23 @@ import XCTest
     for _ in 0..<3 {
       app.activate()
       app.buttons["Open Settings"].firstMatch.tap()
-      if row.waitForExistence(timeout: 30) { break }
+      if row.appears(within: 30) { break }
     }
     XCTAssertTrue(row.exists)
     row.tap()
     let keyboard = settings.switches["EnviousWispr"]
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+    XCTAssertTrue(keyboard.appears(within: 10))
     let access = settings.switches["Allow Full Access"]
     // On a busy Mac, Settings can miss the tap or take long to show what it did.
     for _ in 0..<3 {
       if keyboard.isOff { keyboard.flip() }
-      if access.waitForExistence(timeout: 20) { break }
+      if access.appears(within: 20) { break }
     }
     XCTAssertTrue(access.exists)
     if access.isOff {
       access.flip()
       let allow = settings.alerts.buttons["Allow"].firstMatch
+      // Not `appears`, as with the microphone's alert.
       XCTAssertTrue(allow.waitForExistence(timeout: 10))
       allow.tap()
     }
@@ -313,7 +316,7 @@ import XCTest
     // person would.
     for _ in 0..<3 {
       practice.tap()
-      if next.waitForExistence(timeout: 30) { break }
+      if next.appears(within: 30) { break }
     }
     // As the app's setup screen says: hold the globe key and choose EnviousWispr.
     let dictation = app.buttons["Start dictation"]
@@ -321,8 +324,15 @@ import XCTest
     // iOS's own tip about changing keyboards, shown once in place of the list.
     let tip = app.buttons["Continue"]
     // iOS goes back to its own keyboard after some six seconds when ours is slow to open, as it is
-    // the first time on a new, busy Mac.
-    for _ in 0..<8 where !dictation.waitForExistence(timeout: 10) {
+    // the first time on a new, busy Mac. So unless ours is there at once, it has to stay longer than
+    // that before the test goes on.
+    var mustStay = !dictation.appears(within: 2)
+    for _ in 0..<8 {
+      if dictation.appears(within: 10) {
+        if mustStay, dictation.waitForNonExistence(timeout: 7) { continue }
+        break
+      }
+      mustStay = true
       // On GitHub's Mac XCTest can lose sight of a keyboard that iOS shows, until the app starts
       // again. A person sees it, so that is no failure.
       if next.exists, isMicrophoneDrawn {
@@ -331,13 +341,14 @@ import XCTest
         practice.tap()
         continue
       }
-      XCTAssertTrue(next.waitForExistence(timeout: 10))
+      XCTAssertTrue(next.appears(within: 10))
       next.press(forDuration: 1.5)
-      if choice.waitForExistence(timeout: 5) { choice.tap() } else if tip.exists { tip.tap() }
+      if choice.appears(within: 5) { choice.tap() } else if tip.exists { tip.tap() }
     }
-    XCTAssertTrue(dictation.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(dictation.appears(within: 10), app.debugDescription)
     eventually("the microphone key is ready") { dictation.value as? String != "Unavailable" }
-    eventually("the keyboard does not cover the field") {
+    // Not at once: the page may still have to move under a keyboard that just came up.
+    eventually("the keyboard does not cover the field", atOnce: false) {
       self.practice.frame.maxY <= dictation.frame.minY
     }
   }
@@ -365,7 +376,11 @@ import XCTest
   }
 
   /// Returns as soon as the condition holds, and fails if it never does.
-  private func eventually(_ what: String, _ condition: @escaping @MainActor () -> Bool) {
+  private func eventually(
+    _ what: String, atOnce: Bool = true, _ condition: @escaping @MainActor () -> Bool
+  ) {
+    // XCTest takes its own first look only after a second.
+    if atOnce, condition() { return }
     let predicate = NSPredicate { _, _ in MainActor.assumeIsolated { condition() } }
     let holds = XCTNSPredicateExpectation(predicate: predicate, object: nil)
     // deadline-fallback: the signal is the condition itself, polled by XCTest

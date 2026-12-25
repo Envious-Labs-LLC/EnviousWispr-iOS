@@ -314,16 +314,86 @@ struct DictationStoreRecoveryTests {
       let cleaned = try store.purgeExpired()
       #expect(cleaned == 3)
 
-      // Old failed audio deleted; record JSON still inspectable as failed.
-      #expect(try store.record(id: oldFailed.recordID)?.state == .failed)
-      #expect(try store.audioPieceURLs(id: oldFailed.recordID).isEmpty)
+      // Old failed record (JSON, lock file, and audio directory) completely removed at 7 days.
+      #expect(try store.record(id: oldFailed.recordID) == nil)
+      let oldRecordJSON =
+        rootURL
+        .appendingPathComponent("records", isDirectory: true)
+        .appendingPathComponent("\(oldFailed.recordID.uuidString).json")
+      let oldRecordLock =
+        rootURL
+        .appendingPathComponent("records", isDirectory: true)
+        .appendingPathComponent("\(oldFailed.recordID.uuidString).lock")
+      let oldAudioDir =
+        rootURL
+        .appendingPathComponent("audio", isDirectory: true)
+        .appendingPathComponent(oldFailed.recordID.uuidString, isDirectory: true)
+      #expect(FileManager.default.fileExists(atPath: oldRecordJSON.path) == false)
+      #expect(FileManager.default.fileExists(atPath: oldRecordLock.path) == false)
+      #expect(FileManager.default.fileExists(atPath: oldAudioDir.path) == false)
 
       // Recent failed audio (< 7 days) preserved.
+      #expect(try store.record(id: recentFailed.recordID)?.state == .failed)
       #expect(try store.audio(id: recentFailed.recordID) == recentAudio)
 
       // Orphan .tmp files removed.
       #expect(FileManager.default.fileExists(atPath: orphanRecordTmp.path) == false)
       #expect(FileManager.default.fileExists(atPath: orphanAudioTmp.path) == false)
+    }
+  }
+
+  @Test(
+    "purgeExpired removes zero-audio expired .failed records while keeping aged .ready and .delivered records"
+  )
+  func purgeExpiredRemovesZeroAudioFailedWhileKeepingReadyAndDelivered() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let retention: TimeInterval = 7 * 86_400
+      let store = DictationStore(
+        rootURL: rootURL,
+        staleAfter: 10,
+        retentionInterval: retention,
+        now: { clock.now }
+      )
+      let owner = DictationOwner(kind: .app, instanceID: "app-1")
+
+      // 0-audio .failed record
+      let zeroAudioFailed = try store.begin(owner: owner, language: "en")
+      try store.fail(reason: "mic permission denied", claim: zeroAudioFailed)
+
+      // Aged .ready record (with audio)
+      let agedReady = try store.begin(owner: owner, language: "en")
+      let readyAudio = makeEvenPCM(byte: 0x19, byteCount: 16)
+      try store.appendAudio(readyAudio, claim: agedReady)
+      try store.finishCapture(claim: agedReady)
+      try store.saveText(raw: "aged raw", final: "Aged ready.", claim: agedReady)
+
+      // Aged .delivered record
+      let agedDelivered = try store.begin(owner: owner, language: "en")
+      try store.finishCapture(claim: agedDelivered)
+      try store.saveText(raw: "aged deliv", final: "Aged delivered.", claim: agedDelivered)
+      try store.finishDelivery(claim: agedDelivered)
+
+      clock.advance(by: retention + 1)
+
+      let cleaned = try store.purgeExpired()
+      #expect(cleaned == 1)
+
+      #expect(try store.record(id: zeroAudioFailed.recordID) == nil)
+      let failedJSON =
+        rootURL
+        .appendingPathComponent("records", isDirectory: true)
+        .appendingPathComponent("\(zeroAudioFailed.recordID.uuidString).json")
+      let failedLock =
+        rootURL
+        .appendingPathComponent("records", isDirectory: true)
+        .appendingPathComponent("\(zeroAudioFailed.recordID.uuidString).lock")
+      #expect(FileManager.default.fileExists(atPath: failedJSON.path) == false)
+      #expect(FileManager.default.fileExists(atPath: failedLock.path) == false)
+
+      #expect(try store.record(id: agedReady.recordID)?.state == .ready)
+      #expect(try store.audio(id: agedReady.recordID) == readyAudio)
+      #expect(try store.record(id: agedDelivered.recordID)?.state == .delivered)
     }
   }
 }

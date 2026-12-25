@@ -6,6 +6,7 @@ import SwiftUI
 struct SetupView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openURL) private var openURL
+  @Environment(\.dynamicTypeSize) private var textSize
   @State private var microphone = AVAudioApplication.shared.recordPermission
   @State private var isKeyboardReady = KeyboardSetup.isDone
   @State private var language = SpeechLanguage.Readiness.ready
@@ -17,11 +18,14 @@ struct SetupView: View {
       ScrollViewReader { page in
         scrollingSteps
           // A keyboard comes up in steps, and iOS follows only the first.
-          .onReceive(
-            NotificationCenter.default.publisher(
-              for: UIResponder.keyboardDidChangeFrameNotification)
-          ) { _ in showPractice(on: page) }
-          // The step above gets shorter while the person is in the field below it.
+          .onScrollGeometryChange(for: CGFloat.self) {
+            $0.contentInsets.bottom
+          } action: { before, now in
+            // Not while a finger drags the keyboard away.
+            if now > before { showPractice(on: page) }
+          }
+          // The steps above come, go and get shorter while the person is in the field below them.
+          .onChange(of: language) { showPractice(on: page) }
           .onChange(of: isKeyboardReady) { showPractice(on: page) }
           // Also when the Action button started it and iOS had to open the app.
           .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in
@@ -31,6 +35,8 @@ struct SetupView: View {
       .background(Color(Palette.background))
       .foregroundStyle(Color(Palette.text))
       .navigationTitle("EnviousWispr")
+      // The large title does not fit in the largest text.
+      .navigationBarTitleDisplayMode(textSize.isAccessibilitySize ? .inline : .large)
     }
     .tint(Color(Palette.accent))
     .task {
@@ -91,6 +97,7 @@ struct SetupView: View {
           Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(Palette.accent))
         }
       }
+      .accessibilityAddTraits(.isHeader)
       if !isDone {
         Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
         Button(action, action: perform)
@@ -102,7 +109,7 @@ struct SetupView: View {
 
   private var languageStep: some View {
     Card {
-      Text("Speech language").font(.headline)
+      Text("Speech language").font(.headline).accessibilityAddTraits(.isHeader)
       switch language {
       case .unsupported:
         Text("This iPhone cannot turn speech into text in your language yet.")
@@ -137,7 +144,7 @@ struct SetupView: View {
 
   private var practiceField: some View {
     Card {
-      Text("Try it").font(.headline)
+      Text("Try it").font(.headline).accessibilityAddTraits(.isHeader)
       Text("Tap below, hold the globe key and choose EnviousWispr, then tap the microphone.")
         .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
       TextField("Your words appear here", text: $practice, axis: .vertical)

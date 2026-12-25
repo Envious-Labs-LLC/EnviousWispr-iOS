@@ -71,6 +71,23 @@ import Testing
     #expect(past.writing.isEmpty)
   }
 
+  @Test func polishingAgainGivesUpWhenItIsStuck() async throws {
+    try dictated("we all met tuesday", "We all met tuesday.")
+    let stuck = StuckPolisher()
+    let pause = ManualPause()
+    let past = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup { [] }, polisher: stuck, pause: { try await pause($0) })
+    await past.refresh()
+    let item = try #require(past.all?.first)
+    pause.elapse(DictationSession.Limits().polish)
+    #expect(
+      await past.writeAgain(item) == .polish(PolishProblem(provider: .claude, reason: .timedOut)))
+    #expect(past.writing.isEmpty)
+    #expect(past.all?.map(\.displayText) == ["We all met tuesday."])
+    await stuck.letGo()
+  }
+
   @Test func aFailedRecordingWithNoWordsIsNotDeletedUnasked() async throws {
     try failed()
     let past = await past(.success("Um."))

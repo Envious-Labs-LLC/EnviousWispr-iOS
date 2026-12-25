@@ -146,7 +146,8 @@ struct CloudPolishClientTests {
     )
 
     #expect(result == CloudPolishResult(text: input, didPolish: false, fallbackReason: .timedOut))
-    #expect(await cancelledSignal.wait(timeoutSeconds: 2.0))
+    // deadline-fallback: generous upper bound prevents false failures on slow CI runners.
+    #expect(await cancelledSignal.wait(timeoutSeconds: 30.0))
   }
 
   @Test("External Task.cancel() returns .cancelled with original text intact")
@@ -177,12 +178,14 @@ struct CloudPolishClientTests {
       )
     }
 
-    #expect(await startedSignal.wait(timeoutSeconds: 2.0))
+    // deadline-fallback: generous upper bound prevents false failures on slow CI runners.
+    #expect(await startedSignal.wait(timeoutSeconds: 30.0))
     task.cancel()
 
     let result = await task.value
     #expect(result == CloudPolishResult(text: input, didPolish: false, fallbackReason: .cancelled))
-    #expect(await cancelledSignal.wait(timeoutSeconds: 2.0))
+    // deadline-fallback: generous upper bound prevents false failures on slow CI runners.
+    #expect(await cancelledSignal.wait(timeoutSeconds: 30.0))
   }
 
   @Test("Malformed JSON, network failure, and EnviousOutputFilter rejections fall back to raw text")
@@ -282,5 +285,150 @@ struct CloudPolishClientTests {
       StubURLProtocol.recordedRequests(for: controlKey).contains {
         $0.url?.host == "redirect.invalid"
       })
+  }
+
+  private final class CancellingKeychainBackend: KeychainItemBackend, @unchecked Sendable {
+    let wrapped: InMemoryKeychainBackend
+    private let lock = NSLock()
+    private var _copyMatchingCount = 0
+    private var _wasUncancelledOnEntry = false
+    private var _didCancelCurrentTask = false
+    private var _isCancelledAfterHook = false
+
+    init(wrapped: InMemoryKeychainBackend = InMemoryKeychainBackend()) {
+      self.wrapped = wrapped
+    }
+
+    var copyMatchingCount: Int {
+      lock.withLock { _copyMatchingCount }
+    }
+
+    var wasUncancelledOnEntry: Bool {
+      lock.withLock { _wasUncancelledOnEntry }
+    }
+
+    var didCancelCurrentTask: Bool {
+      lock.withLock { _didCancelCurrentTask }
+    }
+
+    var isCancelledAfterHook: Bool {
+      lock.withLock { _isCancelledAfterHook }
+    }
+
+    func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: AnyObject?) {
+      let uncancelledOnEntry = !Task.isCancelled
+      let didCancel = withUnsafeCurrentTask { currentTask in
+        guard let currentTask else { return false }
+        currentTask.cancel()
+        return true
+      }
+      let cancelledAfterHook = Task.isCancelled
+
+      lock.withLock {
+        _copyMatchingCount += 1
+        _wasUncancelledOnEntry = uncancelledOnEntry
+        _didCancelCurrentTask = didCancel
+        _isCancelledAfterHook = cancelledAfterHook
+      }
+
+      return wrapped.copyMatching(query)
+    }
+
+    func add(_ attributes: [String: Any]) -> OSStatus {
+      wrapped.add(attributes)
+    }
+
+    func update(_ query: [String: Any], attributesToUpdate: [String: Any]) -> OSStatus {
+      wrapped.update(query, attributesToUpdate: attributesToUpdate)
+    }
+
+    func delete(_ query: [String: Any]) -> OSStatus {
+      wrapped.delete(query)
+    }
+  }
+
+  @Test("Task cancelled during Keychain read returns .cancelled without hitting network")
+  func cancellationDuringKeychainReadSkipsNetwork() async {
+    let apiKey = "read-cancel-\(UUID().uuidString)"
+    let backend = CancellingKeychainBackend()
+    backend.wrapped.seed(key: apiKey, for: .openAI)
+    let keyStore = KeychainAPIKeyStore(
+      service: "com.enviouswispr.ios.api-keys.test",
+      accessGroup: "TEAMID.com.enviouswispr.ios.shared",
+      backend: backend
+    )
+    let client = CloudPolishClient(
+      keyStore: keyStore,
+      session: StubURLProtocol.makeIsolatedSession()
+    )
+
+    StubURLProtocol.registerRoute(apiKey: apiKey) { _ in
+      Issue.record("Network request must not be started when cancelled during Keychain read")
+      return .http(statusCode: 200, data: Data())
+    }
+    defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
+
+    let cleanedText = "ship the iOS release notes"
+    let result = await Task {
+      await client.polish(
+        cleanedText,
+        configuration: CloudPolishConfiguration(provider: .openAI, model: "gpt-4o-mini")
+      )
+    }.value
+
+    #expect(backend.copyMatchingCount == 1)
+    #expect(backend.wasUncancelledOnEntry == true)
+    #expect(backend.didCancelCurrentTask == true)
+    #expect(backend.isCancelledAfterHook == true)
+    #expect(
+      result
+        == CloudPolishResult(
+          text: cleanedText,
+          didPolish: false,
+          fallbackReason: .cancelled
+        )
+    )
+    #expect(StubURLProtocol.recordedRequests(for: apiKey).isEmpty == true)
+  }
+
+  @Test(
+    "Task cancelled during Keychain read returns .cancelled even when key is missing or unreadable",
+    arguments: [errSecItemNotFound, errSecInteractionNotAllowed]
+  )
+  func cancellationDuringKeychainReadOverridesMissingOrUnreadableKey(status: OSStatus) async {
+    let backend = CancellingKeychainBackend()
+    if status != errSecItemNotFound {
+      backend.wrapped.setCopyMatchingOverride(status: status)
+    }
+    let keyStore = KeychainAPIKeyStore(
+      service: "com.enviouswispr.ios.api-keys.test",
+      accessGroup: "TEAMID.com.enviouswispr.ios.shared",
+      backend: backend
+    )
+    let client = CloudPolishClient(
+      keyStore: keyStore,
+      session: StubURLProtocol.makeIsolatedSession()
+    )
+
+    let cleanedText = "keep original text on cancellation"
+    let result = await Task {
+      await client.polish(
+        cleanedText,
+        configuration: CloudPolishConfiguration(provider: .claude, model: "claude-haiku-4-5")
+      )
+    }.value
+
+    #expect(backend.copyMatchingCount == 1)
+    #expect(backend.wasUncancelledOnEntry == true)
+    #expect(backend.didCancelCurrentTask == true)
+    #expect(backend.isCancelledAfterHook == true)
+    #expect(
+      result
+        == CloudPolishResult(
+          text: cleanedText,
+          didPolish: false,
+          fallbackReason: .cancelled
+        )
+    )
   }
 }

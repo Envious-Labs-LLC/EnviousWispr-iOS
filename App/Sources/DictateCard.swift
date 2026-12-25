@@ -8,7 +8,7 @@ struct DictateCard: View {
 
   var body: some View {
     Card {
-      Text("Dictate without the keyboard").font(.headline)
+      Text("Dictate without the keyboard").font(.headline).accessibilityAddTraits(.isHeader)
       Text(
         "Your words go to the clipboard, and the EnviousWispr keyboard offers to insert them. To start from anywhere, add EnviousWispr to Control Center or the Action button."
       )
@@ -18,6 +18,8 @@ struct DictateCard: View {
           .buttonStyle(.borderedProminent)
           .foregroundStyle(Color(Palette.onAccent))
           .disabled(session.isWriting)
+          // Or the microphone hears VoiceOver.
+          .accessibilityAddTraits(session.isRecording ? [] : .startsMediaSession)
         if session.isRecording || session.isWriting {
           Button("Cancel", action: dictation.cancel)
         } else if session.unfinishedAudio != nil {
@@ -37,6 +39,15 @@ struct DictateCard: View {
           .padding(12)
           .background(Color(Palette.background), in: .rect(cornerRadius: 12))
       }
+    }
+    .announcing(outcome)
+  }
+
+  /// Nothing while it records, because the microphone would hear it.
+  private var outcome: String? {
+    switch session.phase {
+    case .idle, .failed: status
+    case .starting, .listening, .transcribing, .polishing: nil
     }
   }
 

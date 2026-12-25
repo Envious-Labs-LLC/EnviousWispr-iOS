@@ -114,6 +114,18 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertEqual(spoken(.working), ["Start dictation", "Writing"])
   }
 
+  func testOnlyTheTapThatStartsARecordingQuietsVoiceOver() {
+    let view = makeKeyboard(FixtureTextTarget())
+    func quiets(_ state: MicrophoneKeyState) -> Bool {
+      view.microphoneState = state
+      return view.microphone.accessibilityTraits.contains(.startsMediaSession)
+    }
+    XCTAssertTrue(quiets(.ready))
+    for state in [MicrophoneKeyState.unavailable, .starting, .listening(level: 1), .working] {
+      XCTAssertFalse(quiets(state), "\(state)")
+    }
+  }
+
   func testTheEmojiPanelNeverCoversTheKeyThatStopsARecording() throws {
     let view = makeKeyboard(FixtureTextTarget())
     for state in [MicrophoneKeyState.starting, .listening(level: 0)] {

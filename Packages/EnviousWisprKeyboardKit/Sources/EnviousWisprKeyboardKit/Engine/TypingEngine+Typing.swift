@@ -41,7 +41,7 @@ extension TypingEngine {
     let afterSwipe = swipedWord != nil
     swipedWord = nil
     let now = clock()
-    if swallowsSpace(now: now) || typePeriodForSecondSpace(at: point, now: now) { return }
+    if swallowsSpace(now: now) || typeSecondSpace(at: point, now: now) { return }
     let ending = holdsTypedSpace ? "" : " "
     defer { if ending.isEmpty { holdSpaceAfterWord(spaceBar: true) } }
     let before = editableContext
@@ -84,17 +84,22 @@ extension TypingEngine {
     return true
   }
 
-  private func typePeriodForSecondSpace(at point: CGPoint?, now: TimeInterval) -> Bool {
+  /// A space right after another: a period, unless the person turned that off.
+  private func typeSecondSpace(at point: CGPoint?, now: TimeInterval) -> Bool {
     guard
       DoubleSpacePeriod.shouldReplace(
         before: editableContext, lastSpaceAt: lastSpaceAt, now: now, field: field)
     else { return false }
     if restoreLastLetter(space: point, now: now) { return true }
-    guard options.typesPeriodOnDoubleSpace else { return false }
     let previous = editableContext.flatMap {
       AutocorrectEngine.wordAtCursor(in: String($0.dropLast()))
     }
-    guard edit(taking: " ", typing: ". ") else { return false }
+    // With the double space period off this is a plain second space, remembered all the same: it
+    // may have been the next word's first letter.
+    let makesPeriod = options.typesPeriodOnDoubleSpace
+    guard edit(taking: makesPeriod ? " " : "", typing: makesPeriod ? ". " : " ") else {
+      return false
+    }
     tokenTaps.removeAll()
     finishedWord = nil
     periodSpace = point.flatMap { point in
@@ -240,20 +245,21 @@ extension TypingEngine {
       changes: [.init(from: fix.original, to: word)])
   }
 
-  /// Two spaces made a period, but the second was the next word's first letter ("grab. Offee"
-  /// is "grab coffee").
+  /// The second of two quick spaces was the next word's first letter: "grab. offee" is "grab
+  /// coffee", and so is "grab  offee" where they made no period.
   private func takeBackPeriod(token: String, before: String, ending: String) -> Bool {
     guard let period = periodSpace else { return false }
     periodSpace = nil
+    let separator = period.before.hasSuffix(". ") ? ". " : "  "
     guard before == period.before + token, target.documentIdentifier == period.document,
       clock() - period.at <= 5,
-      let previous = period.previous, before.hasSuffix(previous + ". " + token),
+      let previous = period.previous, before.hasSuffix(previous + separator + token),
       let word = autocorrect.restoringFirstLetter(
         to: token, space: period.point, previous: previous.lowercased())
     else { return false }
     retroactiveRepair.clearTransient()
     return applyCorrection(
-      of: previous + ". " + token, to: previous + " " + word, ending: ending, before: before,
+      of: previous + separator + token, to: previous + " " + word, ending: ending, before: before,
       changes: [.init(from: token, to: word)])
   }
 

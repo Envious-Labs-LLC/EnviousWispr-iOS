@@ -190,6 +190,21 @@ public final class DictationStore: Sendable {
     }
   }
 
+  /// The language can change only while the recording goes on.
+  public func setLanguage(_ language: String, claim: DictationClaim) throws {
+    try mutateRecord(claim: claim) { [self] record in
+      guard record.state == .recording else {
+        throw DictationStoreError.invalidStateTransition(
+          recordID: record.id,
+          from: record.state,
+          operation: "setLanguage"
+        )
+      }
+      record.language = language
+      record.updatedAt = now()
+    }
+  }
+
   public func finishCapture(claim: DictationClaim) throws {
     try mutateRecord(claim: claim) { [self] record in
       guard record.state == .recording else {

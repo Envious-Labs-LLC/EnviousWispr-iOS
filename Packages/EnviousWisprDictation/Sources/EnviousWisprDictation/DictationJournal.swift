@@ -77,6 +77,15 @@ public actor DictationJournal {
     }
   }
 
+  /// The person switched while speaking. A later process must hear it the same way.
+  nonisolated func changeLanguage(_ language: String) {
+    inOrder { journal in
+      if let current = journal.current {
+        try? journal.store.setLanguage(language, claim: current)
+      }
+    }
+  }
+
   nonisolated func add(_ piece: Data) {
     inOrder { journal in
       guard journal.current != nil, journal.unsavedAudio.count < Self.mostUnsavedAudio else {

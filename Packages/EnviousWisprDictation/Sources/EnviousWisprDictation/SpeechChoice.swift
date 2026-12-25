@@ -1,0 +1,78 @@
+import Foundation
+
+/// Which language dictation listens in. The app writes it, the app and the keyboard read it, and
+/// nothing else decides.
+public struct SpeechChoice {
+  /// How many languages a person can switch between. Apple lets a program keep five.
+  public static let most = 3
+
+  private static let languagesKey = "speech.languages"
+  private static let currentKey = "speech.current"
+  private static let iPhoneKey = "speech.iPhoneLanguage"
+
+  private let defaults: UserDefaults
+  private let preferred: Locale
+
+  /// `preferred` is the iPhone's first language as this process sees it. Never `Locale.current`,
+  /// which is the language of the app's own words: English on a Spanish iPhone.
+  public init(defaults: UserDefaults, preferred: Locale = SpeechChoice.firstPreferred) {
+    self.defaults = defaults
+    self.preferred = preferred
+  }
+
+  /// The app and the keyboard share it through this App Group.
+  public init(appGroup: String) {
+    self.init(defaults: UserDefaults(suiteName: appGroup) ?? .standard)
+  }
+
+  public static var firstPreferred: Locale {
+    Locale.preferredLocales.first ?? Locale(identifier: "en-US")
+  }
+
+  /// The iPhone's language as the app last saw it: a language set in Settings for the app alone
+  /// may not reach the keyboard's process.
+  public var iPhoneLanguage: Locale {
+    defaults.string(forKey: Self.iPhoneKey).map(Locale.init(identifier:)) ?? preferred
+  }
+
+  /// Only the app writes this down.
+  public func noteIPhoneLanguage() {
+    defaults.set(preferred.bcp47, forKey: Self.iPhoneKey)
+  }
+
+  /// What the person picked, in the order they picked it. Empty: the iPhone's language.
+  public var languages: [Locale] {
+    (defaults.stringArray(forKey: Self.languagesKey) ?? []).map(Locale.init(identifier:))
+  }
+
+  /// What the next recording is heard as.
+  public var current: Locale {
+    let languages = languages
+    let chosen = defaults.string(forKey: Self.currentKey)
+    return languages.first { $0.bcp47 == chosen } ?? languages.first ?? iPhoneLanguage
+  }
+
+  /// Listens in `locale` from now on. The first time, `iPhone`, the language in use so far, stays
+  /// beside it, so that the two can be switched between.
+  public func use(_ locale: Locale, beside iPhone: Locale? = nil) {
+    var languages = languages
+    if languages.isEmpty, let iPhone, iPhone.bcp47 != locale.bcp47 { languages = [iPhone] }
+    if !languages.contains(where: { $0.bcp47 == locale.bcp47 }) {
+      guard languages.count < Self.most else { return }
+      languages.append(locale)
+    }
+    save(languages)
+    defaults.set(locale.bcp47, forKey: Self.currentKey)
+  }
+
+  /// With nothing but the iPhone's language left, it follows the iPhone again.
+  public func remove(_ locale: Locale, iPhone: Locale?) {
+    var rest = languages.filter { $0.bcp47 != locale.bcp47 }
+    if rest.count == 1, rest[0].bcp47 == iPhone?.bcp47 { rest = [] }
+    save(rest)
+  }
+
+  private func save(_ languages: [Locale]) {
+    defaults.set(languages.map(\.bcp47), forKey: Self.languagesKey)
+  }
+}

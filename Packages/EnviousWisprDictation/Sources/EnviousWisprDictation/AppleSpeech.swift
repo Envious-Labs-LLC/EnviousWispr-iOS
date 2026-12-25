@@ -81,16 +81,37 @@ public struct AppleSpeech: SpeechTranscribing {
     case speech(SpeechTranscriber)
     case dictation(DictationTranscriber)
 
+    /// The language itself where either engine has it, else the closest one. The list of
+    /// languages, the download and the transcription all ask here, so that they mean the same one.
     static func best(for locale: Locale) async -> Engine? {
-      if SpeechTranscriber.isAvailable,
-        let match = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
+      let hasSpeech = SpeechTranscriber.isAvailable
+      if hasSpeech,
+        let match = await SpeechTranscriber.supportedLocales.first(where: {
+          $0.bcp47 == locale.bcp47
+        })
       {
-        return .speech(SpeechTranscriber(locale: match, preset: .transcription))
+        return speech(match)
+      }
+      if let match = await DictationTranscriber.supportedLocales.first(where: {
+        $0.bcp47 == locale.bcp47
+      }) {
+        return dictation(match)
+      }
+      if hasSpeech, let match = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
+        return speech(match)
       }
       if let match = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
-        return .dictation(DictationTranscriber(locale: match, preset: .longDictation))
+        return dictation(match)
       }
       return nil
+    }
+
+    private static func speech(_ locale: Locale) -> Engine {
+      .speech(SpeechTranscriber(locale: locale, preset: .transcription))
+    }
+
+    private static func dictation(_ locale: Locale) -> Engine {
+      .dictation(DictationTranscriber(locale: locale, preset: .longDictation))
     }
 
     /// Apple counts a language as installed only for a program that reserved it, and may drop a
@@ -133,8 +154,7 @@ public struct AppleSpeech: SpeechTranscribing {
   }
 }
 
-/// Whether a language is ready to use, and the download that makes it ready.
-/// Only the app installs languages; the keyboard never starts a download.
+/// Whether a language is ready to use.
 public enum SpeechLanguage {
   public enum Readiness: Equatable, Sendable { case unsupported, needsDownload, downloading, ready }
 
@@ -147,13 +167,5 @@ public enum SpeechLanguage {
     case .unsupported: return .unsupported
     @unknown default: return .unsupported
     }
-  }
-
-  public static func install(_ locale: Locale) async throws {
-    guard let engine = await AppleSpeech.Engine.best(for: locale) else {
-      throw SpeechFailure.languageNotSupported
-    }
-    let request = try await AssetInventory.assetInstallationRequest(supporting: [engine.module])
-    try await request?.downloadAndInstall()
   }
 }

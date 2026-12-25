@@ -131,6 +131,47 @@ import XCTest
     eventually("the words are in the field") { self.typed.hasPrefix("Simulator recording") }
   }
 
+  /// Added in the app, switched above the keys while speaking, and used by the app as well.
+  func testSwitchingLanguagesAboveTheKeys() {
+    addTeardownBlock { @MainActor in
+      // The tests share one iPhone, and the others speak English.
+      let app = XCUIApplication()
+      self.reopen(app)
+      app.openLanguages()
+      app.removeLanguage("Spanish (Spain)")
+    }
+    reopen(app)
+    app.openLanguages()
+    app.pickLanguage("Spanish (Spain)")
+    XCTAssertTrue(app.navigationBars["Speech language"].waitForExistence(timeout: 20))
+    reopen(app)
+    showKeyboard()
+
+    startListening()
+    app.buttons["Language: Spanish"].tap()
+    XCTAssertTrue(app.buttons["Language: English"].waitForExistence(timeout: 5))
+    app.buttons["Finish dictation"].tap()
+    eventually("it was heard in English") { self.typed.hasPrefix("Simulator recording, ") }
+    startListening()
+    app.buttons["Language: English"].tap()
+    XCTAssertTrue(app.buttons["Language: Spanish"].waitForExistence(timeout: 5))
+    app.buttons["Finish dictation"].tap()
+    eventually("and then in Spanish") { self.typed.contains("Simulator recording in Spanish") }
+
+    reopen(app)
+    app.scrollViews.buttons["Dictate"].tap()
+    XCTAssertTrue(app.scrollViews.buttons["Language: Spanish"].waitForExistence(timeout: 15))
+    app.buttons["Finish"].tap()
+    let words = app.staticTexts["dictated words"]
+    eventually("the app hears Spanish too") {
+      words.exists && words.label.hasPrefix("Simulator recording in Spanish")
+    }
+    // So that they are not waiting for the next test.
+    showKeyboard()
+    app.buttons["Insert"].tap()
+    eventually("the words are in the field") { self.typed.contains("in Spanish") }
+  }
+
   func testCancellingTypesNothing() {
     startListening()
     app.buttons["Cancel dictation"].tap()

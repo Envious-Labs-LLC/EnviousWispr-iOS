@@ -37,6 +37,8 @@ import UniformTypeIdentifiers
 
   /// Called as the app launches, for a person or for the Action button.
   func prepare() {
+    // Also notes the iPhone's language for the keyboard.
+    Task { await LanguageList.app.refresh() }
     DictationCommands.toggle = { [weak self] in try await self?.toggle(openApp: $0) }
     DictationCommands.finish = { [weak self] in self?.finish() }
     // Whatever an app that iOS closed left on the Lock Screen.
@@ -72,7 +74,7 @@ import UniformTypeIdentifiers
     if session.unfinishedAudio != nil {
       session.retry()
     } else {
-      session.start(locale: .current)
+      session.start(locale: DictationSetup.choice.current)
     }
   }
 
@@ -82,6 +84,21 @@ import UniformTypeIdentifiers
   }
 
   func cancel() { session.cancel() }
+
+  /// Beside "Listening", for someone who speaks more than one language.
+  var languageSwitch: LanguageSwitch? {
+    guard session.isRecording else { return nil }
+    return LanguageSwitch(
+      current: session.locale, languages: DictationSetup.choice.languages,
+      downloaded: LanguageList.app.downloaded)
+  }
+
+  func switchLanguage() {
+    guard let next = languageSwitch?.next else { return }
+    DictationSetup.choice.use(next)
+    session.use(next)
+    Task { await LanguageList.app.refresh() }
+  }
 
   /// Never records where nothing on screen says so, or offers to stop it.
   private func finishIfUnseen() {
@@ -157,7 +174,7 @@ extension DictationSession.Problem {
     case .nothingHeard: String(localized: "Nothing was heard.")
     case .languageNotReady: String(localized: "Open EnviousWispr to download your language.")
     case .languageNotSupported:
-      String(localized: "Dictation is not available in your language yet.")
+      String(localized: "This language is not supported. Choose another in EnviousWispr.")
     case .transcriptionFailed:
       String(localized: "That did not work. Dictate again to try the same words once more.")
     }

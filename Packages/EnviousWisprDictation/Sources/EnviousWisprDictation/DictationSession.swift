@@ -70,7 +70,8 @@ import Observation
   @ObservationIgnored private let journal: DictationJournal?
   @ObservationIgnored private let limits: Limits
   @ObservationIgnored private let pause: Pause
-  @ObservationIgnored private var locale = Locale.current
+  /// The language of the dictation going on, or of the last one. It belongs to the recording.
+  public private(set) var locale = Locale(identifier: "en-US")
   @ObservationIgnored private var audio = Data()
   /// The audio came from an earlier keyboard or app, so nobody is waiting for its words here.
   @ObservationIgnored private var isLeftover = false
@@ -149,6 +150,13 @@ import Observation
     phase = .starting
     microphone.start()
     startTimers()
+  }
+
+  /// Hears the recording going on as `locale`, from its beginning: the engine gets all of it.
+  public func use(_ locale: Locale) {
+    guard isRecording else { return }
+    self.locale = locale
+    journal?.changeLanguage(locale.identifier)
   }
 
   /// Ends the recording and turns what was said into text. People tap while they still say their

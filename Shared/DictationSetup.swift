@@ -12,6 +12,14 @@ enum DictationSetup {
       AppleSpeech(ownWords: ownWords)
     #endif
   }
+  static var languages: any SpeechLanguageSource {
+    #if targetEnvironment(simulator)
+      SimulatorLanguages(appGroup: appGroup)
+    #else
+      AppleLanguages()
+    #endif
+  }
+  static var choice: SpeechChoice { SpeechChoice(appGroup: appGroup) }
   static let cleanup = SpeechCleanup(ownWords: ownWords)
   static let polisher = AIPolish(appGroup: appGroup)
 }

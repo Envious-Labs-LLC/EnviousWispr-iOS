@@ -16,6 +16,13 @@
       await SpeechLanguage.readiness(of: english) == .ready
     }
 
+    /// A language only the other engine writes, so that the choice reaches both.
+    static let dutch = Locale(identifier: "nl-NL")
+
+    static func hasDutch() async -> Bool {
+      await AppleLanguages().downloaded().contains(dutch.bcp47)
+    }
+
     @Test(.enabled("needs Apple's English speech files", isReady), .timeLimit(.minutes(1)))
     func transcribesSpeechThroughTheLastWord() async throws {
       let audio = try spokenAudio("Please move the meeting to Thursday and bring the blue folder.")
@@ -41,6 +48,24 @@
       #expect(await SpeechLanguage.readiness(of: Self.english) == .ready)
     }
 
+    @Test(.enabled("needs Apple's Dutch speech files", hasDutch), .timeLimit(.minutes(1)))
+    func transcribesTheChosenLanguage() async throws {
+      let audio = try spokenAudio(
+        "Morgen gaan we met de trein naar Amsterdam.", voice: "Xander")
+      #expect(await SpeechLanguage.readiness(of: Self.dutch) == .ready)
+      let text = try await AppleSpeech().transcribe(audio, locale: Self.dutch).lowercased()
+      #expect(text.contains("trein"))
+      #expect(text.contains("amsterdam"))
+    }
+
+    /// The list, the download and the transcription must all mean the same language.
+    @Test(arguments: ["en-US", "en-GB", "es-ES", "es-MX", "nl-NL"])
+    func hearsEachListedLanguageAsItself(id: String) async {
+      let apple = AppleLanguages()
+      #expect(await apple.supported().map(\.bcp47).contains(id))
+      #expect(await apple.heard(as: Locale(identifier: id))?.bcp47 == id)
+    }
+
     @Test func refusesALanguageNobodySupports() async {
       let klingon = Locale(identifier: "tlh")
       #expect(await SpeechLanguage.readiness(of: klingon) == .unsupported)
@@ -50,13 +75,14 @@
     }
 
     /// Speaks `sentence` with the Mac's own voice into the app's audio shape.
-    private func spokenAudio(_ sentence: String) throws -> Data {
+    private func spokenAudio(_ sentence: String, voice: String? = nil) throws -> Data {
       let file = FileManager.default.temporaryDirectory
         .appending(path: "ew-speech-\(UUID().uuidString).wav")
       defer { try? FileManager.default.removeItem(at: file) }
       let say = Process()
       say.executableURL = URL(filePath: "/usr/bin/say")
-      say.arguments = ["-o", file.path, "--data-format=LEI16@16000", sentence]
+      say.arguments =
+        (voice.map { ["-v", $0] } ?? []) + ["-o", file.path, "--data-format=LEI16@16000", sentence]
       try say.run()
       say.waitUntilExit()
       try #require(say.terminationStatus == 0)

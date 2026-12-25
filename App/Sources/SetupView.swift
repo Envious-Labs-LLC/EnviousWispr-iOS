@@ -9,7 +9,7 @@ struct SetupView: View {
   @Environment(\.dynamicTypeSize) private var textSize
   @State private var microphone = AVAudioApplication.shared.recordPermission
   @State private var isKeyboardReady = KeyboardSetup.isDone
-  @State private var language = SpeechLanguage.Readiness.ready
+  private let languages = LanguageList.app
   @State private var practice = ""
   @FocusState private var isPractising: Bool
 
@@ -25,7 +25,7 @@ struct SetupView: View {
             if now > before { showPractice(on: page) }
           }
           // The steps above come, go and get shorter while the person is in the field below them.
-          .onChange(of: language) { showPractice(on: page) }
+          .onChange(of: languages.need) { showPractice(on: page) }
           .onChange(of: isKeyboardReady) { showPractice(on: page) }
           // Also when the Action button started it and iOS had to open the app.
           .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in
@@ -41,10 +41,14 @@ struct SetupView: View {
     .tint(Color(Palette.accent))
     .task {
       Announcement.keyboardIsReady.whenPosted { refresh() }
-      language = await SpeechLanguage.readiness(of: .current)
+      await languages.refresh()
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { refresh() }
+      if phase == .active {
+        refresh()
+        // Apple may have finished a download meanwhile, or thrown the files away.
+        Task { await languages.refresh() }
+      }
     }
   }
 
@@ -63,20 +67,23 @@ struct SetupView: View {
           detail:
             "In Settings, tap Keyboards, turn on EnviousWispr, then turn on Allow Full Access. iOS needs Full Access before a keyboard can use the microphone. If you land on the main Settings page, tap Apps, then EnviousWispr.",
           action: "Open Settings", perform: openSettings)
-        if language != .ready { languageStep }
+        if languages.need != .nothing { LanguageStep() }
         practiceField.id("practice")
         DictateCard().id("dictate")
-        page("History", detail: "What you dictated, to copy, write again or delete.") {
+        page("History", detail: Text("What you dictated, to copy, write again or delete.")) {
           HistoryView()
+        }
+        page("Speech language", detail: Text(verbatim: languages.current.nameInApp)) {
+          LanguageView()
         }
         page(
           "Dictionary", isOptional: true,
-          detail: "Names and words EnviousWispr should spell your way."
+          detail: Text("Names and words EnviousWispr should spell your way.")
         ) { DictionaryView() }
         page(
           "AI polish", isOptional: true,
-          detail:
-            "Turn what you said into clean writing, with your own OpenAI, Gemini or Claude key."
+          detail: Text(
+            "Turn what you said into clean writing, with your own OpenAI, Gemini or Claude key.")
         ) { PolishView() }
         NavigationLink("Acknowledgements") { AcknowledgementsView() }
           .font(.footnote)
@@ -107,27 +114,8 @@ struct SetupView: View {
     }
   }
 
-  private var languageStep: some View {
-    Card {
-      Text("Speech language").font(.headline).accessibilityAddTraits(.isHeader)
-      switch language {
-      case .unsupported:
-        Text("This iPhone cannot turn speech into text in your language yet.")
-      case .downloading:
-        ProgressView("Downloading from Apple")
-      case .needsDownload:
-        Text("Apple's speech files for your language need to download once.")
-        Button("Download", action: installLanguage)
-          .buttonStyle(.borderedProminent)
-          .foregroundStyle(Color(Palette.onAccent))
-      case .ready:
-        EmptyView()
-      }
-    }
-  }
-
   private func page(
-    _ title: LocalizedStringResource, isOptional: Bool = false, detail: LocalizedStringKey,
+    _ title: LocalizedStringResource, isOptional: Bool = false, detail: Text,
     @ViewBuilder destination: @escaping () -> some View
   ) -> some View {
     NavigationLink(destination: destination) {
@@ -135,7 +123,7 @@ struct SetupView: View {
         CardTitle(title: Text(title), note: isOptional ? "Optional" : nil) {
           Image(systemName: "chevron.right").foregroundStyle(Color(Palette.secondaryText))
         }
-        Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
+        detail.font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
       }
       .multilineTextAlignment(.leading)
     }
@@ -170,14 +158,6 @@ struct SetupView: View {
     Task {
       _ = await AVAudioApplication.requestRecordPermission()
       refresh()
-    }
-  }
-
-  private func installLanguage() {
-    language = .downloading
-    Task {
-      try? await SpeechLanguage.install(.current)
-      language = await SpeechLanguage.readiness(of: .current)
     }
   }
 

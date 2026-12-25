@@ -102,6 +102,31 @@ import Testing
     #expect(try store().records().map(\.state) == [.recording])
   }
 
+  @Test func switchingWhileSpeakingChangesTheWholeRecording() async throws {
+    let keyboard = keyboard(.success("Hola."))
+    keyboard.say()
+    keyboard.session.use(Locale(identifier: "es-ES"))
+    keyboard.microphone.speak()
+    await keyboard.saved()
+    #expect(try store().records().map { Locale(identifier: $0.language).bcp47 } == ["es-ES"])
+    keyboard.finish()
+    #expect(await eventually { keyboard.session.phase == .idle })
+    #expect(keyboard.speech.heardLanguages.map { Locale(identifier: $0).bcp47 } == ["es-ES"])
+    #expect(keyboard.speech.heardByteCounts == [128_000], "from its beginning")
+  }
+
+  @Test func aLaterKeyboardHearsARecordingInTheLanguageItWasSpoken() async throws {
+    let first = keyboard()
+    first.say()
+    first.session.use(Locale(identifier: "es-ES"))
+    await first.saved()
+
+    let second = keyboard(.success("Hola."))
+    await second.session.recover()
+    #expect(await eventually { second.session.waitingText == "Hola." })
+    #expect(second.speech.heardLanguages.map { Locale(identifier: $0).bcp47 } == ["es-ES"])
+  }
+
   @Test func cancellingRemovesTheRecording() async throws {
     let keyboard = keyboard()
     keyboard.say()

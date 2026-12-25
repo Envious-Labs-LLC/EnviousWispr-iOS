@@ -26,15 +26,19 @@ import Observation
     public var isRecording: Bool { self == .starting || self == .listening }
   }
 
-  public private(set) var phase: Phase = .idle
+  public private(set) var phase: Phase = .idle {
+    didSet {
+      guard phase == .idle, mustLookAgain else { return }
+      mustLookAgain = false
+      Task { await recover() }
+    }
+  }
   public private(set) var level: Float = 0
   /// `nil` until the recorder has reported.
   public private(set) var canRecord: Bool?
 
-  /// Words no field has taken, oldest first.
-  private var waiting: [String] = [] {
-    didSet { waitingChanges += 1 }
-  }
+  /// Oldest first.
+  private var waiting: [WaitingText] = []
 
   /// Puts the text where the person is writing. False when that place is gone: the words wait.
   @ObservationIgnored public var deliver: ((String) -> Bool)?
@@ -50,7 +54,8 @@ import Observation
   @ObservationIgnored private var audio = Data()
   /// The audio came from an earlier keyboard or app, so nobody is waiting for its words here.
   @ObservationIgnored private var isLeftover = false
-  @ObservationIgnored private var waitingChanges = 0
+  /// Something an earlier keyboard or app left waits until this dictation is over.
+  @ObservationIgnored private var mustLookAgain = false
   @ObservationIgnored private var run = 0
   /// The microphone was told to stop and has not confirmed it yet.
   @ObservationIgnored private var awaitingStop = false
@@ -80,9 +85,10 @@ import Observation
   }
 
   public var isRecording: Bool { phase.isRecording }
+  private var isBusy: Bool { isRecording || phase == .transcribing }
 
   public func start(locale: Locale) {
-    guard !isRecording, phase != .transcribing else { return }
+    guard !isBusy else { return }
     guard canRecord != false else {
       phase = .failed(.cannotRecord)
       return
@@ -137,36 +143,51 @@ import Observation
     transcribe()
   }
 
+  /// Words no field has taken.
   public var waitingText: String? {
-    waiting.reduce(nil) { ($0 ?? "") + InsertionSpacing.text($1, after: $0) }
+    waiting.reduce(nil) { ($0 ?? "") + InsertionSpacing.text($1.text, after: $0) }
   }
 
-  /// The words that wait, which then wait no longer.
-  @discardableResult public func takeWaitingText() -> String? {
-    defer {
-      waiting = []
-      journal?.removeWaitingTexts()
-    }
-    return waitingText
+  /// The saved copy goes only after `type` has put the words in a field.
+  public func insertWaitingText(_ type: (String) -> Void) {
+    guard let waitingText else { return }
+    type(waitingText)
+    forgetWaitingText()
+  }
+
+  public func forgetWaitingText() {
+    journal?.remove(waiting.compactMap(\.claim))
+    waiting = []
   }
 
   /// Brings back what an earlier keyboard or app was closed on: words nobody took, and a recording
   /// that never became text.
   public func recover() async {
-    guard let journal else { return }
-    // Twice, because a recording may still be in the hands of whoever made it.
-    for isLast in [false, true] {
-      var found: DictationJournal.Leftovers
-      var changes: Int
-      repeat {
-        changes = waitingChanges
-        found = await journal.leftovers()
-      } while changes != waitingChanges
-      waiting = found.texts
-      if let id = found.recording, phase == .idle { await takeUp(id, from: journal) }
-      guard found.mayFindMoreLater, !isLast else { return }
-      do { try await pause(.seconds(journal.staleAfter)) } catch { return }
+    guard let journal, await lookForLeftovers(in: journal) else { return }
+    // A recording may still be in the hands of whoever made it, so look once more.
+    do { try await pause(.seconds(journal.staleAfter)) } catch { return }
+    _ = await lookForLeftovers(in: journal)
+  }
+
+  /// True when there may be more to find later.
+  private func lookForLeftovers(in journal: DictationJournal) async -> Bool {
+    guard !isBusy else {
+      mustLookAgain = true
+      return false
     }
+    var found: DictationJournal.Leftovers
+    var before: [WaitingText]
+    repeat {
+      before = waiting
+      let unsaved = before.filter { !$0.isSaved }
+      found = await journal.leftovers(besides: Set(unsaved.compactMap(\.claim?.recordID)))
+      found.texts += unsaved
+    } while before != waiting
+    waiting = found.texts
+    if let id = found.recording {
+      if phase == .idle { await takeUp(id, from: journal) } else { mustLookAgain = true }
+    }
+    return found.mayFindMoreLater
   }
 
   private func takeUp(_ id: UUID, from journal: DictationJournal) async {
@@ -179,6 +200,8 @@ import Observation
       phase = .idle
       return
     }
+    // There may be others.
+    mustLookAgain = true
     locale = Locale(identifier: recording.language)
     isLeftover = true
     if let failure = recording.failure {
@@ -250,12 +273,11 @@ import Observation
       case .success(let text) where text.isEmpty:
         if isLeftover { cancel() } else { fail(.nothingHeard) }
       case .success(let text):
-        phase = .idle
         if !isLeftover, deliver?(text) == true {
           journal?.discard()
+          phase = .idle
         } else {
-          waiting.append(text)
-          journal?.keep(text)
+          await wait(with: text)
         }
       case .failure(let error):
         let failure = error as? SpeechFailure
@@ -265,6 +287,17 @@ import Observation
         fail(failure == .languageNotInstalled ? .languageNotReady : .transcriptionFailed)
       }
     }
+  }
+
+  private func wait(with text: String) async {
+    let current = run
+    let kept = if let journal { await journal.keep(text) } else { WaitingText(text: text) }
+    guard current == run else {
+      journal?.remove([kept?.claim].compactMap(\.self))
+      return
+    }
+    if let kept { waiting.append(kept) }
+    phase = .idle
   }
 
   private func fail(_ problem: Problem) {

@@ -64,7 +64,7 @@ import UIKit
   /// Ends what the strip is showing: a dictation, a message about one, or words that wait.
   func dismiss() {
     guard let session else { return }
-    if session.phase == .idle { session.takeWaitingText() } else { session.cancel() }
+    if session.phase == .idle { session.forgetWaitingText() } else { session.cancel() }
   }
 
   /// Puts a message away, unless it is about words that can still be saved.
@@ -73,7 +73,9 @@ import UIKit
     session.cancel()
   }
 
-  func takeWaitingText() -> String? { session?.takeWaitingText() }
+  func insertWaitingText(in keyboard: KeyboardViewController) {
+    session?.insertWaitingText { keyboard.insert($0) }
+  }
 
   private func prepareToRecord(in view: UIView) {
     let microphone = WebMicrophone(host: view)

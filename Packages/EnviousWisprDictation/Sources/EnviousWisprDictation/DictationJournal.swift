@@ -1,14 +1,22 @@
 import EnviousWisprCore
 import Foundation
 
+/// Words no field has taken, with the saved copy that goes when they are.
+struct WaitingText: Sendable, Equatable {
+  let text: String
+  var claim: DictationClaim?
+  /// False when only this process has the words. The claim is then their recording.
+  var isSaved = false
+}
+
 /// Saves a dictation while it happens, in the folder the app and the keyboard share, because iOS
 /// can close either at any moment. The work is done in order and off the main thread, and a
 /// dictation goes on when it cannot be saved. Nothing stays once its words are in a field.
 public actor DictationJournal {
   /// What earlier keyboards and apps were closed on.
   struct Leftovers: Sendable {
-    /// Words nobody took, oldest first.
-    var texts: [String] = []
+    /// Oldest first.
+    var texts: [WaitingText] = []
     /// A recording that never became text.
     var recording: UUID?
     /// Whoever made a recording may still be working on it.
@@ -37,10 +45,6 @@ public actor DictationJournal {
   /// The dictation going on, or the one that failed and can be tried again.
   private var current: DictationClaim?
   private var unsavedAudio = Data()
-  /// Words that could not be saved. They wait as long as this process runs.
-  private var unsavedTexts: [(text: String, claim: DictationClaim?)] = []
-  /// The saved words the person has been offered.
-  private var offered: Set<UUID> = []
   private var hasPurged = false
 
   public init(store: DictationStore, owner: DictationActorKind) {
@@ -85,20 +89,17 @@ public actor DictationJournal {
     }
   }
 
-  /// The words wait until someone takes them.
-  nonisolated func keep(_ text: String) {
-    inOrder { journal in
-      let claim = journal.current
-      journal.current = nil
-      guard let claim else { return journal.unsavedTexts.append((text, nil)) }
-      do {
-        try journal.store.saveText(raw: text, final: text, claim: claim)
-        journal.offered.insert(claim.recordID)
-      } catch DictationStoreError.staleClaim, DictationStoreError.recordNotFound {
-        // Another keyboard took the recording over, and offers its words.
-      } catch {
-        journal.unsavedTexts.append((text, claim))
-      }
+  /// Nil when another keyboard took the recording over, and offers its words.
+  func keep(_ text: String) -> WaitingText? {
+    defer { current = nil }
+    guard let current else { return WaitingText(text: text) }
+    do {
+      try store.saveText(raw: text, final: text, claim: current)
+      return WaitingText(text: text, claim: current, isSaved: true)
+    } catch DictationStoreError.staleClaim, DictationStoreError.recordNotFound {
+      return nil
+    } catch {
+      return WaitingText(text: text, claim: current)
     }
   }
 
@@ -119,24 +120,33 @@ public actor DictationJournal {
 
   // MARK: - What others left
 
-  func leftovers() -> Leftovers {
+  /// `mine`: recordings whose words this process still has.
+  func leftovers(besides mine: Set<UUID>) -> Leftovers {
     if !hasPurged {
       hasPurged = true
       _ = try? store.purgeExpired()
     }
-    let mine = Set(([current] + unsavedTexts.map(\.claim)).compactMap { $0?.recordID })
-    let records = ((try? store.records()) ?? []).filter { !mine.contains($0.id) }
-    let ready = records.filter { $0.state == .ready }
-    offered = Set(ready.map(\.id))
+    // The store lists the newest first; words belong in the order they were said.
+    let records = ((try? store.records()) ?? []).reversed().filter {
+      $0.id != current?.recordID && !mine.contains($0.id)
+    }
+    // The claim it has now: removing it must not need room for a new one.
+    let texts = records.compactMap { record -> WaitingText? in
+      guard record.state == .ready, let text = record.finalText else { return nil }
+      return WaitingText(
+        text: text,
+        claim: DictationClaim(
+          recordID: record.id, owner: record.owner, claimNumber: record.claimNumber),
+        isSaved: true)
+    }
 
     let unfinished = records.filter { $0.state == .recording || $0.state == .captured }
     let isAbandoned = { [staleAfter] (record: DictationRecord) in
       Date().timeIntervalSince(record.heartbeatAt) >= staleAfter
     }
-    let recording = unfinished.first(where: isAbandoned) ?? records.first { $0.state == .failed }
+    let recording = unfinished.first(where: isAbandoned) ?? records.last { $0.state == .failed }
     return Leftovers(
-      texts: ready.reversed().compactMap(\.finalText) + unsavedTexts.map(\.text),
-      recording: recording?.id,
+      texts: texts, recording: recording?.id,
       mayFindMoreLater: !unfinished.allSatisfy(isAbandoned))
   }
 
@@ -158,17 +168,9 @@ public actor DictationJournal {
       failure: found.state == .failed || wasTried ? found.failureReason ?? "" : nil)
   }
 
-  nonisolated func removeWaitingTexts() {
+  nonisolated func remove(_ claims: [DictationClaim]) {
     inOrder { journal in
-      for id in journal.offered {
-        guard let claim = try? journal.store.claim(id: id, owner: journal.owner) else { continue }
-        try? journal.store.cancel(claim: claim)
-      }
-      for case let claim? in journal.unsavedTexts.map(\.claim) {
-        try? journal.store.cancel(claim: claim)
-      }
-      journal.offered = []
-      journal.unsavedTexts = []
+      for claim in claims { try? journal.store.cancel(claim: claim) }
     }
   }
 

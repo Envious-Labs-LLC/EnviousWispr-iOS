@@ -46,6 +46,8 @@ import Testing
 
     /// Ends once everything asked of the journal so far is on disk.
     func saved() async { await journal.settled() }
+
+    func insert() { session.insertWaitingText { typed.append($0) } }
   }
 
   /// By default a keyboard that stopped using its recording counts as closed at once.
@@ -97,7 +99,8 @@ import Testing
     await second.session.recover()
     #expect(await eventually { second.session.waitingText == "One. Two." })
     #expect(second.session.phase == .idle)
-    #expect(second.session.takeWaitingText() == "One. Two.")
+    second.insert()
+    #expect(second.typed == ["One. Two."])
     #expect(second.session.waitingText == nil)
     await second.saved()
     #expect(try isEmptyOnDisk())
@@ -105,6 +108,71 @@ import Testing
     // The first keyboard comes back in the same process, and has nothing to offer twice.
     await first.session.recover()
     #expect(await eventually { first.session.waitingText == nil })
+  }
+
+  @Test func theSavedCopyGoesOnlyAfterTheWordsAreTyped() async throws {
+    let keyboard = keyboard(.success("Precious."))
+    keyboard.hasField = false
+    keyboard.say()
+    keyboard.finish()
+    #expect(await eventually { keyboard.session.waitingText != nil })
+
+    var savedWhileTyping: [String?] = []
+    keyboard.session.insertWaitingText { _ in
+      // Whatever was asked of the journal before this moment gets the time to happen.
+      let settled = DispatchSemaphore(value: 0)
+      Task.detached { [journal = keyboard.journal] in
+        await journal.settled()
+        settled.signal()
+      }
+      settled.wait()
+      savedWhileTyping = (try? store().records().map(\.finalText)) ?? []
+    }
+    #expect(savedWhileTyping == ["Precious."])
+    await keyboard.saved()
+    #expect(try isEmptyOnDisk())
+  }
+
+  @Test func dismissedWordsAreRemoved() async throws {
+    let first = keyboard(.success("Never mind."))
+    first.hasField = false
+    first.say()
+    first.finish()
+    #expect(await eventually { first.session.waitingText != nil })
+
+    let second = keyboard()
+    await second.session.recover()
+    second.session.forgetWaitingText()
+    #expect(second.session.waitingText == nil)
+    await second.saved()
+    #expect(try isEmptyOnDisk())
+  }
+
+  @Test(arguments: [true, false])
+  func aRecordingCutOffIsTakenUpAfterTheDictationGoingOn(finishes: Bool) async throws {
+    let first = keyboard()
+    first.say()
+    await first.saved()
+
+    let answers = finishes ? ["New.", "Cut off."] : ["Cut off."]
+    let second = Keyboard(store(), answers.map { .success($0) })
+    second.say(seconds: 1)
+    await second.session.recover()
+    #expect(second.session.phase == .listening, "left alone")
+    if finishes { second.finish() } else { second.session.cancel() }
+    #expect(await eventually { second.session.waitingText == "Cut off." })
+    #expect(second.typed == (finishes ? ["New."] : []))
+  }
+
+  @Test func everyRecordingCutOffIsTakenUpInTurn() async throws {
+    for _ in 0..<3 {
+      let closed = keyboard()
+      closed.say()
+      await closed.saved()
+    }
+    let last = keyboard(.success("One."), .success("Two."), .success("Three."))
+    await last.session.recover()
+    #expect(await eventually { last.session.waitingText == "One. Two. Three." })
   }
 
   @Test func aRecordingCutOffBecomesWordsThatWait() async throws {
@@ -210,6 +278,7 @@ import Testing
     #expect(await eventually { keyboard.session.waitingText == "Waits." })
     await keyboard.session.recover()
     await keyboard.saved()
-    #expect(keyboard.session.takeWaitingText() == "Waits.")
+    keyboard.insert()
+    #expect(keyboard.typed == ["Typed.", "Waits."])
   }
 }

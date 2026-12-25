@@ -99,6 +99,7 @@ private struct WordView: View {
       Section {
         TextField("Envious whisper, envy us whisper", text: $heardAs, axis: .vertical)
           .accessibilityLabel("Heard as")
+          .accessibilityIdentifier("heard as")
       } header: {
         Text("Heard as")
       } footer: {

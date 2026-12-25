@@ -17,7 +17,7 @@ import XCTest
 
   func changeInDictionary(_ word: String, heardAs: String) {
     buttons[word].tap()
-    let field = descendants(matching: .any)["Heard as"].firstMatch
+    let field = descendants(matching: .any)["heard as"].firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.tap()
     field.typeText(heardAs)

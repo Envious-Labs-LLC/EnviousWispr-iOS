@@ -114,7 +114,7 @@ let project = Project(
       product: .uiTests,
       bundleId: "\(appID).uitests",
       deploymentTargets: .iOS("26.0"),
-      sources: ["UITests/**"],
+      sources: ["UITests/**", "Shared/Palette.swift"],
       dependencies: [.target(name: "EnviousWispr")]
     ),
   ],

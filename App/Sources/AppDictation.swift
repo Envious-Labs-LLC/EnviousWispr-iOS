@@ -76,20 +76,18 @@ import UniformTypeIdentifiers
     }
   }
 
-  func finish() {
-    guard session.isRecording else { return }
-    keepRunning()
-    session.finish()
+  func finish(atOnce: Bool = false) {
+    if session.isRecording { keepRunning() }
+    session.finish(atOnce: atOnce)
   }
 
   func cancel() { session.cancel() }
 
   /// Never records where nothing on screen says so, or offers to stop it.
   private func finishIfUnseen() {
-    guard session.isRecording, !indicator.isShowing,
-      UIApplication.shared.applicationState == .background
+    guard !indicator.isShowing, UIApplication.shared.applicationState == .background
     else { return }
-    finish()
+    finish(atOnce: true)
   }
 
   private func take(_ text: String) {

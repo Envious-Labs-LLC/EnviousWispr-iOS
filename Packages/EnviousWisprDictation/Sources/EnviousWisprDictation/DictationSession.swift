@@ -77,15 +77,19 @@ import Observation
   @ObservationIgnored private var polishing: Task<CloudPolishResult, Never>?
   /// What the person had chosen when this dictation began. Nothing else may get its words.
   @ObservationIgnored private var polishModel: CloudPolishModel?
-  /// The microphone was told to stop and has not confirmed it yet.
-  @ObservationIgnored private var awaitingStop = false
+  /// What a finished recording still waits for. Audio that arrives until then is kept.
+  @ObservationIgnored private var ending: Ending?
   @ObservationIgnored private var timers: [Task<Void, Never>] = []
 
   public typealias Pause = @Sendable (Duration) async throws -> Void
 
+  private enum Ending { case lastWord, microphone }
+
   public struct Limits: Sendable {
     public var start: Duration = .seconds(8)
     public var sign: Duration = .seconds(1)
+    /// How long the microphone stays on after the person ends the recording.
+    public var lastWord: Duration = .milliseconds(300)
     public var stop: Duration = .seconds(2)
     /// The company's own 8 seconds, and a little more.
     public var polish: Duration = .seconds(10)
@@ -134,19 +138,25 @@ import Observation
     startTimers()
   }
 
-  /// Ends the recording and turns what was said into text.
-  public func finish() {
-    switch phase {
-    case .starting, .listening:
-      // Even before the first audio arrives, the microphone may hold a short word.
+  /// Ends the recording and turns what was said into text. People tap while they still say their
+  /// last word, so the microphone stays on a moment longer. `atOnce` is for a recording nobody
+  /// can see any more.
+  public func finish(atOnce: Bool = false) {
+    if isRecording {
       stopTimers()
+      // Even before the first audio arrives, the microphone may hold a short word.
       phase = .transcribing
-      awaitingStop = true
-      microphone.stop()
-      startStopDeadline()
-    default:
-      break
+      ending = .lastWord
+      if !atOnce { waitForLastWord() }
     }
+    if atOnce, ending == .lastWord { stopMicrophone() }
+  }
+
+  private func stopMicrophone() {
+    stopTimers()
+    ending = .microphone
+    microphone.stop()
+    startStopDeadline()
   }
 
   /// Throws the recording away. One that failed stays in the history, to be tried again there.
@@ -155,7 +165,7 @@ import Observation
     stopTimers()
     polishing?.cancel()
     polishProblem = nil
-    awaitingStop = false
+    ending = nil
     microphone.cancel()
     if unfinishedAudio == nil { journal?.discard() } else { journal?.setAside() }
     audio = Data()
@@ -269,7 +279,7 @@ import Observation
         fail(.cannotRecord)
       }
     case .audio(let piece, let level):
-      guard isRecording || awaitingStop else { return }
+      guard isRecording || ending != nil else { return }
       if phase == .starting { phase = .listening }
       if audio.isEmpty, !piece.isEmpty { journal?.begin(language: locale.identifier) }
       audio.append(piece)
@@ -279,10 +289,10 @@ import Observation
         finish()
       }
     case .stopped, .interrupted:
-      guard isRecording || awaitingStop else { return }
+      guard isRecording || ending != nil else { return }
       transcribe()
     case .failed(let reason):
-      guard isRecording || awaitingStop else { return }
+      guard isRecording || ending != nil else { return }
       // Whatever was already said is still worth turning into text.
       if audio.isEmpty {
         fail(reason == "NotAllowedError" ? .microphoneRefused : .cannotRecord)
@@ -294,7 +304,7 @@ import Observation
 
   private func transcribe() {
     stopTimers()
-    awaitingStop = false
+    ending = nil
     level = 0
     journal?.finishAudio()
     guard !audio.isEmpty else {
@@ -374,6 +384,7 @@ import Observation
 
   private func fail(_ problem: Problem) {
     stopTimers()
+    ending = nil
     level = 0
     audio = Data()
     phase = .failed(problem)
@@ -400,13 +411,24 @@ import Observation
     ]
   }
 
+  private func waitForLastWord() {
+    let current = run
+    timers = [
+      Task { [weak self, pause, limits] in
+        try? await pause(limits.lastWord)
+        guard !Task.isCancelled, let self, run == current, ending == .lastWord else { return }
+        stopMicrophone()
+      }
+    ]
+  }
+
   /// A recorder that hangs must not keep the microphone on or lose what was said.
   private func startStopDeadline() {
     let current = run
     timers = [
       Task { [weak self, pause, limits] in
         try? await pause(limits.stop)
-        guard !Task.isCancelled, let self, run == current, awaitingStop else { return }
+        guard !Task.isCancelled, let self, run == current, ending != nil else { return }
         microphone.cancel()
         transcribe()
       }

@@ -4,7 +4,7 @@ import Synchronization
 
 @testable import EnviousWisprDictation
 
-@MainActor final class FakeMicrophone: Microphone {
+@MainActor @Observable final class FakeMicrophone: Microphone {
   enum Call: Equatable { case start, stop, cancel }
   var onEvent: ((MicrophoneEvent) -> Void)?
   private(set) var calls: [Call] = []

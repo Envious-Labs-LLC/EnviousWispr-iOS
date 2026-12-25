@@ -151,7 +151,8 @@ extension DictationSession.Problem {
   /// For the app and the Lock Screen. The keyboard has shorter words of its own.
   var explanation: String {
     switch self {
-    case .cannotRecord: String(localized: "iOS did not let EnviousWispr record. Try again.")
+    case .cannotRecord, .notEnoughMemory:
+      String(localized: "iOS did not let EnviousWispr record. Try again.")
     case .microphoneRefused:
       String(localized: "Allow the microphone for EnviousWispr in Settings.")
     case .microphoneSilent: String(localized: "The microphone did not start. Try again.")

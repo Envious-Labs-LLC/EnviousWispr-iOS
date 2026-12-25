@@ -95,8 +95,10 @@ final class KeyboardViewController: UIInputViewController {
 
   override func didReceiveMemoryWarning() {
     super.didReceiveMemoryWarning()
-    keys.handleMemoryWarning()
+    makeRoom()
   }
+
+  func makeRoom() { keys.handleMemoryWarning() }
 
   override func updateProperties() {
     super.updateProperties()

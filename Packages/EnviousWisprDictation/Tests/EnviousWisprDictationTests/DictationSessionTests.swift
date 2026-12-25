@@ -224,6 +224,19 @@ import Testing
     #expect(session.phase == .failed(.microphoneRefused))
   }
 
+  @Test func withoutEnoughMemoryTheMicrophoneStaysOffUntilThereIsRoom() {
+    let session = session(FakeSpeech())
+    var hasRoom = false
+    session.hasRoomToRecord = { hasRoom }
+    session.start(locale: english)
+    #expect(session.phase == .failed(.notEnoughMemory))
+    #expect(microphone.calls.isEmpty)
+    hasRoom = true
+    session.start(locale: english)
+    #expect(session.phase == .starting)
+    #expect(microphone.calls == [.start])
+  }
+
   @Test func aKeyboardThatCannotRecordNeverOpensTheMicrophone() {
     let session = session(FakeSpeech())
     microphone.send(.available(false))

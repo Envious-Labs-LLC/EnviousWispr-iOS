@@ -1,6 +1,7 @@
 import EnviousWisprDictation
 import Observation
 import UIKit
+import os
 
 /// The one dictation this keyboard process runs. iOS makes a new controller each time the
 /// keyboard comes up, often in the same process, so the recorder lives here.
@@ -90,10 +91,25 @@ import UIKit
     let microphone = WebMicrophone(host: view)
     let session = DictationSession(microphone: microphone, owner: .keyboard)
     session.deliver = { [weak self] in self?.typeIntoField($0) ?? false }
+    session.hasRoomToRecord = { [weak self] in self?.hasRoomToRecord() ?? true }
     self.microphone = microphone
     self.session = session
     // The person may dictate with the Action button while this keyboard is up.
     Announcement.wordsWaiting.whenPosted { [weak session] in Task { await session?.recover() } }
+  }
+
+  /// iOS ends a keyboard that uses too much memory, even in the middle of a sentence.
+  private func hasRoomToRecord() -> Bool {
+    if Self.hasMemoryLeft { return true }
+    keyboard?.makeRoom()
+    return Self.hasMemoryLeft
+  }
+
+  /// A dictation may take 20 MB more than a keyboard at rest. iOS says 0 when it does not know,
+  /// as in the Simulator.
+  private static var hasMemoryLeft: Bool {
+    let left = os_proc_available_memory()
+    return left == 0 || left >= 20 << 20
   }
 
   /// False when the field the recording began in is gone.

@@ -98,7 +98,10 @@ extension DictationStrip.State {
 
   private static func message(for problem: DictationSession.Problem) -> String {
     switch problem {
-    case .cannotRecord: String(localized: "iOS is not letting this keyboard record")
+    case .cannotRecord:
+      String(localized: "This keyboard cannot record here. Dictate in the EnviousWispr app")
+    case .notEnoughMemory:
+      String(localized: "Not enough memory to record here. Dictate in the EnviousWispr app")
     case .microphoneRefused: String(localized: "Allow the microphone in the EnviousWispr app")
     case .microphoneSilent:
       String(localized: "The microphone did not start. Tap it to try again")

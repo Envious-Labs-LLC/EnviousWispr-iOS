@@ -1,3 +1,4 @@
+import EnviousWisprCore
 import EnviousWisprDictation
 import EnviousWisprKeyboardKit
 import UIKit
@@ -70,6 +71,7 @@ final class KeyboardViewController: UIInputViewController {
     // makes the outer keys late.
     for gesture in view.window?.gestureRecognizers ?? [] { gesture.delaysTouchesBegan = false }
     keys.appeared()
+    keys.ownWords = CustomDictionaryStore.words(in: appGroup).map(\.word)
     // After the keys are drawn: iOS goes back to the last keyboard when one is slow to show.
     dictation.appeared(in: self)
     setNeedsUpdateProperties()

@@ -29,7 +29,8 @@ public struct AIPolish: TextPolishing {
     await CloudPolishClient(keyStore: KeychainAPIKeyStore(accessGroup: appGroup)).polish(
       text,
       configuration: CloudPolishConfiguration(
-        model: model, language: locale.language.languageCode?.identifier))
+        model: model, language: locale.language.languageCode?.identifier,
+        customWords: CustomDictionaryStore.words(in: appGroup)))
   }
 
   /// A model given only "Yeah" makes things up. The same limits as the Mac app.

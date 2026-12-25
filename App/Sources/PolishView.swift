@@ -44,7 +44,7 @@ struct PolishView: View {
     }
     if setup.isOn {
       return
-        "AI polish is on. The text of each dictation goes straight to \(provider.name), never your audio. Nothing goes to Envious Labs."
+        "AI polish is on. The text of each dictation goes straight to \(provider.name), with your dictionary to help with spelling. Your audio never does. Nothing goes to Envious Labs."
     }
     return setup.hasKey
       ? "Choose a model to turn on AI polish. Dictation works without it."

@@ -52,17 +52,24 @@ public struct SpeechChoice {
     return languages.first { $0.bcp47 == chosen } ?? languages.first ?? iPhoneLanguage
   }
 
-  /// Listens in `locale` from now on. The first time, `iPhone`, the language in use so far, stays
-  /// beside it, so that the two can be switched between.
+  /// Listens in `locale` from now on, when there is room for it.
   public func use(_ locale: Locale, beside iPhone: Locale? = nil) {
+    guard add(locale, beside: iPhone) else { return }
+    defaults.set(locale.bcp47, forKey: Self.currentKey)
+  }
+
+  /// Keeps `locale` among the person's languages without listening in it. The first time,
+  /// `iPhone`, the language in use so far, stays beside it, so that the two can be switched
+  /// between. False when there is no room.
+  @discardableResult public func add(_ locale: Locale, beside iPhone: Locale? = nil) -> Bool {
     var languages = languages
     if languages.isEmpty, let iPhone, iPhone.bcp47 != locale.bcp47 { languages = [iPhone] }
     if !languages.contains(where: { $0.bcp47 == locale.bcp47 }) {
-      guard languages.count < Self.most else { return }
+      guard languages.count < Self.most else { return false }
       languages.append(locale)
     }
     save(languages)
-    defaults.set(locale.bcp47, forKey: Self.currentKey)
+    return true
   }
 
   /// With nothing but the iPhone's language left, it follows the iPhone again.
@@ -74,5 +81,10 @@ public struct SpeechChoice {
 
   private func save(_ languages: [Locale]) {
     defaults.set(languages.map(\.bcp47), forKey: Self.languagesKey)
+    // A language that was taken out must not come back as the one in use when it is added again.
+    let chosen = defaults.string(forKey: Self.currentKey)
+    if !languages.contains(where: { $0.bcp47 == chosen }) {
+      defaults.removeObject(forKey: Self.currentKey)
+    }
   }
 }

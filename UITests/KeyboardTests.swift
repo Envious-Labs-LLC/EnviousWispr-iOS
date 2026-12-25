@@ -150,6 +150,9 @@ import XCTest
     startListening()
     app.buttons["Language: Spanish"].tap()
     XCTAssertTrue(app.buttons["Language: English"].waitForExistence(timeout: 5))
+    eventually("the app's page, behind the keyboard, follows") {
+      self.app.buttons["Speech language"].label.contains("English")
+    }
     app.buttons["Finish dictation"].tap()
     eventually("it was heard in English") { self.typed.hasPrefix("Simulator recording, ") }
     startListening()

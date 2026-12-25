@@ -193,7 +193,8 @@ private struct AddLanguageView: View {
   /// It downloads when it has to, also when the person leaves this page meanwhile.
   private func add(_ locale: Locale) {
     Task {
-      if await languages.use(locale) {
+      // With three languages there is nothing more to do here.
+      if await languages.use(locale) || !languages.hasRoom {
         if isShown { dismiss() }
       } else if let problem = languages.problems[locale.bcp47] {
         UIAccessibility.announce(problem.explanation)

@@ -7,6 +7,8 @@ enum Announcement: String {
   /// The app has words for the keyboard.
   case wordsWaiting = "words-waiting"
   case keyboardIsReady = "keyboard-ready"
+  /// The button beside "Listening" chose another language.
+  case languageChosen = "language-chosen"
 
   private var name: String { "com.enviouswispr.ios.\(rawValue)" }
 

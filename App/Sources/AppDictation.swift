@@ -39,6 +39,7 @@ import UniformTypeIdentifiers
   func prepare() {
     // Also notes the iPhone's language for the keyboard.
     Task { await LanguageList.app.refresh() }
+    Announcement.languageChosen.whenPosted { LanguageList.app.reread() }
     DictationCommands.toggle = { [weak self] in try await self?.toggle(openApp: $0) }
     DictationCommands.finish = { [weak self] in self?.finish() }
     // Whatever an app that iOS closed left on the Lock Screen.
@@ -95,9 +96,7 @@ import UniformTypeIdentifiers
 
   func switchLanguage() {
     guard let next = languageSwitch?.next else { return }
-    DictationSetup.choice.use(next)
-    session.use(next)
-    Task { await LanguageList.app.refresh() }
+    session.switchLanguage(to: next, saving: DictationSetup.choice)
   }
 
   /// Never records where nothing on screen says so, or offers to stop it.

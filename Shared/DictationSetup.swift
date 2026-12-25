@@ -25,6 +25,14 @@ enum DictationSetup {
 }
 
 extension DictationSession {
+  /// The button beside "Listening": for this recording, and from now on. The app, which may be
+  /// on screen, hears of it.
+  func switchLanguage(to next: Locale, saving choice: SpeechChoice) {
+    choice.use(next)
+    use(next)
+    Announcement.languageChosen.post()
+  }
+
   convenience init(microphone: any Microphone, owner: DictationActorKind) {
     self.init(
       microphone: microphone, speech: DictationSetup.speech, cleanup: DictationSetup.cleanup,

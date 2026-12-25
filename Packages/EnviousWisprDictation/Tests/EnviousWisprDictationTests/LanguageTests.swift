@@ -270,6 +270,41 @@ private final class FakeLanguages: SpeechLanguageSource {
     #expect(source.downloads == ["es-ES", "es-ES"])
   }
 
+  @Test func aDownloadThatEndsAfterALaterTapOnlyAddsItsLanguage() async {
+    let pause = ManualPause()
+    let list = list(FakeLanguages(downloaded: [english, spanish], pause: pause))
+    await list.refresh()
+    let slow = Task { await list.use(german) }
+    #expect(await eventually { list.need(of: german) == .downloading(0.5) })
+    #expect(await list.use(spanish))
+    pause.elapse(.seconds(1))
+    #expect(await slow.value == false)
+    #expect(list.current.bcp47 == "es-ES")
+    #expect(list.yours.map(\.bcp47) == ["en-US", "es-ES", "de-DE"])
+  }
+
+  @Test func aLanguageSwipedAwayWhileItDownloadsStaysAway() async {
+    let pause = ManualPause()
+    saved.choice().use(german, beside: english)
+    let list = list(FakeLanguages(pause: pause))
+    await list.refresh()
+    let slow = Task { await list.use(german) }
+    #expect(await eventually { list.need(of: german) == .downloading(0.5) })
+    await list.remove(german)
+    pause.elapse(.seconds(1))
+    #expect(await slow.value == false)
+    #expect(list.yours.map(\.bcp47) == ["en-US"])
+    #expect(saved.choice().languages.isEmpty)
+  }
+
+  @Test func aLanguageAddedAgainDoesNotTakeOver() async {
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.remove(spanish, iPhone: english)
+    choice.add(spanish, beside: english)
+    #expect(choice.current.bcp47 == "en-US")
+  }
+
   @Test func saysSoWhenAppleThrewTheFilesAway() async {
     let source = FakeLanguages(downloaded: [english, spanish])
     let list = list(source)

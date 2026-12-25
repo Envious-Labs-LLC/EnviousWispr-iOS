@@ -25,8 +25,7 @@ import os
 
   func switchLanguage() {
     guard let next = languageSwitch?.next else { return }
-    choice.use(next)
-    session?.use(next)
+    session?.switchLanguage(to: next, saving: choice)
   }
 
   @ObservationIgnored private var microphone: WebMicrophone?

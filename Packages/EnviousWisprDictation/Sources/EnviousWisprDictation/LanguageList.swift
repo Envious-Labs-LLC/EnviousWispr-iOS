@@ -65,6 +65,10 @@ public enum DownloadProblem: Equatable, Sendable {
   private var hasRead = false
   /// Counted so that a read going on meanwhile is done again.
   private var finished = 0
+  /// The language tapped last, and those swiped away since they were tapped. A download can end
+  /// long after the tap that began it.
+  @ObservationIgnored private var tapped: String?
+  @ObservationIgnored private var removed: Set<String> = []
 
   @ObservationIgnored private let choice: SpeechChoice
   @ObservationIgnored private let source: any SpeechLanguageSource
@@ -157,26 +161,37 @@ public enum DownloadProblem: Equatable, Sendable {
     return true
   }
 
-  /// The person tapped it: it is downloaded when missing, then listened in.
+  /// The person tapped it: it is downloaded when missing, then listened in. When they tapped
+  /// another one meanwhile, it is only added. True when it is listened in.
   @discardableResult public func use(_ locale: Locale) async -> Bool {
-    if !downloaded.contains(locale.bcp47) {
+    let id = locale.bcp47
+    tapped = id
+    removed.remove(id)
+    if !downloaded.contains(id) {
       guard await download(locale) else { return false }
     }
+    guard !removed.contains(id) else { return false }
     // The iPhone's language alone is not a pick.
-    if !choice.languages.isEmpty || locale.bcp47 != iPhone?.bcp47 {
-      choice.use(locale, beside: iPhone)
+    if !choice.languages.isEmpty || id != iPhone?.bcp47 {
+      if tapped == id {
+        choice.use(locale, beside: iPhone)
+      } else {
+        choice.add(locale, beside: iPhone)
+      }
     }
     reread()
-    return true
+    return current.bcp47 == id
   }
 
   public func remove(_ locale: Locale) async {
+    removed.insert(locale.bcp47)
     choice.remove(locale, iPhone: iPhone)
     reread()
     await refresh()
   }
 
-  private func reread() {
+  /// Reads the saved choice again, without asking Apple anything: the keyboard may have switched.
+  public func reread() {
     let picked = choice.languages
     yours = picked.isEmpty ? [iPhone].compactMap(\.self) : picked
     current = picked.isEmpty ? iPhone ?? choice.iPhoneLanguage : choice.current

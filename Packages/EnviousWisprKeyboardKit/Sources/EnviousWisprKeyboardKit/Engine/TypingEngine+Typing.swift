@@ -42,7 +42,9 @@ extension TypingEngine {
     if swallowsSpace(now: now) || typePeriodForSecondSpace(at: point, now: now) { return }
     let ending = holdsTypedSpace ? "" : " "
     defer { if ending.isEmpty { holdSpaceAfterWord(spaceBar: true) } }
-    let token = AutocorrectEngine.wordAtCursor(in: editableContext)
+    let before = editableContext
+    let token = AutocorrectEngine.wordAtCursor(in: before)
+    let prefix = before?.dropLast(token?.count ?? 0)
     let taps = currentTokenTaps
     autocorrect.decoderTaps = taps
     if !afterSwipe, applyTextReplacement(ending: ending) {
@@ -50,7 +52,7 @@ extension TypingEngine {
       return
     }
     if !afterSwipe, finishWord(ending: ending) {
-      rememberFinishedWord(typed: token, taps: taps, space: point)
+      rememberFinishedWord(typed: token, taps: taps, space: point, after: prefix)
       lastSpaceAt = now
       layerState.didInsert(" ", field: field)
       rebuildLayoutIfNeeded()
@@ -58,7 +60,9 @@ extension TypingEngine {
       return
     }
     insert(ending)
-    if !afterSwipe, let token { rememberFinishedWord(typed: token, taps: taps, space: point) }
+    if !afterSwipe, let token {
+      rememberFinishedWord(typed: token, taps: taps, space: point, after: prefix)
+    }
     lastSpaceAt = now
   }
 
@@ -124,7 +128,9 @@ extension TypingEngine {
         original: finished.text, corrected: restored,
         changes: [.init(from: finished.text, to: restored)])
     }
-    rememberFinishedWord(typed: restored, taps: tapped.taps + [tapped.space], space: space)
+    rememberFinishedWord(
+      typed: restored, taps: tapped.taps + [tapped.space], space: space,
+      after: before.dropLast(finished.text.count + 1))
     lastSpaceAt = now
     layerState.didInsert(" ", field: field)
     rebuildLayoutIfNeeded()
@@ -249,10 +255,10 @@ extension TypingEngine {
   /// Two words typed with a space hit by mistake between them ("th" "ere") become one.
   private func joinWithFinishedWord(token: String, before: String, ending: String) -> Bool {
     guard let finished = finishedWord, before == finished.before + token,
-      let taps = finished.taps, let space = finished.space,
+      let tapped = finished.tapped,
       let merged = autocorrect.merge(
-        first: finished.typed, firstTaps: taps, space: space, second: token,
-        before: String(finished.before.dropLast()))
+        first: tapped.typed, firstTaps: tapped.taps, space: tapped.space, second: token,
+        previous: finished.previous)
     else { return false }
     retroactiveRepair.clearTransient()
     return applyCorrection(

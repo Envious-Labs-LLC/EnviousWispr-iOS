@@ -332,6 +332,7 @@ extension TypingEngine {
     var taps: [CGPoint]?
     var space: CGPoint?
     /// The word's own keys and the space after it, kept when autocorrect changed its length too.
+    /// Nil when it was split ("ofthe") or joined, so the keys aren't this one word's.
     var tapped: TappedWord?
     var candidates: [RetroactiveWordRepair.Candidate]
   }
@@ -352,7 +353,10 @@ extension TypingEngine {
     var document: UUID?
   }
 
-  func rememberFinishedWord(typed: String?, taps: [CGPoint]?, space: CGPoint?) {
+  /// `prefix` is the text before the word as it was typed.
+  func rememberFinishedWord(
+    typed: String?, taps: [CGPoint]?, space: CGPoint?, after prefix: Substring?
+  ) {
     guard let typed, let before = typingContext, before.last == " ",
       let word = AutocorrectEngine.wordAtCursor(in: String(before.dropLast()))
     else {
@@ -383,8 +387,9 @@ extension TypingEngine {
     let after = target.documentContextAfterInput
     let epoch = retroactiveRepair.selectionEpoch
 
-    let tapped = taps.flatMap { taps in
-      space.map { TappedWord(typed: typed, taps: taps, space: $0) }
+    var tapped: TappedWord?
+    if let taps, let space, before.dropLast(word.count + 1) == prefix {
+      tapped = TappedWord(typed: typed, taps: taps, space: space)
     }
 
     guard word.filter({ $0 != "'" }).count == typed.count else {

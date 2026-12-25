@@ -885,6 +885,20 @@ final class AutocorrectEngineTests: XCTestCase {
     type("ack ")
     XCTAssertTrue(target.text.hasSuffix(" call back "), target.text)
 
+    // Inside a word too, when autocorrect already changed the first half ("look g", "than ks").
+    type("looki")
+    edgeSpace(under: "n")
+    type("g ")
+    XCTAssertTrue(target.text.hasSuffix(" looking "), target.text)
+    XCTAssertNil(engine.finishedWord?.tapped, "the g's key alone isn't the whole word's")
+    type("tha")
+    edgeSpace(under: "n")
+    type("ks ")
+    XCTAssertTrue(target.text.hasSuffix(" thanks "), target.text)
+    type("ofthe ")
+    XCTAssertTrue(target.text.hasSuffix(" of the "), target.text)
+    XCTAssertNil(engine.finishedWord?.tapped, "the keys of two words aren't the second's")
+
     // The slip is forgotten once its space is deleted, even when another takes its place.
     type("grab ")
     edgeSpace(under: "c")

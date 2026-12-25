@@ -5,9 +5,11 @@ on:
   push:
     branches: [main]
 
+# A newer commit ends the older run, on `main` too: every run of `main` runs all three checks, so the
+# newest one covers what the older ones were checking. GitHub gives only a few Macs at a time.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

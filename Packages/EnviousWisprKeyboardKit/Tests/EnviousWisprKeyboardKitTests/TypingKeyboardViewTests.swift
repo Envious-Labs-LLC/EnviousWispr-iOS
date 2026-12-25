@@ -304,4 +304,29 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertEqual(target.text, "Hi")
     XCTAssertTrue(view.engine.touches.isEmpty)
   }
+
+  func testTearDownReleasesViewAndClearsOwnedState() {
+    weak var weakView: TypingKeyboardView?
+    weak var weakPlane: KeyboardKeyPlaneView?
+    weak var weakEngine: TypingEngine?
+    weak var weakSwipe: SwipeTyping?
+    autoreleasepool {
+      let host = UIView(frame: CGRect(x: 0, y: 0, width: 402, height: 300))
+      let view = makeKeyboard(FixtureTextTarget(text: "hello"))
+      host.addSubview(view)
+      host.layoutIfNeeded()
+      XCTAssertFalse((view.plane.accessibilityElements ?? []).isEmpty)
+      weakView = view
+      weakPlane = view.plane
+      weakEngine = view.engine
+      weakSwipe = view.plane.swipe
+      XCTAssertNotNil(weakSwipe)
+      view.tearDown()
+      view.removeFromSuperview()
+    }
+    XCTAssertNil(weakView)
+    XCTAssertNil(weakPlane)
+    XCTAssertNil(weakEngine)
+    XCTAssertNil(weakSwipe)
+  }
 }

@@ -83,6 +83,16 @@ final class KeyboardKeyPlaneView: UIView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  override var isHidden: Bool {
+    didSet {
+      guard isHidden else { return }
+      let target: CGFloat = engine.isTrackpadActive ? 0 : 1
+      let needsRepaint = glyphFade != nil || glyphAlpha != target
+      endGlyphFade(at: target)
+      if needsRepaint { setNeedsDisplay() }
+    }
+  }
+
   /// The key area, and while you type the strip's lower half (`takesStripTouch(at:)`):
   /// this view lies over the strip, so it gets those touches before the suggestions.
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -490,6 +500,7 @@ final class KeyboardKeyPlaneView: UIView {
 
   static func purgeCaches() {
     symbolCache.removeAll()
+    LabelStyle.purgeFonts()
   }
 
   private func drawSymbol(
@@ -570,6 +581,10 @@ final class KeyboardKeyPlaneView: UIView {
     }
 
     @MainActor private static var fonts: [FontKey: UIFont] = [:]
+
+    @MainActor static func purgeFonts() {
+      fonts.removeAll()
+    }
 
     /// Lowercase letters: 24.5 pt, 2.3 pt above the centre.
     static let lowercase = LabelStyle(size: 24.5, yOffset: -2.33)
@@ -858,7 +873,16 @@ final class KeyboardKeyPlaneView: UIView {
     super.didMoveToWindow()
     if window == nil {
       endGlyphFade(at: engine.isTrackpadActive ? 0 : 1)
+      keyElements.removeAll()
     }
+  }
+
+  func tearDown() {
+    endGlyphFade(at: engine.isTrackpadActive ? 0 : 1)
+    swipe = nil
+    onKeyDown = nil
+    onAccentMenuOpened = nil
+    keyElements.removeAll()
   }
 
   private func linger(_ kind: KeyKind) {

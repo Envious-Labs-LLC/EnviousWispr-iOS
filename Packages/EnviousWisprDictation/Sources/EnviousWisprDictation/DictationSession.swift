@@ -1,3 +1,4 @@
+import EnviousWisprCore
 import Foundation
 import Observation
 
@@ -21,6 +22,8 @@ import Observation
     case starting
     case listening
     case transcribing
+    /// The words are known, and saved. The company the person chose is improving them.
+    case polishing
     case failed(Problem)
 
     public var isRecording: Bool { self == .starting || self == .listening }
@@ -37,8 +40,13 @@ import Observation
   /// `nil` until the recorder has reported.
   public private(set) var canRecord: Bool?
 
+  /// Why the words just typed were not polished.
+  public private(set) var polishProblem: PolishProblem?
+
   /// Oldest first.
   private var waiting: [WaitingText] = []
+  /// Why the newest of them were not polished, to say once they are typed.
+  @ObservationIgnored private var waitingPolishProblem: PolishProblem?
 
   /// Puts the text where the person is writing. False when that place is gone: the words wait.
   @ObservationIgnored public var deliver: ((String) -> Bool)?
@@ -47,6 +55,7 @@ import Observation
 
   @ObservationIgnored private let microphone: any Microphone
   @ObservationIgnored private let speech: any SpeechTranscribing
+  @ObservationIgnored private let polisher: (any TextPolishing)?
   @ObservationIgnored private let journal: DictationJournal?
   @ObservationIgnored private let limits: Limits
   @ObservationIgnored private let pause: Pause
@@ -57,6 +66,9 @@ import Observation
   /// Something an earlier keyboard or app left waits until this dictation is over.
   @ObservationIgnored private var mustLookAgain = false
   @ObservationIgnored private var run = 0
+  @ObservationIgnored private var polishing: Task<CloudPolishResult, Never>?
+  /// What the person had chosen when this dictation began. Nothing else may get its words.
+  @ObservationIgnored private var polishModel: CloudPolishModel?
   /// The microphone was told to stop and has not confirmed it yet.
   @ObservationIgnored private var awaitingStop = false
   @ObservationIgnored private var timers: [Task<Void, Never>] = []
@@ -72,12 +84,14 @@ import Observation
   }
 
   public init(
-    microphone: any Microphone, speech: any SpeechTranscribing, journal: DictationJournal? = nil,
+    microphone: any Microphone, speech: any SpeechTranscribing,
+    polisher: (any TextPolishing)? = nil, journal: DictationJournal? = nil,
     limits: Limits = Limits(),
     pause: @escaping Pause = { try await Task.sleep(for: $0) }
   ) {
     self.microphone = microphone
     self.speech = speech
+    self.polisher = polisher
     self.journal = journal
     self.limits = limits
     self.pause = pause
@@ -85,7 +99,8 @@ import Observation
   }
 
   public var isRecording: Bool { phase.isRecording }
-  private var isBusy: Bool { isRecording || phase == .transcribing }
+  public var isWriting: Bool { phase == .transcribing || phase == .polishing }
+  private var isBusy: Bool { isRecording || isWriting }
 
   public func start(locale: Locale) {
     guard !isBusy else { return }
@@ -98,7 +113,9 @@ import Observation
     self.locale = locale
     audio = Data()
     isLeftover = false
+    polishModel = polisher?.chosenModel
     unfinishedAudio = nil
+    polishProblem = nil
     level = 0
     phase = .starting
     microphone.start()
@@ -124,6 +141,8 @@ import Observation
   public func cancel() {
     run += 1
     stopTimers()
+    polishing?.cancel()
+    polishProblem = nil
     awaitingStop = false
     microphone.cancel()
     journal?.discard()
@@ -141,6 +160,8 @@ import Observation
     transcribe()
   }
 
+  public func forgetPolishProblem() { polishProblem = nil }
+
   /// Words no field has taken.
   public var waitingText: String? {
     waiting.reduce(nil) { ($0 ?? "") + InsertionSpacing.text($1.text, after: $0) }
@@ -150,12 +171,15 @@ import Observation
   public func insertWaitingText(_ type: (String) -> Void) {
     guard let waitingText else { return }
     type(waitingText)
+    let problem = waitingPolishProblem
     forgetWaitingText()
+    polishProblem = problem
   }
 
   public func forgetWaitingText() {
     journal?.remove(waiting.compactMap(\.claim))
     waiting = []
+    waitingPolishProblem = nil
   }
 
   /// Brings back what an earlier keyboard or app was closed on: words nobody took, and a recording
@@ -202,6 +226,8 @@ import Observation
     mustLookAgain = true
     locale = Locale(identifier: recording.language)
     isLeftover = true
+    // Nobody knows what was chosen when it was made, so its words stay on this iPhone.
+    polishModel = nil
     if let failure = recording.failure {
       unfinishedAudio = recording.audio
       fail(Problem(rawValue: failure) ?? .transcriptionFailed)
@@ -269,11 +295,14 @@ import Observation
       case .success(let text) where text.isEmpty:
         if isLeftover { cancel() } else { fail(.nothingHeard) }
       case .success(let text):
-        if !isLeftover, deliver?(text) == true {
+        let (words, problem) = await polished(text)
+        guard current == run else { return }
+        if !isLeftover, deliver?(words) == true {
           journal?.discard()
+          polishProblem = problem
           phase = .idle
         } else {
-          await wait(with: text)
+          await wait(with: words, problem)
         }
       case .failure(let error):
         let failure = error as? SpeechFailure
@@ -285,14 +314,33 @@ import Observation
     }
   }
 
-  private func wait(with text: String) async {
+  /// The text as it was whenever polish is off or goes wrong.
+  private func polished(_ text: String) async -> (String, PolishProblem?) {
+    guard let polisher, let model = polishModel, model == polisher.chosenModel,
+      AIPolish.isLongEnough(text, locale: locale)
+    else { return (text, nil) }
+    // A keyboard closed from here on leaves these words, not a recording to begin again with.
+    journal?.saveDraft(text)
+    phase = .polishing
+    let polishing = Task { [locale] in
+      await polisher.polish(text, with: model, locale: locale)
+    }
+    self.polishing = polishing
+    let result = await polishing.value
+    return (result.text, PolishProblem(provider: model.provider, result: result))
+  }
+
+  private func wait(with text: String, _ problem: PolishProblem?) async {
     let current = run
     let kept = if let journal { await journal.keep(text) } else { WaitingText(text: text) }
     guard current == run else {
       journal?.remove([kept?.claim].compactMap(\.self))
       return
     }
-    if let kept { waiting.append(kept) }
+    if let kept {
+      waiting.append(kept)
+      waitingPolishProblem = problem
+    }
     phase = .idle
   }
 

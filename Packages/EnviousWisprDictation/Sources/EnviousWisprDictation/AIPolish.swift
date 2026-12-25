@@ -1,0 +1,61 @@
+import EnviousWisprCore
+import Foundation
+
+public protocol TextPolishing: Sendable {
+  /// Nil while AI polish is off.
+  var chosenModel: CloudPolishModel? { get }
+  func polish(
+    _ text: String, with model: CloudPolishModel, locale: Locale
+  ) async -> CloudPolishResult
+}
+
+/// AI polish with the person's own key. Their text goes straight to the company they chose.
+public struct AIPolish: TextPolishing {
+  private static let languagesWithoutSpaces: Set<String> = [
+    "zh", "yue", "ja", "th", "lo", "km", "my",
+  ]
+
+  private let appGroup: String
+
+  /// The app and the keyboard share the settings, and the Keychain, through this App Group.
+  public init(appGroup: String) { self.appGroup = appGroup }
+
+  public var chosenModel: CloudPolishModel? { PolishSettings(appGroup: appGroup)?.chosenModel }
+
+  public func polish(
+    _ text: String, with model: CloudPolishModel, locale: Locale
+  ) async -> CloudPolishResult {
+    // Made for each dictation, so that nothing of it stays in the keyboard's memory.
+    await CloudPolishClient(keyStore: KeychainAPIKeyStore(accessGroup: appGroup)).polish(
+      text,
+      configuration: CloudPolishConfiguration(
+        model: model, language: locale.language.languageCode?.identifier))
+  }
+
+  /// A model given only "Yeah" makes things up. The same limits as the Mac app.
+  static func isLongEnough(_ text: String, locale: Locale) -> Bool {
+    if let language = locale.language.languageCode?.identifier,
+      languagesWithoutSpaces.contains(language)
+    {
+      return text.unicodeScalars.count { !$0.properties.isWhitespace } >= 10
+    }
+    return text.split(whereSeparator: \.isWhitespace).count > 3
+  }
+}
+
+/// Why words were typed without the AI polish that was asked for.
+public struct PolishProblem: Equatable, Sendable {
+  public let provider: CloudPolishProvider
+  public let reason: CloudPolishFallbackReason
+
+  /// Nil when there is nothing worth telling: the polish worked, was stopped, or was turned down
+  /// because it changed what was said.
+  public init?(provider: CloudPolishProvider, result: CloudPolishResult) {
+    switch result.fallbackReason {
+    case nil, .emptyInput, .cancelled, .outputRejected: return nil
+    case let reason?:
+      self.provider = provider
+      self.reason = reason
+    }
+  }
+}

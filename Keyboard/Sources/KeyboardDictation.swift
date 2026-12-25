@@ -49,7 +49,7 @@ import UIKit
 
   func microphoneTapped(in keyboard: KeyboardViewController) {
     if session == nil { appeared(in: keyboard) }
-    guard let session, session.phase != .transcribing else { return }
+    guard let session, !session.isWriting else { return }
     if session.isRecording {
       session.finish()
     } else if session.unfinishedAudio != nil {
@@ -64,12 +64,20 @@ import UIKit
   /// Ends what the strip is showing: a dictation, a message about one, or words that wait.
   func dismiss() {
     guard let session else { return }
-    if session.phase == .idle { session.forgetWaitingText() } else { session.cancel() }
+    guard session.phase == .idle else { return session.cancel() }
+    // The words that wait are what the strip shows first.
+    if session.waitingText != nil {
+      session.forgetWaitingText()
+    } else {
+      session.forgetPolishProblem()
+    }
   }
 
   /// Puts a message away, unless it is about words that can still be saved.
   func messageSeen() {
-    guard let session, case .failed = session.phase, session.unfinishedAudio == nil else { return }
+    guard let session else { return }
+    session.forgetPolishProblem()
+    guard case .failed = session.phase, session.unfinishedAudio == nil else { return }
     session.cancel()
   }
 
@@ -85,8 +93,8 @@ import UIKit
       let speech = AppleSpeech()
     #endif
     let session = DictationSession(
-      microphone: microphone, speech: CleanedSpeech(speech),
-      journal: DictationJournal(appGroup: "group.com.enviouswispr.ios", owner: .keyboard))
+      microphone: microphone, speech: CleanedSpeech(speech), polisher: AIPolish(appGroup: appGroup),
+      journal: DictationJournal(appGroup: appGroup, owner: .keyboard))
     session.deliver = { [weak self] in self?.typeIntoField($0) ?? false }
     self.microphone = microphone
     self.session = session

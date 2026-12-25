@@ -48,6 +48,24 @@ import XCTest
     }
   }
 
+  /// With a key no company knows, and with no network either, the words arrive as they were.
+  func testTheWordsAreTypedWhenAIPolishFails() {
+    app.launch()
+    app.openAIPolish()
+    app.turnOnAIPolish(key: "not-a-real-key")
+    app.launch()
+    showKeyboard()
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    eventually("the recording's text is in the field") {
+      self.typed.hasPrefix("Simulator recording")
+    }
+    XCTAssertTrue(app.polishStatus("Typed without AI polish.").waitForExistence(timeout: 5))
+    app.launch()
+    app.openAIPolish()
+    app.turnOffAIPolish()
+  }
+
   func testCancellingTypesNothing() {
     startListening()
     app.buttons["Cancel dictation"].tap()

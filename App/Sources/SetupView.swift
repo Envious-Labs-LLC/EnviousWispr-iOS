@@ -80,7 +80,9 @@ struct SetupView: View {
           "Dictionary", isOptional: true,
           detail: Text("Names and words EnviousWispr should spell your way.")
         ) { DictionaryView() }
-        page("Typing", detail: Text("Autocorrect, capitals, the double space period and vibration.")) {
+        page(
+          "Typing", detail: Text("Autocorrect, capitals, the double space period and vibration.")
+        ) {
           TypingView()
         }
         page(

@@ -18,8 +18,10 @@ run() {
 run build-for-testing
 scripts/boot-simulator.sh "$device"
 rm -rf build/ui-tests.xcresult
+started=$(date +%s)
 if ! run -resultBundlePath build/ui-tests.xcresult -parallel-testing-enabled NO "${@:2}" \
   test-without-building; then
+  scripts/print-crashes.py "$started" || true
   echo "== What the iPhone noted about the keyboard"
   xcrun simctl spawn "$device" log show --last 1h --style compact --predicate \
     '(process == "EnviousWisprKeyboard" OR eventMessage CONTAINS "enviouswispr.ios.keyboard")

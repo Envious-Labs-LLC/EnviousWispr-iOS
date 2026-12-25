@@ -53,6 +53,14 @@ public final class CloudPolishClient: Sendable {
       )
     }
 
+    if let temperature = configuration.temperature, !temperature.isFinite {
+      return CloudPolishResult(
+        text: cleanedText,
+        didPolish: false,
+        fallbackReason: .invalidConfiguration
+      )
+    }
+
     let trimmedModel = configuration.model.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedModel.isEmpty else {
       return CloudPolishResult(

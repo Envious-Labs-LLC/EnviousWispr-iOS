@@ -86,6 +86,44 @@ struct CloudPolishClientTests {
     )
   }
 
+  @Test("Non-finite temperature returns .invalidConfiguration without hitting network")
+  func nonFiniteTemperatureReturnsInvalidConfigurationWithoutNetwork() async {
+    let (client, backend) = makeClient()
+
+    for (provider, model, badTemp) in [
+      (CloudPolishProvider.openAI, "gpt-4o", Double.nan),
+      (CloudPolishProvider.openAI, "gpt-4o", Double.infinity),
+      (CloudPolishProvider.gemini, "gemini-2.5-flash", Double.nan),
+      (CloudPolishProvider.gemini, "gemini-2.5-flash", Double.infinity),
+    ] {
+      let apiKey = "nonfinite-temp-\(provider.rawValue)-\(UUID().uuidString)"
+      backend.seed(key: apiKey, for: provider)
+      StubURLProtocol.registerRoute(apiKey: apiKey) { _ in
+        Issue.record("Network request should not be made for non-finite temperature")
+        return .error(.badURL)
+      }
+      defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
+
+      let result = await client.polish(
+        "hello world",
+        configuration: CloudPolishConfiguration(
+          provider: provider,
+          model: model,
+          temperature: badTemp
+        )
+      )
+      #expect(
+        result
+          == CloudPolishResult(
+            text: "hello world",
+            didPolish: false,
+            fallbackReason: .invalidConfiguration
+          )
+      )
+      #expect(StubURLProtocol.recordedRequests(for: apiKey).isEmpty)
+    }
+  }
+
   @Test("0.08s timeout cancels stalled URLSession request and returns .timedOut with raw text")
   func timeoutCancelsStalledRequest() async {
     let apiKey = "timeout-stub-\(UUID().uuidString)"

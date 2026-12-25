@@ -22,8 +22,15 @@ import Foundation
 /// for the AI-polish layer by design — every rule/grammar engine scores ~39% on those,
 /// only an LLM cracks them, so context belongs above the deterministic floor.
 package struct InverseTextNormalizer: Sendable {
+  package let loadOrdinaryEnglishWords: @Sendable () -> OrdinaryEnglishWords?
 
-  package init() {}
+  package init(
+    loadOrdinaryEnglishWords: @escaping @Sendable () -> OrdinaryEnglishWords? = {
+      OrdinaryEnglishWords.shared
+    }
+  ) {
+    self.loadOrdinaryEnglishWords = loadOrdinaryEnglishWords
+  }
 
   // MARK: - Lexicon
 

@@ -35,10 +35,24 @@ public struct TextCleanup: Sendable {
   private let options: TextCleanupOptions
   private let baseLanguage: String?
   private let lookups: WordCorrector.Lookups?
+  private let loadOrdinaryEnglishWords: @Sendable () -> OrdinaryEnglishWords?
 
   public init(dictionary: [CustomWordEntry] = [], options: TextCleanupOptions) {
+    self.init(
+      dictionary: dictionary,
+      options: options,
+      loadOrdinaryEnglishWords: { OrdinaryEnglishWords.shared }
+    )
+  }
+
+  package init(
+    dictionary: [CustomWordEntry] = [],
+    options: TextCleanupOptions,
+    loadOrdinaryEnglishWords: @escaping @Sendable () -> OrdinaryEnglishWords?
+  ) {
     self.options = options
     self.baseLanguage = LanguageNormalizer.baseCode(options.language)
+    self.loadOrdinaryEnglishWords = loadOrdinaryEnglishWords
 
     let customWords = dictionary.compactMap { entry -> CustomWord? in
       let canonical = entry.word.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -98,7 +112,9 @@ public struct TextCleanup: Sendable {
       }
 
     let isEnglishRoute = baseLanguage == "en"
-    let normalizer = InverseTextNormalizer()
+    let normalizer = InverseTextNormalizer(
+      loadOrdinaryEnglishWords: loadOrdinaryEnglishWords
+    )
     if isEnglishRoute {
       if options.normalizeText {
         text = normalizer.normalize(

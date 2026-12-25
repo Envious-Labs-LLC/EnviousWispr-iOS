@@ -49,15 +49,25 @@ extension InverseTextNormalizer {
   ///   Potter@netflix.com"). The caller removes the marks after its last address pass.
   func fullNameAddresses(
     _ t: String, english: Bool, german: Bool = false, savedAddresses: Set<String>,
-    words: OrdinaryEnglishWords? = .shared
+    words: OrdinaryEnglishWords? = nil
   ) -> String {
     let matches = reMatches(Self.fullNamePattern, t)
     guard let ns = matches.first?.ns else { return t }
+    var cachedWords = words
+    var didResolveWords = words != nil
+    let resolveWords: () -> OrdinaryEnglishWords? = {
+      if !didResolveWords {
+        cachedWords = loadOrdinaryEnglishWords()
+        didResolveWords = true
+      }
+      return cachedWords
+    }
     var out = ""
     var copied = 0
     for m in matches {
       switch readFullName(
-        m, english: english, german: german, saved: savedAddresses, words: words)
+        m, english: english, german: german, saved: savedAddresses,
+        explicitWords: words, resolveWords: resolveWords)
       {
       case .notAName: continue
       case .refused:
@@ -93,13 +103,20 @@ extension InverseTextNormalizer {
   }
 
   private func readFullName(
-    _ m: Match, english: Bool, german: Bool, saved: Set<String>, words: OrdinaryEnglishWords?
+    _ m: Match,
+    english: Bool,
+    german: Bool,
+    saved: Set<String>,
+    explicitWords: OrdinaryEnglishWords?,
+    resolveWords: () -> OrdinaryEnglishWords?
   ) -> FullNameReading {
     let ns = m.ns
     let first = m.g("first") ?? ""
     let last = m.g("last") ?? ""
     let atWord = (m.g("atw") ?? "").lowercased()
-    func isOrdinary(_ word: String) -> Bool { words?.contains(word) ?? true }
+    func isOrdinary(_ word: String) -> Bool {
+      (explicitWords ?? (english ? resolveWords() : nil))?.contains(word) ?? true
+    }
     func isListed(_ word: String) -> Bool { Self.firstNames.contains(word.lowercased()) }
 
     let isCapitalised = Self.startsUppercase(first) && Self.startsUppercase(last)

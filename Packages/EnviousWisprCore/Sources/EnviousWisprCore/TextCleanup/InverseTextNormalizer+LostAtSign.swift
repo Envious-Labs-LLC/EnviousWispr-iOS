@@ -99,7 +99,16 @@ extension InverseTextNormalizer {
   func lostAtSignAddresses(
     _ t: String, english: Bool, german: Bool = false, savedAddresses: Set<String>
   ) -> String {
-    reSub(Self.lostAtPattern, t) { m in
+    var cachedWords: OrdinaryEnglishWords?
+    var didResolveWords = false
+    let resolveWords: () -> OrdinaryEnglishWords? = {
+      if !didResolveWords {
+        cachedWords = loadOrdinaryEnglishWords()
+        didResolveWords = true
+      }
+      return cachedWords
+    }
+    return reSub(Self.lostAtPattern, t) { m in
       let token = m.whole.lowercased()
       guard token.utf8.count <= Self.longestAddress else { return nil }
       let readings = token.indices.filter { token[$0] == "." || token[$0] == "-" }.map {
@@ -133,7 +142,14 @@ extension InverseTextNormalizer {
 
       let found: LostAtReading?
       if let (reading, service) = Self.mailServiceReading(readings) {
-        found = Self.isMailbox(reading, at: service, isCued: isCued) ? reading : nil
+        found =
+          Self.isMailbox(
+            reading,
+            at: service,
+            isCued: isCued,
+            english: english,
+            loadOrdinaryEnglishWords: resolveWords
+          ) ? reading : nil
       } else {
         found = isCued && !english ? Self.companyReading(readings) : nil
       }
@@ -178,7 +194,11 @@ extension InverseTextNormalizer {
   }
 
   private static func isMailbox(
-    _ reading: LostAtReading, at service: MailService, isCued: Bool
+    _ reading: LostAtReading,
+    at service: MailService,
+    isCued: Bool,
+    english: Bool,
+    loadOrdinaryEnglishWords: () -> OrdinaryEnglishWords?
   ) -> Bool {
     let parts = reading.name.split(whereSeparator: { ".-_".contains($0) }).map(String.init)
     guard !parts.contains(where: serviceHostWords.contains), !isFileOrVersionName(reading.name)
@@ -188,7 +208,7 @@ extension InverseTextNormalizer {
     // `calendar.` and `es.` are pages of the service.
     return !reading.isOneWord
       || (reading.name.count > 2 && !neutralMailboxWords.contains(reading.name)
-        && OrdinaryEnglishWords.shared?.contains(reading.name) == false)
+        && english && loadOrdinaryEnglishWords()?.contains(reading.name) == false)
   }
 
   // MARK: - Any other host, after a cue

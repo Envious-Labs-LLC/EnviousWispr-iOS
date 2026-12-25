@@ -339,4 +339,102 @@ struct TextCleanupTests {
     #expect(fullCleanup.clean("Set opacity in Figma .567") == "Set opacity in Figma .567")
     #expect(fullCleanup.clean("Set opacity in 20 .5") == "Set opacity in 20.5")
   }
+
+  // MARK: - 6. OrdinaryEnglishWords Lazy-Loading & Polish Boundary Safeguards
+
+  private final class OrdinaryWordsLoadCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _count = 0
+
+    var count: Int {
+      lock.withLock { _count }
+    }
+
+    func load() -> OrdinaryEnglishWords? {
+      lock.withLock { _count += 1 }
+      return OrdinaryEnglishWords.shared
+    }
+  }
+
+  @Test("Non-English routes keep ordinary-words.txt unmapped even on email-like inputs")
+  func nonEnglishRoutesDoNotLoadOrdinaryEnglishWords() {
+    for language in ["de-DE", "es-MX", "ja-JP", ""] {
+      let counter = OrdinaryWordsLoadCounter()
+      let cleanup = TextCleanup(
+        options: TextCleanupOptions(language: language),
+        loadOrdinaryEnglishWords: { counter.load() }
+      )
+      _ = cleanup.clean("hans at beispiel.de")
+      _ = cleanup.clean("hans.gmail.com")
+      #expect(
+        counter.count == 0, "language \(language.debugDescription) must not load ordinary words")
+    }
+  }
+
+  @Test("Plain English dictation without spoken-email candidates keeps ordinary-words.txt unmapped")
+  func plainEnglishWithoutEmailCandidatesDoesNotLoadOrdinaryEnglishWords() {
+    let counter = OrdinaryWordsLoadCounter()
+    let cleanup = TextCleanup(
+      options: Self.englishDefault,
+      loadOrdinaryEnglishWords: { counter.load() }
+    )
+    #expect(cleanup.clean("um hello comma twenty three period") == "hello, 23.")
+    #expect(counter.count == 0)
+  }
+
+  @Test("English spoken-email candidates load ordinary-words.txt lazily and resolve addresses")
+  func englishSpokenEmailLoadsOrdinaryEnglishWordsLazily() {
+    let counter = OrdinaryWordsLoadCounter()
+    let cleanup = TextCleanup(
+      options: Self.englishDefault,
+      loadOrdinaryEnglishWords: { counter.load() }
+    )
+    // Cued address ("write to ...") resolves via cue without loading ordinary-words.txt.
+    #expect(cleanup.clean("write to voxen at northwind.com") == "write to voxen@northwind.com")
+    #expect(counter.count == 0)
+
+    // Uncued spoken-email candidates require ordinary-word lookup and trigger lazy mmap load.
+    #expect(cleanup.clean("voxen at northwind.com") == "voxen@northwind.com")
+    #expect(counter.count >= 1)
+
+    let countAfterFirst = counter.count
+    #expect(cleanup.clean("voxen.gmail.com") == "voxen@gmail.com")
+    #expect(counter.count >= countAfterFirst)
+  }
+
+  #if os(macOS)
+    @Test("Polish sources never reference OrdinaryEnglishWords or ordinary-words")
+    func polishSourcesHaveZeroOrdinaryWordsReferences() throws {
+      let packageRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+      let polishDir =
+        packageRoot
+        .appendingPathComponent("Sources", isDirectory: true)
+        .appendingPathComponent("EnviousWisprCore", isDirectory: true)
+        .appendingPathComponent("Polish", isDirectory: true)
+      let enumerator = try #require(
+        FileManager.default.enumerator(
+          at: polishDir,
+          includingPropertiesForKeys: [.isRegularFileKey]
+        )
+      )
+
+      var swiftFiles: [URL] = []
+      for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+        swiftFiles.append(fileURL)
+      }
+      #expect(swiftFiles.isEmpty == false)
+
+      for fileURL in swiftFiles.sorted(by: { $0.path < $1.path }) {
+        let source = try String(contentsOf: fileURL, encoding: .utf8)
+        #expect(
+          source.contains("OrdinaryEnglishWords") == false
+            && source.contains("ordinary-words") == false,
+          "Unexpected ordinary-words reference in \(fileURL.lastPathComponent)"
+        )
+      }
+    }
+  #endif
 }

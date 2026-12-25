@@ -14,6 +14,9 @@ package struct OpenAIConnector: CloudPolishConnector {
     guard !model.isEmpty, let url = URL(string: Self.endpointURLString) else {
       throw ProviderConnectorError(.invalidConfiguration)
     }
+    if let temperature = configuration.temperature, !temperature.isFinite {
+      throw ProviderConnectorError(.invalidConfiguration)
+    }
 
     let body = Self.makeRequestBody(
       model: model,

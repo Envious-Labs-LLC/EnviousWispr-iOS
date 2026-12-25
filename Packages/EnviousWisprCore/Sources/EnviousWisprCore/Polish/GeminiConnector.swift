@@ -32,6 +32,9 @@ package struct GeminiConnector: CloudPolishConnector {
     else {
       throw ProviderConnectorError(.invalidConfiguration)
     }
+    if let temperature = configuration.temperature, !temperature.isFinite {
+      throw ProviderConnectorError(.invalidConfiguration)
+    }
 
     let body = Self.makeRequestBody(prompt: prompt, configuration: configuration)
     let data: Data

@@ -55,7 +55,7 @@ extension InverseTextNormalizer {
   ///   - words: the ordinary-word list; without it every name counts as ordinary.
   func joinedNeutralAddresses(
     _ t: String, german: Bool, savedAddresses: Set<String>,
-    words: OrdinaryEnglishWords? = .shared
+    words: OrdinaryEnglishWords? = nil
   ) -> String {
     reSub(Self.neutralJoinedPattern, t) { m in
       let atWord = (m.g("atw") ?? "").lowercased()

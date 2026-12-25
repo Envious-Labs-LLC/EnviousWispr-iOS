@@ -18,8 +18,10 @@ struct SetupView: View {
           // A keyboard comes up in steps, and iOS follows only the first.
           .onScrollGeometryChange(for: CGFloat.self) {
             $0.contentInsets.bottom
-          } action: { _, _ in
-            if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
+          } action: { before, now in
+            // Not while a finger drags the keyboard away.
+            guard isPractising, now > before else { return }
+            withAnimation { page.scrollTo("practice", anchor: .bottom) }
           }
           // Also when the Action button started it and iOS had to open the app.
           .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in

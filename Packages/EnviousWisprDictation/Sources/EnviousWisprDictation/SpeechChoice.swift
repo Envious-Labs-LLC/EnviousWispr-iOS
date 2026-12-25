@@ -8,6 +8,7 @@ public struct SpeechChoice {
 
   private static let languagesKey = "speech.languages"
   private static let currentKey = "speech.current"
+  private static let choicesKey = "speech.choices"
   private static let iPhoneKey = "speech.iPhoneLanguage"
 
   private let defaults: UserDefaults
@@ -52,10 +53,21 @@ public struct SpeechChoice {
     return languages.first { $0.bcp47 == chosen } ?? languages.first ?? iPhoneLanguage
   }
 
+  /// How many times a language has been chosen, in the app and on the keyboard alike.
+  public var choices: Int { defaults.integer(forKey: Self.choicesKey) }
+
+  /// A language was just chosen. Returns the number of this choice.
+  @discardableResult public func countChoice() -> Int {
+    let number = choices + 1
+    defaults.set(number, forKey: Self.choicesKey)
+    return number
+  }
+
   /// Listens in `locale` from now on, when there is room for it.
   public func use(_ locale: Locale, beside iPhone: Locale? = nil) {
     guard add(locale, beside: iPhone) else { return }
     defaults.set(locale.bcp47, forKey: Self.currentKey)
+    countChoice()
   }
 
   /// Keeps `locale` among the person's languages without listening in it. The first time,

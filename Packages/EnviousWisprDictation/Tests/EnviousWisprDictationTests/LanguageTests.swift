@@ -283,6 +283,33 @@ private final class FakeLanguages: SpeechLanguageSource {
     #expect(list.yours.map(\.bcp47) == ["en-US", "es-ES", "de-DE"])
   }
 
+  @Test func aSwitchOnTheKeyboardWinsOverADownloadThatEndsLater() async {
+    let pause = ManualPause()
+    saved.choice().use(spanish, beside: english)
+    let list = list(FakeLanguages(downloaded: [english, spanish], pause: pause))
+    await list.refresh()
+    let slow = Task { await list.use(german) }
+    #expect(await eventually { list.need(of: german) == .downloading(0.5) })
+    // The keyboard writes the same settings from its own process.
+    saved.choice().use(english)
+    pause.elapse(.seconds(1))
+    #expect(await slow.value == false)
+    #expect(saved.choice().current.bcp47 == "en-US")
+    #expect(saved.choice().languages.map(\.bcp47) == ["en-US", "es-ES", "de-DE"])
+  }
+
+  @Test func aSecondTapOnADownloadingLanguageStillPicksIt() async {
+    let pause = ManualPause()
+    let list = list(FakeLanguages(pause: pause))
+    await list.refresh()
+    let slow = Task { await list.use(german) }
+    #expect(await eventually { list.need(of: german) == .downloading(0.5) })
+    #expect(await list.use(german) == false)
+    pause.elapse(.seconds(1))
+    #expect(await slow.value)
+    #expect(list.current.bcp47 == "de-DE")
+  }
+
   @Test func aLanguageSwipedAwayWhileItDownloadsStaysAway() async {
     let pause = ManualPause()
     saved.choice().use(german, beside: english)

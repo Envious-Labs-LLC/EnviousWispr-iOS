@@ -65,9 +65,9 @@ public enum DownloadProblem: Equatable, Sendable {
   private var hasRead = false
   /// Counted so that a read going on meanwhile is done again.
   private var finished = 0
-  /// The language tapped last, and those swiped away since they were tapped. A download can end
-  /// long after the tap that began it.
-  @ObservationIgnored private var tapped: String?
+  /// The number of the last tap on each language, and those swiped away since they were tapped.
+  /// A download can end long after the tap that began it.
+  @ObservationIgnored private var taps: [String: Int] = [:]
   @ObservationIgnored private var removed: Set<String> = []
 
   @ObservationIgnored private let choice: SpeechChoice
@@ -161,11 +161,11 @@ public enum DownloadProblem: Equatable, Sendable {
     return true
   }
 
-  /// The person tapped it: it is downloaded when missing, then listened in. When they tapped
-  /// another one meanwhile, it is only added. True when it is listened in.
+  /// The person tapped it: it is downloaded when missing, then listened in. When they chose
+  /// another one meanwhile, here or on the keyboard, it is only added. True when it is listened in.
   @discardableResult public func use(_ locale: Locale) async -> Bool {
     let id = locale.bcp47
-    tapped = id
+    taps[id] = choice.countChoice()
     removed.remove(id)
     if !downloaded.contains(id) {
       guard await download(locale) else { return false }
@@ -173,7 +173,7 @@ public enum DownloadProblem: Equatable, Sendable {
     guard !removed.contains(id) else { return false }
     // The iPhone's language alone is not a pick.
     if !choice.languages.isEmpty || id != iPhone?.bcp47 {
-      if tapped == id {
+      if choice.choices == taps[id] {
         choice.use(locale, beside: iPhone)
       } else {
         choice.add(locale, beside: iPhone)

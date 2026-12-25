@@ -62,6 +62,45 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertEqual(target.text, "hello")
   }
 
+  func testTheMicrophoneKeyCanBeTappedOrHeld() {
+    let view = makeKeyboard(FixtureTextTarget(text: ""))
+    var events: [String] = []
+    view.onMicrophoneTap = { [unowned view] in
+      events.append("tap")
+      view.microphoneState = view.microphoneState == .ready ? .starting : .working
+    }
+    view.onMicrophoneHoldEnd = { events.append("hold ended") }
+    let key = view.microphone
+
+    key.press(at: 10)
+    XCTAssertEqual(events, ["tap"], "dictation starts under the finger")
+    key.lift(at: 10.2)
+    XCTAssertEqual(events, ["tap"], "a short press leaves it going")
+    key.press(at: 20)
+    XCTAssertEqual(events, ["tap"], "finishing waits for the finger to lift")
+    key.lift(at: 25)
+    XCTAssertEqual(events, ["tap", "tap"], "however long that press was")
+
+    events = []
+    view.microphoneState = .ready
+    key.press(at: 30)
+    view.microphoneState = .listening(level: 0.5)
+    key.lift(at: 30.5)
+    XCTAssertEqual(events, ["tap", "hold ended"])
+
+    events = []
+    view.microphoneState = .ready
+    key.press(at: 40)
+    key.lost()
+    XCTAssertEqual(events, ["tap", "hold ended"], "a lost finger never leaves the microphone on")
+
+    events = []
+    view.microphoneState = .listening(level: 0)
+    key.press(at: 50)
+    key.lost()
+    XCTAssertEqual(events, [], "sliding away from Finish changes nothing")
+  }
+
   func testTheMicrophoneKeySaysWhatATapDoes() {
     let view = makeKeyboard(FixtureTextTarget())
     func spoken(_ state: MicrophoneKeyState) -> [String?] {

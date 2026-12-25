@@ -9,6 +9,10 @@ public final class DictationStore: Sendable {
   private let expiringActivityRunner: ExpiringActivityRunner
   private let now: @Sendable () -> Date
 
+  package var currentDate: Date {
+    now()
+  }
+
   public init(
     rootURL: URL,
     staleAfter: TimeInterval = 10,
@@ -254,6 +258,57 @@ public final class DictationStore: Sendable {
   }
 
   public func finishDelivery(claim: DictationClaim) throws {
+    try finishDeliveryLocked(
+      claim: claim,
+      allowedStates: [.delivering, .ready],
+      operation: "finishDelivery"
+    )
+  }
+
+  public func finishDelivery(claim: DictationClaim, raw: String, final: String) throws {
+    try finishDeliveryLocked(
+      claim: claim,
+      allowedStates: [.captured, .failed, .ready],
+      operation: "finishDelivery(claim:raw:final:)"
+    ) { record in
+      record.rawText = raw
+      record.finalText = final
+      record.failureReason = nil
+    }
+  }
+
+  package func commitRepolish(
+    _ final: String,
+    expected: DictationRecord,
+    owner: DictationOwner
+  ) throws -> DictationRecord {
+    guard FileManager.default.fileExists(atPath: recordURL(for: expected.id).path) else {
+      throw DictationStoreError.recordNotFound(expected.id)
+    }
+
+    return try withRecordLock(id: expected.id) { [self] in
+      var record = try loadExistingRecordCleaningOrphanLock(id: expected.id)
+      guard record == expected else {
+        throw DictationHistoryError.recordChanged(expected.id)
+      }
+
+      record.owner = owner
+      record.claimNumber += 1
+      let timestamp = now()
+      record.heartbeatAt = timestamp
+      record.updatedAt = timestamp
+      record.finalText = final
+      try writeRecord(record)
+      return record
+    }
+  }
+
+  private func finishDeliveryLocked(
+    claim: DictationClaim,
+    allowedStates: Set<DictationState>,
+    operation: String,
+    extraMutation: (@Sendable (inout DictationRecord) -> Void)? = nil
+  ) throws {
     let recURL = recordURL(for: claim.recordID)
     guard FileManager.default.fileExists(atPath: recURL.path) else {
       throw DictationStoreError.recordNotFound(claim.recordID)
@@ -263,20 +318,19 @@ public final class DictationStore: Sendable {
       var record = try loadExistingRecordCleaningOrphanLock(id: claim.recordID)
       try validateClaim(claim, against: record)
 
-      switch record.state {
-      case .delivering, .ready:
-        let currentNow = now()
-        record.state = .delivered
-        record.heartbeatAt = currentNow
-        record.updatedAt = currentNow
-      case .recording, .captured, .delivered, .failed:
+      guard allowedStates.contains(record.state) else {
         throw DictationStoreError.invalidStateTransition(
           recordID: record.id,
           from: record.state,
-          operation: "finishDelivery"
+          operation: operation
         )
       }
 
+      let currentNow = now()
+      record.state = .delivered
+      record.heartbeatAt = currentNow
+      record.updatedAt = currentNow
+      extraMutation?(&record)
       try writeRecord(record)
 
       // Delete audio immediately (best-effort) inside the same flock right after durable .delivered commit.

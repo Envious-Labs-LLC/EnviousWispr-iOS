@@ -90,6 +90,7 @@ extension TypingEngine {
         before: editableContext, lastSpaceAt: lastSpaceAt, now: now, field: field)
     else { return false }
     if restoreLastLetter(space: point, now: now) { return true }
+    guard options.typesPeriodOnDoubleSpace else { return false }
     let previous = editableContext.flatMap {
       AutocorrectEngine.wordAtCursor(in: String($0.dropLast()))
     }
@@ -114,7 +115,7 @@ extension TypingEngine {
   /// The first of two spaces was the word's last letter ("agai" and two spaces): the word gets
   /// it back, and the second space is the one after the word.
   private func restoreLastLetter(space: CGPoint?, now: TimeInterval) -> Bool {
-    guard field.takesWords, target.autocorrectionType != .no,
+    guard options.autocorrects, field.takesWords, target.autocorrectionType != .no,
       let finished = finishedWord, let tapped = finished.tapped,
       let before = editableContext, before == finished.before,
       let word = autocorrect.restoringLastLetter(
@@ -201,9 +202,11 @@ extension TypingEngine {
 
   /// Corrects the word before the cursor as `ending` (a space or a closing mark) finishes it, and
   /// revises the word before it now that this one follows (`RetroactiveWordRepair`). `sureOnly` (a
-  /// "/"): only this word, and only a sure fix; nothing joined or revised.
+  /// "/"): only this word, and only a sure fix; nothing joined or revised. With Autocorrect off,
+  /// nothing changes: false, and the caller types the ending.
   func finishWord(ending: String, sureOnly: Bool = false) -> Bool {
-    guard let before = editableContext, let token = AutocorrectEngine.wordAtCursor(in: before)
+    guard options.autocorrects, let before = editableContext,
+      let token = AutocorrectEngine.wordAtCursor(in: before)
     else { return false }
     let corrects = field.takesWords && target.autocorrectionType != .no
     // Typed again just as it was before autocorrect changed it: it stays.

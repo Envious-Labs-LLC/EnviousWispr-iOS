@@ -27,6 +27,8 @@ final class TypingEngine {
 
   let target: KeyboardTextTarget
   let autocorrect: AutocorrectEngine
+  /// What the person switched on for typing, on the app's Typing page.
+  var options = TypingOptions()
 
   // MARK: - Keys
 
@@ -297,9 +299,11 @@ extension TypingEngine {
     if shift != before { onChange?() }
   }
 
-  /// What the field asks for.
+  /// What the field asks for. With automatic capitals off, only a field that asks for all capitals
+  /// still gets them.
   var autoCapitalizationMode: AutoCapitalization.Mode {
-    AutoCapitalization.Mode(target.autocapitalizationType)
+    let mode = AutoCapitalization.Mode(target.autocapitalizationType)
+    return options.capitalizes || mode == .allCharacters ? mode : .none
   }
 
   private func capitalizesNext(after before: String?) -> Bool {
@@ -309,6 +313,15 @@ extension TypingEngine {
 }
 
 // MARK: - Suggestions
+
+extension KeyboardSuggestion {
+  /// The same suggestion, no longer marked as what Space puts in.
+  fileprivate var offeredOnly: KeyboardSuggestion {
+    guard willAutoReplace else { return self }
+    return KeyboardSuggestion(
+      displayText: displayText, replacement: replacement, kind: .primary(autoReplace: false))
+  }
+}
 
 extension TypingEngine {
   /// Reads the text before the cursor again and publishes what the strip offers for it.
@@ -378,12 +391,14 @@ extension TypingEngine {
     before: String?, field: KeyboardFieldKind, type: UITextAutocorrectionType?, capitalizes: Bool
   ) {
     stripState.recordFresh(before: before, layoutRevision: layoutRevision)
-    publishSuggestions(
-      displayed(
-        offeringRevert(
-          autocorrect.suggestions(
-            beforeInput: before, field: field, autocorrectionType: type,
-            predictionModel: letterOdds, capitalizesNext: capitalizes))))
+    var offered = autocorrect.suggestions(
+      beforeInput: before, field: field, autocorrectionType: type,
+      predictionModel: letterOdds, capitalizesNext: capitalizes)
+    // With Autocorrect off nothing is about to go in by itself, except your own text replacement.
+    if !options.autocorrects, autocorrect.textReplacement(before: before) == nil {
+      offered = offered.map { $0.offeredOnly }
+    }
+    publishSuggestions(displayed(offeringRevert(offered)))
   }
 
   private func publishSuggestions(_ next: [KeyboardSuggestion]) {

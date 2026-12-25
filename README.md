@@ -11,7 +11,7 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 - **Built right into the keyboard:** Dictate without leaving the app you are writing in, wherever the EnviousWispr keyboard is available.
 - **Your voice stays on your phone:** Speech recognition runs locally on your iPhone using Apple's on-device speech engine (`SpeechTranscriber` where supported, with `DictationTranscriber` as the fallback), without sending audio to Envious Labs.
 - **Free forever, no account, no subscription:** Open source under GPLv3, with no ads, no paywalls, and no sign-up required.
-- **A complete typing keyboard alongside voice:** Includes letters, numbers, emoji, swipe typing, suggestions, and autocorrect (English), adapted from [Hex](THIRD_PARTY_NOTICES.md).
+- **A complete typing keyboard alongside voice:** Includes letters, numbers, emoji, swipe typing, suggestions, and autocorrect (English), adapted from [Hex](THIRD_PARTY_NOTICES.md). Autocorrect, automatic capitals, the double space period and key vibration can each be turned off on the app's Typing page.
 - **Clean text by default:** Filler words go, and numbers, capitals, and punctuation are put right on your iPhone, before the words are typed.
 - **Your names, spelled your way:** Add names and words to the dictionary once, for typing and for dictation.
 - **Optional AI polish, with your own key:** Turn what you said into clean writing with your own OpenAI, Gemini, or Claude key. The words go straight from your iPhone to the company you choose.

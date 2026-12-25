@@ -15,6 +15,15 @@ public final class TypingKeyboardView: UIView {
     }
   }
 
+  /// What the person switched on for typing. Set it before `fieldChanged()`, which puts shift and
+  /// the strip right.
+  public var options = TypingOptions() {
+    didSet {
+      engine.options = options
+      feedback.vibrates = options.vibrates
+    }
+  }
+
   /// The microphone key was tapped, in any state. In the `ready` state this comes as the finger
   /// goes down.
   public var onMicrophoneTap: (() -> Void)?

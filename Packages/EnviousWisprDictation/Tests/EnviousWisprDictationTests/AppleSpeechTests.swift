@@ -36,7 +36,7 @@
     func usesALanguageThatAnotherProgramDownloaded() async {
       for locale in await AssetInventory.reservedLocales where locale.language.languageCode == "en"
       {
-        await AssetInventory.release(reservedLocale: locale)
+        #expect(await AssetInventory.release(reservedLocale: locale))
       }
       #expect(await SpeechLanguage.readiness(of: Self.english) == .ready)
     }

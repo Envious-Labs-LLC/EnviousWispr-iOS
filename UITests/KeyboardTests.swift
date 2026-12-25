@@ -244,6 +244,9 @@ import XCTest
     }
     XCTAssertTrue(dictation.waitForExistence(timeout: 10))
     eventually("the microphone key is ready") { dictation.value as? String != "Unavailable" }
+    eventually("the keyboard does not cover the field") {
+      self.practice.frame.maxY <= dictation.frame.minY
+    }
   }
 
   /// Returns as soon as the condition holds, and fails if it never does.
@@ -253,7 +256,8 @@ import XCTest
     // deadline-fallback: the signal is the condition itself, polled by XCTest
     let result = XCTWaiter.wait(for: [holds], timeout: 15)
     // On a busy Mac one look at the app can outlast the whole wait, so a last look decides.
-    XCTAssertTrue(result == .completed || condition(), "Never happened: \(what)")
+    XCTAssertTrue(
+      result == .completed || condition(), "Never happened: \(what)\n\(app.debugDescription)")
   }
 }
 

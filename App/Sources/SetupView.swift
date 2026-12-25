@@ -16,10 +16,9 @@ struct SetupView: View {
       ScrollViewReader { page in
         scrollingSteps
           // A keyboard comes up in steps, and iOS follows only the first.
-          .onReceive(
-            NotificationCenter.default.publisher(
-              for: UIResponder.keyboardDidChangeFrameNotification)
-          ) { _ in
+          .onScrollGeometryChange(for: CGFloat.self) {
+            $0.contentInsets.bottom
+          } action: { _, _ in
             if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
           }
           // Also when the Action button started it and iOS had to open the app.

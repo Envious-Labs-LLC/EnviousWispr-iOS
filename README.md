@@ -16,6 +16,7 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 - **Your names, spelled your way:** Add names and words to the dictionary once, for typing and for dictation.
 - **Optional AI polish, with your own key:** Turn what you said into clean writing with your own OpenAI, Gemini, or Claude key. The words go straight from your iPhone to the company you choose.
 - **Your words wait for you:** If you switch fields or apps while a recording finishes, the text waits behind an **Insert** button instead of landing in the wrong place. The history keeps what you dictated until you delete it, and a recording that could not become text can be tried again for seven days.
+- **Easy to read and hear:** The app works with large text and with VoiceOver, and the keyboard is built to have VoiceOver read out what it typed.
 - **Works without the keyboard too:** Start from the app, Control Center, or the Action button, and stop from the Dynamic Island or Lock Screen. The words go to the clipboard and wait in the keyboard.
 
 ## How it works
@@ -37,9 +38,10 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 
 EnviousWispr for iPhone is in active pre-release development and is **not yet available on the App Store**.
 
-- **Simulator and package coverage:** Simulator UI tests (`EnviousWisprUITests`) cover setup, typing, autocorrect, recording by tap and by hold, cancellation, delayed **Insert**, dictating from the app, the dictionary, the history, and how dictation carries on when AI polish fails. Package tests cover text cleanup, storage, polish requests, swipe typing, suggestions, and autocorrect.
+- **Simulator and package coverage:** Simulator UI tests (`EnviousWisprUITests`) cover setup, typing, autocorrect, recording by tap and by hold, cancellation, delayed **Insert**, dictating from the app, the dictionary, the history, how dictation carries on when AI polish fails, and the names and touch areas VoiceOver needs. Package tests cover text cleanup, storage, polish requests, swipe typing, suggestions, and autocorrect.
 - **Simulator boundary:** The Xcode iOS Simulator uses a synthetic microphone and inserts `SimulatorSpeech` placeholder text because it has no Apple speech engine; macOS package tests for `AppleSpeech` require Apple's speech files to be installed.
 - **Not yet tested on a physical iPhone:** Real-device microphone capture inside a keyboard extension, iOS Jetsam memory headroom, on-device Neural Engine speech performance, and the Action button have not been verified on physical iPhone hardware yet.
+- **VoiceOver not yet heard:** It does not run in the Simulator, so what it really says has not been checked.
 - **AI polish not yet tried with a live key:** Its requests, answers, and failures are covered by package tests with made-up replies.
 
 ## Repository layout

@@ -21,18 +21,6 @@ public struct CleanedSpeech: SpeechTranscribing {
     // The engine punctuates by itself. Turning the word "period" into a mark would also change
     // "the grace period".
     let options = TextCleanupOptions(language: locale.identifier, spokenPunctuation: false)
-    let words = ownWords()
-    let text = TextCleanup(dictionary: words, options: options).clean(heard)
-    // Their word keeps its spelling also where a sentence begins.
-    if words.contains(where: { text.hasPrefix($0.word) }) { return text }
-    return Self.capitalized(text, like: heard)
-  }
-
-  /// "Um, we left" starts with a capital, so "we left" gets it. "iPhone" keeps its own shape.
-  private static func capitalized(_ text: String, like heard: String) -> String {
-    guard heard.first?.isUppercase == true, let first = text.first, first.isLowercase,
-      !text.prefix(while: { !$0.isWhitespace }).contains(where: \.isUppercase)
-    else { return text }
-    return first.uppercased() + text.dropFirst()
+    return TextCleanup(dictionary: ownWords(), options: options).clean(heard)
   }
 }

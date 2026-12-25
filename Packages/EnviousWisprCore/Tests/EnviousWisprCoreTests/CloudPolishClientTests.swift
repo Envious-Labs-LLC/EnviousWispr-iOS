@@ -283,4 +283,151 @@ struct CloudPolishClientTests {
         $0.url?.host == "redirect.invalid"
       })
   }
+
+  private final class BlockingReadKeychainBackend: KeychainItemBackend, @unchecked Sendable {
+    let wrapped: InMemoryKeychainBackend
+    private let enteredRead = DispatchSemaphore(value: 0)
+    private let releaseRead = DispatchSemaphore(value: 0)
+
+    init(wrapped: InMemoryKeychainBackend = InMemoryKeychainBackend()) {
+      self.wrapped = wrapped
+    }
+
+    func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: AnyObject?) {
+      enteredRead.signal()
+      // deadline-fallback: bounds blocked Keychain read so a failed test never hangs forever.
+      _ = releaseRead.wait(timeout: .now() + .seconds(5))
+      return wrapped.copyMatching(query)
+    }
+
+    func add(_ attributes: [String: Any]) -> OSStatus {
+      wrapped.add(attributes)
+    }
+
+    func update(_ query: [String: Any], attributesToUpdate: [String: Any]) -> OSStatus {
+      wrapped.update(query, attributesToUpdate: attributesToUpdate)
+    }
+
+    func delete(_ query: [String: Any]) -> OSStatus {
+      wrapped.delete(query)
+    }
+
+    func waitUntilEnteredRead() async -> Bool {
+      await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async {
+          // deadline-fallback: bounds wait for Task.detached to enter Keychain read.
+          let entered = self.enteredRead.wait(timeout: .now() + .seconds(5)) == .success
+          continuation.resume(returning: entered)
+        }
+      }
+    }
+
+    func unblockRead() {
+      releaseRead.signal()
+    }
+  }
+
+  @Test("Task cancelled while blocked in Keychain read returns .cancelled without hitting network")
+  func cancellationDuringBlockedKeychainReadSkipsNetwork() async {
+    let apiKey = "blocked-read-cancel-\(UUID().uuidString)"
+    let blockingBackend = BlockingReadKeychainBackend()
+    blockingBackend.wrapped.seed(key: apiKey, for: .openAI)
+    let keyStore = KeychainAPIKeyStore(
+      service: "com.enviouswispr.ios.api-keys.test",
+      accessGroup: "TEAMID.com.enviouswispr.ios.shared",
+      backend: blockingBackend
+    )
+    let client = CloudPolishClient(
+      keyStore: keyStore,
+      session: StubURLProtocol.makeIsolatedSession()
+    )
+
+    StubURLProtocol.registerRoute(apiKey: apiKey) { _ in
+      Issue.record("Network request must not be started when cancelled during Keychain read")
+      return .http(statusCode: 200, data: Data())
+    }
+    defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
+
+    let cleanedText = "ship the iOS release notes"
+    let task = Task.detached {
+      await client.polish(
+        cleanedText,
+        configuration: CloudPolishConfiguration(provider: .openAI, model: "gpt-4o-mini")
+      )
+    }
+
+    var released = false
+    defer {
+      if !released {
+        blockingBackend.unblockRead()
+      }
+    }
+
+    #expect(await blockingBackend.waitUntilEnteredRead())
+    task.cancel()
+    blockingBackend.unblockRead()
+    released = true
+
+    let result = await task.value
+    #expect(
+      result
+        == CloudPolishResult(
+          text: cleanedText,
+          didPolish: false,
+          fallbackReason: .cancelled
+        )
+    )
+    #expect(StubURLProtocol.recordedRequests(for: apiKey).isEmpty)
+  }
+
+  @Test(
+    "Task cancelled while blocked in Keychain read returns .cancelled even when key is missing or unreadable",
+    arguments: [errSecItemNotFound, errSecInteractionNotAllowed]
+  )
+  func cancellationDuringBlockedKeychainReadOverridesMissingOrUnreadableKey(status: OSStatus) async
+  {
+    let blockingBackend = BlockingReadKeychainBackend()
+    if status != errSecItemNotFound {
+      blockingBackend.wrapped.setCopyMatchingOverride(status: status)
+    }
+    let keyStore = KeychainAPIKeyStore(
+      service: "com.enviouswispr.ios.api-keys.test",
+      accessGroup: "TEAMID.com.enviouswispr.ios.shared",
+      backend: blockingBackend
+    )
+    let client = CloudPolishClient(
+      keyStore: keyStore,
+      session: StubURLProtocol.makeIsolatedSession()
+    )
+
+    let cleanedText = "keep original text on cancellation"
+    let task = Task.detached {
+      await client.polish(
+        cleanedText,
+        configuration: CloudPolishConfiguration(provider: .claude, model: "claude-haiku-4-5")
+      )
+    }
+
+    var released = false
+    defer {
+      if !released {
+        blockingBackend.unblockRead()
+      }
+    }
+
+    #expect(await blockingBackend.waitUntilEnteredRead())
+    task.cancel()
+    blockingBackend.unblockRead()
+    released = true
+
+    let result = await task.value
+    #expect(
+      result
+        == CloudPolishResult(
+          text: cleanedText,
+          didPolish: false,
+          fallbackReason: .cancelled
+        )
+    )
+  }
 }

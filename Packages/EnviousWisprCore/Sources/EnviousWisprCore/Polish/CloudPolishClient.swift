@@ -95,17 +95,26 @@ public final class CloudPolishClient: Sendable {
       )
     }
 
+    let keyOutcome = Result { try keyStore.readKey(for: configuration.provider) }
+    if Task.isCancelled {
+      return CloudPolishResult(
+        text: cleanedText,
+        didPolish: false,
+        fallbackReason: .cancelled
+      )
+    }
+
     let apiKey: String
-    do {
-      guard let storedKey = try keyStore.readKey(for: configuration.provider) else {
-        return CloudPolishResult(
-          text: cleanedText,
-          didPolish: false,
-          fallbackReason: .apiKeyMissing
-        )
-      }
+    switch keyOutcome {
+    case .success(let storedKey?):
       apiKey = storedKey
-    } catch {
+    case .success(nil):
+      return CloudPolishResult(
+        text: cleanedText,
+        didPolish: false,
+        fallbackReason: .apiKeyMissing
+      )
+    case .failure:
       return CloudPolishResult(
         text: cleanedText,
         didPolish: false,

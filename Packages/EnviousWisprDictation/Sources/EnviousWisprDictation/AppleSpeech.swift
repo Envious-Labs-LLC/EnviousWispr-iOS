@@ -18,7 +18,7 @@ public struct AppleSpeech: SpeechTranscribing {
     guard let engine = await Engine.best(for: locale) else {
       throw SpeechFailure.languageNotSupported
     }
-    guard await AssetInventory.status(forModules: [engine.module]) == .installed else {
+    guard await engine.status() == .installed else {
       throw SpeechFailure.languageNotInstalled
     }
     guard !audio.isEmpty else { return "" }
@@ -93,7 +93,23 @@ public struct AppleSpeech: SpeechTranscribing {
       return nil
     }
 
-    var module: any SpeechModule {
+    /// Apple counts a language as installed only for a program that reserved it, and may drop a
+    /// reservation that was not used for a while. So the keyboard reserves what the app
+    /// downloaded, instead of counting on the app's reservation. Reserving downloads nothing.
+    func status() async -> AssetInventory.Status {
+      let status = await AssetInventory.status(forModules: [module])
+      guard status == .supported, let locale = module.selectedLocales.first else { return status }
+      let reserved = await AssetInventory.reservedLocales
+      if !reserved.contains(locale), reserved.count >= AssetInventory.maximumReservedLocales,
+        let other = reserved.first
+      {
+        await AssetInventory.release(reservedLocale: other)
+      }
+      _ = try? await AssetInventory.reserve(locale: locale)
+      return await AssetInventory.status(forModules: [module])
+    }
+
+    var module: any LocaleDependentSpeechModule {
       switch self {
       case .speech(let transcriber): transcriber
       case .dictation(let transcriber): transcriber
@@ -124,7 +140,7 @@ public enum SpeechLanguage {
 
   public static func readiness(of locale: Locale) async -> Readiness {
     guard let engine = await AppleSpeech.Engine.best(for: locale) else { return .unsupported }
-    switch await AssetInventory.status(forModules: [engine.module]) {
+    switch await engine.status() {
     case .installed: return .ready
     case .downloading: return .downloading
     case .supported: return .needsDownload

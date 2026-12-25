@@ -1,6 +1,7 @@
 #if os(macOS)
   import AVFAudio
   import Foundation
+  import Speech
   import Testing
 
   @testable import EnviousWisprDictation
@@ -28,6 +29,16 @@
     func silenceGivesNoText() async throws {
       let silence = Data(count: SpeechAudio.bytesPerSecond * 2)
       #expect(try await AppleSpeech().transcribe(silence, locale: Self.english).isEmpty)
+    }
+
+    /// The keyboard finds itself in this place: the app downloaded the language, not the keyboard.
+    @Test(.enabled("needs Apple's English speech files", isReady), .timeLimit(.minutes(1)))
+    func usesALanguageThatAnotherProgramDownloaded() async {
+      for locale in await AssetInventory.reservedLocales where locale.language.languageCode == "en"
+      {
+        await AssetInventory.release(reservedLocale: locale)
+      }
+      #expect(await SpeechLanguage.readiness(of: Self.english) == .ready)
     }
 
     @Test func refusesALanguageNobodySupports() async {

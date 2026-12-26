@@ -344,6 +344,7 @@ struct PolishSettingsTests {
     let model = CloudPolishModel(
       provider: .openAI, id: "gone-from-the-list", thinkingMode: .openAIEffort("none"))
     settings.choose(model, for: .openAI)
+    settings.allow(true, for: .openAI)
     #expect(PolishSettings(defaults: defaults).chosenModel == model)
     settings.provider = .claude
     #expect(settings.chosenModel == nil)
@@ -353,6 +354,41 @@ struct PolishSettingsTests {
     #expect(settings.chosenModel == nil)
     settings.provider = nil
     #expect(settings.provider == nil)
+  }
+
+  @Test func nothingIsSentToACompanyWithoutAYesForThatCompany() throws {
+    let name = "polish-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let settings = PolishSettings(defaults: defaults)
+    let openAI = try #require(CloudPolishModel.choices(for: .openAI).first)
+    let claude = try #require(CloudPolishModel.choices(for: .claude).first)
+    settings.choose(openAI, for: .openAI)
+    settings.choose(claude, for: .claude)
+    settings.provider = .openAI
+    #expect(settings.chosenModel == nil, "a model alone sends nothing")
+
+    settings.allow(true, for: .openAI)
+    #expect(PolishSettings(defaults: defaults).chosenModel == openAI)
+    settings.provider = .claude
+    #expect(settings.chosenModel == nil, "a yes for one company is not a yes for another")
+    settings.allow(true, for: .claude)
+    #expect(settings.chosenModel == claude)
+
+    settings.allow(false, for: .claude)
+    #expect(settings.chosenModel == nil)
+    settings.provider = .openAI
+    #expect(settings.chosenModel == openAI)
+  }
+
+  /// As after an update: the key and the model are saved, and nobody was asked.
+  @Test func aCallerThatSkipsTheQuestionSendsNothing() async throws {
+    let model = try #require(CloudPolishModel.choices(for: .openAI).first)
+    let result = await AIPolish(appGroup: "polish-\(UUID().uuidString)").polish(
+      "so we should meet on Tuesday", with: model, locale: Locale(identifier: "en_US"))
+    #expect(!result.didPolish)
+    #expect(result.text == "so we should meet on Tuesday")
+    #expect(result.fallbackReason == .cancelled)
   }
 
   /// The table of the saved choice: a company is polishing until EG-1 takes over, and from then on
@@ -365,6 +401,7 @@ struct PolishSettingsTests {
     let model = try #require(CloudPolishModel.choices(for: .openAI).first)
     settings.provider = .openAI
     settings.choose(model, for: .openAI)
+    settings.allow(true, for: .openAI)
     #expect(settings.onDevice == nil)
 
     settings.save(provider: .openAI, onDevice: .waiting)
@@ -431,6 +468,7 @@ struct PolishSettingsTests {
     defaults.set(Data(saved.utf8), forKey: "polish.model.\(provider.rawValue)")
     let settings = PolishSettings(defaults: defaults)
     settings.provider = provider
+    settings.allow(true, for: provider)
     return settings.chosenModel
   }
 

@@ -38,8 +38,12 @@ public struct AIPolish: TextPolishing {
   public func polish(
     _ text: String, with model: CloudPolishModel, locale: Locale
   ) async -> CloudPolishResult {
+    // Every way of sending ends here, so the yes is looked at here too.
+    guard PolishSettings(appGroup: appGroup)?.isAllowed(model.provider) == true else {
+      return CloudPolishResult(text: text, didPolish: false, fallbackReason: .cancelled)
+    }
     // Made for each dictation, so that nothing of it stays in the keyboard's memory.
-    await CloudPolishClient(keyStore: KeychainAPIKeyStore(accessGroup: appGroup)).polish(
+    return await CloudPolishClient(keyStore: KeychainAPIKeyStore(accessGroup: appGroup)).polish(
       text,
       configuration: CloudPolishConfiguration(
         model: model, language: locale.language.languageCode?.identifier,

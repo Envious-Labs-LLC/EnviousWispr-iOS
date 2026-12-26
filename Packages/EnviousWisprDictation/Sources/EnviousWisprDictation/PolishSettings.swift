@@ -60,12 +60,25 @@ public struct PolishSettings {
     defaults.set(model.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.modelKey(provider))
   }
 
-  /// The company model that polishes, or nil. There is no default model: until one is chosen,
-  /// words are typed without AI polish.
+  /// Whether the person said yes to their words going to this company. It is asked once for each.
+  public func isAllowed(_ provider: CloudPolishProvider) -> Bool {
+    defaults.bool(forKey: Self.allowedKey(provider))
+  }
+
+  public func allow(_ allowed: Bool, for provider: CloudPolishProvider) {
+    defaults.set(allowed, forKey: Self.allowedKey(provider))
+  }
+
+  /// The company model that polishes, or nil. There is no default model, and nothing goes to a
+  /// company without a yes: until both are there, words are typed without AI polish.
   public var chosenModel: CloudPolishModel? {
     // Read in this order: see `save`.
     guard onDevice != .on else { return nil }
-    return provider.flatMap(model)
+    return provider.flatMap { isAllowed($0) ? model(for: $0) : nil }
+  }
+
+  private static func allowedKey(_ provider: CloudPolishProvider) -> String {
+    "polish.allowed.\(provider.rawValue)"
   }
 
   private static func modelKey(_ provider: CloudPolishProvider) -> String {

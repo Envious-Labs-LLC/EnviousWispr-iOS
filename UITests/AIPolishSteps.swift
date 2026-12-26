@@ -24,13 +24,25 @@ import XCTest
     XCTAssertTrue(polishStatus(beginning).appears(within: 30), beginning)
   }
 
-  func turnOnAIPolish(key: String) {
+  /// Cancel on the question before anything can be sent leaves polish off, with the key kept.
+  func turnOnAIPolish(key: String, refusingFirst: Bool = false) {
     buttons["Claude"].tap()
     waitForPolishStatus("Add your Claude key")
     type(key, into: secureTextFields.firstMatch)
     buttons["Save key"].tap()
     waitForPolishStatus("Choose a model to turn on")
-    buttons["Claude Haiku 5.5, Recommended"].tap()
+    let model = buttons["Claude Haiku 5.5, Recommended"]
+    let question = alerts["Send your words to Claude?"]
+    if refusingFirst {
+      model.tap()
+      XCTAssertTrue(question.appears(within: 10))
+      question.buttons["Cancel"].tap()
+      waitForPolishStatus("Choose a model to turn on")
+      XCTAssertFalse(model.isSelected)
+    }
+    model.tap()
+    XCTAssertTrue(question.appears(within: 10))
+    question.buttons["Turn on"].tap()
     waitForPolishStatus("AI polish is on")
   }
 

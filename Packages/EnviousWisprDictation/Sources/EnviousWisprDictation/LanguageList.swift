@@ -171,7 +171,8 @@ public enum DownloadProblem: Equatable, Sendable {
     choice.noteIPhoneLanguage()
     let iPhone = await source.heard(as: choice.iPhoneLanguage)
     let supported = await source.supported()
-    var downloaded = await source.downloaded()
+    // The app offers the best engine's files also where another engine could write already.
+    var downloaded = await source.complete()
     var arriving: Set<String> = []
     // Only the person's own languages are asked about, because asking reserves them.
     for locale in choice.languages.isEmpty ? [iPhone].compactMap(\.self) : choice.languages {

@@ -19,7 +19,7 @@
     static let dutch = Locale(identifier: "nl-NL")
 
     static func hasDutch() async -> Bool {
-      await AppleLanguages().downloaded().contains(dutch.bcp47)
+      await AppleLanguages().complete().contains(dutch.bcp47)
     }
 
     @Test(.enabled("needs Apple's English speech files", isReady), .timeLimit(.minutes(1)))

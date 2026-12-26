@@ -1,7 +1,8 @@
 import UIKit
 
-/// The EnviousWispr lips. While EnviousWispr listens they move with the voice, and nothing else
-/// ever moves them: moving lips mean that it hears you.
+/// The EnviousWispr lips. While EnviousWispr listens they move with the voice. On the first
+/// run's pages they also roll gently by themselves (`calm`), and while it writes a light passes
+/// over them. Everywhere else they are still.
 ///
 /// The lips keep their own proportions: in a frame of another shape they are as large as fits,
 /// in its middle. An open mouth reaches about two fifths of their height above and below them.
@@ -9,7 +10,7 @@ import UIKit
 /// Eighteen plain colour layers. iOS draws the way between two positions, so fifteen changes a
 /// second look smooth and cost next to nothing.
 final class LipsView: UIView {
-  enum Mood { case still, listening, writing, closed }
+  enum Mood { case still, calm, listening, writing, closed }
 
   /// How loud the voice is, from 0 to 1. Read while listening only, never written.
   var level: @MainActor () -> Float = { 0 }
@@ -57,8 +58,9 @@ final class LipsView: UIView {
     reducesMotion = reducingMotion
     voice = voice.map { _ in 0 }
     began = CACurrentMediaTime()
-    // With Reduce Motion nothing changes while it writes.
-    clock?.isEnabled = mood == .listening || (mood == .writing && !reducingMotion)
+    // With Reduce Motion only listening changes anything.
+    clock?.isEnabled =
+      mood == .listening || (!reducingMotion && (mood == .calm || mood == .writing))
     colour()
     place(over: 0.3)
   }
@@ -96,6 +98,7 @@ final class LipsView: UIView {
     for (index, column) in LipsShape.columns.enumerated() {
       let pose = pose(of: index, at: time)
       var open = column.open(apart: pose.apart, voice: pose.voice)
+      if mood == .calm, !reducesMotion { open = rolled(column, index, at: time) }
       // Shut, both lips are one flat line.
       if mood == .closed { (open.upper, open.lower) = (LipsShape.line, LipsShape.line) }
       for (layer, bar) in [(bars[index].upper, open.upper), (bars[index].lower, open.lower)] {
@@ -114,7 +117,7 @@ final class LipsView: UIView {
     of index: Int, at time: TimeInterval
   ) -> (apart: CGFloat, voice: CGFloat, light: Float) {
     switch mood {
-    case .still, .closed: return (0, 0, 1)
+    case .still, .calm, .closed: return (0, 0, 1)
     case .listening where reducesMotion: return (1, 0, 0.5 + 0.5 * Float(voice[0]))
     case .listening:
       // Open and breathing even in silence, because a very soft voice may measure nothing.
@@ -127,6 +130,24 @@ final class LipsView: UIView {
       let light = (time * 1.1).truncatingRemainder(dividingBy: 1.4) / 1.4 * 14 - 2
       return (0, 0, 0.35 + 0.65 * Float(exp(-pow(light - Double(index), 2) / 5)))
     }
+  }
+
+  /// The calm roll of the Mac's first run (its recording pill's "soft rail"), with its numbers:
+  /// a wave of height that crosses the mouth from right to left every 1.4 s, the lower lip a
+  /// little after the upper one. Both lips stay where they meet and only grow away from it.
+  private func rolled(
+    _ column: LipsShape.Column, _ index: Int, at time: TimeInterval
+  ) -> (upper: LipsShape.Bar, lower: LipsShape.Bar) {
+    func gain(after delay: TimeInterval) -> CGFloat {
+      0.5 * column.reach * CGFloat(0.5 - 0.5 * cos((time - delay) * 2 * .pi / 1.4))
+    }
+    let delay = Double(8 - index) * 0.12
+    var (up, low) = (column.upper, column.lower)
+    let rise = 10 * gain(after: delay)
+    up.y -= rise
+    up.height += rise
+    low.height += 9 * gain(after: delay + 0.12)
+    return (up, low)
   }
 
   private func colour() {

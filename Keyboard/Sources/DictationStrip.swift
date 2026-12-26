@@ -213,7 +213,8 @@ private final class Middle: UIView {
     case .still where oneLine <= width - Self.gap - shaped.width:
       // Beside words that wait they give way first.
       lipsSize = shaped
-    case .still, .closed, nil:
+    // The keyboard's lips are never calm: that is the first run's.
+    case .still, .calm, .closed, nil:
       break
     }
     words.font = font

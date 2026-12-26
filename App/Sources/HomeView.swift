@@ -19,9 +19,9 @@ struct HomeView: View {
     }
     .tint(Color(Palette.accent))
     .task {
-      Announcement.keyboardIsReady.whenPosted { refresh() }
-      await languages.refresh()
+      for await _ in Announcement.keyboardIsReady.posts { refresh() }
     }
+    .task { await languages.refresh() }
     // The keyboard adds to the history while the app is away.
     .task(id: scenePhase) {
       if scenePhase == .active { await PastDictations.app.refresh() }

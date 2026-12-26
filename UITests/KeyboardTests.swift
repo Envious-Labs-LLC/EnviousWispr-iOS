@@ -38,6 +38,11 @@ import XCTest
     XCTAssertTrue(app.staticTexts["Now open it here."].appears(within: 20))
     showKeyboard()
     XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    // With another keyboard up, the page no longer points at a microphone that is not there.
+    app.buttons["Next keyboard"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["Now open it here."].appears(within: 10))
+    showKeyboard()
+    XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
     startListening()
     app.buttons["Finish dictation"].tap()
     XCTAssertTrue(app.staticTexts["That is all it takes."].appears(within: 20))

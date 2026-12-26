@@ -65,7 +65,7 @@ struct FirstRunView: View {
         switch page {
         case .microphone: microphonePage
         case .waiting:
-          SetupPage(step: 1) {
+          SetupPage(step: 1) { _ in
             ProgressView().padding(.top, 80)
           } foot: {
           }
@@ -96,12 +96,12 @@ struct FirstRunView: View {
     .closesForDictation($isAskingForHelp)
     .closesForDictation($isChoosingLanguage)
     .task {
-      Announcement.keyboardIsReady.whenPosted {
+      for await _ in Announcement.keyboardIsReady.posts {
         isKeyboardReady = KeyboardSetup.isDone
         sightings += 1
       }
-      await languages.refresh()
     }
+    .task { await languages.refresh() }
     .onChange(of: languages.hasRead, initial: true) {
       if languages.hasRead, needsLanguage == nil { needsLanguage = languages.need != .nothing }
     }
@@ -116,6 +116,14 @@ struct FirstRunView: View {
     .onChange(of: sightings) {
       // Visible counts: coming back, the keyboard can be up before the app is fully active.
       if isPractising, scenePhase != .background { isKeyboardOpen = true }
+    }
+    // Switched to another keyboard, and the microphone above the keys went with ours. Ours says so
+    // again when it comes back.
+    .onReceive(
+      NotificationCenter.default.publisher(
+        for: UITextInputMode.currentInputModeDidChangeNotification)
+    ) { _ in
+      if scenePhase == .active { isKeyboardOpen = false }
     }
     .task(id: practice) { await lookForSpokenWords() }
     .onChange(of: scenePhase) { _, phase in
@@ -144,8 +152,8 @@ struct FirstRunView: View {
 
   private var microphonePage: some View {
     let isRefused = microphone == .denied
-    return SetupPage(step: 1) {
-      lips(176)
+    return SetupPage(step: 1) { scale in
+      lips(176, scale)
       if !isRefused, !isCramped {
         // What the app is for, before anything is asked.
         Text("Running ten minutes late. Go ahead and order.")
@@ -176,8 +184,8 @@ struct FirstRunView: View {
   private var languagePage: some View {
     let need = languages.need
     let name = languages.current.nameInApp
-    return SetupPage(step: 1) {
-      lips(168)
+    return SetupPage(step: 1) { scale in
+      lips(168, scale)
       title("Get your language.")
       Card {
         Text(verbatim: name).font(.headline)
@@ -233,7 +241,7 @@ struct FirstRunView: View {
   }
 
   private var keyboardPage: some View {
-    SetupPage(step: 2) {
+    SetupPage(step: 2) { _ in
       title("Turn on the keyboard.")
       Card(spacing: 0) {
         row(1, "Tap Keyboards", isSwitch: false)
@@ -299,6 +307,18 @@ struct FirstRunView: View {
   // MARK: - The first words
 
   private var practicePage: some View {
+    Group {
+      if isCramped { scrollingPractice } else { pinnedPractice }
+    }
+    .task { isPractising = true }
+    // Turning the iPhone moves the field, and the keyboard would close with the old one.
+    .onChange(of: isCramped) { isPractising = true }
+    .onChange(of: AppDictation.shared.page == .closed) { _, isClosed in
+      if isClosed { isPractising = true }
+    }
+  }
+
+  private var pinnedPractice: some View {
     // The first that fits above the field: with the picture, with a smaller one, and else without
     // it, scrolling if it has to. A small iPhone has little room above the keyboard.
     ViewThatFits(in: .vertical) {
@@ -311,11 +331,8 @@ struct FirstRunView: View {
     // Held above the keyboard, however tall it grows.
     .safeAreaBar(edge: .bottom) {
       VStack(spacing: 10) {
-        PracticeField(text: $practice)
-          .focused($isPractising)
-          .padding(14)
-          .background(Color(Palette.field), in: .rect(cornerRadius: 16))
-        if page == .speak, !isCramped {
+        practiceField
+        if page == .speak {
           // Points at the microphone above the keys.
           Label("Tap here", systemImage: "arrow.down")
             .font(.subheadline.weight(.semibold))
@@ -326,18 +343,44 @@ struct FirstRunView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityHidden(true)
         }
-        if !isCramped { practiceButtons }
+        practiceButtons
       }
       .padding(.horizontal, 20)
       .padding(.bottom, 8)
     }
-    .task { isPractising = true }
-    .onChange(of: AppDictation.shared.page == .closed) { _, isClosed in
-      if isClosed { isPractising = true }
+  }
+
+  /// There is no room to hold anything above the keyboard, so it is all one page.
+  private var scrollingPractice: some View {
+    ScrollViewReader { scroller in
+      ScrollView {
+        VStack(spacing: 16) {
+          practiceWords(picture: nil)
+          practiceField.id("field").padding(.horizontal, 20)
+          practiceButtons.padding(.horizontal, 20)
+        }
+        .padding(.bottom, 16)
+      }
+      // Scrolling to the buttons leaves the keyboard up.
+      .scrollDismissesKeyboard(.never)
+      .onReceive(
+        NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)
+      ) { _ in
+        withAnimation { scroller.scrollTo("field", anchor: .bottom) }
+      }
     }
   }
 
+  private var practiceField: some View {
+    PracticeField(text: $practice)
+      .focused($isPractising)
+      .padding(14)
+      .background(Color(Palette.field), in: .rect(cornerRadius: 16))
+  }
+
   private enum Picture { case full, small }
+
+  private var lineGap: CGFloat { isCramped ? 16 : 8 }
 
   private func practiceWords(picture: Picture?) -> some View {
     VStack(spacing: 0) {
@@ -345,15 +388,15 @@ struct FirstRunView: View {
       switch page {
       case .done:
         title("That is all it takes.")
-        secondary("It works the same in your other apps.").padding(.top, 8)
+        secondary("It works the same in your other apps.").padding(.top, lineGap)
         practiceLips(picture)
       case .speak:
         title("Tap the microphone and say something.")
-        secondary("Tap the square when you are done.").padding(.top, 8)
+        secondary("Tap the square when you are done.").padding(.top, lineGap)
         practiceLips(picture)
       default:
         title("Now open it here.")
-        secondary("Hold the globe key, then choose EnviousWispr.").padding(.top, 8)
+        secondary("Hold the globe key, then choose EnviousWispr.").padding(.top, lineGap)
         if let picture, !isCramped { GlobeList(isShort: picture == .small).padding(.top, 16) }
         // The mark was wrong: the keyboard is off, or gone again.
         quiet("EnviousWispr is not in the list") {
@@ -366,7 +409,6 @@ struct FirstRunView: View {
       }
       // Without its speech files the microphone above the keys cannot write anything.
       if page != .done, languages.need != .nothing { LanguageStep().padding(.top, 16) }
-      if isCramped { practiceButtons.padding(.top, 24) }
     }
     .multilineTextAlignment(.center)
     .padding(.horizontal, 20)
@@ -396,8 +438,8 @@ struct FirstRunView: View {
 
   // MARK: - Parts
 
-  @ViewBuilder private func lips(_ width: CGFloat) -> some View {
-    if !isCramped { GlowingLips().frame(width: width).padding(.top, 30) }
+  @ViewBuilder private func lips(_ width: CGFloat, _ scale: CGFloat) -> some View {
+    if !isCramped { GlowingLips().frame(width: width * scale).padding(.top, 30 * scale) }
   }
 
   private func title(_ words: LocalizedStringKey) -> some View {
@@ -443,7 +485,8 @@ struct FirstRunView: View {
     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
   }
 
-  /// The keyboard types first and saves the dictation just after, so it is looked for a few times.
+  /// A dictation that was typed into a field, and is in this one. One still waiting to be inserted
+  /// does not count. The keyboard types first and saves just after, so it is looked for a few times.
   private func lookForSpokenWords() async {
     guard !practice.isEmpty, !hasSpoken else { return }
     for _ in 0..<3 {
@@ -451,7 +494,7 @@ struct FirstRunView: View {
       if Task.isCancelled { return }
       await PastDictations.app.refresh()
       let isSpoken = PastDictations.app.all?.contains {
-        $0.record.createdAt >= began && !$0.displayText.isEmpty
+        $0.record.createdAt >= began && $0.record.state == .delivered && !$0.displayText.isEmpty
           && practice.localizedCaseInsensitiveContains($0.displayText)
       }
       if isSpoken == true {
@@ -468,27 +511,42 @@ private struct SetupPage<Content: View, Foot: View>: View {
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.verticalSizeClass) private var height
   let step: Int
-  @ViewBuilder let content: Content
+  /// Told how large to draw the lips, as a share of their full size.
+  @ViewBuilder let content: (CGFloat) -> Content
   @ViewBuilder let foot: Foot
 
   var body: some View {
-    let scrolls = textSize.isAccessibilitySize || height == .compact
-    ScrollView {
-      VStack(spacing: 0) {
-        Dashes(step: step)
-        content
-        if scrolls { VStack(spacing: 4) { foot }.padding(.top, 24) }
+    if textSize.isAccessibilitySize || height == .compact {
+      ScrollView {
+        VStack(spacing: 0) {
+          column(1)
+          VStack(spacing: 4) { foot }.padding(.horizontal, 24).padding(.top, 8)
+        }
       }
-      .multilineTextAlignment(.center)
-      .padding(.horizontal, 24)
-      .frame(maxWidth: .infinity)
-    }
-    .scrollBounceBehavior(.basedOnSize)
-    .safeAreaBar(edge: .bottom) {
-      if !scrolls {
+    } else {
+      // The lips give way before the space above the buttons does.
+      ViewThatFits(in: .vertical) {
+        column(1)
+        column(0.75)
+        column(0.5)
+        ScrollView { column(0.5) }.scrollBounceBehavior(.basedOnSize)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      .safeAreaBar(edge: .bottom) {
         VStack(spacing: 4) { foot }.padding(.horizontal, 24).padding(.bottom, 4)
       }
     }
+  }
+
+  private func column(_ scale: CGFloat) -> some View {
+    VStack(spacing: 0) {
+      Dashes(step: step)
+      content(scale)
+    }
+    .multilineTextAlignment(.center)
+    .padding(.horizontal, 24)
+    .padding(.bottom, 16)
+    .frame(maxWidth: .infinity)
   }
 }
 

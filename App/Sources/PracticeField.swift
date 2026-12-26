@@ -7,9 +7,17 @@ struct PracticeField: View {
   @Environment(\.dynamicTypeSize) private var textSize
 
   var body: some View {
-    TextField(prompt, text: $text, axis: .vertical)
-      // Fewer lines in large text, so that the page above stays in sight.
-      .lineLimit(1...(textSize.isAccessibilitySize ? 2 : 4))
-      .accessibilityIdentifier("practice")
+    // In large text the longer words would be cut off. VoiceOver keeps them.
+    let shown: LocalizedStringKey = textSize.isAccessibilitySize ? "Type here" : prompt
+    TextField(
+      text: $text,
+      prompt: Text(shown).foregroundStyle(Color(Palette.secondaryText)),
+      axis: .vertical
+    ) {
+      Text(prompt)
+    }
+    .lineLimit(1...4)
+    .accessibilityLabel(Text(prompt))
+    .accessibilityIdentifier("practice")
   }
 }

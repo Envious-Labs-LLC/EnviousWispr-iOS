@@ -23,4 +23,14 @@ enum Announcement: String {
     var token: Int32 = 0
     notify_register_dispatch(name, &token, .main) { _ in MainActor.assumeIsolated(act) }
   }
+
+  /// Each time it is posted, until the task that reads them ends. For a page, which comes and goes.
+  var posts: AsyncStream<Void> {
+    AsyncStream { continuation in
+      var token: Int32 = 0
+      notify_register_dispatch(name, &token, .main) { _ in continuation.yield() }
+      let registered = token
+      continuation.onTermination = { _ in notify_cancel(registered) }
+    }
+  }
 }

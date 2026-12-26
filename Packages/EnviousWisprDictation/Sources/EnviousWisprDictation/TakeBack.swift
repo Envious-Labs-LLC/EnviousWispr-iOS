@@ -69,10 +69,13 @@ public struct TakeBack: Equatable, Sendable {
     guard reading.field == field, !reading.hasSelection, !reading.before.isEmpty else {
       return false
     }
-    // After the space typed behind the words, iOS may show that space alone.
-    let follows =
-      separator ? reading.after.first == " " : Self.agree(after, Array(reading.after))
-    return follows && Self.oneEnds(Array(reading.before), words)
+    var before = Array(reading.before)
+    let now = Array(reading.after)
+    guard separator else { return Self.agree(after, now) && Self.oneEnds(before, words) }
+    // The space typed behind the words is ahead of the cursor, and iOS may show it alone.
+    if now.first == " " { return Self.oneEnds(before, words) }
+    // Or the report is from before the cursor stepped back over it, as Safari sends one.
+    return before.popLast() == " " && Self.agree(after, now) && Self.oneEnds(before, words)
   }
 
   /// How many characters to delete now, given what iOS reports around the cursor: what it shows

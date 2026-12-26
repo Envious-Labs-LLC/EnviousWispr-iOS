@@ -118,6 +118,9 @@ struct TakeBackTests {
     var job = try #require(
       Self.typed(" big", on: "Hello", after: "world", separator: true))
     #expect(job.fits(Self.reading("Hello big", after: " ")))
+    // Safari also reports the moment before the cursor stepped back over that space.
+    #expect(job.fits(Self.reading("Hello big ", after: "world")))
+    #expect(!job.fits(Self.reading("Hello big ", after: "other")))
     // One step on, past that space.
     #expect(job.take(Self.reading("Hello big ", after: "world")) == " big".count + 1)
     #expect(job.isDone)

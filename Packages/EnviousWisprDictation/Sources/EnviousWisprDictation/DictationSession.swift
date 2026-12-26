@@ -77,6 +77,7 @@ import Observation
   @ObservationIgnored private let speech: any SpeechTranscribing
   @ObservationIgnored private let cleanup: SpeechCleanup
   @ObservationIgnored private let polisher: (any TextPolishing)?
+  @ObservationIgnored private let onDevice: (any OnDevicePolishing)?
   @ObservationIgnored private let journal: DictationJournal?
   @ObservationIgnored private let limits: Limits
   @ObservationIgnored private let pause: Pause
@@ -91,8 +92,10 @@ import Observation
   @ObservationIgnored private var mustLookAgain = false
   @ObservationIgnored private var run = 0
   @ObservationIgnored private var polishing: Task<CloudPolishResult, Never>?
-  /// What the person had chosen when this dictation began. Nothing else may get its words.
-  @ObservationIgnored private var polishModel: CloudPolishModel?
+  /// What was to polish when this dictation began. Nothing else may get its words.
+  @ObservationIgnored private var polishChoice = PolishChoice.off
+  /// The words of this dictation may no longer wait for any polish.
+  @ObservationIgnored private var gaveUpPolish = false
   /// Signs of life given since the last audio.
   @ObservationIgnored private var signsSinceAudio = 0
   /// What a finished recording still waits for. Audio that arrives until then is kept.
@@ -123,7 +126,7 @@ import Observation
   public init(
     microphone: any Microphone, speech: any SpeechTranscribing,
     cleanup: SpeechCleanup = SpeechCleanup(), polisher: (any TextPolishing)? = nil,
-    journal: DictationJournal? = nil,
+    onDevice: (any OnDevicePolishing)? = nil, journal: DictationJournal? = nil,
     limits: Limits = Limits(),
     pause: @escaping Pause = { try await Task.sleep(for: $0) }
   ) {
@@ -131,6 +134,7 @@ import Observation
     self.speech = speech
     self.cleanup = cleanup
     self.polisher = polisher
+    self.onDevice = onDevice
     self.journal = journal
     self.limits = limits
     self.pause = pause
@@ -158,7 +162,8 @@ import Observation
     self.locale = locale
     audio = Data()
     isLeftover = false
-    polishModel = polisher?.chosenModel
+    polishChoice = PolishChoice(onDevice, polisher)
+    gaveUpPolish = false
     unfinishedAudio = nil
     polishProblem = nil
     level = 0
@@ -216,12 +221,20 @@ import Observation
   public func retry() {
     guard case .failed = phase, let kept = unfinishedAudio else { return }
     run += 1
+    gaveUpPolish = false
     audio = kept
     unfinishedAudio = nil
     transcribe()
   }
 
   public func forgetPolishProblem() { polishProblem = nil }
+
+  /// For an app that iOS is about to suspend: polish ends, or does not begin, and the words stay
+  /// as the cleanup left them.
+  public func stopPolishing() {
+    gaveUpPolish = true
+    polishing?.cancel()
+  }
 
   /// Puts the limit message away. Not while recording or writing, when it is still news.
   public func forgetTimeLimit() {
@@ -307,8 +320,10 @@ import Observation
     mustLookAgain = true
     locale = Locale(identifier: recording.language)
     isLeftover = true
-    // Nobody knows what was chosen when it was made, so its words stay on this iPhone.
-    polishModel = nil
+    // Nobody knows what was chosen when it was made, so its words stay on this iPhone. Nor are
+    // they polished here: a model may be what closed the app before.
+    polishChoice = .off
+    gaveUpPolish = false
     if let failure = recording.failure {
       unfinishedAudio = recording.audio
       fail(Problem(rawValue: failure) ?? .transcriptionFailed)
@@ -412,22 +427,37 @@ import Observation
 
   /// The text as it was whenever polish is off or goes wrong.
   private func polished(_ words: Transcript) async -> (Transcript, PolishProblem?) {
-    guard let polisher, let model = polishModel, model == polisher.chosenModel,
-      AIPolish.isLongEnough(words.tidied, locale: locale)
-    else { return (words, nil) }
+    let text = words.text
+    let work: @Sendable () async -> CloudPolishResult
+    // Only a polish with the person's own key has something to tell them when it fails.
+    let provider: CloudPolishProvider?
+    switch polishChoice {
+    case .onDevice(let onDevice):
+      work = { [locale, pause, limits] in
+        await onDevice.polish(text, locale: locale) { try await pause(limits.polish) }
+      }
+      provider = nil
+    // Still what the person wants now.
+    case .cloud(let polisher, let model) where model == polisher.chosenModel:
+      work = { [locale, pause, limits] in
+        await polisher.polish(text, with: model, locale: locale) { try await pause(limits.polish) }
+      }
+      provider = model.provider
+    case .cloud, .off:
+      return (words, nil)
+    }
+    guard !gaveUpPolish, AIPolish.isLongEnough(words.tidied, locale: locale) else {
+      return (words, nil)
+    }
     // A keyboard closed from here on leaves these words, not a recording to begin again with.
     journal?.saveDraft(words)
     phase = .polishing
-    let polishing = Task { [locale, pause, limits] in
-      await polisher.polish(words.text, with: model, locale: locale) {
-        try await pause(limits.polish)
-      }
-    }
+    let polishing = Task { await work() }
     self.polishing = polishing
     let result = await polishing.value
     return (
       Transcript(heard: words.heard, text: result.text),
-      PolishProblem(provider: model.provider, result: result)
+      provider.flatMap { PolishProblem(provider: $0, result: result) }
     )
   }
 

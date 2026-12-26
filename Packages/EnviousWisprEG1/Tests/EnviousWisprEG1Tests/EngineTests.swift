@@ -1,0 +1,259 @@
+import EnviousWisprCore
+import Foundation
+import Synchronization
+import Testing
+
+@testable import EnviousWisprEG1
+
+/// Stands in for the loaded model: it answers with what `reply` makes of the dictation.
+private final class EchoModel: EG1Model {
+  private let reply: @Sendable (String) -> String?
+  private let gone: AsyncStream<Void>.Continuation
+  private var pending: String?
+
+  init(_ reply: @escaping @Sendable (String) -> String?, gone: AsyncStream<Void>.Continuation) {
+    self.reply = reply
+    self.gone = gone
+  }
+
+  deinit { gone.yield() }
+
+  func start(system: String, user: String, maxTokens: Int) -> Bool {
+    pending = reply(
+      String(user.dropFirst("<TRANSCRIPT>\n".count).dropLast("\n</TRANSCRIPT>".count)))
+    return true
+  }
+
+  /// A nil reply never ends, like a model that goes on writing.
+  func step() -> EG1Step { pending == nil ? .more : .stopped }
+
+  var answer: String { pending ?? "" }
+}
+
+/// Stands in for the wait after which an idle model goes: it ends when the test says so.
+private final class IdleClock: Sendable {
+  private let state = Mutex<(woken: Bool, waiting: [AsyncStream<Void>.Continuation])>((false, []))
+
+  func pause() async throws {
+    let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+    let woken = state.withLock {
+      if !$0.woken { $0.waiting.append(continuation) }
+      return $0.woken
+    }
+    if !woken { for await _ in stream {} }
+    try Task.checkCancellation()
+  }
+
+  func wake() {
+    state.withLock {
+      $0.woken = true
+      for continuation in $0.waiting { continuation.finish() }
+      $0.waiting = []
+    }
+  }
+}
+
+private final class Count: Sendable {
+  private let value = Mutex(0)
+  var now: Int { value.withLock { $0 } }
+  func add() { value.withLock { $0 += 1 } }
+}
+
+/// A model folder and the engine over it, as the app has them.
+private struct Bench {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let engine: EG1Engine
+  let loads = Count()
+  let clock = IdleClock()
+  /// One element for each model let go of.
+  let gone = AsyncStream.makeStream(of: Void.self)
+  private let folders: EG1Folders
+
+  var model: URL { root.appending(path: "revision-1") }
+  var copy: URL { folders.prepared(for: model) }
+
+  init(
+    brokenLoad: Bool = false, reply: @escaping @Sendable (String) -> String? = { $0 }
+  ) throws {
+    folders = EG1Folders(cacheRoot: root, key: "test")
+    let (loads, clock, continuation) = (loads, clock, gone.continuation)
+    engine = EG1Engine(
+      folders: folders,
+      loader: { _, prepared in
+        loads.add()
+        guard !brokenLoad else { return nil }
+        // As MNN does, the first load leaves its copy of the weights behind.
+        FileManager.default.createFile(
+          atPath: prepared.appending(path: "weights.static").path, contents: Data("copy".utf8))
+        return EchoModel(reply, gone: continuation)
+      },
+      pause: { _ in try await clock.pause() })
+    try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+    for name in EG1Folders.modelFiles { try Data(name.utf8).write(to: model.appending(path: name)) }
+    engine.use(modelAt: model)
+  }
+
+  func remove() { try? FileManager.default.removeItem(at: root) }
+}
+
+struct EngineTests {
+  /// GitHub's Macs are virtual machines, whose disks refuse a protection class.
+  private static let diskProtectsFiles: Bool = {
+    let probe = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: probe) }
+    do {
+      try Data().write(to: probe)
+      try FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.complete], ofItemAtPath: probe.path)
+      return true
+    } catch {
+      return false
+    }
+  }()
+
+  @Test func preparingMakesTheModelReadyOnce() async throws {
+    let bench = try Bench()
+    defer { bench.remove() }
+    #expect(!bench.engine.isReady)
+    #expect(await bench.engine.prepare())
+    #expect(bench.engine.isReady)
+    #expect(bench.loads.now == 2)
+    #expect(await bench.engine.prepare())
+    #expect(bench.loads.now == 2)
+    let backup = try bench.copy.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    #expect(backup.isExcludedFromBackup == true)
+  }
+
+  @Test(.enabled(if: diskProtectsFiles))
+  func theCopyStaysReadableWhileTheIPhoneIsLocked() async throws {
+    let bench = try Bench()
+    defer { bench.remove() }
+    // A stricter folder around ours would be inherited by anything left to the default.
+    try FileManager.default.setAttributes(
+      [.protectionKey: FileProtectionType.complete], ofItemAtPath: bench.root.path)
+    #expect(await bench.engine.prepare())
+    for name in ["", "weights.static", "ready.json"] {
+      let path = bench.copy.appending(path: name).path
+      let protection = try FileManager.default.attributesOfItem(atPath: path)[.protectionKey]
+      #expect(
+        protection as? FileProtectionType == .completeUntilFirstUserAuthentication, "\(name)")
+    }
+  }
+
+  @Test func aCopyThatAnswersWronglyIsMadeOnceMoreAndThenGivenUp() async throws {
+    let bench = try Bench(reply: { _ in "!!!!" })
+    defer { bench.remove() }
+    #expect(await bench.engine.prepare() == false)
+    #expect(bench.loads.now == 4)
+    #expect(!bench.engine.isReady)
+    #expect(await bench.engine.prepare() == false)
+    #expect(bench.loads.now == 4)
+    // Other model files are worth another try.
+    try Data("new".utf8).write(to: bench.model.appending(path: "llm.mnn"))
+    #expect(await bench.engine.prepare() == false)
+    #expect(bench.loads.now == 8)
+  }
+
+  @Test func aCopyThatDoesNotMatchItsMarkIsNotRead() async throws {
+    let bench = try Bench()
+    defer { bench.remove() }
+    #expect(await bench.engine.prepare())
+    try Data().write(to: bench.copy.appending(path: "weights.static"))
+    #expect(!bench.engine.isReady)
+    #expect(await bench.engine.prepare())
+    #expect(bench.engine.isReady)
+  }
+
+  @Test func theModelGoesWhenItIsIdle() async throws {
+    let bench = try Bench()
+    defer { bench.remove() }
+    #expect(await bench.engine.prepare())
+    var gone = bench.gone.stream.makeAsyncIterator()
+    // The load that only wrote the copy.
+    await gone.next()
+    #expect(await bench.engine.isLoaded)
+    let continuation = bench.gone.continuation
+    let giveUp = Task {
+      try await Task.sleep(for: .seconds(30))  // deadline-fallback: bounds the wait below
+      continuation.finish()
+    }
+    defer { giveUp.cancel() }
+    bench.clock.wake()
+    #expect(await gone.next() != nil)
+    #expect(await !bench.engine.isLoaded)
+    #expect(bench.engine.isReady)
+  }
+
+  @Test func lettingGoLoadsNothingUntilAFolderIsNamedAgain() async throws {
+    let bench = try Bench()
+    defer { bench.remove() }
+    #expect(await bench.engine.prepare())
+    await bench.engine.release()
+    #expect(await !bench.engine.isLoaded)
+    #expect(!bench.engine.isReady)
+    #expect(await bench.engine.load(since: bench.engine.stamp) == false)
+    bench.engine.use(modelAt: bench.model)
+    #expect(await bench.engine.load(since: bench.engine.stamp))
+  }
+
+  @Test(arguments: [true, false])
+  func anEndlessAnswerStopsWhenCancelledOrToldTo(cancels: Bool) async throws {
+    let bench = try Bench(reply: { $0 == EG1Engine.testText ? $0 : nil })
+    defer { bench.remove() }
+    #expect(await bench.engine.prepare())
+    let (engine, stamp) = (bench.engine, bench.engine.stamp)
+    let answering = Task {
+      await engine.answer(
+        system: "", user: EG1Prompt.user("go on"), maxTokens: 8, until: .now + .seconds(30),
+        since: stamp)
+    }
+    if cancels { answering.cancel() } else { engine.stop() }
+    #expect(await answering.value == .stopped)
+  }
+}
+
+struct PolishTests {
+  private let long = (1...12)
+    .map { "This is sentence number \($0) of a rather long dictation today." }
+    .joined(separator: " ")
+  private let english = Locale(identifier: "en_US")
+
+  private static let shorter: @Sendable (String) -> String? = {
+    $0.replacingOccurrences(of: "rather ", with: "")
+  }
+
+  @Test func everyPartIsPolishedAndPutBackInOrder() async throws {
+    let bench = try Bench(reply: Self.shorter)
+    defer { bench.remove() }
+    let polish = EG1Polish(engine: bench.engine)
+    let notReady = await polish.polish(long, locale: english)
+    #expect(notReady.text == long)
+    #expect(!notReady.didPolish)
+    #expect(await polish.prepare())
+    let result = await polish.polish(long, locale: english)
+    #expect(result.didPolish)
+    #expect(result.text == Self.shorter(long))
+  }
+
+  @Test func whenALaterPartRunsOutOfTimeTheOnesDoneAreKept() async throws {
+    let bench = try Bench(reply: { $0.contains("number 9 ") ? nil : Self.shorter($0) })
+    defer { bench.remove() }
+    let polish = EG1Polish(engine: bench.engine, budget: .seconds(1))
+    #expect(await polish.prepare())
+    let result = await polish.polish(long, locale: english)
+    #expect(result.didPolish)
+    #expect(result.text.contains("number 1 of a long"))
+    #expect(result.text.contains("number 9 of a rather long"))
+    #expect(Self.shorter(result.text) == Self.shorter(long))
+  }
+
+  @Test func aModelThatDoesNotLoadLeavesTheWords() async throws {
+    let bench = try Bench(brokenLoad: true)
+    defer { bench.remove() }
+    let polish = EG1Polish(engine: bench.engine)
+    #expect(await polish.prepare() == false)
+    #expect(
+      await polish.polish(long, locale: english)
+        == CloudPolishResult(text: long, didPolish: false, fallbackReason: .modelUnavailable))
+  }
+}

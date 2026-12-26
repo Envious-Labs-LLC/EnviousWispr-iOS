@@ -54,12 +54,19 @@ EnviousWispr for iPhone is in active pre-release development and is **not yet av
 | `Shared/` | Colors, wording, and dictation setup used by both the app and the keyboard |
 | `Packages/EnviousWisprKeyboardKit/` | Typing keyboard engine, layout, swipe typing, suggestions, autocorrect, and emoji, adapted from [Hex](THIRD_PARTY_NOTICES.md) |
 | `Packages/EnviousWisprDictation/` | Dictation session state machine, hidden `WKWebView` microphone capture (`WebMicrophone`), `AppleSpeech`, `SimulatorSpeech`, AI polish, and the history |
+| `Packages/EnviousWisprEG1/` | Runs EG-1 Micro, our own polish model, on the iPhone with [MNN](THIRD_PARTY_NOTICES.md). Downloading the model and choosing it in the app are still to come |
 | `Packages/EnviousWisprCore/` | Text cleanup and dictionary matching ported from macOS, the durable store shared by the app and the keyboard, and the AI polish connectors |
 | `UITests/` | Simulator UI tests exercising setup, typing, dictation, the dictionary, the history, and AI polish settings |
 
 ## Build and test
 
-Requires an Apple Silicon Mac, Xcode 27.2 with an iOS Simulator runtime, and [mise](https://mise.jdx.dev) (to install Tuist). Targets iOS 26.0 or later.
+Requires an Apple Silicon Mac, Xcode 27.2 with an iOS Simulator runtime, [mise](https://mise.jdx.dev) (to install Tuist), and CMake (`brew install cmake`). Targets iOS 26.0 or later.
+
+The engine that runs the polish model is built from one pinned commit of MNN, about a minute the first time. `--fetch` lets the script download that commit from GitHub.
+
+```bash
+scripts/build-mnn.sh --fetch macos simulator
+```
 
 ```bash
 mise install

@@ -9,6 +9,7 @@ model="${1:-iPhone 17}"
 device=$(scripts/new-simulator.sh "EnviousWispr UI tests" "$model")
 trap 'xcrun simctl shutdown "$device" 2>/dev/null || true; xcrun simctl delete "$device"' EXIT
 echo "== $model ($device)"
+scripts/build-mnn.sh simulator
 tuist generate --no-open
 run() {
   xcodebuild -workspace EnviousWispr.xcworkspace -scheme EnviousWispr \

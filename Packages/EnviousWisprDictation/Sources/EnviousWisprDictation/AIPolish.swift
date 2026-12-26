@@ -16,19 +16,9 @@ extension TextPolishing {
     _ text: String, with model: CloudPolishModel, locale: Locale,
     orGiveUpAfter pause: @escaping @Sendable () async throws -> Void
   ) async -> CloudPolishResult {
-    let (answers, answer) = AsyncStream.makeStream(of: CloudPolishResult.self)
-    // Not a task group, which would itself wait for a polish that is stuck.
-    let polishing = Task { answer.yield(await polish(text, with: model, locale: locale)) }
-    let givingUp = Task {
-      try await pause()
-      answer.yield(CloudPolishResult(text: text, didPolish: false, fallbackReason: .timedOut))
+    await answer(for: text, orGiveUpAfter: pause) {
+      await polish(text, with: model, locale: locale)
     }
-    defer {
-      polishing.cancel()
-      givingUp.cancel()
-    }
-    for await result in answers { return result }
-    return CloudPolishResult(text: text, didPolish: false, fallbackReason: .cancelled)
   }
 }
 
@@ -57,7 +47,7 @@ public struct AIPolish: TextPolishing {
   }
 
   /// A model given only "Yeah" makes things up. The same limits as the Mac app.
-  static func isLongEnough(_ text: String, locale: Locale) -> Bool {
+  public static func isLongEnough(_ text: String, locale: Locale) -> Bool {
     if let language = locale.language.languageCode?.identifier,
       languagesWithoutSpaces.contains(language)
     {

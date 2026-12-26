@@ -30,6 +30,8 @@ let project = Project(
   packages: [
     .local(path: "Packages/EnviousWisprCore"),
     .local(path: "Packages/EnviousWisprDictation"),
+    // Run scripts/build-mnn.sh first: it builds the engine this package links.
+    .local(path: "Packages/EnviousWisprEG1"),
     .local(path: "Packages/EnviousWisprKeyboardKit"),
     .local(path: "Packages/EnviousWisprModels"),
   ],
@@ -63,8 +65,15 @@ let project = Project(
         .target(name: "EnviousWisprWidgets"),
         .package(product: "EnviousWisprCore"),
         .package(product: "EnviousWisprDictation"),
+        .package(product: "EnviousWisprEG1"),
         .package(product: "EnviousWisprModels"),
-      ]
+      ],
+      // The model's engine starts up when first used: none of it runs as the app launches. It is
+      // built for Apple Silicon only, so the app has no Intel Simulator build.
+      settings: .settings(base: [
+        "OTHER_LDFLAGS": ["$(inherited)", "-Wl,-delay_framework,MNN"],
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "x86_64",
+      ])
     ),
     .target(
       name: "EnviousWisprKeyboard",

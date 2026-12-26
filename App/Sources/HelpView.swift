@@ -55,6 +55,11 @@ struct HelpView: View {
           "If it still cannot record, tap Dictate on that page. Your words are copied, ready to paste."
         )
       }
+      NavigationLink {
+        AnywhereView()
+      } label: {
+        HelpRow(symbol: "switch.2", title: "Dictate from anywhere")
+      }
     } header: {
       Text("If something goes wrong").quiet()
     }

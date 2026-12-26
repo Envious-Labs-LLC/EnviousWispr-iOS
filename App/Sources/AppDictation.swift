@@ -25,8 +25,13 @@ import UniformTypeIdentifiers
   private(set) var isInserted = false
   /// Why it was not polished.
   private(set) var note: String?
+  /// Words have come from a dictation started by the Action button, Control Center, Shortcuts or
+  /// Siri since the app began to run. The page that says how to set them up says so.
+  private(set) var hasWorkedFromOutside = false
 
   @ObservationIgnored private let indicator = DictationIndicator()
+  /// The dictation going on was started that way.
+  @ObservationIgnored private var isFromOutside = false
   /// Words that nobody has been told about.
   @ObservationIgnored private var news: String?
   @ObservationIgnored private var backgroundTime: BackgroundTime?
@@ -74,7 +79,9 @@ import UniformTypeIdentifiers
       // With a note the card says nothing of pasting, and the note is worth keeping.
       if note == nil { indicator.wordsAreIn() }
     }
-    DictationCommands.toggle = { [weak self] in try await self?.toggle(openApp: $0) }
+    DictationCommands.toggle = { [weak self] in
+      try await self?.toggle(openApp: $0, isFromOutside: true)
+    }
     DictationCommands.finish = { [weak self] in self?.finish() }
     // Whatever an app that iOS closed left on the Lock Screen.
     indicator.clear()
@@ -93,9 +100,9 @@ import UniformTypeIdentifiers
       // As the Action button does, for a UI test: `-simulatorDictateAfter 8`, in seconds.
       let delay = UserDefaults.standard.integer(forKey: "simulatorDictateAfter")
       if delay > 0 {
-        Task { [weak self] in
+        Task {
           try? await Task.sleep(for: .seconds(delay))
-          try? await self?.toggle()
+          try? await DictationCommands.toggle?({})
         }
       }
     #endif
@@ -119,7 +126,8 @@ import UniformTypeIdentifiers
       : String(localized: "Ready to insert from the keyboard.")
   }
 
-  func toggle(openApp: DictationCommands.OpenApp = {}) async throws {
+  /// `isFromOutside` when the press came from outside the app's own buttons.
+  func toggle(openApp: DictationCommands.OpenApp = {}, isFromOutside: Bool = false) async throws {
     guard !session.isRecording else { return finish() }
     guard !session.isWriting else { return }
     indicator.show(session.unfinishedAudio == nil ? .starting : .writing(limit: nil))
@@ -136,6 +144,7 @@ import UniformTypeIdentifiers
       _ = await AVAudioApplication.requestRecordPermission()
     }
     guard !session.isRecording else { return }
+    self.isFromOutside = isFromOutside
     if session.unfinishedAudio != nil {
       session.retry()
     } else {
@@ -179,6 +188,7 @@ import UniformTypeIdentifiers
 
   private func take(_ text: String) {
     news = text
+    if isFromOutside { hasWorkedFromOutside = true }
     isInserted = false
     let clipboard = UIPasteboard.general
     let before = clipboard.changeCount

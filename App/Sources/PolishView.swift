@@ -65,6 +65,7 @@ struct PolishView: View {
       } message: { model in
         Text("If you turn this on, \(Self.whatGoes(to: model.provider.recipient))")
       }
+      .closesForDictation($setup.isAsking)
       // Removing EG-1 can change what is saved.
       .onChange(of: eg1.choice) { setup.reload() }
       // A tap whose answer from the Keychain has not come goes with the page, so that it never

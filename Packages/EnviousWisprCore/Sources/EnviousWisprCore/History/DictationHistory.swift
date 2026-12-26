@@ -39,7 +39,7 @@ public struct DictationHistoryItem: Identifiable, Equatable, Sendable {
   }
 
   public var canRetryTranscription: Bool {
-    hasSavedAudio && (status == .failed || status == .interrupted || status == .readyToInsert)
+    hasSavedAudio && (status == .failed || status == .interrupted)
   }
 
   public var canReprocessText: Bool {
@@ -112,9 +112,9 @@ public final class DictationHistory: Sendable {
     }
 
     switch initialRecord.state {
-    case .delivering, .delivered:
+    case .ready, .delivering, .delivered:
       throw DictationHistoryError.invalidState(recordID: id, state: initialRecord.state)
-    case .failed, .ready:
+    case .failed:
       let pieces = try store.audioPieceURLs(id: id)
       guard !pieces.isEmpty else {
         throw DictationHistoryError.noSavedAudio(id)
@@ -128,13 +128,10 @@ public final class DictationHistory: Sendable {
       }
     }
 
-    let claim = try store.claim(id: id, owner: owner)
+    let claim = try store.claim(id: id, owner: owner, onlyWithoutWords: true)
 
     guard let claimedRecord = try store.record(id: id) else {
       throw DictationStoreError.recordNotFound(id)
-    }
-    guard claimedRecord.state != .delivering && claimedRecord.state != .delivered else {
-      throw DictationHistoryError.invalidState(recordID: id, state: claimedRecord.state)
     }
 
     let audio = try store.audio(id: id)

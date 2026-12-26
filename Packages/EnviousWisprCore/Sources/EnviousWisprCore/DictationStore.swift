@@ -379,12 +379,12 @@ public final class DictationStore: Sendable {
     }
   }
 
-  /// `onlyIfFailed` is for a recording to try again: not once another process has its words.
+  /// `onlyWithoutWords` is for who transcribes it: not once another process has its words.
   public func claim(
     id: UUID,
     owner: DictationOwner,
     forceUserDeliveryRecovery: Bool = false,
-    onlyIfFailed: Bool = false
+    onlyWithoutWords: Bool = false
   ) throws -> DictationClaim {
     guard recordExists(id: id) else {
       throw DictationStoreError.recordNotFound(id)
@@ -407,11 +407,11 @@ public final class DictationStore: Sendable {
         )
       }
 
-      if onlyIfFailed && record.state != .failed {
+      if onlyWithoutWords, [.ready, .delivering, .delivered].contains(record.state) {
         throw DictationStoreError.invalidStateTransition(
           recordID: record.id,
           from: record.state,
-          operation: "claim(onlyIfFailed: true)"
+          operation: "claim(onlyWithoutWords: true)"
         )
       }
 

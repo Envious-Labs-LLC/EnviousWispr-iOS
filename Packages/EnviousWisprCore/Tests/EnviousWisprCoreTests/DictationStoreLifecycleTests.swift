@@ -322,8 +322,8 @@ struct DictationStoreLifecycleTests {
     }
   }
 
-  @Test("A recording to try again is handed over only while it has no words")
-  func claimOnlyIfFailed() throws {
+  @Test("A recording to transcribe is handed over only while it has no words")
+  func claimOnlyWithoutWords() throws {
     try withTemporaryStoreDirectory { rootURL in
       let store = DictationStore(rootURL: rootURL)
       let app = DictationOwner(kind: .app, instanceID: "app-1")
@@ -332,13 +332,13 @@ struct DictationStoreLifecycleTests {
       try store.finishCapture(claim: first)
       try store.fail(reason: "no words", claim: first)
 
-      let second = try store.claim(id: first.recordID, owner: keyboard, onlyIfFailed: true)
+      let second = try store.claim(id: first.recordID, owner: keyboard, onlyWithoutWords: true)
       try store.saveText(raw: "r", final: "f", claim: second)
       expectStoreError(
         .invalidStateTransition(
-          recordID: first.recordID, from: .ready, operation: "claim(onlyIfFailed: true)")
+          recordID: first.recordID, from: .ready, operation: "claim(onlyWithoutWords: true)")
       ) {
-        _ = try store.claim(id: first.recordID, owner: app, onlyIfFailed: true)
+        _ = try store.claim(id: first.recordID, owner: app, onlyWithoutWords: true)
       }
       try store.finishDelivery(claim: second)
     }

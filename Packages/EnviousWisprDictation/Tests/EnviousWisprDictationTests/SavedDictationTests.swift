@@ -665,6 +665,25 @@ import Testing
     #expect(try history() == ["Once."])
   }
 
+  /// The keyboard saw the failed recording, and the app saved its words before it was taken up.
+  @Test func aRecordingThatGotItsWordsMeanwhileIsNotTakenUp() async throws {
+    let app = Keyboard(store(), [.failure(.unreadableAudio), .success("Once.")], owner: .app)
+    app.hasField = false
+    app.say()
+    app.finish()
+    #expect(await eventually { app.session.phase == .failed(.transcriptionFailed) })
+    await app.saved()
+    let other = keyboard()
+    let id = try #require(await other.journal.leftovers(besides: []).recording)
+
+    app.session.retry()
+    #expect(await eventually { app.session.waitingText == "Once." })
+    #expect(await other.journal.takeUp(id) == nil)
+    app.insert()
+    await app.saved()
+    #expect(try history() == ["Once."])
+  }
+
   @Test func dictationWorksWhenNothingCanBeSaved() async throws {
     try Data().write(to: folder)  // A file where the folder should be.
     let keyboard = keyboard(.success("Typed."), .success("Waits."))

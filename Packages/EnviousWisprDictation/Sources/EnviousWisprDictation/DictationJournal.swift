@@ -192,7 +192,7 @@ public actor DictationJournal {
     guard let record = try? store.record(id: lost.recordID), record.state == .failed,
       DictationClaim(record) != lost
     else { return nil }
-    return try? store.claim(id: lost.recordID, owner: owner, onlyIfFailed: true)
+    return try? store.claim(id: lost.recordID, owner: owner, onlyWithoutWords: true)
   }
 
   /// Newer words were typed, or now wait: older waiting words stop being offered. Words that are
@@ -332,11 +332,11 @@ public actor DictationJournal {
     Date().timeIntervalSince(record.heartbeatAt) >= staleAfter
   }
 
-  /// Makes a recording someone left this process's own. Nil when it is gone, empty, or still
-  /// somebody else's.
+  /// Makes a recording someone left this process's own. Nil when it is gone, empty, still
+  /// somebody else's, or has its words by now.
   func takeUp(_ id: UUID) -> Recording? {
     guard let found = try? store.record(id: id),
-      let claim = try? store.claim(id: id, owner: owner, onlyIfFailed: found.state == .failed),
+      let claim = try? store.claim(id: id, owner: owner, onlyWithoutWords: true),
       let audio = try? store.audio(id: id)
     else { return nil }
     current = claim

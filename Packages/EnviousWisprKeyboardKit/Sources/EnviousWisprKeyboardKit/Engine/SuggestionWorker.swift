@@ -26,7 +26,7 @@ nonisolated struct SuggestionSearch: Sendable {
 
   /// The typing model's completions of the word being typed, the likeliest first.
   private var completions: [String] {
-    guard let model, token.count <= 6 else { return [] }
+    guard let model else { return [] }
     return model.completions(of: token.lowercased(), after: previous, allowing: allows)
   }
 

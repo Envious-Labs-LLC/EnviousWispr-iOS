@@ -107,6 +107,13 @@ import XCTest
 
   func testADownloadThatFailsSaysWhyAndWorksWhenTriedAgain() {
     let app = XCUIApplication()
+    addTeardownBlock { @MainActor in
+      // Whatever happens here, the other tests speak English.
+      app.launchArguments = []
+      self.reopen(app)
+      app.openLanguages()
+      app.removeLanguage("German (Germany)")
+    }
     app.launchArguments = ["-simulatorDownload", "offline"]
     reopen(app)
     app.openLanguages()
@@ -124,7 +131,6 @@ import XCTest
     let german = app.languageRow("German (Germany)")
     // deadline-fallback: the signal is the row becoming selected
     XCTAssertTrue(german.wait(for: \.isSelected, toEqual: true, timeout: 20))
-    app.removeLanguage("German (Germany)")
   }
 
   func testAWordIsInTheDictionaryOnceUntilItIsDeleted() {

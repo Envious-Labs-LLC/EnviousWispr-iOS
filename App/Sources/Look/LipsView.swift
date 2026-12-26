@@ -21,8 +21,9 @@ struct Lips: UIViewRepresentable {
 
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: LipsView, context: Context) -> CGSize? {
     let shape = LipsShape.size
-    let room = proposal.replacingUnspecifiedDimensions(by: shape)
-    let scale = min(room.width / shape.width, room.height / shape.height)
+    let width = (proposal.width ?? .infinity) / shape.width
+    let height = (proposal.height ?? .infinity) / shape.height
+    let scale = min(width, height).isFinite ? min(width, height) : 1
     return CGSize(width: shape.width * scale, height: shape.height * scale)
   }
 }

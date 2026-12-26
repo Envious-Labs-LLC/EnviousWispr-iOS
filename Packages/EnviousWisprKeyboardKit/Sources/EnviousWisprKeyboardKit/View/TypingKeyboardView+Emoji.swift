@@ -176,6 +176,8 @@ extension TypingKeyboardView {
       fillEmojiPanel()
     }
     setNeedsLayout()
+    // The field was last read while the search stood in for it.
+    if restoringPanel { onTouch?() }
   }
 
   func layoutEmoji(content: CGRect, lift: CGFloat) {

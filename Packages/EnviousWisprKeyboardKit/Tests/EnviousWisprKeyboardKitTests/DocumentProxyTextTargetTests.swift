@@ -6,6 +6,7 @@ import XCTest
 @MainActor
 final class DocumentProxyTextTargetTests: XCTestCase {
   private var runningSystemMajorVersion = 0
+  private var hosts: [UIInputViewController] = []
 
   override func setUp() async throws {
     runningSystemMajorVersion = SystemVersion.major
@@ -85,6 +86,27 @@ final class DocumentProxyTextTargetTests: XCTestCase {
     view.textChanged()
     XCTAssertEqual(host.needsInputModeSwitchKeyReads, 1)
     XCTAssertGreaterThan(proxy.totalGetterReads, 0)
+  }
+
+  // MARK: - What the keyboard knows of the box, for words dictated outside it
+
+  func testClosingEmojiSearchReadsTheFieldAgain() {
+    let proxy = CountingTextDocumentProxy()
+    proxy.storedDocumentIdentifier = UUID()
+    let host = CountingInputViewController(proxy: proxy, needsInputModeSwitchKey: false)
+    hosts.append(host)
+    let view = TypingKeyboardView(host: host, style: KeyboardStyle())
+    view.feedback.playClick = {}
+    view.textChanged()
+    view.frame = CGRect(x: 0, y: 0, width: 390, height: view.preferredHeight)
+    view.openEmojiPanel()
+    view.beginEmojiSearch()
+    XCTAssertTrue(view.reportedField.isPrivate)
+
+    var privateAtTouch: [Bool] = []
+    view.onTouch = { [weak view] in privateAtTouch.append(view?.reportedField.isPrivate ?? true) }
+    view.endEmojiSearch()
+    XCTAssertEqual(privateAtTouch, [false])
   }
 
   // MARK: - Case 2: ~0.3s plain-defaults fallback

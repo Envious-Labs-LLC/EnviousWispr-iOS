@@ -13,6 +13,8 @@ import UniformTypeIdentifiers
   /// What was said last.
   private(set) var words: String?
   private(set) var isCopied = false
+  /// The keyboard has typed them.
+  private(set) var isInserted = false
   /// Why it was not polished.
   private(set) var note: String?
 
@@ -58,6 +60,7 @@ import UniformTypeIdentifiers
     // Also notes the iPhone's language for the keyboard.
     Task { await LanguageList.app.refresh() }
     Announcement.languageChosen.whenPosted { LanguageList.app.reread() }
+    Announcement.wordsInserted.whenPosted { [weak self] in self?.isInserted = true }
     DictationCommands.toggle = { [weak self] in try await self?.toggle(openApp: $0) }
     DictationCommands.finish = { [weak self] in self?.finish() }
     // Whatever an app that iOS closed left on the Lock Screen.
@@ -129,6 +132,7 @@ import UniformTypeIdentifiers
   private func take(_ text: String) {
     words = text
     hasNews = true
+    isInserted = false
     let clipboard = UIPasteboard.general
     let before = clipboard.changeCount
     // Not to the person's other devices: they did not ask for this copy themselves.

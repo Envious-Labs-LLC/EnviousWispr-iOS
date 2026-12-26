@@ -94,26 +94,57 @@ import XCTest
 
   func testWhatWasTypedIsInTheHistoryUntilItIsDeleted() {
     showKeyboard()
-    startListening()
-    app.buttons["Finish dictation"].tap()
-    eventually("the recording's text is in the field") {
-      self.typed.hasPrefix("Simulator recording")
+    // One to delete from its page, one by swiping, and one for "Delete all".
+    var words = ""
+    for _ in 0..<3 {
+      let before = typed
+      startListening()
+      app.buttons["Finish dictation"].tap()
+      eventually("the recording's text is in the field") {
+        self.typed.count > before.count && self.typed.hasSuffix("seconds.")
+      }
+      words = String(typed.dropFirst(before.count)).trimmingCharacters(in: .whitespaces)
     }
-    let words = typed
+    XCTAssertTrue(words.hasPrefix("Simulator recording"))
     reopen(app)
     app.openPage("History")
     // The day above it is a cell too.
     let newest = app.cells.buttons.firstMatch
     XCTAssertTrue(newest.appears(within: 10))
+    var row = newest.label
+    var count = rows(reading: row)
     newest.tap()
     XCTAssertTrue(app.buttons["Copy"].appears(within: 5))
     XCTAssertEqual(app.staticTexts["words"].label, words)
-    // At the top, or at the side on a folded iPhone Duo.
-    app.buttons["BackButton"].tap()
-    app.buttons["Delete all"].tap()
-    let question = app.sheets["Delete everything you dictated from this iPhone?"]
+
+    // Deleting asks first, and putting the question away keeps the dictation.
+    let question = app.sheets["Delete this dictation from this iPhone?"]
+    app.buttons["Delete"].tap()
     XCTAssertTrue(question.appears(within: 5))
-    question.buttons["Delete all"].tap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+    XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(app.staticTexts["words"].label, words)
+    app.buttons["Delete"].tap()
+    XCTAssertTrue(question.appears(within: 5))
+    question.buttons["Delete"].tap()
+    eventually("it is gone from the list") {
+      self.app.navigationBars["History"].exists && self.rows(reading: row) == count - 1
+    }
+
+    // So does a swipe in the list.
+    row = newest.label
+    count = rows(reading: row)
+    newest.swipeLeft()
+    app.buttons["Delete"].tap()
+    XCTAssertTrue(question.appears(within: 5))
+    XCTAssertEqual(rows(reading: row), count)
+    question.buttons["Delete"].tap()
+    eventually("the swiped one is gone") { self.rows(reading: row) == count - 1 }
+
+    app.buttons["Delete all"].tap()
+    let everything = app.sheets["Delete everything you dictated from this iPhone?"]
+    XCTAssertTrue(everything.appears(within: 5))
+    everything.buttons["Delete all"].tap()
     XCTAssertTrue(app.staticTexts["Nothing dictated yet"].appears(within: 10))
   }
 
@@ -161,6 +192,9 @@ import XCTest
     XCTAssertTrue(insert.appears(within: 5))
     insert.tap()
     eventually("the words are in the field") { self.typed.hasPrefix("Simulator recording") }
+    // The card no longer says where the words are waiting, and still shows them.
+    XCTAssertTrue(status.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["dictated words"].exists)
   }
 
   /// Added in the app, switched above the keys while speaking, and used by the app as well.
@@ -284,6 +318,11 @@ import XCTest
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
   }
 
+  /// How many dictations in the history read like this. Two can be as long as each other.
+  private func rows(reading label: String) -> Int {
+    app.cells.buttons.matching(NSPredicate(format: "label == %@", label)).count
+  }
+
   private func startListening() {
     app.buttons["Start dictation"].tap()
     // Not `appears`: the second it takes to look gives the recording some words to keep, finish
@@ -320,9 +359,9 @@ import XCTest
   }
 
   private func allowMicrophone() {
-    let allow = app.buttons["Allow"]
-    guard allow.appears(within: 5) else { return }
-    allow.tap()
+    let next = app.buttons["Continue"]
+    guard next.appears(within: 5) else { return }
+    next.tap()
     let grant = springboard.alerts.buttons["Allow"].firstMatch
     // Not `appears`: a tap on a permission alert in its first moment does nothing.
     XCTAssertTrue(grant.waitForExistence(timeout: 10))

@@ -104,7 +104,11 @@ import os
   }
 
   func insertWaitingText(in keyboard: KeyboardViewController) {
-    session?.insertWaitingText { keyboard.insert($0) }
+    session?.insertWaitingText {
+      keyboard.insert($0)
+      // The app's card says where its words are. Words a keyboard made say nothing about those.
+      if session?.offersWordsOfTheApp == true { Announcement.wordsInserted.post() }
+    }
   }
 
   private func prepareToRecord(in view: UIView) {

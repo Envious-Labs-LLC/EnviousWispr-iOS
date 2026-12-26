@@ -183,6 +183,7 @@ import Testing
     let second = keyboard()
     await second.session.recover()
     #expect(await eventually { second.session.waitingText == "Kept. Two." })
+    #expect(second.session.offersWordsOfTheApp)
     second.insert()
     await second.saved()
     #expect(try history() == ["Kept.", "One.", "Two."])
@@ -194,6 +195,8 @@ import Testing
     keyboard.say()
     keyboard.finish()
     #expect(await eventually { keyboard.session.waitingText != nil })
+    // A keyboard's own words were never on the clipboard.
+    #expect(!keyboard.session.offersWordsOfTheApp)
 
     var offeredWhileTyping: [String] = []
     keyboard.session.insertWaitingText { _ in

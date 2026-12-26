@@ -64,6 +64,22 @@ struct TakeBackTests {
     #expect(!job.hasStarted)
   }
 
+  /// A box at its length limit takes only the first sentence, and the one before it is the
+  /// person's own, the same as the second sentence that never arrived.
+  @Test func aBoxThatTookOnlyPartLosesNothingOfItsOwn() throws {
+    var job = try #require(Self.typed("出发。等待。出发。", on: "等待。"))
+    #expect(job.take(Self.reading("出发。")) == "出发。".count)
+    #expect(job.take(Self.reading("等待。")) == nil)
+  }
+
+  @Test func aLongDictationIsOfferedThoughOnlyItsEndIsRead() throws {
+    let words = (1...24).map { "Sentence number \($0) says something." }.joined(separator: " ")
+    let job = try #require(Self.typed(words))
+    #expect(job.isShown(in: Self.reading(String(words.suffix(500)))))
+    #expect(!job.isShown(in: Self.reading(String(words.suffix(40)))))
+    #expect(!job.isShown(in: Self.reading(String(words.prefix(500)))))
+  }
+
   @Test func theSameSentenceTwiceGoesOnlyWhenBothAreShown() throws {
     let job = try #require(Self.typed(" Hello.", on: "Hello."))
     var alone = job
@@ -148,6 +164,8 @@ struct TakeBackTests {
       !TakeBack.moved(
         from: Self.reading("Two lines.\n\n"), to: Self.reading("Two lines.\n\n")))
     #expect(!TakeBack.moved(from: Self.reading(""), to: Self.reading("Line one.\n")))
+    // On an empty line at the end of the text iOS shows the line break alone.
+    #expect(!TakeBack.moved(from: Self.reading("Shopping list:\n"), to: Self.reading("\n")))
     // With text after the cursor the step always moves.
     #expect(TakeBack.moved(from: Self.reading("Hello", after: " world"), to: nil))
   }

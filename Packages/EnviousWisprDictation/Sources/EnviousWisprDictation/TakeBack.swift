@@ -35,9 +35,9 @@ public struct TakeBack: Equatable, Sendable {
   public init?(words: String, separator: Bool, before: String, after: String, field: UUID?) {
     let words = Array(words)
     let before = Array(before)
-    guard let field, !words.isEmpty, !Self.couldRead(words, on: before, partOf: words) else {
-      return nil
-    }
+    guard let field, !words.isEmpty,
+      !Self.couldRead(words, on: before, partOf: words, fewerThan: words.count)
+    else { return nil }
     self.field = field
     self.words = words
     self.before = before
@@ -52,9 +52,15 @@ public struct TakeBack: Equatable, Sendable {
   /// Something has been taken back.
   public var hasStarted: Bool { left < words.count }
 
+  /// A reading keeps only the end of a long text, some 500 characters of it. This many, all of
+  /// them the end of the words, show them as well.
+  static let longReading = 100
+
   /// Whether the keyboard's own reading right after typing shows the words.
   public func isShown(in reading: Reading) -> Bool {
-    reading.field == field && !reading.hasSelection && Array(reading.before).ends(with: words)
+    let shown = Array(reading.before)
+    return reading.field == field && !reading.hasSelection
+      && (shown.ends(with: words) || shown.count >= Self.longReading && words.ends(with: shown))
   }
 
   /// Whether what iOS has just reported still has the cursor right after the words. A report that
@@ -85,13 +91,6 @@ public struct TakeBack: Equatable, Sendable {
     let rest = Array(words[..<left])
     let count: Int
     if rest.ends(with: shown) {
-      // A first piece shorter than the words could be what stood there already, the box having
-      // refused them.
-      if left == words.count, shown.count < left,
-        Self.couldRead(shown, on: before, partOf: words)
-      {
-        return nil
-      }
       count = shown.count
     } else if shown.ends(with: rest) {
       // What stands before the words must be what stood there before them.
@@ -100,6 +99,9 @@ public struct TakeBack: Equatable, Sendable {
     } else {
       return nil
     }
+    // Never what could have stood there already. A box may take only the first part of what is
+    // typed, or nothing, and then the same words further back are the person's own.
+    guard !Self.couldRead(shown, on: before, partOf: words, fewerThan: count) else { return nil }
     let deletes = count + (separator ? 1 : 0)
     left -= count
     separator = false
@@ -112,17 +114,19 @@ public struct TakeBack: Equatable, Sendable {
     if !asked.after.isEmpty { return true }
     guard let answer else { return false }
     if !answer.after.isEmpty { return true }
-    // Onto an empty next line: what was there, then the line break just crossed.
-    return answer.before.last?.isNewline == true && !asked.before.isEmpty
+    // Onto an empty next line: what was there, then the line break just crossed. From the start
+    // of an empty line at the end of the text iOS shows a line break too, having moved nothing.
+    guard let last = asked.before.last, !last.isNewline else { return false }
+    return answer.before.last?.isNewline == true
       && oneEnds(Array(answer.before.dropLast()), Array(asked.before))
   }
 
-  /// Whether `shown` could be read with only a first part of `words`, or none of them, typed after
-  /// `before`.
+  /// Whether `shown` could be read with fewer than `count` characters of `words`, the first of
+  /// them or none, typed after `before`.
   private static func couldRead(
-    _ shown: [Character], on before: [Character], partOf words: [Character]
+    _ shown: [Character], on before: [Character], partOf words: [Character], fewerThan count: Int
   ) -> Bool {
-    (0..<min(shown.count, words.count)).contains { typed in
+    (0..<count).contains { typed in
       shown.ends(with: words[..<typed]) && before.ends(with: shown.dropLast(typed))
     }
   }

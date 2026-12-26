@@ -2,7 +2,7 @@ import EnviousWisprEG1
 import UIKit
 
 /// The polish model on this iPhone. Only the app links it: the keyboard has no memory for it.
-/// Nothing of it loads at launch. Downloading it comes later: until then only a debug build has a
+/// Nothing of it runs at launch. Downloading it comes later: until then only a debug build has a
 /// model, from the folder that `EG1_MODEL_DIR` names.
 @MainActor enum OnDevicePolish {
   static let model: EG1Polish? = make()

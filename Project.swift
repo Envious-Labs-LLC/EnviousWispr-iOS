@@ -66,9 +66,11 @@ let project = Project(
         .package(product: "EnviousWisprDictation"),
         .package(product: "EnviousWisprEG1"),
       ],
-      // The model's engine is loaded when first used, never as the app launches.
+      // The model's engine starts up when first used: none of it runs as the app launches. It is
+      // built for Apple Silicon only, so the app has no Intel Simulator build.
       settings: .settings(base: [
-        "OTHER_LDFLAGS": ["$(inherited)", "-Wl,-delay_framework,MNN"]
+        "OTHER_LDFLAGS": ["$(inherited)", "-Wl,-delay_framework,MNN"],
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "x86_64",
       ])
     ),
     .target(

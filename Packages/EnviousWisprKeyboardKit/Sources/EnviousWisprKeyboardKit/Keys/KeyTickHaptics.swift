@@ -7,8 +7,11 @@ import Foundation
 /// `playsHapticsOnly = true` (no audio graph overhead or key-click interference) and
 /// `isAutoShutdownEnabled = true` (powers down when idle), and handles `stoppedHandler`,
 /// `resetHandler`, and lazy restart on the next key tap.
-@MainActor
-final class KeyTickHaptics {
+///
+/// The engine lives on a queue of its own: `start()` holds back every touch on the thread that
+/// calls it until the engine is up, and a key's letter is typed after its tap is asked for. iOS
+/// stops the engine after about two minutes without a key, and at audio interruptions.
+nonisolated final class KeyTickHaptics: @unchecked Sendable {
   private static let intensity: Float = 0.45
   private static let sharpness: Float = 0.85
 
@@ -17,6 +20,9 @@ final class KeyTickHaptics {
   private static let failureCooldown: TimeInterval = 0.5
 
   private let supportsHaptics: Bool
+  private let queue = DispatchQueue(
+    label: "EnviousWisprKeyboardKit.haptics", qos: .userInteractive)
+  // What follows is touched on `queue` only.
   private var engine: CHHapticEngine?
   private var player: CHHapticPatternPlayer?
   private var needsStart = true
@@ -27,39 +33,37 @@ final class KeyTickHaptics {
     self.supportsHaptics = supportsHaptics
   }
 
-  /// Warms up the engine asynchronously when the keyboard appears, without blocking the
-  /// first frame.
+  /// Warms up the engine when the keyboard appears.
   func prepare() {
-    guard ensureReady(), needsStart, let engine else { return }
-    needsStart = false
-    engine.start { [weak self] error in
-      guard error != nil else { return }
-      DispatchQueue.main.async {
-        MainActor.assumeIsolated {
-          self?.needsStart = true
-        }
-      }
-    }
+    queue.async { [self] in _ = start() }
   }
 
-  /// Plays the prebuilt tap, lazily starting or rebuilding the
-  /// engine once if iOS stopped or reset it.
+  /// Asks for the prebuilt tap, one for every call, and returns at once.
   func tick() {
     guard supportsHaptics else { return }
-    if playIfReady() { return }
-
-    let now = ProcessInfo.processInfo.systemUptime
-    guard now - lastFailureAt >= Self.failureCooldown else { return }
-    tearDown()
-    if !playIfReady() {
-      lastFailureAt = now
-      tearDown()
-    }
+    queue.async { [self] in play() }
   }
 
   /// Stops the engine and releases the prebuilt player so idle/hidden memory and Taptic power
   /// stay zero.
   func tearDown() {
+    queue.async { [self] in discard() }
+  }
+
+  /// Plays the tap, lazily starting or rebuilding the engine once if iOS stopped or reset it.
+  private func play() {
+    if playIfReady() { return }
+
+    let now = ProcessInfo.processInfo.systemUptime
+    guard now - lastFailureAt >= Self.failureCooldown else { return }
+    discard()
+    if !playIfReady() {
+      lastFailureAt = now
+      discard()
+    }
+  }
+
+  private func discard() {
     player = nil
     engine?.stop(completionHandler: nil)
     engine = nil
@@ -67,7 +71,7 @@ final class KeyTickHaptics {
     needsRebuild = false
   }
 
-  private func playIfReady() -> Bool {
+  private func start() -> Bool {
     guard ensureReady(), let engine else { return false }
     if needsStart {
       do {
@@ -78,7 +82,11 @@ final class KeyTickHaptics {
         return false
       }
     }
-    guard let player else { return false }
+    return true
+  }
+
+  private func playIfReady() -> Bool {
+    guard start(), let player else { return false }
     do {
       try player.start(atTime: CHHapticTimeImmediate)
       return true
@@ -96,18 +104,12 @@ final class KeyTickHaptics {
         created.playsHapticsOnly = true
         created.isAutoShutdownEnabled = true
         created.stoppedHandler = { [weak self] _ in
-          DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-              self?.needsStart = true
-            }
-          }
+          guard let self else { return }
+          self.queue.async { self.needsStart = true }
         }
         created.resetHandler = { [weak self] in
-          DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-              self?.handleReset()
-            }
-          }
+          guard let self else { return }
+          self.queue.async { self.handleReset() }
         }
         engine = created
         needsStart = true

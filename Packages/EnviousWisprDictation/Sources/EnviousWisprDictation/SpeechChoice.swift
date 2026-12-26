@@ -84,11 +84,14 @@ public struct SpeechChoice {
     return true
   }
 
-  /// With nothing but the iPhone's language left, it follows the iPhone again.
   public func remove(_ locale: Locale, iPhone: Locale?) {
-    var rest = languages.filter { $0.bcp47 != locale.bcp47 }
-    if rest.count == 1, rest[0].bcp47 == iPhone?.bcp47 { rest = [] }
-    save(rest)
+    save(languages.filter { $0.bcp47 != locale.bcp47 })
+    if let iPhone { follow(iPhone) }
+  }
+
+  /// With nothing but the iPhone's language left, it follows the iPhone again.
+  public func follow(_ iPhone: Locale) {
+    if languages.map(\.bcp47) == [iPhone.bcp47] { save([]) }
   }
 
   private func save(_ languages: [Locale]) {

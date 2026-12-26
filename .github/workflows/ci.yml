@@ -20,7 +20,11 @@ jobs:
   changes:
     name: What changed
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # On `main` long enough for the wait below.
+    timeout-minutes: ${{ github.event_name == 'push' && 70 || 5 }}
+    permissions:
+      contents: read
+      actions: read
     outputs:
       shared: ${{ steps.pick.outputs.shared }}
       keys: ${{ steps.pick.outputs.keys }}
@@ -42,6 +46,15 @@ jobs:
           if [[ $GITHUB_EVENT_NAME == pull_request ]] && git rev-parse -q --verify HEAD^2 >/dev/null; then
             git diff --name-only --no-renames HEAD^1 HEAD
           fi | scripts/what-changed.sh | tee -a "$GITHUB_OUTPUT"
+      # The three checks of `main` take the Macs that pull requests wait for, and nothing waits for
+      # their answer. So they start once no pull request waits, and run whatever happens here.
+      - name: On main, let waiting pull requests go first
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 65
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/let-pull-requests-first.sh
 
   packages:
     name: Shared code
@@ -93,32 +106,76 @@ jobs:
         if: needs.changes.outputs.shared != 'false'
         run: scripts/test-packages.sh
 
+  # Beside the typing keys, this Mac runs the UI tests that do not type with the keyboard, so that
+  # the app's tests are done sooner. An app change needs it too.
   keys:
     name: Typing keys
     needs: changes
     # Only the exact word false skips the work, so a failed "What changed" runs it.
     if: ${{ !cancelled() }}
-    runs-on: ${{ needs.changes.outputs.keys == 'false' && 'ubuntu-latest' || 'xcode-27' }}
+    runs-on: ${{ needs.changes.outputs.keys == 'false' && needs.changes.outputs.app == 'false' && 'ubuntu-latest' || 'xcode-27' }}
     timeout-minutes: 45
+    env:
+      KEYS: ${{ needs.changes.outputs.keys }}
+      APP: ${{ needs.changes.outputs.app }}
     steps:
       - name: Not needed for this change
-        if: needs.changes.outputs.keys == 'false'
+        if: env.KEYS == 'false' && env.APP == 'false'
         env:
           FILES: ${{ needs.changes.outputs.files }}
         run: |
           echo "::notice::Typing keys did not run: no changed file can affect it."
           printf 'Changed files:\n%s\n' "$FILES"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: needs.changes.outputs.keys != 'false'
+        if: env.KEYS != 'false' || env.APP != 'false'
         with:
           persist-credentials: false
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
-        if: needs.changes.outputs.keys != 'false'
+        if: env.KEYS != 'false' || env.APP != 'false'
         with:
           xcode-version: '27.2'
-      - name: Test the typing keys and the recording page in the Simulator
-        if: needs.changes.outputs.keys != 'false'
-        run: scripts/test-keyboard-kit.sh
+      - name: Install Tuist
+        if: env.APP != 'false'
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+      # The polish engine takes minutes to build, so it is built once for each version of the
+      # script and of Xcode, and saved at once: a later step that fails keeps it.
+      - name: Look for the built polish engine
+        id: engine
+        if: env.APP != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/enviouswispr-ios/mnn/build
+          key: mnn-simulator-${{ hashFiles('scripts/build-mnn.sh', 'scripts/mnn-patches/*.patch', 'scripts/xcode-env.sh') }}
+      # As in "App and keyboard": the engine's source makes room for the simulator.
+      - name: Build the polish engine
+        if: env.APP != 'false'
+        run: |
+          scripts/build-mnn.sh --fetch simulator
+          rm -rf ~/Library/Caches/enviouswispr-ios/mnn/source
+          df -h /
+      - name: Save the built polish engine
+        if: env.APP != 'false' && steps.engine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/enviouswispr-ios/mnn/build
+          key: ${{ steps.engine.outputs.cache-primary-key }}
+      - name: Test the typing keys, the recording page and the app's other pages
+        if: env.KEYS != 'false' || env.APP != 'false'
+        run: |
+          if [[ $APP == false ]]; then
+            scripts/test-keyboard-kit.sh
+          else
+            [[ $KEYS == false ]] || export KEYBOARD_KIT=1
+            UI_TESTS=others scripts/test-app.sh
+          fi
+      - name: Keep the results of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ui-tests-others
+          path: build/ui-tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
 
   app:
     name: App and keyboard
@@ -171,6 +228,9 @@ jobs:
           key: ${{ steps.engine.outputs.cache-primary-key }}
       - name: Test the app and keyboard in the Simulator
         if: needs.changes.outputs.app != 'false'
+        env:
+          # The UI tests that type with the keyboard. "Typing keys" runs the others.
+          UI_TESTS: keyboard
         run: scripts/test-app.sh
       - name: Keep the results of a failed run
         if: failure()

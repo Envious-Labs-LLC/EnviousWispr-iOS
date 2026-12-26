@@ -29,7 +29,8 @@ import XCTest
 
   func removeLanguage(_ name: String) {
     let row = languageRow(name)
-    guard row.appears(within: 5) else { return }
+    // Spanish left behind here is what every later test would be heard in.
+    XCTAssertTrue(row.appears(within: 20), "\(name) is not on the page, so it stays")
     row.swipeLeft()
     buttons["Delete"].tap()
     XCTAssertTrue(row.waitForNonExistence(timeout: 5))

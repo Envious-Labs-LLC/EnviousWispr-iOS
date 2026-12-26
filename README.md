@@ -38,7 +38,7 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 
 EnviousWispr for iPhone is in active pre-release development and is **not yet available on the App Store**.
 
-- **Simulator and package coverage:** Simulator UI tests (`EnviousWisprUITests`) cover setup, typing, autocorrect, recording by tap and by hold, cancellation, delayed **Insert**, dictating from the app, the dictionary, the history, turning cleanup off, how dictation carries on when AI polish fails, and the names and touch areas VoiceOver needs. Package tests cover text cleanup, storage, polish requests, swipe typing, suggestions, and autocorrect.
+- **Simulator and package coverage:** Eight end to end tests (`EnviousWisprUITests`) cover first setup, typing and dictating, cancelling, keeping words when the app is left or closed, ending a dictation from outside the keyboard or the app, deleting only after a yes, text contrast, and the names and touch areas VoiceOver needs. Package tests cover the rest: text cleanup, the dictionary, storage, polish requests and what happens when they fail, EG-1, swipe typing, suggestions, and autocorrect.
 - **Simulator boundary:** The Xcode iOS Simulator uses a synthetic microphone and inserts `SimulatorSpeech` placeholder text because it has no Apple speech engine; macOS package tests for `AppleSpeech` require Apple's speech files to be installed.
 - **Not yet tested on a physical iPhone:** Real-device microphone capture inside a keyboard extension, iOS Jetsam memory headroom, on-device Neural Engine speech performance, the Action button, and EG-1 (its download in the background, speed, heat and memory) have not been verified on physical iPhone hardware yet.
 - **VoiceOver not yet heard:** It does not run in the Simulator, so what it really says has not been checked.
@@ -56,7 +56,7 @@ EnviousWispr for iPhone is in active pre-release development and is **not yet av
 | `Packages/EnviousWisprDictation/` | Dictation session state machine, hidden `WKWebView` microphone capture (`WebMicrophone`), `AppleSpeech`, `SimulatorSpeech`, AI polish, and the history |
 | `Packages/EnviousWisprEG1/` | Runs EG-1 Micro, our own polish model, on the iPhone with [MNN](THIRD_PARTY_NOTICES.md). The app offers it on the Cleanup and AI polish page |
 | `Packages/EnviousWisprCore/` | Text cleanup and dictionary matching ported from macOS, the durable store shared by the app and the keyboard, and the AI polish connectors |
-| `UITests/` | Simulator UI tests exercising setup, typing, dictation, the dictionary, the history, and AI polish settings |
+| `UITests/` | Eight end to end tests on the Simulator: first setup, typing, dictating, keeping and deleting words, VoiceOver and contrast |
 
 ## Build and test
 

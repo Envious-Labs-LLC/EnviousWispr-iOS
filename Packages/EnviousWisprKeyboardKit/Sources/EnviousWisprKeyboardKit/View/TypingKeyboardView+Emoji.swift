@@ -63,7 +63,7 @@ extension TypingKeyboardView {
 
   func closeEmojiPanel() {
     guard let panel = emojiPanel else { return }
-    endEmojiSearch()
+    endEmojiSearch(restoringPanel: false)
     panel.tearDown()
     panel.removeFromSuperview()
     emojiPanel = nil
@@ -102,6 +102,7 @@ extension TypingKeyboardView {
   func beginEmojiSearch() {
     guard let panel = emojiPanel, !routedTarget.isSearching else { return }
     routedTarget.query = ""
+    panel.releaseRenderedImages()
     panel.isHidden = true
     let field = EmojiSearchField()
     field.palette = palette
@@ -123,7 +124,6 @@ extension TypingKeyboardView {
     refreshReturnKey()
     refreshEmojiSearch()
     setNeedsLayout()
-    layoutIfNeeded()
   }
 
   private func pickEmojiResult(_ index: Int) {
@@ -149,12 +149,13 @@ extension TypingKeyboardView {
       emojiResultEntries.map { (panel.display(for: $0), library.name(of: $0)) })
   }
 
-  func endEmojiSearch() {
+  func endEmojiSearch(restoringPanel: Bool = true) {
     guard routedTarget.isSearching else { return }
     routedTarget.query = nil
     plane.cancelAllTouches()
     emojiSearchField?.removeFromSuperview()
     emojiSearchField = nil
+    emojiResults?.clearBitmaps()
     emojiResults?.removeFromSuperview()
     emojiResults = nil
     emojiResultEntries = []
@@ -162,7 +163,7 @@ extension TypingKeyboardView {
     onPreferredHeightChange?()
     engine.configureForField()
     refreshReturnKey()
-    if let panel = emojiPanel {
+    if restoringPanel, let panel = emojiPanel {
       plane.isHidden = true
       panel.isHidden = false
       fillEmojiPanel()

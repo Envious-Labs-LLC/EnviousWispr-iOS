@@ -249,7 +249,7 @@ extension InverseTextNormalizer {
   private static let commonDotAbbreviations: Set<String> = words(
     "mr mrs ms dr prof hr fr sr sra sig dott jr st mt vs etc ii iii iv")
 
-  private static let languageDotAbbreviations: [String: Set<String>] = [
+  static let languageDotAbbreviations: [String: Set<String>] = [
     "en": words(
       """
       rev hon capt col lt sgt cmdr adm esq ave blvd rd ln hwy ste ft dept inc ltd corp co llc llp plc \

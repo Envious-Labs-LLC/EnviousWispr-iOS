@@ -2979,13 +2979,10 @@ package struct InverseTextNormalizer: Sendable {
   /// capitals, so a small letter after "p.m.", "U.S." or "Inc." is one it meant, and so is the one
   /// in "eBay".
   private static let sentenceStart =
-    "((?:" + periodEndingSentence(besides: slashAbbreviations + writtenShortForms)
+    "((?:"
+    + periodEndingSentence(
+      besides: slashAbbreviations + (languageDotAbbreviations["en"] ?? []).sorted())
     + #"|[!?])\s+)([a-z])(?![\p{L}]*\p{Lu})"#
-
-  /// More short forms that are not also words, or a sentence that ends in one would run on.
-  private static let writtenShortForms = [
-    "inc", "ltd", "co", "corp", "dept", "ave", "blvd", "rd", "approx", "est",
-  ]
 
   /// - Parameter spokenPunctuation: when false, the nine mark commands and backslash are skipped
   ///   and their trigger words survive as ordinary text. The spoken SLASH is read regardless

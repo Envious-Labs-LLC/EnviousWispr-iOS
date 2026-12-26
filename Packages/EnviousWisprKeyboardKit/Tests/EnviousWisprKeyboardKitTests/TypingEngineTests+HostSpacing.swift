@@ -89,8 +89,42 @@ extension TypingEngineTests {
 
     emptyField()
     dictate("50", space: { next, _ in next != "%" })
-    punctuate("%")
+    tap(.layerSwitch(.numbers))
+    tap(.layerSwitch(.symbols))
+    tap(.character("%"))
     XCTAssertEqual(target.text, "50%")
+  }
+
+  /// A space bar press before a space that already follows is held: delete takes it back, not a
+  /// letter.
+  func testDeleteTakesBackASpaceTypedAfterDictation() {
+    emptyField(" next")
+    target.adjustTextPosition(byCharacterOffset: -5)
+    dictate("one")
+    tap(.space)
+    tap(.delete)
+    XCTAssertEqual(target.text, "one next")
+  }
+
+  /// A held space shows its capital at once, so a shift you turn off stays off.
+  func testShiftStaysOffForAHeldSpace() {
+    emptyField(" next", capitals: .sentences)
+    target.adjustTextPosition(byCharacterOffset: -5)
+    dictate("Done.")
+    tap(.space)
+    tap(.shift)
+    type("a")
+    XCTAssertEqual(target.text, "Done. a next", "dictated, then the space bar")
+
+    emptyField(" next", capitals: .sentences)
+    target.adjustTextPosition(byCharacterOffset: -5)
+    type("done")
+    punctuate(".")
+    tap(.space)
+    XCTAssertTrue(engine.isUppercase)
+    tap(.shift)
+    type("a")
+    XCTAssertEqual(target.text, "Done. a next", "typed")
   }
 
   func testDeleteAfterDictationDeletesACharacterAndDropsTheSpace() {

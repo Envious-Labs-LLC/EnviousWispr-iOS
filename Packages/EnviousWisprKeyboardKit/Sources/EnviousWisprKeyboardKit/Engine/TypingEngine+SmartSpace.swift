@@ -73,6 +73,8 @@ extension TypingEngine {
       layerState.didInsert(" ", field: field)
       rebuildLayoutIfNeeded()
     }
+    // The keys show a capital the space brings now; a shift you turn off after stays off.
+    refreshAutoCapitalization()
     refreshSuggestions()
   }
 
@@ -110,13 +112,9 @@ extension TypingEngine {
     else {
       return spaceAfterSwipedWord(before: text)
     }
-    // After dictated text the keys already show the capital the space brings: a shift you
-    // turned off since stays off.
-    let capitalShown = hostTextSpacing != nil
     retroactiveRepair.clearTransient()
     suggestionSpaceBefore = nil
     edit(typing: " ")
-    if !capitalShown, shift.state == .off { refreshAutoCapitalization() }
   }
 
   /// Delete right after a held space takes it back and deletes nothing. True when it did. Not

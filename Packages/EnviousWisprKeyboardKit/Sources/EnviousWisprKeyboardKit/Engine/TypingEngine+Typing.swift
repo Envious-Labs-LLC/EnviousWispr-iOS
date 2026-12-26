@@ -81,6 +81,8 @@ extension TypingEngine {
     guard let before = suggestionSpaceBefore else { return false }
     // After dictated text with nothing after the cursor, no space stands there yet: type it.
     if hostTextSpacing != nil, !textAfterSeparates { return false }
+    // The space is yours now: assigning it again drops the dictation's rule, and delete takes it
+    // back as a typed one.
     suggestionSpaceBefore = spacePending ? before : nil
     guard before == editableContext, before.last == " " || suggestionSpaceBefore != nil else {
       return false

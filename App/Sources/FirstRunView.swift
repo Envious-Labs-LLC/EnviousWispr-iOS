@@ -453,7 +453,7 @@ struct FirstRunView: View {
 
   @ViewBuilder private func practiceLips(_ picture: Picture?) -> some View {
     if let picture, !isCramped {
-      GlowingLips().frame(width: picture == .full ? 130 : 84)
+      GlowingLips(mood: .calm).frame(width: picture == .full ? 130 : 84)
         .padding(.top, picture == .full ? 30 : 14)
     }
   }
@@ -475,7 +475,9 @@ struct FirstRunView: View {
   // MARK: - Parts
 
   @ViewBuilder private func lips(_ width: CGFloat, _ scale: CGFloat) -> some View {
-    if !isCramped { GlowingLips().frame(width: width * scale).padding(.top, 30 * scale) }
+    if !isCramped {
+      GlowingLips(mood: .calm).frame(width: width * scale).padding(.top, 30 * scale)
+    }
   }
 
   private func title(_ words: LocalizedStringKey) -> some View {

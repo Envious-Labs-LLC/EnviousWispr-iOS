@@ -17,6 +17,7 @@ final class TestServer: @unchecked Sendable {
   private var dropped: [String: Int] = [:]
   private var alwaysDropped: [String: Int] = [:]
   private var missing: Set<String> = []
+  private var busy: [String: [Int]] = [:]
   private var log: [Request] = []
   private var connections: [NWConnection] = []
 
@@ -51,6 +52,8 @@ final class TestServer: @unchecked Sendable {
   func drop(_ file: String, after bytes: Int) { queue.sync { dropped[file] = bytes } }
   /// Drops the line every time, and answers a ranged request with the whole file again.
   func alwaysDrop(_ file: String, after bytes: Int) { queue.sync { alwaysDropped[file] = bytes } }
+  /// Answers with these statuses, one per request, before it serves the file again.
+  func busy(_ file: String, _ statuses: Int...) { queue.sync { busy[file] = statuses } }
   func lose(_ file: String) { queue.sync { _ = missing.insert(file) } }
   func find(_ file: String) { queue.sync { _ = missing.remove(file) } }
   func replace(_ file: String, with data: Data) { queue.sync { files[file] = data } }
@@ -82,6 +85,15 @@ final class TestServer: @unchecked Sendable {
     guard !missing.contains(file), let data = files[file] else {
       let head = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
       connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+      return
+    }
+    if let status = busy[file]?.first {
+      busy[file]?.removeFirst()
+      // With a page, as a real server sends.
+      let page = Data(repeating: 0x21, count: 5000)
+      let head =
+        "HTTP/1.1 \(status) Busy\r\nContent-Length: \(page.count)\r\nConnection: close\r\n\r\n"
+      connection.send(content: Data(head.utf8) + page, completion: .contentProcessed { _ in })
       return
     }
     let ranged = alwaysDropped[file] == nil ? from : nil

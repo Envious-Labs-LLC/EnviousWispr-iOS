@@ -151,6 +151,41 @@ import Testing
     #expect(phone.server.requests.filter { $0.file == Phone.big }.count > 1)
   }
 
+  @Test(arguments: [408, 429, 503, 522])
+  func aBusyServerIsAskedAgain(_ status: Int) async throws {
+    let phone = try await Phone()
+    phone.server.busy(Phone.big, status, status)
+    await phone.download.start()
+    try await phone.download.reaches("ready") { $0.isReady }
+    #expect(phone.server.requests.filter { $0.file == Phone.big }.count == 3)
+  }
+
+  /// iOS drops what it had of a file when a resume is answered so, and the file is fetched whole.
+  @Test func aBusyAnswerToAResumeStillFinishes() async throws {
+    let phone = try await Phone()
+    phone.server.hold(Phone.big, after: Phone.part)
+    await phone.download.start()
+    try await phone.download.reaches("part of the big file") { $0.received >= Phone.someOfBig }
+    await phone.download.pause()
+
+    phone.server.letGo()
+    phone.server.busy(Phone.big, 503)
+    await phone.download.resume()
+    try await phone.download.reaches("ready") { $0.isReady }
+  }
+
+  /// Still busy after every try: it says so, and Try again fetches it.
+  @Test func aServerThatStaysBusyIsGivenUpOn() async throws {
+    let phone = try await Phone()
+    phone.server.busy(Phone.big, 503, 503, 503, 503)
+    await phone.download.start()
+    try await phone.download.reaches("failed") { $0 == .failed }
+    #expect(phone.server.requests.filter { $0.file == Phone.big }.count == 4)
+
+    await phone.download.start()
+    try await phone.download.reaches("ready") { $0.isReady }
+  }
+
   @Test func tooLittleRoomAsksTheServerForNothing() async throws {
     let phone = try await Phone(freeSpace: 1000)
     await phone.download.start()

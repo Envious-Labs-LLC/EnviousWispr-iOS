@@ -62,11 +62,15 @@ struct DictionaryView: View {
               WordView(record: record, words: words)
             } label: {
               VStack(alignment: .leading, spacing: 2) {
-                // One word shrinks to stay whole: a hyphen here would look like part of it.
-                let isOneWord = !record.word.contains(where: \.isWhitespace)
-                Text(verbatim: record.word)
-                  .lineLimit(isOneWord ? 1 : nil)
-                  .minimumScaleFactor(isOneWord ? 0.4 : 1)
+                // Smaller before broken: a hyphen here would look like part of the word. Only one
+                // too long for the smallest of these wraps, so that none is ever cut off.
+                ViewThatFits(in: .horizontal) {
+                  wholeWord(record.word, atMost: .accessibility5)
+                  wholeWord(record.word, atMost: .accessibility3)
+                  wholeWord(record.word, atMost: .accessibility1)
+                  wholeWord(record.word, atMost: .xxxLarge)
+                  Text(verbatim: record.word)
+                }
                 if !record.aliases.isEmpty {
                   Text("Instead of \(record.aliases.formatted(.list(type: .or)))")
                     .font(.footnote).foregroundStyle(Color(Palette.secondaryText))
@@ -80,6 +84,11 @@ struct DictionaryView: View {
       }
     }
     .contentMargins(.top, 8, for: .scrollContent)
+  }
+
+  private func wholeWord(_ word: String, atMost size: DynamicTypeSize) -> some View {
+    // The font is named here, or the row's own ignores the limit.
+    Text(verbatim: word).font(.body).lineLimit(1).dynamicTypeSize(...size)
   }
 
   private var about: some View {

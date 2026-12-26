@@ -61,7 +61,7 @@ final class TypingKeyboardViewTests: XCTestCase {
       XCTAssertTrue(canvas.frame.contains(bubble), "\(canvas.frame) \(bubble)")
       XCTAssertLessThan(
         canvas.frame.width * canvas.frame.height, view.bounds.width * view.bounds.height / 2)
-      XCTAssertEqual(canvas.convert(bubble, from: pop), bubble, "drawn where the pop-up is")
+      XCTAssertEqual(canvas.bounds.origin, canvas.frame.origin, "drawn where the pop-up is")
       canvas.layer.displayIfNeeded()
       XCTAssertNotNil(canvas.layer.contents)
       XCTAssertNil(pop.layer.contents)

@@ -144,10 +144,11 @@ import UniformTypeIdentifiers
       _ = await AVAudioApplication.requestRecordPermission()
     }
     guard !session.isRecording else { return }
-    self.isFromOutside = isFromOutside
     if session.unfinishedAudio != nil {
+      // The same recording again, so it keeps where it came from.
       session.retry()
     } else {
+      self.isFromOutside = isFromOutside
       session.start(locale: DictationSetup.choice.current)
     }
   }

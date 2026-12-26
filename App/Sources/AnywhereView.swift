@@ -52,7 +52,7 @@ struct AnywhereView: View {
     Card {
       if !textSize.isAccessibilitySize { ActionButtonDrawing() }
       heading("Action button")
-      Text("The quickest way: one press, and the app you are in stays as it is.")
+      Text("The quickest way: press and hold, and the app you are in stays as it is.")
         .font(.subheadline)
         .foregroundStyle(Color(Palette.secondaryText))
       Steps([
@@ -85,7 +85,7 @@ struct AnywhereView: View {
 
   @ViewBuilder private var tryIt: some View {
     if !dictation.hasWorkedFromOutside {
-      Text("Press it now to try it.")
+      Text("Try it now.")
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(Color(Palette.accent))
         .padding(.top, 4)

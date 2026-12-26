@@ -137,6 +137,14 @@ actor EG1Engine {
     return built != nil
   }
 
+  private func publish(_ mark: EG1Folders.PreparedMark, since stamp: Int) -> Bool {
+    beforeCommit()
+    return shared.withLock { shared in
+      guard shared.stops == stamp, !Task.isCancelled else { return false }
+      return (try? folders.commitMark(mark)) != nil
+    }
+  }
+
   /// Makes the model's copy, once for each model and engine, and proves that it answers. Only
   /// while the app is on screen: it takes the most memory of all, and iOS may stop an app off
   /// screen in the middle of it. True when the model is ready.
@@ -166,13 +174,9 @@ actor EG1Engine {
         until: .now + .seconds(60), since: stamp)
       guard self.stamp == stamp, !Task.isCancelled else { return false }
       if proves(answer) {
-        guard let mark = try? folders.prepareReadyMark(for: folder) else { return false }
-        beforeCommit()
-        let committed = shared.withLock { shared in
-          guard shared.stops == stamp, !Task.isCancelled else { return false }
-          return (try? folders.commitMark(mark)) != nil
-        }
-        guard committed else { return false }
+        guard let mark = try? folders.prepareReadyMark(for: folder),
+          publish(mark, since: stamp)
+        else { return false }
         loaded = model
         loadedFrom = folder
         rest()
@@ -182,12 +186,7 @@ actor EG1Engine {
     guard self.stamp == stamp, !Task.isCancelled,
       let failedMark = try? folders.prepareFailedMark(for: folder)
     else { return false }
-    beforeCommit()
-    _ = shared.withLock { shared in
-      guard shared.stops == stamp, !Task.isCancelled else { return false }
-      try? folders.commitMark(failedMark)
-      return true
-    }
+    _ = publish(failedMark, since: stamp)
     return false
   }
 

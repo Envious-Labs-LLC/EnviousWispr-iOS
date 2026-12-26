@@ -154,8 +154,9 @@ struct EG1StageBenchmarkTests {
   @Test(.enabled(if: stageName == "cold_prep"))
   func coldPrepOnly() async throws {
     let (_, polish, folders, modelURL) = try setupEngine()
+    try #require(!polish.isReady, "Use a fresh EG1_CACHE for a cold run")
     print(sampleMemory().line("pre_work"))
-    #expect(await polish.prepare())
+    try #require(await polish.prepare())
     let atReturn = sampleMemory()
     print(atReturn.line("cold_prep_return"))
     print(
@@ -172,8 +173,9 @@ struct EG1StageBenchmarkTests {
   @Test(.enabled(if: stageName == "cold_to_polish"))
   func coldToFirstPolish() async throws {
     let (_, polish, _, _) = try setupEngine()
+    try #require(!polish.isReady, "Use a fresh EG1_CACHE for a cold run")
     print(sampleMemory().line("pre_work"))
-    #expect(await polish.prepare())
+    try #require(await polish.prepare())
     print(sampleMemory().line("prepare_return"))
 
     let peakSample = Mutex(sampleMemory().physFootprint)
@@ -207,10 +209,8 @@ struct EG1StageBenchmarkTests {
   @Test(.enabled(if: stageName == "twenty"))
   func twentyDictations() async throws {
     let (_, polish, _, _) = try setupEngine()
+    try #require(polish.isReady, "Pre-warm EG1_CACHE before running warm stage")
     print(sampleMemory().line("pre_work"))
-    if !polish.isReady {
-      #expect(await polish.prepare())
-    }
     let samples = [
       "um please send the invoice before five pm",
       "hey alex can we move our call to four oclock today",
@@ -290,12 +290,10 @@ struct EG1StageBenchmarkTests {
       guard !trimmed.isEmpty else { return nil }
       return try decoder.decode(QualityCase.self, from: Data(trimmed.utf8))
     }
-    #expect(!cases.isEmpty)
+    try #require(!cases.isEmpty)
 
+    try #require(engine.isReady, "Pre-warm EG1_CACHE before running warm stage")
     print(sampleMemory().line("pre_work"))
-    if !engine.isReady {
-      #expect(await engine.prepare())
-    }
     let stamp = engine.stamp
     #expect(await engine.load(since: stamp))
     print(sampleMemory().line("warm_after_load"))

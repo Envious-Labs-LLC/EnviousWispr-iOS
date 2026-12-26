@@ -21,6 +21,14 @@ import Testing
     let values = try phone.download.root.resourceValues(forKeys: [.isExcludedFromBackupKey])
     #expect(values.isExcludedFromBackup == true)
     #expect(try phone.inRoot() == [Phone.revision])
+    // A locked iPhone can read it, once it has been unlocked after starting.
+    let kept = [phone.download.root, folder] + phone.files.keys.map { folder.appending(path: $0) }
+    for url in kept {
+      let protection = try FileManager.default.attributesOfItem(atPath: url.path)[.protectionKey]
+      #expect(
+        protection as? FileProtectionType == .completeUntilFirstUserAuthentication,
+        "\(url.lastPathComponent)")
+    }
   }
 
   @Test func aFileThatDoesNotMatchIsThrownAway() async throws {
@@ -137,6 +145,85 @@ import Testing
     #expect(!phone.download.hasFiles)
   }
 
+  /// What iOS hands back may be shut while the iPhone is locked. It is opened up where it lands.
+  @Test func aHandedBackFileCanBeReadWhileLocked() throws {
+    let file = Model.File(name: "weights", bytes: 1, sha256: "")
+    let store = ModelStore(
+      model: Model(
+        folder: "m", revision: "r", server: URL(filePath: "/"), files: [file],
+        workingCopyBytes: 0, spareBytes: 0),
+      root: URL.temporaryDirectory.appending(path: "locked-\(UUID().uuidString)"))
+    defer { store.delete(store.root) }
+    try store.makePartFolder()
+    let handedBack = store.root.appending(path: "download.tmp")
+    try Data("x".utf8).write(to: handedBack)
+    try FileManager.default.setAttributes(
+      [.protectionKey: FileProtectionType.complete], ofItemAtPath: handedBack.path)
+
+    try store.takeIn(handedBack, as: file)
+
+    let protection = try FileManager.default.attributesOfItem(
+      atPath: store.arrived(file).path)[.protectionKey]
+    #expect(protection as? FileProtectionType == .completeUntilFirstUserAuthentication)
+  }
+
+  /// A tap that finds no room leaves a pause in place, so that nothing starts by itself later.
+  @Test func noRoomLeavesAPausedDownloadPaused() async throws {
+    let phone = try await Phone()
+    phone.server.hold(Phone.big, after: Phone.part)
+    await phone.download.start()
+    try await phone.download.reaches("part of the big file") { $0.received >= Phone.part }
+    await phone.download.pause()
+    let asked = phone.server.requests.count
+
+    phone.freeSpace = 1000
+    let full = phone.launchedAgain()
+    await full.resume()
+    await full.start()
+    guard case .notEnoughSpace = full.state else {
+      Issue.record("Not told about the room: \(full.state)")
+      return
+    }
+    await full.open()
+    guard case .paused = full.state else {
+      Issue.record("Went on without room: \(full.state)")
+      return
+    }
+    #expect(phone.server.requests.count == asked)
+  }
+
+  /// A download that was going on when the room ran out does not ask for more.
+  @Test func aNewLaunchWithoutRoomSaysSoAndAsksForNothing() async throws {
+    let phone = try await Phone()
+    phone.server.lose(Phone.big)
+    await phone.download.start()
+    try await phone.download.reaches("failed") { $0 == .failed }
+    // As if the app had been ended mid-way: nothing says to stop.
+    try FileManager.default.removeItem(
+      at: phone.download.root.appending(path: "\(Phone.revision).part/failed"))
+    let asked = phone.server.requests.count
+
+    phone.freeSpace = 1000
+    let later = phone.launchedAgain()
+    await later.open()
+
+    guard case .notEnoughSpace = later.state else {
+      Issue.record("Not told about the room: \(later.state)")
+      return
+    }
+    #expect(phone.server.requests.count == asked)
+  }
+
+  /// A server that cuts off and will not go on from there is given up on.
+  @Test func aLineThatAlwaysDropsIsGivenUpOn() async throws {
+    let phone = try await Phone()
+    phone.server.alwaysDrop(Phone.big, after: Phone.part)
+    await phone.download.start()
+    try await phone.download.reaches("failed") { $0 == .failed }
+    // Asked again, and not for ever.
+    #expect((4..<10).contains(phone.server.requests.filter { $0.file == Phone.big }.count))
+  }
+
   @Test func aMissingFileSaysTheDownloadDidNotFinish() async throws {
     let phone = try await Phone()
     phone.server.lose(Phone.big)
@@ -219,7 +306,8 @@ import Testing
   let configurations = Configurations()
   let home: URL
   private let model: Model
-  private let freeSpace: Int64
+  /// What a launch after this is told.
+  var freeSpace: Int64
   private(set) var download: ModelDownload!
 
   init(on path: NetworkPath = NetworkPath(), freeSpace: Int64 = 1 << 40) async throws {

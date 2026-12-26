@@ -91,6 +91,8 @@ import Observation
   @ObservationIgnored private var tasks: [String: URLSessionDownloadTask] = [:]
   @ObservationIgnored private var received: [String: Int64] = [:]
   @ObservationIgnored private var tries: [String: Int] = [:]
+  /// How far each file has ever got since `tries` was last forgotten.
+  @ObservationIgnored private var furthest: [String: Int64] = [:]
   @ObservationIgnored private var path: NetworkPath?
   @ObservationIgnored private var pathWatch: Task<Void, Never>?
   @ObservationIgnored private var line: Task<Void, Never>?
@@ -148,10 +150,7 @@ import Observation
       guard !self.isRemoving else { return }
       self.store.discardBrokenModel()
       guard !self.store.isReady else { return self.update() }
-      self.store.clear(.paused)
-      self.store.clear(.cellular)
-      self.store.clear(.failed)
-      await self.begin()
+      await self.begin(clearing: [.paused, .cellular, .failed])
     }
   }
 
@@ -167,12 +166,7 @@ import Observation
   public func resume() async {
     await inTurn {
       guard !self.isRemoving, self.store.has(.paused) else { return }
-      if let shortage = self.shortage() {
-        self.state = shortage
-        return
-      }
-      self.store.clear(.paused)
-      await self.begin()
+      await self.begin(clearing: [.paused])
     }
   }
 
@@ -183,7 +177,7 @@ import Observation
       self.store.set(.cellular)
       self.store.clear(.paused)
       await self.stopTasks()
-      self.startMissing()
+      await self.startMissing()
       self.update()
     }
   }
@@ -200,7 +194,7 @@ import Observation
       await release()
       await Self.delete(self.store.setAside())
       self.received = [:]
-      self.tries = [:]
+      self.forgetTries()
       self.stopWatching()
       self.state = .notDownloaded
       self.isRemoving = false
@@ -228,19 +222,21 @@ import Observation
 
   // MARK: Downloading
 
-  /// Checks for room before the server is asked for anything, then downloads.
-  private func begin() async {
+  /// Checks for room before the server is asked for anything, then downloads. Without room,
+  /// what the download remembers stays as it was.
+  private func begin(clearing markers: [ModelStore.Marker]) async {
     if let shortage = shortage() {
       state = shortage
       return
     }
+    markers.forEach(store.clear)
     do {
       try store.makePartFolder()
     } catch {
       state = .failed
       return
     }
-    tries = [:]
+    forgetTries()
     await carryOn()
     update()
   }
@@ -252,7 +248,7 @@ import Observation
     // A pause or a failure that the app was ended in the middle of.
     if store.has(.paused) || store.has(.failed) { await stopTasks() }
     await checkArrived()
-    startMissing()
+    await startMissing()
   }
 
   private var sessionNames: [String] {
@@ -289,11 +285,15 @@ import Observation
     }
   }
 
-  private func startMissing() {
+  /// The only place a download task is made: after a tap, a new launch, a change of network or a
+  /// stopped file.
+  private func startMissing() async {
     guard store.exists(store.part), !store.has(.paused), !store.has(.failed) else { return }
+    let missing = model.files.filter { !isDone($0) && tasks[$0.name] == nil }
+    if !missing.isEmpty, shortage() != nil { return await fail(.space) }
     watchNetwork()
     let name = store.has(.cellular) ? sessionNames[1] : sessionNames[0]
-    for file in model.files where !isDone(file) && tasks[file.name] == nil {
+    for file in missing {
       let task: URLSessionDownloadTask
       if let data = store.resumeData(of: file) {
         task = session(name).downloadTask(withResumeData: data)
@@ -357,7 +357,10 @@ import Observation
       guard tasks[name] === task else { return }
       let shown = receivedBytes / 1_000_000
       received[name] = bytes
-      tries[name] = 0
+      if bytes > furthest[name, default: 0] {
+        furthest[name] = bytes
+        tries[name] = 0
+      }
       if receivedBytes / 1_000_000 != shown { update() }
     case .arrived:
       guard !isRemoving, store.exists(store.part) else { return }
@@ -402,12 +405,8 @@ import Observation
       store.forgetResume(of: file)
       received[file.name] = 0
     }
-    if let free = environment.freeSpace(),
-      free < model.downloadBytes - receivedBytes + model.spareBytes
-    {
-      await fail(.space)
-    } else if stop.endedByIOS {
-      startMissing()
+    if stop.endedByIOS {
+      await startMissing()
     } else if path?.isOnline != false {
       await tryAgain(file)
     }
@@ -422,10 +421,15 @@ import Observation
     Task { [weak self] in
       try? await Task.sleep(for: delay)
       await self?.inTurn {
-        self?.startMissing()
+        await self?.startMissing()
         self?.update()
       }
     }
+  }
+
+  private func forgetTries() {
+    tries = [:]
+    furthest = [:]
   }
 
   private func fail(_ failure: Failure) async {
@@ -506,8 +510,8 @@ import Observation
           guard let self, self.pathWatch != nil else { return }
           self.path = path
           if path.isOnline {
-            self.tries = [:]
-            self.startMissing()
+            self.forgetTries()
+            await self.startMissing()
           }
           self.update()
         }

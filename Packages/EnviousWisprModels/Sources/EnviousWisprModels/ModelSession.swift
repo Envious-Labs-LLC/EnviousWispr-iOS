@@ -60,8 +60,7 @@ final class ModelSessionDelegate: NSObject, URLSessionDownloadDelegate {
       return
     }
     do {
-      store.delete(store.arrived(file))
-      try FileManager.default.moveItem(at: location, to: store.arrived(file))
+      try store.takeIn(location, as: file)
       events.yield(.arrived(file: file.name))
     } catch {
       events.yield(.stopped(downloadTask, file: file.name, Stop()))

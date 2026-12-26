@@ -31,6 +31,24 @@ struct ModelStore: Sendable {
 
   func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
+  /// The model must be readable while the iPhone is locked, after its first unlock: a dictation
+  /// started by the Action button uses it there.
+  private static var protection: [FileAttributeKey: Any] {
+    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+  }
+
+  /// Takes over a file iOS has just handed back, in the background too.
+  func takeIn(_ handedBack: URL, as file: Model.File) throws {
+    delete(arrived(file))
+    try FileManager.default.moveItem(at: handedBack, to: arrived(file))
+    protect(arrived(file))
+  }
+
+  /// A moved file keeps the protection it had where it was, so each one is set where it lands.
+  private func protect(_ url: URL) {
+    try? FileManager.default.setAttributes(Self.protection, ofItemAtPath: url.path)
+  }
+
   /// All the files at their listed sizes. Their fingerprints were checked before the folder got its
   /// name, and are not checked again.
   var isReady: Bool {
@@ -69,6 +87,8 @@ struct ModelStore: Sendable {
   /// Makes the folder for a download and leaves the whole model out of iPhone backups.
   func makePartFolder() throws {
     try FileManager.default.createDirectory(at: part, withIntermediateDirectories: true)
+    protect(root)
+    protect(part)
     leaveOutOfBackups()
   }
 

@@ -15,6 +15,7 @@ final class TestServer: @unchecked Sendable {
   private var files: [String: Data]
   private var held: [String: Int] = [:]
   private var dropped: [String: Int] = [:]
+  private var alwaysDropped: [String: Int] = [:]
   private var missing: Set<String> = []
   private var log: [Request] = []
   private var connections: [NWConnection] = []
@@ -48,6 +49,8 @@ final class TestServer: @unchecked Sendable {
   func letGo() { queue.sync { held = [:] } }
   /// Sends the first bytes of a file and then drops the line, once.
   func drop(_ file: String, after bytes: Int) { queue.sync { dropped[file] = bytes } }
+  /// Drops the line every time, and answers a ranged request with the whole file again.
+  func alwaysDrop(_ file: String, after bytes: Int) { queue.sync { alwaysDropped[file] = bytes } }
   func lose(_ file: String) { queue.sync { _ = missing.insert(file) } }
   func find(_ file: String) { queue.sync { _ = missing.remove(file) } }
   func replace(_ file: String, with data: Data) { queue.sync { files[file] = data } }
@@ -81,16 +84,17 @@ final class TestServer: @unchecked Sendable {
       connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
       return
     }
-    let start = min(from ?? 0, data.count)
-    var head = from == nil ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 206 Partial Content\r\n"
+    let ranged = alwaysDropped[file] == nil ? from : nil
+    let start = min(ranged ?? 0, data.count)
+    var head = ranged == nil ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 206 Partial Content\r\n"
     head += "Content-Length: \(data.count - start)\r\n"
-    if from != nil {
+    if ranged != nil {
       head += "Content-Range: bytes \(start)-\(data.count - 1)/\(data.count)\r\n"
     }
     head += "Accept-Ranges: bytes\r\nETag: \"\(file)-1\"\r\n"
     head += "Last-Modified: Thu, 01 Jan 2026 00:00:00 GMT\r\nConnection: close\r\n\r\n"
     var body = Data(data.dropFirst(start))
-    let dropAfter = dropped.removeValue(forKey: file)
+    let dropAfter = alwaysDropped[file] ?? dropped.removeValue(forKey: file)
     let limit = dropAfter ?? held[file]
     if let limit { body = Data(body.prefix(limit)) }
     connection.send(

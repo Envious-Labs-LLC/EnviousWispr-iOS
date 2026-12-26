@@ -132,6 +132,8 @@ public enum DownloadProblem: Equatable, Sendable {
       }
     }
     for id in downloaded { problems[id] = nil }
+    // The others may have been removed before Apple had named the iPhone's language.
+    if let iPhone { choice.follow(iPhone) }
     self.iPhone = iPhone
     self.supported = supported
     self.downloaded = downloaded
@@ -194,10 +196,6 @@ public enum DownloadProblem: Equatable, Sendable {
     choice.remove(locale, iPhone: iPhone)
     reread()
     await refresh()
-    // Only now may Apple have named the iPhone's language, which alone is not a pick.
-    guard removed.contains(locale.bcp47) else { return }
-    choice.remove(locale, iPhone: iPhone)
-    reread()
   }
 
   /// Reads the saved choice again, without asking Apple anything: the keyboard may have switched.

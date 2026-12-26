@@ -236,6 +236,16 @@ private final class FakeLanguages: SpeechLanguageSource {
     #expect(saved.choice().languages.isEmpty, "it follows the iPhone again")
   }
 
+  /// The app was closed after a removal, before Apple had named the iPhone's language.
+  @Test func theIPhonesLanguageAloneIsNoLongerAPickAfterAStart() async {
+    saved.choice().add(english)
+    let list = list(FakeLanguages())
+    await list.refresh()
+    #expect(saved.choice().languages.isEmpty)
+    #expect(list.yours.map(\.bcp47) == ["en-US"])
+    #expect(!list.canRemove)
+  }
+
   @Test func asksToDownloadTheIPhonesLanguage() async {
     let source = FakeLanguages()
     let list = list(source, iPhone: spanish)

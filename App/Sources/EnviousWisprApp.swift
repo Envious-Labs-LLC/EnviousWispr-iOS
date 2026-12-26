@@ -1,12 +1,20 @@
 import AppIntents
 import EnviousWisprModels
 import SwiftUI
+#if targetEnvironment(simulator) && DEBUG
+  import EnviousWisprDictation
+#endif
 
 @main struct EnviousWisprApp: App {
   /// Also runs when the Action button or Control Center starts the app without showing it.
   init() {
     #if targetEnvironment(simulator)
       FocusLog.watch()
+      #if DEBUG
+        if let shared = UserDefaults(suiteName: appGroup) {
+          SimulatorSpeechScript.loadFromProcess(into: shared)
+        }
+      #endif
     #endif
     AppDictation.shared.prepare()
     OnDevicePolish.start()

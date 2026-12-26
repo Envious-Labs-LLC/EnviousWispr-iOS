@@ -18,6 +18,10 @@ extension PolishProblem {
   /// What happened and, where the person can do something about it, what. Short enough for the
   /// strip above the keys.
   var explanation: String {
+    guard case .company(let provider) = source else {
+      return reason == .timedOut
+        ? String(localized: "EG-1 took too long.") : String(localized: "EG-1 was not ready.")
+    }
     let name = provider.name
     return switch reason {
     case .apiKeyMissing, .apiKeyUnreadable:

@@ -1,10 +1,19 @@
 import EnviousWisprCore
 import Foundation
 
+/// EG-1, the model on this iPhone, as the person's choice. Only the app writes it.
+public enum OnDeviceChoice: String, Sendable {
+  /// Chosen, but not ready yet. A company chosen before goes on polishing until EG-1 takes over.
+  case waiting
+  /// EG-1 polishes, and no company gets the words. It never goes back by itself.
+  case on
+}
+
 /// What the person chose for AI polish. The app writes it and the keyboard reads it for each
 /// dictation. Keys are in the Keychain, never here.
 public struct PolishSettings {
   private static let providerKey = "polish.provider"
+  private static let onDeviceKey = "polish.eg1"
 
   private let defaults: UserDefaults
 
@@ -16,10 +25,27 @@ public struct PolishSettings {
     self.init(defaults: defaults)
   }
 
-  /// Nil while AI polish is off.
+  /// The company whose key the person chose, or nil. While `onDevice` is on it polishes nothing,
+  /// and is only remembered. Choosing another company, or Off, also leaves EG-1. Writing back the
+  /// saved one changes nothing, as a page does while it loads: that must never end EG-1.
   public var provider: CloudPolishProvider? {
     get { defaults.string(forKey: Self.providerKey).flatMap(CloudPolishProvider.init) }
-    nonmutating set { defaults.set(newValue?.rawValue, forKey: Self.providerKey) }
+    nonmutating set {
+      guard newValue != provider else { return }
+      save(provider: newValue, onDevice: nil)
+    }
+  }
+
+  public var onDevice: OnDeviceChoice? {
+    defaults.string(forKey: Self.onDeviceKey).flatMap(OnDeviceChoice.init)
+  }
+
+  /// The company is written first and EG-1 last, and `chosenModel` reads them the other way round,
+  /// so that the keyboard, which reads in another process, never finds a company that was only
+  /// being remembered.
+  public func save(provider: CloudPolishProvider?, onDevice: OnDeviceChoice?) {
+    defaults.set(provider?.rawValue, forKey: Self.providerKey)
+    defaults.set(onDevice?.rawValue, forKey: Self.onDeviceKey)
   }
 
   /// Nobody's model is swapped. One still on the list is sent with the list's settings of today,
@@ -43,10 +69,12 @@ public struct PolishSettings {
     defaults.set(allowed, forKey: Self.allowedKey(provider))
   }
 
-  /// What a dictation is polished with. There is no default model, and nothing goes to a company
-  /// without a yes: until both are there, words are typed without AI polish.
+  /// The company model that polishes, or nil. There is no default model, and nothing goes to a
+  /// company without a yes: until both are there, words are typed without AI polish.
   public var chosenModel: CloudPolishModel? {
-    provider.flatMap { isAllowed($0) ? model(for: $0) : nil }
+    // Read in this order: see `save`.
+    guard onDevice != .on else { return nil }
+    return provider.flatMap { isAllowed($0) ? model(for: $0) : nil }
   }
 
   private static func allowedKey(_ provider: CloudPolishProvider) -> String {

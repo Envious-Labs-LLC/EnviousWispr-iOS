@@ -175,7 +175,7 @@ final class StuckPolisher: TextPolishing {
     #expect(await eventually { self.session.phase == .idle })
     #expect(typed == ["We all met tuesday."])
     #expect(session.polishProblem?.reason == reason)
-    #expect(session.polishProblem?.provider == .claude)
+    #expect(session.polishProblem?.source == .company(.claude))
 
     dictate()
     #expect(session.polishProblem == nil, "the next dictation starts with a clean slate")
@@ -391,6 +391,40 @@ struct PolishSettingsTests {
     #expect(result.fallbackReason == .cancelled)
   }
 
+  /// The table of the saved choice: a company is polishing until EG-1 takes over, and from then on
+  /// it is only remembered. The keyboard reads `chosenModel`.
+  @Test func whileEG1IsOnNoCompanyModelIsChosen() throws {
+    let name = "polish-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let settings = PolishSettings(defaults: defaults)
+    let model = try #require(CloudPolishModel.choices(for: .openAI).first)
+    settings.provider = .openAI
+    settings.choose(model, for: .openAI)
+    settings.allow(true, for: .openAI)
+    #expect(settings.onDevice == nil)
+
+    settings.save(provider: .openAI, onDevice: .waiting)
+    #expect(settings.chosenModel == model)
+
+    settings.save(provider: .openAI, onDevice: .on)
+    #expect(settings.chosenModel == nil)
+    #expect(PolishSettings(defaults: defaults).chosenModel == nil)
+    #expect(settings.provider == .openAI)
+
+    // The page writes the saved company back as it loads. That is not a choice.
+    settings.provider = .openAI
+    #expect(settings.onDevice == .on)
+
+    // Choosing another company, or Off, also leaves EG-1.
+    for other in [CloudPolishProvider.claude, nil] {
+      settings.save(provider: .openAI, onDevice: .on)
+      settings.provider = other
+      #expect(settings.onDevice == nil)
+      #expect(settings.provider == other)
+    }
+  }
+
   /// The bytes the app saved for models since taken off the list.
   @Test(arguments: [
     (
@@ -452,7 +486,18 @@ struct PolishSettingsTests {
   ])
   func onlyProblemsWorthTellingAreTold(reason: CloudPolishFallbackReason?, isTold: Bool) {
     let result = CloudPolishResult(text: "", didPolish: reason == nil, fallbackReason: reason)
-    #expect((PolishProblem(provider: .gemini, result: result) != nil) == isTold)
+    #expect((PolishProblem(source: .company(.gemini), result: result) != nil) == isTold)
+  }
+
+  @Test(arguments: [
+    (CloudPolishFallbackReason?.none, false), (.cancelled, false), (.outputRejected, false),
+    (.timedOut, true), (.modelUnavailable, true), (.badRequest, false),
+  ])
+  func ofTheModelOnThisIPhoneOnlySlowOrNotReadyIsTold(
+    reason: CloudPolishFallbackReason?, isTold: Bool
+  ) {
+    let result = CloudPolishResult(text: "", didPolish: reason == nil, fallbackReason: reason)
+    #expect((PolishProblem(source: .thisIPhone, result: result) != nil) == isTold)
   }
 
   @Test func modelsHaveReadableNames() {

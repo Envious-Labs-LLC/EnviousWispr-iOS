@@ -3,8 +3,9 @@ import Foundation
 
 /// A model that polishes on this iPhone: the text stays on it, and the person's own key is not used.
 public protocol OnDevicePolishing: Sendable {
-  /// Whether it can polish now. A dictation asks as it starts, so the answer must be quick.
-  var isReady: Bool { get }
+  /// Whether the person chose it and it took over. A dictation asks as it starts, so the answer
+  /// must be quick. A chosen model that cannot polish says so when asked, and no company is asked.
+  @MainActor var isChosen: Bool { get }
   func polish(_ text: String, locale: Locale) async -> CloudPolishResult
 }
 
@@ -18,15 +19,15 @@ extension OnDevicePolishing {
   }
 }
 
-/// What polishes a dictation: the model on this iPhone when it is ready, or else the company the
+/// What polishes a dictation: the model on this iPhone when it is chosen, or else the company the
 /// person chose for their own key. Nothing else gets the words.
 enum PolishChoice {
   case off
   case onDevice(any OnDevicePolishing)
   case cloud(any TextPolishing, CloudPolishModel)
 
-  init(_ onDevice: (any OnDevicePolishing)?, _ polisher: (any TextPolishing)?) {
-    if let onDevice, onDevice.isReady {
+  @MainActor init(_ onDevice: (any OnDevicePolishing)?, _ polisher: (any TextPolishing)?) {
+    if let onDevice, onDevice.isChosen {
       self = .onDevice(onDevice)
     } else if let polisher, let model = polisher.chosenModel {
       self = .cloud(polisher, model)

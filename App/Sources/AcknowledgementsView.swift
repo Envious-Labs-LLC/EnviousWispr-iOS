@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The licences of the code and data the keyboard is built from.
+/// The licences of the code and data the app and keyboard are built from.
 struct AcknowledgementsView: View {
   private let blocks = Self.blocks()
 

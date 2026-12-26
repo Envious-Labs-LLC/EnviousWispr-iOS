@@ -3,7 +3,10 @@ import SwiftUI
 
 @main struct EnviousWisprApp: App {
   /// Also runs when the Action button or Control Center starts the app without showing it.
-  init() { AppDictation.shared.prepare() }
+  init() {
+    AppDictation.shared.prepare()
+    OnDevicePolish.start()
+  }
 
   var body: some Scene {
     WindowGroup { SetupView() }

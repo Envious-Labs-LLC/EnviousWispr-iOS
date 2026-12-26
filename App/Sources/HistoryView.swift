@@ -7,7 +7,8 @@ struct HistoryView: View {
   @Environment(\.scenePhase) private var scenePhase
   @State private var past = PastDictations(
     history: DictationHistory(appGroup: appGroup), speech: DictationSetup.speech,
-    cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher)
+    cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher,
+    onDevice: OnDevicePolish.model)
   @State private var search = ""
   @State private var isDeletingAll = false
   @State private var couldNotDelete = false
@@ -175,7 +176,7 @@ private struct PastDictationView: View {
         copied = item.displayText
       }
       if item.canBeWrittenAgain {
-        again(DictationSetup.polisher.chosenModel == nil ? "Write again" : "Polish again") {
+        again(past.polishes ? "Polish again" : "Write again") {
           let before = item.displayText
           let problem = await past.writeAgain(item)
           let after = past.all?.first { $0.id == id }?.displayText

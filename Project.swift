@@ -30,6 +30,8 @@ let project = Project(
   packages: [
     .local(path: "Packages/EnviousWisprCore"),
     .local(path: "Packages/EnviousWisprDictation"),
+    // Run scripts/build-mnn.sh first: it builds the engine this package links.
+    .local(path: "Packages/EnviousWisprEG1"),
     .local(path: "Packages/EnviousWisprKeyboardKit"),
   ],
   settings: .settings(base: settings),
@@ -62,7 +64,12 @@ let project = Project(
         .target(name: "EnviousWisprWidgets"),
         .package(product: "EnviousWisprCore"),
         .package(product: "EnviousWisprDictation"),
-      ]
+        .package(product: "EnviousWisprEG1"),
+      ],
+      // The model's engine is loaded when first used, never as the app launches.
+      settings: .settings(base: [
+        "OTHER_LDFLAGS": ["$(inherited)", "-Wl,-delay_framework,MNN"]
+      ])
     ),
     .target(
       name: "EnviousWisprKeyboard",

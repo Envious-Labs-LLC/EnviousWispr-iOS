@@ -1,5 +1,6 @@
 import EnviousWisprCore
 import EnviousWisprDictation
+import EnviousWisprEG1
 import EnviousWisprModels
 import SwiftUI
 
@@ -66,8 +67,8 @@ struct EG1SetupCard: View {
   @ViewBuilder private var content: some View {
     if choice.choice == nil {
       offer
-    } else if choice.couldNotStart {
-      ModelProblem(words: EG1Words.couldNotStart)
+    } else if let trouble = choice.trouble {
+      ModelProblem(words: EG1Words.couldNotStart(trouble))
       Button("Try again") { Task { await choice.tryAgain() } }.buttonStyle(.second)
     } else {
       switch download.state {
@@ -164,13 +165,16 @@ enum EG1Words {
       ?? String(localized: "Until EG-1 is ready, your words are tidied, not polished.")
   }
 
-  static var couldNotStart: String {
-    guard let company = keyInUse else {
+  static func couldNotStart(_ trouble: EG1Choice.Trouble) -> String {
+    switch trouble {
+    case .tidiedOnly:
       return String(
         localized: "EG-1 could not start on this iPhone, so your words are tidied, not polished.")
+    case .keyPolishes(let provider):
+      let company = provider.name
+      return String(
+        localized: "EG-1 could not start on this iPhone. Your \(company) key keeps polishing.")
     }
-    return String(
-      localized: "EG-1 could not start on this iPhone. Your \(company) key keeps polishing.")
   }
 
   /// Where it polishes, which is everywhere but the keyboard's own microphone.

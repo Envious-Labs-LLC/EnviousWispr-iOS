@@ -277,9 +277,21 @@ private final class FakeLanguages: SpeechLanguageSource {
     let list = list(source, iPhone: spanish)
     await list.refresh()
     #expect(list.need == .download)
+    #expect(list.current.bcp47 == "es-ES")
     #expect(await list.download(spanish))
     #expect(list.need == .nothing)
     #expect(saved.choice().languages.isEmpty, "the iPhone's language alone is not a pick")
+  }
+
+  @Test func showsTheLanguageTheKeyboardSwitchedTo() async {
+    saved.choice().use(spanish, beside: english)
+    let list = list(FakeLanguages(downloaded: [english, spanish]))
+    await list.refresh()
+    #expect(list.current.bcp47 == "es-ES")
+    // The keyboard writes the same settings from its own process.
+    saved.choice().use(english)
+    list.reread()
+    #expect(list.current.bcp47 == "en-US")
   }
 
   @Test func offersTheListWhenAppleCannotWriteTheIPhonesLanguage() async {

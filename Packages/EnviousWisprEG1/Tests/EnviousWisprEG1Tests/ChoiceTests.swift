@@ -16,6 +16,7 @@ private final class FakeEngine: EG1Running {
     var preparations = 0
     var releases = 0
     var stops = 0
+    var keepsFailing = false
   }
   private let state = Mutex(State())
   /// Runs in the middle of a preparation.
@@ -34,6 +35,9 @@ private final class FakeEngine: EG1Running {
       $0.outcome = outcome
     }
   }
+
+  /// Forgetting a failure brings the same one again.
+  func keepFailing() { state.withLock { $0.keepsFailing = true } }
 
   func whilePreparing(_ work: @escaping @MainActor @Sendable () -> Void) {
     during.withLock { $0 = work }
@@ -54,7 +58,7 @@ private final class FakeEngine: EG1Running {
   func forgetFailure() {
     state.withLock {
       if $0.condition == .failed { $0.condition = .unprepared }
-      $0.outcome = .ready
+      $0.outcome = $0.keepsFailing ? .failed : .ready
     }
   }
 
@@ -341,5 +345,64 @@ private final class FakeEngine: EG1Running {
     choice.memoryWarning()
     #expect(phone.engine.stops == 1)
     #expect(choice.choice == .on)
+  }
+
+  @Test(arguments: [CloudPolishProvider.claude, nil])
+  func choosingSomethingElseWhileItIsOnLeavesIt(other: CloudPolishProvider?) async throws {
+    let phone = try Phone()
+    phone.downloaded(prepared: true)
+    let choice = phone.choice()
+    await choice.choose()
+    #expect(choice.isChosen)
+    #expect(phone.settings.chosenModel == nil)
+    choice.choose(other)
+    #expect(choice.choice == nil)
+    #expect(phone.settings.chosenModel == (other == nil ? nil : phone.company))
+    // Its files stay: chosen again, it needs no download.
+    await choice.choose()
+    #expect(choice.isChosen)
+    #expect(phone.files.fetches == 0)
+  }
+
+  /// Its copy cannot be made: what polished before goes on, the page says which, a second try says
+  /// it again, and it can be removed.
+  @Test(arguments: [CloudPolishProvider.claude, nil])
+  func aCopyThatKeepsFailingLeavesTheKeyPolishingAndCanBeRemoved(
+    key: CloudPolishProvider?
+  ) async throws {
+    let phone = try Phone(company: key)
+    phone.downloaded()
+    phone.engine.set(.unprepared, next: .failed)
+    phone.engine.keepFailing()
+    let choice = phone.choice()
+    #expect(choice.trouble == nil)
+    await choice.choose()
+    let left: EG1Choice.Trouble = key.map(EG1Choice.Trouble.keyPolishes) ?? .tidiedOnly
+    #expect(choice.choice == .waiting)
+    #expect(choice.trouble == left)
+    #expect(phone.settings.chosenModel == (key == nil ? nil : phone.company))
+    await choice.tryAgain()
+    #expect(phone.engine.preparations == 2)
+    #expect(choice.trouble == left)
+    await choice.remove()
+    #expect(choice.trouble == nil)
+    #expect(!choice.couldNotStart)
+    #expect(choice.choice == nil)
+    #expect(phone.files.removals == 1)
+    #expect(phone.settings.chosenModel == (key == nil ? nil : phone.company))
+  }
+
+  /// Once it is on, no company gets the words, also when it can no longer start.
+  @Test func onceOnAFailureNeverHandsTheWordsToTheKey() async throws {
+    let phone = try Phone()
+    phone.downloaded(prepared: true)
+    let choice = phone.choice()
+    await choice.choose()
+    #expect(choice.isChosen)
+    phone.engine.set(.unprepared, next: .failed)
+    await choice.takeOver()
+    #expect(choice.isChosen)
+    #expect(choice.trouble == .tidiedOnly)
+    #expect(phone.settings.chosenModel == nil)
   }
 }

@@ -410,7 +410,11 @@ import Testing
 
   @Test func theEndIsAnnouncedAheadAndTheLimitOnlyOnceTheMicrophoneIsOff() async {
     let session = session(FakeSpeech(.success("Long.")), longest: 5, warning: 2)
-    session.deliver = { _ in true }
+    var texts: [String] = []
+    session.deliver = {
+      texts.append($0)
+      return true
+    }
     session.start(locale: english)
     microphone.speak(seconds: 2.5)
     #expect(session.timeLimit == nil)
@@ -428,6 +432,7 @@ import Testing
     session.forgetTimeLimit()
     #expect(session.timeLimit == .reached, "not while it is being written")
     #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["Long."], "what was said up to the limit arrives")
     #expect(session.timeLimit == .reached)
     session.forgetTimeLimit()
     #expect(session.timeLimit == nil)

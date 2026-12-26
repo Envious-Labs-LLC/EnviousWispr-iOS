@@ -24,7 +24,7 @@ expect "shared" .swift-format
 expect "app" THIRD_PARTY_NOTICES.md
 expect "app" mise.toml
 for file in App/Sources/RootView.swift Keyboard/Resources/a.strings Widgets/Shared/a.swift \
-  Shared/Palette.swift UITests/KeyboardTests.swift Project.swift Tuist.swift; do
+  Shared/Palette.swift UITests/EndToEndTests.swift Project.swift Tuist.swift; do
   expect "shared app" "$file"
 done
 expect "shared" Packages/EnviousWisprCore/Tests/EnviousWisprCoreTests/a.swift

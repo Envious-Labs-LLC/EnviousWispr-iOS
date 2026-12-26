@@ -289,7 +289,43 @@ import Observation
 
   /// A dictation the app is working on now, which this process is not.
   public func dictationOfTheApp() async -> LiveDictation? {
-    await journal?.dictationOfTheApp()
+    await journal?.liveDictation(of: .app)
+  }
+
+  /// The saved dictation this process is making now. Nil before its first audio, and when
+  /// another began while this was being read.
+  public func currentDictation() async -> UUID? {
+    let current = run
+    let id = await journal?.currentID()
+    return current == run ? id : nil
+  }
+
+  /// What the other side asked of the dictation going on here, once.
+  public func takeRequest(from requests: OutsideRequests) async -> OutsideRequests.Action? {
+    guard isRecording || isWriting, let id = await currentDictation(), isRecording || isWriting
+    else { return nil }
+    return requests.take(for: id)
+  }
+
+  /// For the app, before it records: a keyboard that is recording is asked to finish instead,
+  /// so that only one microphone is ever on. A keyboard that records is on screen and takes the
+  /// request at once. False when no keyboard records or none answers: then the app records, and
+  /// what a closed keyboard left is brought back as before.
+  public func finishDictationOfTheKeyboard(
+    _ requests: OutsideRequests, tell: () -> Void
+  ) async -> Bool {
+    guard let journal, let live = await journal.liveDictation(of: .keyboard), live.isRecording
+    else { return false }
+    requests.send(.finish, to: live.id)
+    tell()
+    // For about a second.
+    for _ in 0..<20 {
+      do { try await pause(.milliseconds(50)) } catch { break }
+      guard requests.isWaiting(for: live.id), await journal.isStillRecording(live.id) else {
+        return true
+      }
+    }
+    return false
   }
 
   /// They stop being offered only after `type` has put them in a field.

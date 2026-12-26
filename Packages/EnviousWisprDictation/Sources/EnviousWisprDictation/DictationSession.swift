@@ -233,6 +233,7 @@ import Observation
     if unfinishedAudio == nil { journal?.discard() } else { journal?.setAside() }
     audio = Data()
     unfinishedAudio = nil
+    cleanup.rest()
     phase = .idle
   }
 
@@ -456,6 +457,8 @@ import Observation
       if isFirst {
         phase = .listening
         meter = VoiceMeter()
+        // While the person speaks, so that even the shortest dictation finds it ready.
+        Task { [cleanup, locale] in await cleanup.prepare(for: locale) }
       }
       signsSinceAudio = 0
       if audio.isEmpty, !piece.isEmpty {
@@ -513,6 +516,8 @@ import Observation
     let locale = locale
     audio = Data()
     Task {
+      // Ready already, except for a recording tried again, left over or heard in another language.
+      async let ready: Void = cleanup.prepare(for: locale)
       let result: Result<Transcript, any Error>
       do {
         let heard = try await speech.transcribe(recording, locale: locale)
@@ -520,6 +525,9 @@ import Observation
       } catch {
         result = .failure(error)
       }
+      await ready
+      // Unless the person cancelled and already speaks again.
+      if !isRecording { cleanup.rest() }
       guard current == run else { return }
       switch result {
       case .success(let cleaned) where cleaned.text.isEmpty:
@@ -612,6 +620,7 @@ import Observation
     if timeLimit == .near { timeLimit = nil }
     endedByLimit = false
     audio = Data()
+    cleanup.rest()
     phase = .failed(problem)
     if unfinishedAudio == nil { journal?.discard() } else { journal?.fail(problem.rawValue) }
   }

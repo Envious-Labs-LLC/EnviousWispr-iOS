@@ -5,6 +5,7 @@ import SwiftUI
 /// What was dictated last, on the first page.
 struct RecentCard: View {
   @Environment(\.dynamicTypeSize) private var textSize
+  /// The one copied a moment ago.
   @State private var copied: UUID?
   private let past = PastDictations.app
 
@@ -31,6 +32,11 @@ struct RecentCard: View {
         row(item)
       }
     }
+    .task(id: copied) {
+      guard copied != nil else { return }
+      try? await Task.sleep(for: .seconds(2))
+      if !Task.isCancelled { copied = nil }
+    }
   }
 
   private func row(_ item: DictationHistoryItem) -> some View {
@@ -42,7 +48,7 @@ struct RecentCard: View {
           Text(verbatim: item.displayText)
             .lineLimit(textSize.isAccessibilitySize ? 4 : 2)
             .multilineTextAlignment(.leading)
-          Text(item.record.createdAt, format: .dateTime.hour().minute())
+          Text(item.moment)
             .font(.footnote)
             .foregroundStyle(Color(Palette.secondaryText))
         }

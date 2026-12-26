@@ -128,8 +128,8 @@ extension KeyboardTextTarget {
 }
 
 extension DocumentProxyTextTarget {
-  var smartQuotesType: UITextSmartQuotesType? { proxy()?.smartQuotesType }
-  var smartDashesType: UITextSmartDashesType? { proxy()?.smartDashesType }
+  var smartQuotesType: UITextSmartQuotesType? { snapshot?.smartQuotesType }
+  var smartDashesType: UITextSmartDashesType? { snapshot?.smartDashesType }
 }
 
 @MainActor

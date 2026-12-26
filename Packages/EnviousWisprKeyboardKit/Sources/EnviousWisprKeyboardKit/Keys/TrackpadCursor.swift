@@ -521,5 +521,5 @@ extension KeyboardTextTarget {
 }
 
 extension DocumentProxyTextTarget {
-  var documentContextAfterInput: String? { proxy()?.documentContextAfterInput }
+  var documentContextAfterInput: String? { readDocumentContextAfterInput() }
 }

@@ -15,6 +15,19 @@ import XCTest
     link.tap()
   }
 
+  /// Back to the top of the first screen, where a fresh start would be, without the ten seconds a
+  /// start takes. A test that has to show that something outlasts the app calls `reopen` instead.
+  func backToStart() {
+    let start = navigationBars["EnviousWispr"]
+    // Two pages deep at most.
+    for _ in 0..<2 where !start.exists { navigationBars.buttons.firstMatch.tap() }
+    XCTAssertTrue(start.appears(within: 10))
+    // The screen is still scrolled to the link that was opened.
+    let top = staticTexts["Speak anywhere you can type."]
+    for _ in 0..<5 where !top.isHittable { swipeDown() }
+    XCTAssertTrue(top.isHittable)
+  }
+
   func polishStatus(_ beginning: String) -> XCUIElement {
     staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", beginning)).firstMatch
   }

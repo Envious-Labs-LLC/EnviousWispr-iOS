@@ -36,10 +36,13 @@ import XCTest
     for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
     eventually("the misspelling was put right") { self.typed == "The " }
     startListening()
+    let lips = lipsPlace
+    eventually("the lips are beside Listening") { self.areLipsDrawn(in: lips) }
     app.buttons["Finish dictation"].tap()
     eventually("the recording's text follows the typed word") {
       self.typed.hasPrefix("The Simulator recording")
     }
+    eventually("the lips leave with the message") { !self.areLipsDrawn(in: lips) }
     // The keys show the capital that the space after a sentence brings.
     app.keys["A"].tap()
     eventually("the next letter starts a new word") { self.typed.hasSuffix("seconds. A") }
@@ -77,11 +80,54 @@ import XCTest
   private func turn(_ name: String, on page: String, to on: Bool) {
     app.openPage(page)
     let toggle = app.switches[name]
+    // At the foot of a long page, where the list may not have made the row yet.
+    for _ in 0..<4 where !toggle.appears(within: 3) { app.swipeUp() }
     XCTAssertTrue(toggle.appears(within: 10))
     let wanted = on ? "1" : "0"
     // A tap on the row's middle leaves a SwiftUI switch as it is.
     if toggle.value as? String != wanted { toggle.switches.firstMatch.tap() }
     eventually("the switch is \(on ? "on" : "off")") { toggle.value as? String == wanted }
+  }
+
+  /// The card under Dictate, which shows once the microphone and the keyboard are done.
+  func testTheFirstPageOffersEG1UntilItIsRefusedOrUsed() {
+    let offered = ["-standInModel", "YES"]
+    let new = offered + ["-standInReset", "YES"]
+    addTeardownBlock { @MainActor in
+      // Nothing chosen and nothing downloaded for the next test.
+      self.app.launchArguments = new
+      self.reopen(self.app)
+      self.app.launchArguments = []
+    }
+    // The app hears that the keyboard is ready from the keyboard, once it has been open.
+    showKeyboard()
+    app.launchArguments = new
+    reopen(app)
+    let refuse = app.scrollViews.buttons["Not now"]
+    XCTAssertTrue(refuse.appears(within: 20))
+    refuse.tap()
+    XCTAssertTrue(refuse.waitForNonExistence(timeout: 5))
+    app.launchArguments = offered
+    reopen(app)
+    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
+    // Not `appears`: a card that came back late would still be seen.
+    XCTAssertFalse(refuse.waitForExistence(timeout: 3))
+
+    app.launchArguments = new
+    reopen(app)
+    let download = app.scrollViews.buttons["Download"]
+    XCTAssertTrue(download.appears(within: 20))
+    while !download.isHittable { app.swipeUp() }
+    download.tap()
+    let ready = app.staticTexts["EG-1 is ready. Tap Dictate above."]
+    XCTAssertTrue(ready.appears(within: 30))
+    app.swipeDown()
+    app.scrollViews.buttons["Dictate"].tap()
+    app.buttons["Finish"].tap()
+    let words = app.staticTexts["dictated words"]
+    eventually("EG-1 polished them") { words.exists && words.label.hasPrefix("EG-1 heard: ") }
+    app.buttons["Done"].tap()
+    XCTAssertTrue(ready.waitForNonExistence(timeout: 5))
   }
 
   /// Typed, and said: the word is also heard as what the Simulator always hears.
@@ -174,6 +220,10 @@ import XCTest
     app.turnOnAIPolish(key: "not-a-real-key")
     app.backToStart()
     showKeyboard()
+    // Words an earlier dictation left to insert would be said in place of what this one says.
+    let insert = app.buttons["Insert"]
+    if insert.exists { app.buttons["Dismiss"].tap() }
+    XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
     startListening()
     app.buttons["Finish dictation"].tap()
     eventually("the recording's text is in the field") {
@@ -309,6 +359,8 @@ import XCTest
     // Not `appears`: the second also gives wrong words time to show, before the check for none.
     XCTAssertTrue(insert.waitForExistence(timeout: 5))
     XCTAssertFalse(typed.contains("Simulator recording"))
+    let lips = lipsPlace
+    eventually("the lips are beside the words that wait") { self.areLipsDrawn(in: lips) }
     insert.tap()
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
   }
@@ -470,19 +522,44 @@ import XCTest
     let height = screen.height * 42 / 100
     let edge = CGRect(
       x: screen.width - width, y: screen.height - height, width: width, height: height)
+    return count(of: [Palette.accent.resolvedColor(with: .current)], in: screen, at: edge) > 100
+  }
+
+  /// How many pixels of that part of the screen have one of these colours, or nearly.
+  private func count(of colours: [UIColor], in screen: CGImage, at place: CGRect) -> Int {
+    guard let part = screen.cropping(to: place) else { return 0 }
+    let (width, height) = (part.width, part.height)
     var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    guard let part = screen.cropping(to: edge),
+    guard
       let canvas = CGContext(
         data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
         space: CGColorSpace(name: CGColorSpace.sRGB)!,
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { return false }
+    else { return 0 }
     canvas.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
-    let accent = Palette.accent.resolvedColor(with: .current).cgColor.components!.map { $0 * 255 }
-    let count = stride(from: 0, to: pixels.count, by: 4).count { start in
-      (0..<3).allSatisfy { abs(CGFloat(pixels[start + $0]) - accent[$0]) < 12 }
+    let wanted = colours.map { $0.cgColor.components!.map { $0 * 255 } }
+    return stride(from: 0, to: pixels.count, by: 4).count { start in
+      wanted.contains { colour in
+        (0..<3).allSatisfy { abs(CGFloat(pixels[start + $0]) - colour[$0]) < 12 }
+      }
     }
-    return count > 100
+  }
+
+  /// The strip above the keys, left of its message, where the lips stand.
+  private var lipsPlace: CGRect {
+    let message = app.staticTexts["status"]
+    XCTAssertTrue(message.appears(within: 10))
+    return CGRect(x: 0, y: message.frame.midY - 16, width: message.frame.minX, height: 32)
+  }
+
+  /// Whether the lips' yellow and light blue, which nothing else there has, are on screen.
+  private func areLipsDrawn(in place: CGRect) -> Bool {
+    let shot = XCUIScreen.main.screenshot().image
+    guard let screen = shot.cgImage else { return false }
+    let scale = CGFloat(screen.width) / shot.size.width
+    return count(
+      of: [Palette.colour(0xFFD700), Palette.colour(0x00FFFF)], in: screen,
+      at: place.applying(CGAffineTransform(scaleX: scale, y: scale))) > 100
   }
 
   /// Returns as soon as the condition holds, and fails if it never does.

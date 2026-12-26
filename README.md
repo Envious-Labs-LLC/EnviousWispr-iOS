@@ -14,7 +14,7 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 - **A complete typing keyboard alongside voice:** Includes letters, numbers, emoji, swipe typing, suggestions, and autocorrect (English), adapted from [Hex](THIRD_PARTY_NOTICES.md). Autocorrect, automatic capitals, the double space period and key vibration can each be turned off on the app's Typing page.
 - **Clean text by default:** Filler words go, and numbers, capitals, and punctuation are put right on your iPhone, before the words are typed. Turn cleanup off on the app's Cleanup and AI polish page to get your words as your iPhone heard them.
 - **Your names, spelled your way:** Add names and words to the dictionary once, for typing and for dictation.
-- **Optional AI polish, with your own key:** Turn what you said into clean writing with your own OpenAI, Gemini, or Claude key. The words go straight from your iPhone to the company you choose.
+- **Optional AI polish:** Turn what you said into clean writing with EG-1, our own model, which you download once (about 600 MB) and which runs on your iPhone, or with your own OpenAI, Gemini, or Claude key. EG-1 polishes what you dictate in the app, or with the Action button or Control Center, not from the keyboard's own microphone. It comes under [its own license](THIRD_PARTY_NOTICES.md).
 - **Your words wait for you:** If you switch fields or apps while a recording finishes, the text waits behind an **Insert** button instead of landing in the wrong place. The history keeps what you dictated until you delete it, and a recording that could not become text can be tried again for seven days.
 - **Easy to read and hear:** The app follows your text size and is built for VoiceOver, and the keyboard asks VoiceOver to read out what it typed.
 - **Works without the keyboard too:** Start from the app, Control Center, or the Action button, and stop from the Dynamic Island or Lock Screen. The words go to the clipboard and wait in the keyboard.
@@ -29,7 +29,7 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 
 - **Audio stays on your iPhone:** Local transcription runs on-device without sending voice recordings to Envious Labs.
 - **Allow Full Access:** EnviousWispr requires **Allow Full Access** to enable dictation from the keyboard, and does not transmit what you type.
-- **AI polish is off until you turn it on:** With it on, the text of a dictation goes directly from your iPhone to the company you chose, with up to 50 words from your dictionary that look or sound like something in it (and their "Heard as" spellings), under your own API key and its terms, never through an Envious Labs server. Audio is never sent. The key is kept in the iOS Keychain.
+- **AI polish is off until you turn it on:** With EG-1, your words stay on your iPhone. With your own key, the text of a dictation goes directly from your iPhone to the company you chose, with up to 50 words from your dictionary that look or sound like something in it (and their "Heard as" spellings), under your own API key and its terms, never through an Envious Labs server. Audio is never sent. The key is kept in the iOS Keychain.
 - **Your history is yours:** It is kept on your iPhone and never sent to Envious Labs. Delete one dictation or all of them at any time. A recording's audio is deleted once its words are inserted or put away. If you back up your iPhone, the backup includes the text and your dictionary. EnviousWispr asks iOS to leave your recordings out.
 - **No tracking declared:** Both app and keyboard privacy manifests (`PrivacyInfo.xcprivacy`) declare no tracking and no collected data types.
 - **Privacy Policy:** See the general [EnviousWispr Privacy Policy](https://enviouswispr.com/privacy-policy/) (covers shipping Mac and Android apps; an iPhone section will be added before release).
@@ -40,7 +40,7 @@ EnviousWispr for iPhone is in active pre-release development and is **not yet av
 
 - **Simulator and package coverage:** Simulator UI tests (`EnviousWisprUITests`) cover setup, typing, autocorrect, recording by tap and by hold, cancellation, delayed **Insert**, dictating from the app, the dictionary, the history, turning cleanup off, how dictation carries on when AI polish fails, and the names and touch areas VoiceOver needs. Package tests cover text cleanup, storage, polish requests, swipe typing, suggestions, and autocorrect.
 - **Simulator boundary:** The Xcode iOS Simulator uses a synthetic microphone and inserts `SimulatorSpeech` placeholder text because it has no Apple speech engine; macOS package tests for `AppleSpeech` require Apple's speech files to be installed.
-- **Not yet tested on a physical iPhone:** Real-device microphone capture inside a keyboard extension, iOS Jetsam memory headroom, on-device Neural Engine speech performance, and the Action button have not been verified on physical iPhone hardware yet.
+- **Not yet tested on a physical iPhone:** Real-device microphone capture inside a keyboard extension, iOS Jetsam memory headroom, on-device Neural Engine speech performance, the Action button, and EG-1 (its download in the background, speed, heat and memory) have not been verified on physical iPhone hardware yet.
 - **VoiceOver not yet heard:** It does not run in the Simulator, so what it really says has not been checked.
 - **AI polish not yet tried with a live key:** Its requests, answers, and failures are covered by package tests with made-up replies.
 
@@ -54,7 +54,7 @@ EnviousWispr for iPhone is in active pre-release development and is **not yet av
 | `Shared/` | Colors, wording, and dictation setup used by both the app and the keyboard |
 | `Packages/EnviousWisprKeyboardKit/` | Typing keyboard engine, layout, swipe typing, suggestions, autocorrect, and emoji, adapted from [Hex](THIRD_PARTY_NOTICES.md) |
 | `Packages/EnviousWisprDictation/` | Dictation session state machine, hidden `WKWebView` microphone capture (`WebMicrophone`), `AppleSpeech`, `SimulatorSpeech`, AI polish, and the history |
-| `Packages/EnviousWisprEG1/` | Runs EG-1 Micro, our own polish model, on the iPhone with [MNN](THIRD_PARTY_NOTICES.md). Downloading the model and choosing it in the app are still to come |
+| `Packages/EnviousWisprEG1/` | Runs EG-1 Micro, our own polish model, on the iPhone with [MNN](THIRD_PARTY_NOTICES.md). The app offers it on the Cleanup and AI polish page |
 | `Packages/EnviousWisprCore/` | Text cleanup and dictionary matching ported from macOS, the durable store shared by the app and the keyboard, and the AI polish connectors |
 | `UITests/` | Simulator UI tests exercising setup, typing, dictation, the dictionary, the history, and AI polish settings |
 

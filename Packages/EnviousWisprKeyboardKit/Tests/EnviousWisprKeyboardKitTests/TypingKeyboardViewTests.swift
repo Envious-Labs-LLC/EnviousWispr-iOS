@@ -51,7 +51,7 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertTrue(view.hitTest(center, with: nil) === view.microphone)
 
     let states: [MicrophoneKeyState] = [
-      .unavailable, .ready, .starting, .listening(level: 0.5), .working,
+      .unavailable, .ready, .starting, .listening, .working,
     ]
     for (index, state) in states.enumerated() {
       view.microphoneState = state
@@ -84,7 +84,7 @@ final class TypingKeyboardViewTests: XCTestCase {
     events = []
     view.microphoneState = .ready
     key.press(at: 30)
-    view.microphoneState = .listening(level: 0.5)
+    view.microphoneState = .listening
     key.lift(at: 30.5)
     XCTAssertEqual(events, ["tap", "hold ended"])
 
@@ -95,7 +95,7 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertEqual(events, ["tap", "hold ended"], "a lost finger never leaves the microphone on")
 
     events = []
-    view.microphoneState = .listening(level: 0)
+    view.microphoneState = .listening
     key.press(at: 50)
     key.lost()
     XCTAssertEqual(events, [], "sliding away from Finish changes nothing")
@@ -110,7 +110,7 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertEqual(spoken(.ready), ["Start dictation", nil])
     XCTAssertEqual(spoken(.unavailable), ["Start dictation", "Unavailable"])
     XCTAssertEqual(spoken(.starting), ["Finish dictation", nil])
-    XCTAssertEqual(spoken(.listening(level: 1)), ["Finish dictation", nil])
+    XCTAssertEqual(spoken(.listening), ["Finish dictation", nil])
     XCTAssertEqual(spoken(.working), ["Start dictation", "Writing"])
   }
 
@@ -121,14 +121,14 @@ final class TypingKeyboardViewTests: XCTestCase {
       return view.microphone.accessibilityTraits.contains(.startsMediaSession)
     }
     XCTAssertTrue(quiets(.ready))
-    for state in [MicrophoneKeyState.unavailable, .starting, .listening(level: 1), .working] {
+    for state in [MicrophoneKeyState.unavailable, .starting, .listening, .working] {
       XCTAssertFalse(quiets(state), "\(state)")
     }
   }
 
   func testTheEmojiPanelNeverCoversTheKeyThatStopsARecording() throws {
     let view = makeKeyboard(FixtureTextTarget())
-    for state in [MicrophoneKeyState.starting, .listening(level: 0)] {
+    for state in [MicrophoneKeyState.starting, .listening] {
       view.microphoneState = state
       try press(.emoji, in: view)
       XCTAssertNil(view.emojiPanel, "\(state)")

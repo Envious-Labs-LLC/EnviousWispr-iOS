@@ -83,9 +83,24 @@ import Testing
     #expect(await cleanup.clean("Um, we left.", locale: locale).text == "Um, we left.")
   }
 
-  @Test func aRecordingOfNothingButHesitationIsNothingHeard() async {
+  /// What Apple's engine wrote for Czech while English was chosen.
+  @Test(arguments: [", , , , ,", ".", "…", " "], [true, false])
+  func marksWithoutAWordAreNothing(heard: String, isOn: Bool) async {
+    let words = await SpeechCleanup(isOn: { isOn }).clean(
+      heard, locale: Locale(identifier: "en_US"))
+    #expect(words.text.isEmpty)
+  }
+
+  @Test(arguments: ["7", "はい", "نعم", "हाँ"])
+  func aWordInAnyScriptStays(heard: String) async {
+    let words = await SpeechCleanup().clean(heard, locale: Locale(identifier: "ja_JP"))
+    #expect(words.text == heard)
+  }
+
+  @Test(arguments: ["Um.", ", , , , ,"])
+  func aRecordingWithoutAWordIsNothingHeard(heard: String) async {
     let microphone = FakeMicrophone()
-    let session = DictationSession(microphone: microphone, speech: FakeSpeech(.success("Um.")))
+    let session = DictationSession(microphone: microphone, speech: FakeSpeech(.success(heard)))
     session.start(locale: Locale(identifier: "en_US"))
     microphone.speak()
     session.finish()

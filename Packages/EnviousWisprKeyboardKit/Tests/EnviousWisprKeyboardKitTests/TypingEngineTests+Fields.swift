@@ -294,13 +294,16 @@ extension TypingEngineTests {
       target.empty()
       engine.textDidChange()
     }
+    // An empty strip, so that neither it nor the capital changes at Send: only the page tells the
+    // view to draw again.
+    target.autocorrectionType = .no
+    engine.configureForField()
     for page in [KeyboardLayer.numbers, .symbols] {
-      tap(.layerSwitch(.numbers))
-      tap(.character("5"))
+      type("a ")
       now += 1
       engine.textDidChange()
+      tap(.layerSwitch(.numbers))
       if page == .symbols { tap(.layerSwitch(.symbols)) }
-      // Read now: the keys are drawn again only when told.
       var drawn: KeyboardLayer?
       engine.onChange = { [unowned self] in drawn = engine.layout.layer }
       send()

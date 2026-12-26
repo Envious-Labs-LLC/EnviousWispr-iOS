@@ -196,4 +196,3 @@ extension DictationHistoryItem {
     return format
   }()
 }
-

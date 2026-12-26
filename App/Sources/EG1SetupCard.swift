@@ -76,7 +76,11 @@ struct EG1SetupCard: View {
       return choice.choice == .on
         ? Text("EG-1 is ready. Tap Dictate.") : Text("Getting EG-1 ready. This takes a moment.")
     case .notDownloaded: return Text(EG1Words.notHere)
-    default: return Text("Downloading. Tap to see how far.")
+    case .downloading: return Text("Downloading. Tap to see how far.")
+    case .paused: return Text("Download paused. Tap to carry on.")
+    case .waiting: return Text("The download is waiting. Tap to see why.")
+    case .checking: return Text("Checking the download.")
+    case .notEnoughSpace, .damaged, .failed: return Text("The download stopped. Tap to see why.")
     }
   }
 

@@ -22,6 +22,8 @@ extension TypingEngine {
 
   func typeReturn() {
     if target.enablesReturnKeyAutomatically == true, !target.hasText { return }
+    // Read before a correction below forgets it.
+    let overSeparator = separatorSent != nil && spacePending
     let afterSwipe = swipedWord != nil
     swipedWord = nil
     // A text replacement and the word's own correction go in on return too, as on Apple's
@@ -31,6 +33,7 @@ extension TypingEngine {
       autocorrect.decoderTaps = currentTokenTaps
       _ = finishWord(ending: "")
     }
+    if overSeparator { stepOverSeparator() }
     insert("\n")
   }
 
@@ -82,8 +85,10 @@ extension TypingEngine {
     // After dictated text with nothing after the cursor, no space stands there yet: type it.
     if hostTextSpacing != nil, !textAfterSeparates { return false }
     // The space is yours now: assigning it again drops the dictation's rule, and delete takes it
-    // back as a typed one.
+    // back as a typed one. A space the dictation typed still stands after the cursor.
+    let separator = separatorSent
     suggestionSpaceBefore = spacePending ? before : nil
+    if suggestionSpaceBefore != nil { separatorSent = separator }
     guard before == editableContext, before.last == " " || suggestionSpaceBefore != nil else {
       return false
     }

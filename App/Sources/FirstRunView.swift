@@ -260,7 +260,12 @@ struct FirstRunView: View {
         Button("Choose another language") { isChoosingLanguage = true }
           .buttonStyle(.second)
           .padding(.top, 6)
-        quiet("Not now", action: finish)
+        if languages.progress[languages.current.bcp47] != nil {
+          // It stands still but has not ended, and the next steps do not need it.
+          quiet("Go on") { needsLanguage = false }
+        } else {
+          quiet("Not now", action: finish)
+        }
       case .unsupported:
         Button("Choose a language") { isChoosingLanguage = true }.buttonStyle(.main)
         quiet("Not now", action: finish)

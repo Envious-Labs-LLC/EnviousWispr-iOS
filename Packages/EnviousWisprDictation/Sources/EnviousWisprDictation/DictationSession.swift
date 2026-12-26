@@ -513,6 +513,7 @@ import Observation
     let locale = locale
     audio = Data()
     Task {
+      let preparing = Task { await cleanup.prepare(for: locale) }
       let result: Result<Transcript, any Error>
       do {
         let heard = try await speech.transcribe(recording, locale: locale)
@@ -520,6 +521,8 @@ import Observation
       } catch {
         result = .failure(error)
       }
+      await preparing.value
+      cleanup.rest()
       guard current == run else { return }
       switch result {
       case .success(let cleaned) where cleaned.text.isEmpty:

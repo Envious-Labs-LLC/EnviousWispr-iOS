@@ -27,6 +27,22 @@ public struct SpeechCleanup: Sendable {
     self.isOn = isOn
   }
 
+  /// Gets ready for the words while the engine still works on them, so they do not wait for it.
+  @concurrent func prepare(for locale: Locale) async {
+    let tidying = TextCleanupOptions(language: locale.identifier, spokenPunctuation: false)
+    _ = TextCleanup(options: tidying).clean(Self.example)
+  }
+
+  /// Has something of all that cleanup looks for.
+  private static let example = """
+    Um, email john dot smith at gmail dot com on March third at four thirty pm: it costs twenty \
+    five dollars and fifty cents, one hundred and ten percent, at 9 Main Street, Hartford, \
+    Connecticut 06103.
+    """
+
+  /// Lets go of what cleanup keeps for the next words, over 1 MB.
+  func rest() { TextCleanup.rest() }
+
   @concurrent func clean(_ heard: String, locale: Locale) async -> Transcript {
     let words = ownWords()
     // The engine punctuates by itself. Turning the word "period" into a mark would also change

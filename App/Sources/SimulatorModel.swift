@@ -1,12 +1,16 @@
 #if targetEnvironment(simulator)
   import CryptoKit
+  import EnviousWisprCore
+  import EnviousWisprEG1
   import EnviousWisprModels
   import Foundation
+  import Synchronization
 
   /// EG-1 for tests and pictures in the Simulator, as the launch arguments say:
   /// - `-modelServer <url>` fetches the real files from a server on this Mac.
-  /// - `-standInModel YES` is a tiny model made here, with no network. `-standInReset YES` removes
-  ///   what an earlier run downloaded of it.
+  /// - `-standInModel YES` is a tiny model made here, with no network, run by a stand-in engine,
+  ///   as the real one cannot read it. `-standInReset YES` removes what an earlier run downloaded
+  ///   of it.
   /// - `-modelPath cellular|hotspot|lowData|offline` says which network the iPhone is on, which the
   ///   Simulator cannot.
   /// - `-modelFreeSpace <bytes>` says how much room there is.
@@ -43,6 +47,8 @@
       return ModelDownload(model: model, environment: environment)
     }
 
+    static func engine() -> any EG1Running { StandInEngine() }
+
     /// Kept, so that a launch iOS makes by itself asks the same server.
     private static func server(_ asked: UserDefaults) -> URL? {
       if let server = asked.string(forKey: "modelServer") {
@@ -58,6 +64,43 @@
       case "lowData": NetworkPath(isConstrained: true)
       default: NetworkPath(isOnline: false, usesWiFi: false)
       }
+    }
+  }
+
+  /// Takes a second to make its model ready, and marks what it polished.
+  private final class StandInEngine: EG1Running {
+    private struct State {
+      var folder: URL?
+      var isPrepared = false
+    }
+    private let state = Mutex(State())
+
+    var condition: EG1Condition {
+      state.withLock { $0.folder == nil ? .missing : $0.isPrepared ? .ready : .unprepared }
+    }
+    var isReady: Bool { condition == .ready }
+
+    func use(modelAt folder: URL?) {
+      state.withLock {
+        if $0.folder != folder { $0 = State(folder: folder) }
+      }
+    }
+
+    func prepare() async -> Bool {
+      try? await Task.sleep(for: .seconds(1))
+      state.withLock { $0.isPrepared = $0.folder != nil }
+      return isReady
+    }
+
+    func forgetFailure() {}
+    func stop() {}
+    func release() async { use(modelAt: nil) }
+
+    func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
+      guard isReady else {
+        return CloudPolishResult(text: text, didPolish: false, fallbackReason: .modelUnavailable)
+      }
+      return CloudPolishResult(text: "EG-1 heard: \(text)", didPolish: true)
     }
   }
 

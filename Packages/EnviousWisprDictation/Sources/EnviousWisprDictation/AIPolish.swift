@@ -59,20 +59,36 @@ public struct AIPolish: TextPolishing {
 
 /// Why words were typed without the AI polish that was asked for.
 public struct PolishProblem: Equatable, Sendable {
-  public let provider: CloudPolishProvider
+  public enum Source: Equatable, Sendable {
+    /// A company, with the person's own key.
+    case company(CloudPolishProvider)
+    /// The model on this iPhone.
+    case thisIPhone
+  }
+
+  public let source: Source
   public let reason: CloudPolishFallbackReason
 
-  public init(provider: CloudPolishProvider, reason: CloudPolishFallbackReason) {
-    self.provider = provider
+  public init(source: Source, reason: CloudPolishFallbackReason) {
+    self.source = source
     self.reason = reason
   }
 
+  public init(provider: CloudPolishProvider, reason: CloudPolishFallbackReason) {
+    self.init(source: .company(provider), reason: reason)
+  }
+
   /// Nil when there is nothing worth telling someone who dictates: the polish worked, was stopped,
-  /// or was turned down because it changed what was said.
-  public init?(provider: CloudPolishProvider, result: CloudPolishResult) {
-    switch result.fallbackReason {
-    case nil, .emptyInput, .cancelled, .outputRejected: return nil
-    case let reason?: self.init(provider: provider, reason: reason)
+  /// or was turned down because it changed what was said. About the model on this iPhone only that
+  /// it was too slow, or not ready, can be said.
+  public init?(source: Source, result: CloudPolishResult) {
+    switch (source, result.fallbackReason) {
+    case (_, nil), (_, .emptyInput), (_, .cancelled), (_, .outputRejected): return nil
+    case (.thisIPhone, .timedOut), (.thisIPhone, .modelUnavailable), (.company, _):
+      break
+    case (.thisIPhone, _): return nil
     }
+    guard let reason = result.fallbackReason else { return nil }
+    self.init(source: source, reason: reason)
   }
 }

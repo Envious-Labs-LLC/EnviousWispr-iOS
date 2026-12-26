@@ -4,14 +4,24 @@ import Testing
 
 @testable import EnviousWisprDictation
 
-/// A model on this iPhone that answers at once.
-struct FakeOnDevice: OnDevicePolishing {
-  var isReady = true
-  var answer: String? = "Polished here."
+/// A model on this iPhone that answers at once. `answer` nil answers as `refusal` says.
+@MainActor final class FakeOnDevice: OnDevicePolishing {
+  var isChosen: Bool
+  nonisolated let answer: String?
+  nonisolated let refusal: CloudPolishFallbackReason
 
-  func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
+  init(
+    isChosen: Bool = true, answer: String? = "Polished here.",
+    refusal: CloudPolishFallbackReason = .outputRejected
+  ) {
+    self.isChosen = isChosen
+    self.answer = answer
+    self.refusal = refusal
+  }
+
+  nonisolated func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
     guard let answer else {
-      return CloudPolishResult(text: text, didPolish: false, fallbackReason: .outputRejected)
+      return CloudPolishResult(text: text, didPolish: false, fallbackReason: refusal)
     }
     return CloudPolishResult(text: answer, didPolish: true)
   }
@@ -29,12 +39,9 @@ extension PolishedDictationTests {
     return session
   }
 
-  @Test(arguments: [
-    (FakeOnDevice(), "Polished here."),
-    (FakeOnDevice(answer: nil), "We all met tuesday."),
-  ])
-  func aReadyModelPolishesAndTheCompanyIsNotAsked(model: FakeOnDevice, expected: String) async {
-    session = session(onDevice: model)
+  @Test(arguments: [("Polished here.", "Polished here."), (nil, "We all met tuesday.")])
+  func aChosenModelPolishesAndTheCompanyIsNotAsked(answer: String?, expected: String) async {
+    session = session(onDevice: FakeOnDevice(answer: answer))
     dictate()
     #expect(await eventually { self.session.phase == .idle })
     #expect(typed == [expected])
@@ -42,8 +49,34 @@ extension PolishedDictationTests {
     #expect(session.polishProblem == nil)
   }
 
-  @Test func withoutAReadyModelTheCompanyPolishes() async {
-    session = session(onDevice: FakeOnDevice(isReady: false))
+  /// Chosen but unable: files gone after an update or a restore, or no memory for it. The words are
+  /// tidied and say why, and no company gets them.
+  @Test(arguments: [CloudPolishFallbackReason.modelUnavailable, .timedOut])
+  func aChosenModelThatCannotPolishSaysWhy(reason: CloudPolishFallbackReason) async {
+    session = session(onDevice: FakeOnDevice(answer: nil, refusal: reason))
+    dictate()
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(typed == ["We all met tuesday."])
+    #expect(polisher.texts.isEmpty)
+    #expect(session.polishProblem == PolishProblem(source: .thisIPhone, reason: reason))
+  }
+
+  @Test func aDictationBegunWithTheModelNeverGoesToACompany() async {
+    let model = FakeOnDevice(answer: nil, refusal: .modelUnavailable)
+    session = session(onDevice: model)
+    session.start(locale: Locale(identifier: "en_US"))
+    microphone.speak()
+    // Removed while the person speaks.
+    model.isChosen = false
+    session.finish()
+    microphone.send(.stopped)
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(typed == ["We all met tuesday."])
+    #expect(polisher.texts.isEmpty)
+  }
+
+  @Test func withoutAChosenModelTheCompanyPolishes() async {
+    session = session(onDevice: FakeOnDevice(isChosen: false))
     dictate()
     #expect(await eventually { self.session.phase == .polishing })
     polisher.succeed("We met on Tuesday.")
@@ -71,7 +104,7 @@ extension PolishedDictationTests {
 }
 
 extension PastDictationsTests {
-  @Test func writingAgainUsesAReadyModel() async throws {
+  @Test func writingAgainUsesAChosenModel() async throws {
     try dictated("we all met tuesday", "We all met tuesday.")
     let past = PastDictations(
       history: DictationHistory(store: store), speech: FakeSpeech([]),
@@ -80,6 +113,20 @@ extension PastDictationsTests {
     #expect(past.polishes)
     #expect(await past.writeAgain(try #require(past.all?.first)) == nil)
     #expect(past.all?.map(\.displayText) == ["Polished here."])
+    #expect(polisher.texts.isEmpty)
+  }
+
+  @Test func writingAgainWithAModelThatCannotPolishSaysWhyAndAsksNoCompany() async throws {
+    try dictated("we all met tuesday", "We all met tuesday.")
+    let past = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup { [] }, polisher: polisher,
+      onDevice: FakeOnDevice(answer: nil, refusal: .modelUnavailable))
+    await past.refresh()
+    #expect(
+      await past.writeAgain(try #require(past.all?.first))
+        == .polish(PolishProblem(source: .thisIPhone, reason: .modelUnavailable)))
+    #expect(past.all?.map(\.displayText) == ["We all met tuesday."])
     #expect(polisher.texts.isEmpty)
   }
 }

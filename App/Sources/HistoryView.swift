@@ -7,7 +7,7 @@ extension PastDictations {
   static let app = PastDictations(
     history: DictationHistory(appGroup: appGroup), speech: DictationSetup.speech,
     cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher,
-    onDevice: OnDevicePolish.model)
+    onDevice: OnDevicePolish.choice)
 }
 
 /// Everything dictated on this iPhone, until the person deletes it.

@@ -359,6 +359,20 @@ extension View {
 extension DictationHistoryItem {
   var isWritten: Bool { !displayText.isEmpty }
   fileprivate var time: String { record.createdAt.formatted(date: .omitted, time: .shortened) }
+
+  /// With its day unless that is today, for a place without a heading for each day.
+  var moment: String {
+    Calendar.current.isDateInToday(record.createdAt)
+      ? time : Self.dayAndTime.string(from: record.createdAt)
+  }
+
+  private static let dayAndTime = {
+    let format = DateFormatter()
+    format.dateStyle = .medium
+    format.timeStyle = .short
+    format.doesRelativeDateFormatting = true
+    return format
+  }()
 }
 
 #Preview { NavigationStack { HistoryView() } }

@@ -112,4 +112,24 @@ final class EmojiPanelTests: XCTestCase {
     XCTAssertTrue(view.plane.isHidden)
     XCTAssertTrue(grid.visibleCells.contains { ($0 as? EmojiCell)?.emoji != nil })
   }
+
+  /// The search leaves the grid where it was: its first column stood a few points past the edge.
+  func testTheGridStandsWhereItWasAfterASearch() throws {
+    let view = TypingKeyboardView.upright(FixtureTextTarget())
+    view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+    view.openEmoji()
+    let grid = try XCTUnwrap(
+      view.emojiPanel?.subviews.compactMap { $0 as? UICollectionView }.first)
+    let maxX = grid.contentSize.width - grid.bounds.width
+    XCTAssertGreaterThan(maxX, 700)
+    for x in [0, 700] as [CGFloat] {
+      grid.contentOffset.x = x
+      view.openEmoji(search: "dog")
+      view.endEmojiSearch()
+      view.frame.size.height = view.preferredHeight
+      view.layoutIfNeeded()
+      grid.layoutIfNeeded()
+      XCTAssertEqual(grid.contentOffset.x, x, accuracy: 0.5)
+    }
+  }
 }

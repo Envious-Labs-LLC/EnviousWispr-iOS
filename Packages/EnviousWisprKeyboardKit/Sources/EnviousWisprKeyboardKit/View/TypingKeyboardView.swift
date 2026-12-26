@@ -510,7 +510,7 @@ extension TypingKeyboardView {
     }
     if let key = layout.key(.globe) { globe.frame = key.hitFrame.offsetBy(dx: 0, dy: lift) }
     globe.isHidden = !showsGlobe
-    layoutEmoji(content: content, lift: lift)
+    layoutEmoji(lift: lift)
     plane.invalidateChanges()
     updateCallout()
     if heightChanged { onPreferredHeightChange?() }

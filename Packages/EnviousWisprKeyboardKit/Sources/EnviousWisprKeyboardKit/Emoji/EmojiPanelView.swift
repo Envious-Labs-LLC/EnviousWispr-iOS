@@ -186,7 +186,6 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
       sections.append(Section(title: category.title, entries: byCategory[category.rawValue]))
     }
     self.sections = sections
-    layoutKey = nil
     sectionStarts = []
     grid.reloadData()
     setNeedsLayout()

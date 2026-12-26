@@ -180,12 +180,13 @@ extension TypingKeyboardView {
     if restoringPanel { onTouch?() }
   }
 
-  func layoutEmoji(content: CGRect, lift: CGFloat) {
+  func layoutEmoji(lift: CGFloat) {
     let layout = engine.layout
     let metrics = layout.metrics
     let inset = layout.horizontalInset
-    if let panel = emojiPanel {
-      panel.frame = routedTarget.isSearching ? content : bounds
+    // Hidden behind the search the panel keeps its size, so its grid stands where it was after.
+    if let panel = emojiPanel, !routedTarget.isSearching {
+      panel.frame = bounds
       panel.metrics = metrics
       panel.horizontalInset = inset
     }

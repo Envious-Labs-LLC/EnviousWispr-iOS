@@ -146,6 +146,8 @@ import UniformTypeIdentifiers
   /// the history.
   func close() {
     page = .closed
+    // Words that came in this very moment are thrown away too, and do not open the page again.
+    news = nil
     if session.phase == .idle { session.forgetTimeLimit() } else { session.cancel() }
   }
 

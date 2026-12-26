@@ -11,7 +11,6 @@ extension PastDictations {
 
 /// Everything dictated on this iPhone, until the person deletes it.
 struct HistoryView: View {
-  @Environment(\.scenePhase) private var scenePhase
   private let past = PastDictations.app
   @State private var search = ""
   @State private var isDeletingAll = false
@@ -74,12 +73,6 @@ struct HistoryView: View {
             Button("Delete all", role: .destructive) { delete(past.all?.map(\.id) ?? []) }
           }
       }
-    }
-    // The keyboard adds to it while the app is away.
-    .task(id: scenePhase) { if scenePhase == .active { await past.refresh() } }
-    // So does a dictation in the app, which goes on while this page is open.
-    .onChange(of: AppDictation.shared.session.isWriting) { _, isWriting in
-      if !isWriting { Task { await past.refresh() } }
     }
     .closesForDictation($isDeletingAll)
     .closesForDictation($couldNotDelete)

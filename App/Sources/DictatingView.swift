@@ -53,6 +53,11 @@ struct DictatingView: View {
 
   private var isRunning: Bool { page == .running }
 
+  /// After Finish the microphone still takes the last word, and the page says so until it is off.
+  private var phase: DictationSession.Phase {
+    session.phase == .transcribing && session.isMicrophoneOn ? .listening : session.phase
+  }
+
   var body: some View {
     let isSideways = height == .compact
     let layout =
@@ -109,7 +114,12 @@ struct DictatingView: View {
     switch page {
     case .failed: .closed
     case .words, .closed: .still
-    case .running: session.phase == .listening ? .listening : session.isWriting ? .writing : .still
+    case .running:
+      switch phase {
+      case .listening: .listening
+      case .transcribing, .polishing: .writing
+      case .idle, .starting, .failed: .still
+      }
     }
   }
 
@@ -123,7 +133,7 @@ struct DictatingView: View {
         .minimumScaleFactor(0.6)
         .accessibilityIdentifier("dictation status")
         .accessibilityAddTraits(.isHeader)
-      if session.phase == .listening {
+      if phase == .listening {
         Text(dictation.listeningSince, style: .timer)
           .font(.title3)
           .monospacedDigit()
@@ -134,7 +144,7 @@ struct DictatingView: View {
   }
 
   private var working: String {
-    switch session.phase {
+    switch phase {
     case .starting: String(localized: "Starting")
     case .listening where session.timeLimit == .near: LimitWording.near
     case .listening: String(localized: "Listening")

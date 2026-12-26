@@ -187,7 +187,7 @@ final class KeyboardViewController: UIInputViewController {
       explainsFullAccess && !hasFullAccess
       ? .needsFullAccess
       : DictationStrip.State(
-        phase: phase, hasWaitingText: dictation.waitingText != nil,
+        phase: phase, waitingText: dictation.waitingText,
         polishProblem: dictation.session?.polishProblem, timeLimit: dictation.session?.timeLimit,
         outside: dictation.note)
     state?.language = dictation.languageSwitch

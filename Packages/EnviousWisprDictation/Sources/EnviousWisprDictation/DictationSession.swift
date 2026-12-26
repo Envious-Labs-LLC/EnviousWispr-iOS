@@ -66,7 +66,7 @@ import Observation
   /// Why the words just typed were not polished.
   public private(set) var polishProblem: PolishProblem?
 
-  /// Oldest first.
+  /// Oldest first, by when their dictation began.
   private var waiting: [WaitingText] = []
   /// Records whose words have gone into a field or were turned down. A look at the folder that was
   /// already on its way must not bring them back.
@@ -74,6 +74,9 @@ import Observation
 
   /// Puts the text where the person is writing. False when that place is gone: the words wait.
   @ObservationIgnored public var deliver: ((String) -> Bool)?
+  /// Asked about words `deliver` did not take: whether they are on the clipboard, and so somewhere
+  /// else as well.
+  @ObservationIgnored public var isOnClipboard: (() -> Bool)?
   /// The first audio has arrived, so the microphone is truly on. Once for a recording, and never
   /// when it did not start.
   @ObservationIgnored public var startedListening: (() -> Void)?
@@ -132,6 +135,8 @@ import Observation
     public var longestSeconds = 300
     /// How long before the longest the person learns that the end is near.
     public var warningSeconds = 60
+    /// How long words that are also on the clipboard wait for a keyboard.
+    public var clipboardWordsWaitSeconds = 600
     public init() {}
   }
 
@@ -254,13 +259,11 @@ import Observation
     if !isBusy { timeLimit = nil }
   }
 
-  /// Words no field has taken.
-  public var waitingText: String? {
-    waiting.reduce(nil) { ($0 ?? "") + InsertionSpacing.text($1.words.text, after: $0) }
-  }
+  /// The newest words no field has taken. Any older ones are offered once these are gone.
+  public var waitingText: String? { waiting.last?.words.text }
 
-  /// Whether the words waiting include what the app put on the clipboard.
-  public var offersWordsOfTheApp: Bool { waiting.contains { $0.claim?.owner.kind == .app } }
+  /// Whether those are the app's, which its card and Live Activity speak of.
+  public var offersWordsOfTheApp: Bool { waiting.last?.claim?.owner.kind == .app }
 
   /// The words the app made of a dictation, waiting for a keyboard.
   public struct AppWords: Equatable, Sendable {
@@ -286,7 +289,8 @@ import Observation
     used.insert(words.id)
     let text = waiting.remove(at: index)
     type(text.words.text)
-    journal?.settle([text])
+    journal?.typedByThemselves(text)
+    makeWay(for: words.startedAt, nowhereElseToo: false)
     return true
   }
 
@@ -333,18 +337,31 @@ import Observation
 
   /// They stop being offered only after `type` has put them in a field.
   public func insertWaitingText(_ type: (String) -> Void) {
-    guard let waitingText else { return }
-    used.formUnion(waiting.compactMap(\.claim?.recordID))
-    type(waitingText)
-    let problem = waiting.compactMap(\.polishProblem).last
-    forgetWaitingText()
-    polishProblem = problem
+    guard let newest = waiting.last else { return }
+    if let id = newest.claim?.recordID { used.insert(id) }
+    type(newest.words.text)
+    if let typed = takeNewest() { journal?.settle(typed) }
+    polishProblem = newest.polishProblem
   }
 
+  /// Turns down the words `waitingText` has.
   public func forgetWaitingText() {
-    used.formUnion(waiting.compactMap(\.claim?.recordID))
-    journal?.settle(waiting)
-    waiting = []
+    if let turnedDown = takeNewest() { journal?.turnDown(turnedDown) }
+  }
+
+  /// The words `waitingText` has, off the list and not to be brought back by this process.
+  private func takeNewest() -> WaitingText? {
+    guard let newest = waiting.popLast() else { return nil }
+    if let id = newest.claim?.recordID { used.insert(id) }
+    return newest
+  }
+
+  /// What the journal has just put away on disk for newer words leaves the list too. One it could
+  /// not move comes back at the next look.
+  private func makeWay(for newer: Date, nowhereElseToo: Bool) {
+    waiting.removeAll {
+      $0.isSaved && ($0.startedAt ?? newer) < newer && (nowhereElseToo || $0.isOnClipboard)
+    }
   }
 
   /// For the app, which has put the words on the clipboard: only their saved copy stays, and the
@@ -375,7 +392,8 @@ import Observation
       before = waiting
       let unsaved = before.filter { !$0.isSaved }
       found = await journal.leftovers(
-        besides: used.union(unsaved.compactMap(\.claim?.recordID)))
+        besides: used.union(unsaved.compactMap(\.claim?.recordID)),
+        clipboardWordsWait: TimeInterval(limits.clipboardWordsWaitSeconds))
       found.texts += unsaved
     } while before != waiting
     // Two looks can overlap, and the words of the earlier one may have been used since.
@@ -385,7 +403,11 @@ import Observation
       let id = found.texts[index].claim?.recordID
       found.texts[index].polishProblem = before.first { $0.claim?.recordID == id }?.polishProblem
     }
-    waiting = found.texts
+    // A recording taken up can be older than words that waited before it, and so can words this
+    // process alone has.
+    waiting = found.texts.sorted {
+      ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast)
+    }
     if let id = found.recording {
       if phase == .idle { await takeUp(id, from: journal) } else { mustLookAgain = true }
     }
@@ -507,10 +529,13 @@ import Observation
         guard current == run else { return }
         if !isLeftover, deliver?(words.text) == true {
           journal?.delivered(words)
+          makeWay(for: startedAt, nowhereElseToo: false)
           polishProblem = problem
           phase = .idle
         } else {
-          await wait(with: words, problem)
+          // Asked only about words just offered: an older recording's are on no clipboard.
+          let onClipboard = !isLeftover && isOnClipboard?() == true
+          await wait(with: words, problem, onClipboard: onClipboard)
         }
       case .failure(let error):
         let problem = Problem(error)
@@ -556,16 +581,27 @@ import Observation
     )
   }
 
-  private func wait(with words: Transcript, _ problem: PolishProblem?) async {
+  private func wait(
+    with words: Transcript, _ problem: PolishProblem?, onClipboard: Bool
+  ) async {
     let current = run
-    let kept = if let journal { await journal.keep(words) } else { WaitingText(words: words) }
+    let kept =
+      if let journal {
+        await journal.keep(words, onClipboard: onClipboard)
+      } else {
+        WaitingText(words: words, isOnClipboard: onClipboard)
+      }
     guard current == run else {
       if let kept { journal?.discard(kept) }
       return
     }
     if var kept {
       kept.polishProblem = problem
-      waiting.append(kept)
+      let began = kept.startedAt ?? startedAt
+      kept.startedAt = began
+      makeWay(for: began, nowhereElseToo: !onClipboard)
+      let place = waiting.firstIndex { ($0.startedAt ?? began) > began } ?? waiting.endIndex
+      waiting.insert(kept, at: place)
     }
     phase = .idle
   }

@@ -68,6 +68,7 @@ import UniformTypeIdentifiers
       // They also wait for the keyboard.
       return false
     }
+    session.isOnClipboard = { [weak self] in self?.isCopied == true }
     // A soft tap, so a person can talk without looking. iOS plays it only for an app on screen.
     session.startedListening = { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
   }

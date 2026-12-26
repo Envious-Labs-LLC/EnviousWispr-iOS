@@ -13,8 +13,11 @@ struct TypingSettingsStoreTests {
     try body(folder)
   }
 
-  @Test("everything is on when nothing was chosen or the file is damaged")
+  @Test("all is on but key vibration when nothing was chosen or the file is damaged")
   func missingOrDamagedFileReadsAsDefaults() throws {
+    let start = TypingSettings()
+    #expect(start.autocorrect && start.automaticCapitals && start.doubleSpacePeriod)
+    #expect(!start.keyVibration)
     try withFolder { folder in
       let store = TypingSettingsStore(rootURL: folder)
       #expect(store.read() == TypingSettings())
@@ -24,14 +27,18 @@ struct TypingSettingsStoreTests {
     }
   }
 
-  @Test("a choice the file does not name is still on")
-  func missingChoiceReadsAsOn() throws {
+  @Test("a choice the file does not name is as it starts, and one it names is kept")
+  func missingChoiceReadsAsItStarts() throws {
     try withFolder { folder in
       try Data(#"{"autocorrect":false}"#.utf8)
         .write(to: folder.appendingPathComponent("typing-settings.json"))
       var expected = TypingSettings()
       expected.autocorrect = false
       #expect(TypingSettingsStore(rootURL: folder).read() == expected)
+
+      try Data(#"{"keyVibration":true}"#.utf8)
+        .write(to: folder.appendingPathComponent("typing-settings.json"))
+      #expect(TypingSettingsStore(rootURL: folder).read().keyVibration)
     }
   }
 
@@ -41,7 +48,7 @@ struct TypingSettingsStoreTests {
       var chosen = TypingSettings()
       chosen.automaticCapitals = false
       chosen.doubleSpacePeriod = false
-      chosen.keyVibration = false
+      chosen.keyVibration = true
       try TypingSettingsStore(rootURL: folder).write(chosen)
       #expect(TypingSettingsStore(rootURL: folder).read() == chosen)
     }
@@ -56,10 +63,10 @@ struct TypingSettingsStoreTests {
       meanwhile.autocorrect = false
       try store.write(meanwhile)
 
-      let saved = try store.save(false, to: \.keyVibration)
+      let saved = try store.save(true, to: \.keyVibration)
 
       var expected = meanwhile
-      expected.keyVibration = false
+      expected.keyVibration = true
       #expect(saved == expected)
       #expect(store.read() == expected)
     }

@@ -308,8 +308,8 @@ enum OutsideNote: Equatable {
     Task {
       // Said once the keys work again.
       if let outcome = await remove(job, from: keyboard) { UIAccessibility.announce(outcome) }
-      // A dictation that began, or words that came, while it deleted were turned away.
-      await typeWordsOfTheApp()
+      // A dictation that began while it deleted was not asked about yet. Words that came meanwhile
+      // wait behind Insert: nothing was asked as their dictation began.
       await watchTheApp()
     }
   }
@@ -354,7 +354,12 @@ enum OutsideNote: Equatable {
       keyboard.holdSpaceAgain()
       outcome = String(localized: "Could not undo. Nothing was removed.")
     }
-    watch.tookBack(keyboard.fieldReading, at: Date())
+    // Stopped short, the person may have moved the cursor, so the time starts again here.
+    if job.isDone {
+      watch.tookBack(keyboard.fieldReading, at: Date())
+    } else {
+      watch.touched(keyboard.fieldReading, at: Date())
+    }
     updateNote()
     return outcome
   }

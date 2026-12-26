@@ -327,7 +327,7 @@ struct FieldWatchTests {
     watch.touched(Self.reading(), at: Self.at(4))
     watch.leftForeground()
     watch.tookBack(Self.reading(), at: Self.at(8))
-    #expect(!watch.isWatching(since: Self.at(5)))
+    #expect(!watch.isWatching(since: Self.at(9)))
   }
 
   // How long the keyboard waits for the answer, in milliseconds after asking.

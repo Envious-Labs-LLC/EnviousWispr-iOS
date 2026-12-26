@@ -6,6 +6,8 @@ import Observation
 public enum DownloadProblem: Equatable, Sendable {
   case offline
   case noSpace
+  /// It has not moved for a while. It may still go on by itself.
+  case stalled
   case other
 
   /// Apple does not say what its errors are, so the network and the usual codes are asked.
@@ -65,12 +67,28 @@ public enum DownloadProblem: Equatable, Sendable {
   @ObservationIgnored private var asksAgain = false
   /// Whether Apple has said yet which files are there.
   public private(set) var hasRead = false
+  /// Apple has been asked for the first time and is taking long to answer.
+  public private(set) var isAnswerLate = false
   /// Counted so that a read going on meanwhile is done again.
   private var finished = 0
   /// The number of the last tap on each language, and those swiped away since they were tapped.
   /// A download can end long after the tap that began it.
   @ObservationIgnored private var taps: [String: Int] = [:]
   @ObservationIgnored private var removed: Set<String> = []
+  /// The latest try at each language's download, until it ends.
+  @ObservationIgnored private var tries: [String: Try] = [:]
+
+  private struct Try {
+    let id: UUID
+    let download: Task<Void, any Error>
+    /// Ends when the download has not moved for a while.
+    var watch: Task<Void, Never>?
+  }
+
+  /// How long Apple may take to answer before the page says so.
+  static let answerPatience: Duration = .seconds(10)
+  /// How long a download may stand still before it can be tried again.
+  static let downloadPatience: Duration = .seconds(30)
 
   @ObservationIgnored private let choice: SpeechChoice
   @ObservationIgnored private let source: any SpeechLanguageSource
@@ -103,9 +121,13 @@ public enum DownloadProblem: Equatable, Sendable {
 
   public func need(of locale: Locale) -> Need {
     let id = locale.bcp47
-    if let progress = progress[id] { return .downloading(progress) }
-    if arriving.contains(id) { return .downloading(nil) }
+    // Apple can have it although the download never said that it ended.
     if downloaded.contains(id) { return .nothing }
+    // A download that stands still has a problem while it goes on.
+    if let progress = progress[id] {
+      return problems[id].map(Need.failed) ?? .downloading(progress)
+    }
+    if arriving.contains(id) { return .downloading(nil) }
     return problems[id].map(Need.failed) ?? .download
   }
 
@@ -117,12 +139,21 @@ public enum DownloadProblem: Equatable, Sendable {
 
   /// Reads the true state again: Apple may have finished, or thrown away, a download meanwhile.
   public func refresh() async {
+    let patience = hasRead ? nil : waitForAnswer()
+    defer { patience?.cancel() }
     var before: Int
     repeat {
       before = finished
       await read()
     } while before != finished
     if !arriving.isEmpty { askAgain() }
+  }
+
+  private func waitForAnswer() -> Task<Void, Never> {
+    Task { [weak self, pause] in
+      guard (try? await pause(Self.answerPatience)) != nil, let self, !hasRead else { return }
+      isAnswerLate = true
+    }
   }
 
   /// Apple says nothing when a download it went on with by itself is there.
@@ -159,26 +190,43 @@ public enum DownloadProblem: Equatable, Sendable {
     self.arriving = arriving
     reread()
     hasRead = true
+    isAnswerLate = false
   }
 
-  /// Downloads the files of one language. False when it is not there afterwards.
+  /// Downloads the files of one language. False when it is not there afterwards. One that stands
+  /// still gives way to a new try.
   @discardableResult public func download(_ locale: Locale) async -> Bool {
     let id = locale.bcp47
-    guard progress[id] == nil else { return false }
+    guard progress[id] == nil || problems[id] != nil else { return false }
+    end(id)
+    let number = UUID()
+    let download = Task { [weak self, source, keeping = choice.languages] in
+      try await source.download(locale, keeping: keeping) { [weak self] fraction in
+        Task { @MainActor in self?.advance(id, of: number, to: fraction) }
+      }
+      // Given up for a newer try, it says nothing about the files.
+      try Task.checkCancellation()
+    }
+    tries[id] = Try(id: number, download: download)
     progress[id] = 0
     problems[id] = nil
-    defer { progress[id] = nil }
+    watch(id)
     do {
-      try await source.download(locale, keeping: choice.languages) { [weak self] fraction in
-        Task { @MainActor in self?.advance(id, to: fraction) }
-      }
+      try await download.value
     } catch {
       // Apple may have finished it although it reported a failure.
       guard await source.readiness(of: locale) == .ready else {
-        problems[id] = DownloadProblem(error, isOnline: await isOnline())
+        let problem = DownloadProblem(error, isOnline: await isOnline())
+        // A newer try says for itself how it ends.
+        if tries[id]?.id == number {
+          end(id)
+          problems[id] = problem
+        }
         return false
       }
     }
+    end(id)
+    problems[id] = nil
     downloaded.insert(id)
     arriving.remove(id)
     finished += 1
@@ -221,8 +269,29 @@ public enum DownloadProblem: Equatable, Sendable {
     current = picked.isEmpty ? iPhone ?? choice.iPhoneLanguage : choice.current
   }
 
-  private func advance(_ id: String, to fraction: Double) {
-    guard let before = progress[id] else { return }
-    progress[id] = max(before, fraction)
+  private func advance(_ id: String, of number: UUID, to fraction: Double) {
+    guard tries[id]?.id == number, let before = progress[id], fraction > before else { return }
+    progress[id] = fraction
+    problems[id] = nil
+    watch(id)
+  }
+
+  /// Waits anew each time the download moves. The download itself goes on: Apple may only have
+  /// paused, or the app was away while it moved.
+  private func watch(_ id: String) {
+    tries[id]?.watch?.cancel()
+    tries[id]?.watch = Task { [weak self, pause, isOnline] in
+      guard (try? await pause(Self.downloadPatience)) != nil else { return }
+      let problem: DownloadProblem = await isOnline() ? .stalled : .offline
+      guard !Task.isCancelled else { return }
+      self?.problems[id] = problem
+    }
+  }
+
+  private func end(_ id: String) {
+    let ended = tries.removeValue(forKey: id)
+    ended?.watch?.cancel()
+    ended?.download.cancel()
+    progress[id] = nil
   }
 }

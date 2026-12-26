@@ -149,6 +149,41 @@ final class ManualPause: Sendable {
   }
 }
 
+/// A clock that only the test moves, for what happens when time has passed since something else.
+@MainActor @Observable final class ManualClock {
+  /// How many pauses of each length have begun. One that has not begun does not notice the clock
+  /// being moved, so a test waits for it here.
+  private(set) var begun: [Duration: Int] = [:]
+  /// How many pauses the clock has ended, those given up before not counted.
+  private(set) var ranOut = 0
+  @ObservationIgnored private var now = Duration.zero
+  @ObservationIgnored private var waiting:
+    [UUID: (until: Duration, resume: CheckedContinuation<Void, Never>)] = [:]
+
+  func pause(for length: Duration) async throws {
+    let id = UUID()
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { resume in
+        waiting[id] = (now + length, resume)
+        begun[length, default: 0] += 1
+      }
+    } onCancel: {
+      Task { @MainActor in end(id) }
+    }
+    try Task.checkCancellation()
+  }
+
+  func advance(by length: Duration) {
+    now += length
+    for id in waiting.filter({ $0.value.until <= now }).keys {
+      ranOut += 1
+      end(id)
+    }
+  }
+
+  private func end(_ id: UUID) { waiting.removeValue(forKey: id)?.resume.resume() }
+}
+
 /// Waits for an observable change. Returns false if it never comes.
 @MainActor func eventually(
   within deadline: Duration = .seconds(10), _ condition: @escaping @MainActor () -> Bool

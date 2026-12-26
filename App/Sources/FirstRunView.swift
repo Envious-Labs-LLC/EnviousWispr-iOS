@@ -62,11 +62,7 @@ struct FirstRunView: View {
       Group {
         switch page {
         case .microphone: microphonePage
-        case .waiting:
-          SetupPage(step: 1) { _ in
-            ProgressView().padding(.top, 80)
-          } foot: {
-          }
+        case .waiting: waitingPage
         case .language: languagePage
         case .keyboard: keyboardPage
         case .open, .speak, .done: practicePage
@@ -173,6 +169,44 @@ struct FirstRunView: View {
     }
   }
 
+  /// Apple answers in a moment, or this says what is being waited for. Either way the page goes on
+  /// by itself once the answer is there. Gone on without it, the practice page asks for a missing
+  /// language.
+  @ViewBuilder private var waitingPage: some View {
+    if languages.isAnswerLate {
+      SetupPage(step: 1) { scale in
+        lips(168, scale)
+        title("Checking your language.")
+        Card {
+          HStack(spacing: 12) {
+            ProgressView()
+            Text("Looking for Apple's speech files")
+          }
+          .accessibilityElement(children: .combine)
+        }
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 24)
+        secondary(
+          "This is taking longer than usual. The page goes on by itself when it is done, or you can go on now."
+        )
+        .font(.subheadline)
+        .padding(.top, 14)
+      } foot: {
+        Button("Go on") { needsLanguage = false }.buttonStyle(.main)
+      }
+      .onAppear {
+        UIAccessibility.announce(
+          String(localized: "Checking your language. This is taking longer than usual."))
+      }
+    } else {
+      SetupPage(step: 1) { _ in
+        ProgressView().padding(.top, 80)
+      } foot: {
+      }
+    }
+  }
+
   private var languagePage: some View {
     let need = languages.need
     let name = languages.current.nameInApp
@@ -226,7 +260,12 @@ struct FirstRunView: View {
         Button("Choose another language") { isChoosingLanguage = true }
           .buttonStyle(.second)
           .padding(.top, 6)
-        quiet("Not now", action: finish)
+        if languages.progress[languages.current.bcp47] != nil {
+          // It stands still but has not ended, and the next steps do not need it.
+          quiet("Go on") { needsLanguage = false }
+        } else {
+          quiet("Not now", action: finish)
+        }
       case .unsupported:
         Button("Choose a language") { isChoosingLanguage = true }.buttonStyle(.main)
         quiet("Not now", action: finish)

@@ -144,6 +144,7 @@ private final class FakeLanguages: SpeechLanguageSource {
     var arriving: Set<String> = []
     var failure: NSError?
     var downloads: [String] = []
+    var says: [@Sendable (Double) -> Void] = []
   }
   private let state: Mutex<State>
   private let pause: ManualPause?
@@ -163,6 +164,11 @@ private final class FakeLanguages: SpeechLanguageSource {
   func begin(_ locale: Locale) { state.withLock { _ = $0.arriving.insert(locale.bcp47) } }
   func arrive(_ locale: Locale) { state.withLock { _ = $0.downloaded.insert(locale.bcp47) } }
   func lose(_ locale: Locale) { state.withLock { _ = $0.downloaded.remove(locale.bcp47) } }
+
+  /// How far a download, the first being 0, says it got.
+  func move(_ download: Int, to fraction: Double) {
+    state.withLock { $0.says[download] }(fraction)
+  }
 
   func supported() async -> [Locale] { all }
 
@@ -186,7 +192,10 @@ private final class FakeLanguages: SpeechLanguageSource {
   func download(
     _ locale: Locale, keeping: [Locale], progress: @escaping @Sendable (Double) -> Void
   ) async throws {
-    state.withLock { $0.downloads.append(locale.bcp47) }
+    state.withLock {
+      $0.downloads.append(locale.bcp47)
+      $0.says.append(progress)
+    }
     progress(0.5)
     try await pause?(.seconds(1))
     if let failure = state.withLock({ $0.failure }) { throw failure }
@@ -201,6 +210,14 @@ private final class FakeLanguages: SpeechLanguageSource {
 
   private func list(_ source: FakeLanguages, iPhone: Locale = english) -> LanguageList {
     LanguageList(choice: saved.choice(iPhone: iPhone), source: source, isOnline: { true })
+  }
+
+  private func list(
+    _ source: FakeLanguages, iPhone: Locale = english, clock: ManualClock, isOnline: Bool = true
+  ) -> LanguageList {
+    LanguageList(
+      choice: saved.choice(iPhone: iPhone), source: source, isOnline: { isOnline },
+      pause: { try await clock.pause(for: $0) })
   }
 
   @Test func asksForNothingWhenTheIPhonesLanguageIsThere() async {
@@ -313,6 +330,93 @@ private final class FakeLanguages: SpeechLanguageSource {
     pause.elapse(.seconds(1))
     #expect(await done.value)
     #expect(list.need == .nothing)
+  }
+
+  /// The first setup showed a bare spinner for as long as Apple took.
+  @Test func saysThatAppleTakesLongToAnswerUntilItDoes() async {
+    let (clock, answer) = (ManualClock(), ManualPause())
+    let list = list(FakeLanguages(answer: answer), clock: clock)
+    let reading = Task { await list.refresh() }
+    #expect(await eventually { clock.begun[.seconds(10)] == 1 })
+    clock.advance(by: .seconds(9))
+    #expect(!list.isAnswerLate)
+    clock.advance(by: .seconds(1))
+    #expect(await eventually { list.isAnswerLate })
+    #expect(!list.hasRead)
+    answer.elapse(.seconds(1))
+    await reading.value
+    #expect(list.hasRead)
+    #expect(!list.isAnswerLate)
+  }
+
+  /// The bar stayed where it was, with nothing to tap.
+  @Test func aDownloadThatStandsStillCanBeTriedAgain() async throws {
+    let (clock, pause) = (ManualClock(), ManualPause())
+    let source = FakeLanguages(pause: pause)
+    let list = list(source, iPhone: spanish, clock: clock)
+    await list.refresh()
+    let first = Task { await list.download(spanish) }
+    // From the start, and again from the half that it says at once.
+    #expect(await eventually { clock.begun[.seconds(30)] == 2 })
+    #expect(list.need == .downloading(0.5))
+    clock.advance(by: .seconds(30))
+    // Without it the first never ends, and neither would this test.
+    try #require(await eventually { list.need == .failed(.stalled) })
+    let second = Task { await list.download(spanish) }
+    #expect(await first.value == false)
+    #expect(await eventually { list.need == .downloading(0.5) })
+    // The one given up has no say in how far the new one is.
+    source.move(0, to: 0.9)
+    source.move(1, to: 0.6)
+    #expect(await eventually { list.need == .downloading(0.6) })
+    pause.elapse(.seconds(1))
+    #expect(await second.value)
+    #expect(list.need == .nothing)
+    #expect(source.downloads == ["es-ES", "es-ES"])
+  }
+
+  @Test func aSlowDownloadThatStillMovesIsLeftAlone() async {
+    let (clock, pause) = (ManualClock(), ManualPause())
+    let source = FakeLanguages(pause: pause)
+    let list = list(source, iPhone: spanish, clock: clock)
+    await list.refresh()
+    let done = Task { await list.download(spanish) }
+    #expect(await eventually { clock.begun[.seconds(30)] == 2 })
+    for (count, fraction) in [(3, 0.6), (4, 0.7)] {
+      clock.advance(by: .seconds(29))
+      source.move(0, to: fraction)
+      #expect(await eventually { clock.begun[.seconds(30)] == count })
+      #expect(list.need == .downloading(fraction))
+    }
+    #expect(clock.ranOut == 0, "each move starts the wait again")
+    // Saying the same again is not moving.
+    clock.advance(by: .seconds(29))
+    source.move(0, to: 0.7)
+    clock.advance(by: .seconds(1))
+    #expect(await eventually { list.need == .failed(.stalled) })
+    // Apple went on after all, and nobody had to tap.
+    source.move(0, to: 0.8)
+    #expect(await eventually { list.need == .downloading(0.8) })
+    pause.elapse(.seconds(1))
+    #expect(await done.value)
+    #expect(source.downloads == ["es-ES"])
+  }
+
+  @Test func aDownloadThatStandsStillWithoutANetworkSaysThat() async {
+    let (clock, pause) = (ManualClock(), ManualPause())
+    let source = FakeLanguages(pause: pause)
+    let list = list(source, iPhone: spanish, clock: clock, isOnline: false)
+    await list.refresh()
+    let download = Task { await list.download(spanish) }
+    #expect(await eventually { clock.begun[.seconds(30)] == 2 })
+    clock.advance(by: .seconds(30))
+    #expect(await eventually { list.need == .failed(.offline) })
+    // Apple finished it, and only its list says so.
+    source.arrive(spanish)
+    await list.refresh()
+    #expect(list.need == .nothing)
+    pause.elapse(.seconds(1))
+    #expect(await download.value)
   }
 
   /// The page said "Downloading from Apple" until the person left the app and came back.

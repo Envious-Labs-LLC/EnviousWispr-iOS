@@ -1,5 +1,4 @@
 #if os(macOS)
-  import AVFAudio
   import Foundation
   import Speech
   import Testing
@@ -75,28 +74,6 @@
       await #expect(throws: SpeechFailure.languageNotSupported) {
         try await AppleSpeech().transcribe(Data(count: 3_200), locale: klingon)
       }
-    }
-
-    /// Speaks `sentence` with the Mac's own voice into the app's audio shape.
-    private func spokenAudio(_ sentence: String, voice: String? = nil) throws -> Data {
-      let file = FileManager.default.temporaryDirectory
-        .appending(path: "ew-speech-\(UUID().uuidString).wav")
-      defer { try? FileManager.default.removeItem(at: file) }
-      let say = Process()
-      say.executableURL = URL(filePath: "/usr/bin/say")
-      say.arguments =
-        (voice.map { ["-v", $0] } ?? []) + ["-o", file.path, "--data-format=LEI16@16000", sentence]
-      try say.run()
-      say.waitUntilExit()
-      try #require(say.terminationStatus == 0)
-      let recording = try AVAudioFile(
-        forReading: file, commonFormat: .pcmFormatInt16, interleaved: true)
-      let buffer = try #require(
-        AVAudioPCMBuffer(
-          pcmFormat: recording.processingFormat, frameCapacity: AVAudioFrameCount(recording.length))
-      )
-      try recording.read(into: buffer)
-      return SpeechAudio.data(from: buffer)
     }
   }
 #endif

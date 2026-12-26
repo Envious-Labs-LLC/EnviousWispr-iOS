@@ -24,15 +24,13 @@ enum RecorderPage {
 
     function encode(samples) {
       const pcm = new DataView(new ArrayBuffer(samples.length * 2));
-      let level = 0;
       for (let i = 0; i < samples.length; i++) {
         const value = Math.max(-1, Math.min(1, samples[i]));
-        level = Math.max(level, Math.abs(value));
         pcm.setInt16(i * 2, Math.round(value * 32767), true);
       }
       let text = "";
       for (const byte of new Uint8Array(pcm.buffer)) text += String.fromCharCode(byte);
-      return { pcm: btoa(text), level };
+      return btoa(text);
     }
 
     async function begin(take) {
@@ -54,7 +52,7 @@ enum RecorderPage {
         const own = { take, stream, context, source, tap, troubleSince: 0, lastPiece: null };
         tap.onaudioprocess = (event) => {
           if (live !== own) return;
-          tell(take, "audio", { rate: context.sampleRate, ...encode(event.inputBuffer.getChannelData(0)) });
+          tell(take, "audio", { rate: context.sampleRate, pcm: encode(event.inputBuffer.getChannelData(0)) });
           if (own.lastPiece) own.lastPiece();
         };
         live = own;

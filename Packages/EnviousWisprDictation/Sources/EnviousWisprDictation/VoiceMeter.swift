@@ -1,0 +1,81 @@
+import Foundation
+
+/// How loud the voice is, from 0 to 1, for what moves on screen while someone dictates.
+///
+/// Every 32 ms of recorded audio is measured against two things the meter remembers. The room
+/// is the quietest moment of the last 1.5 seconds, so that steady noise reads as rest. The
+/// voice is the loudest moment of late, so that a near and a far microphone move alike.
+///
+/// Levels here are in decibels below full scale.
+struct VoiceMeter {
+  /// Samples in a reading: 32 ms of `SpeechAudio`.
+  private static let frame = 512
+  /// The room before it has been heard, and when nothing is left to hear it by.
+  private static let unheardRoom: Float = -50
+  /// No room is taken to be quieter than this, so tiny sounds in a silent one stay still.
+  private static let quietestRoom: Float = -66
+  /// The voice before it has been heard.
+  private static let unheardVoice: Float = -20
+  /// How much the remembered voice fades in a reading: about 3 dB a second.
+  private static let fade: Float = 0.1
+  /// How far above the room a sound has to rise to move anything.
+  private static let margin: Float = 8
+  /// Left above the loudest voice heard, so that it does not sit at 1.
+  private static let headroom: Float = 3
+  /// The least and the most that lies between rest and 1.
+  private static let spans: ClosedRange<Float> = 18...48
+
+  /// The last 1.5 seconds, one place a reading. Infinity marks a reading that said nothing.
+  private var rooms = [Float](repeating: VoiceMeter.unheardRoom, count: 47)
+  private var next = 0
+  private var voice = VoiceMeter.unheardVoice
+  private var level: Float = 0
+
+  /// The reading being filled.
+  private var count = 0
+  private var sum: Float = 0
+  private var squares: Float = 0
+  private var soundInFirstHalf = false
+  private var soundInSecondHalf = false
+
+  /// The loudest reading this audio completes, or the last value when it completes none.
+  /// The audio is in the shape `SpeechAudio` describes.
+  mutating func hear(_ audio: Data) -> Float {
+    var loudest: Float?
+    audio.withUnsafeBytes { bytes in
+      for offset in stride(from: 0, to: bytes.count - 1, by: 2) {
+        let value = Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self))
+        let sample = Float(value) / 32_768
+        sum += sample
+        squares += sample * sample
+        if value != 0 {
+          if count < Self.frame / 2 { soundInFirstHalf = true } else { soundInSecondHalf = true }
+        }
+        count += 1
+        if count == Self.frame { loudest = max(loudest ?? 0, read()) }
+      }
+    }
+    level = loudest ?? level
+    return level
+  }
+
+  private mutating func read() -> Float {
+    // Power about the mean, so that a microphone resting off centre is not taken for sound.
+    let mean = sum / Float(Self.frame)
+    let loudness = 10 * log10(max(squares / Float(Self.frame) - mean * mean, 1e-16))
+    // A microphone that is just opening sends zeros, which say nothing about the room.
+    let heard = soundInFirstHalf && soundInSecondHalf
+    (count, sum, squares, soundInFirstHalf, soundInSecondHalf) = (0, 0, 0, false, false)
+
+    rooms[next] = heard ? loudness : .infinity
+    next = (next + 1) % rooms.count
+    let quietest = rooms.min() ?? .infinity
+    let room = max(quietest.isFinite ? quietest : Self.unheardRoom, Self.quietestRoom)
+    voice = max(voice - Self.fade, heard ? loudness : -.infinity)
+
+    let rest = room + Self.margin
+    let span = min(
+      max(voice - rest + Self.headroom, Self.spans.lowerBound), Self.spans.upperBound)
+    return min(max((loudness - rest) / span, 0), 1)
+  }
+}

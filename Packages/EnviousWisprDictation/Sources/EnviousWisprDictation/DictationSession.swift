@@ -54,6 +54,8 @@ import Observation
       Task { await recover() }
     }
   }
+  /// How loud the voice is now, for what moves on screen: from 0 to 1, and 0 while nobody
+  /// speaks and in every phase but listening.
   public private(set) var level: Float = 0
   /// `nil` until the recorder has reported.
   public private(set) var canRecord: Bool?
@@ -95,6 +97,7 @@ import Observation
   @ObservationIgnored private var polishModel: CloudPolishModel?
   /// Signs of life given since the last audio.
   @ObservationIgnored private var signsSinceAudio = 0
+  @ObservationIgnored private var meter = VoiceMeter()
   /// What a finished recording still waits for. Audio that arrives until then is kept.
   @ObservationIgnored private var ending: Ending?
   @ObservationIgnored private var timers: [Task<Void, Never>] = []
@@ -183,6 +186,7 @@ import Observation
       stopTimers()
       // Even before the first audio arrives, the microphone may hold a short word.
       phase = .transcribing
+      level = 0
       ending = .lastWord
       if !atOnce { waitForLastWord() }
     }
@@ -323,14 +327,17 @@ import Observation
         microphone.cancel()
         fail(.cannotRecord)
       }
-    case .audio(let piece, let level):
+    case .audio(let piece):
       guard isRecording || ending != nil else { return }
-      if phase == .starting { phase = .listening }
+      if phase == .starting {
+        phase = .listening
+        meter = VoiceMeter()
+      }
       signsSinceAudio = 0
       if audio.isEmpty, !piece.isEmpty { journal?.begin(language: locale.identifier) }
       audio.append(piece)
       journal?.add(piece)
-      self.level = level
+      level = phase == .listening ? meter.hear(piece) : 0
       if phase == .listening { watchTheTime() }
     case .stopped, .interrupted:
       guard isRecording || ending != nil else { return }
@@ -468,6 +475,8 @@ import Observation
           guard let self, run == current, isRecording else { return }
           if phase == .listening {
             signsSinceAudio += 1
+            // Sound that has stopped arriving is not a voice.
+            if signsSinceAudio > 1 { level = 0 }
             // Never go on showing that it listens. What was said until now becomes text.
             if signsSinceAudio > limits.signsWithoutAudio { return finish(atOnce: true) }
           }

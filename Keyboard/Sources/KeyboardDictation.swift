@@ -75,6 +75,8 @@ enum OutsideNote: Equatable {
   /// What the strip's first slot shows of it.
   private(set) var undoChip = UndoChip.hidden
   @ObservationIgnored private var isTakingBack = false
+  /// Set from a tap on Undo until its removal can begin.
+  @ObservationIgnored private var undoWaits = false
   /// Removing longer than this shows on the button.
   private static let showsWork = Duration.milliseconds(300)
   /// Words iOS has been asked about, so that the cursor is not moved for them twice.
@@ -126,6 +128,14 @@ enum OutsideNote: Equatable {
     polling?.cancel()
     polling = nil
     updateNote()
+  }
+
+  /// A finger on a key or on a button of ours. What covers the app covers the keyboard too, so
+  /// nothing does, whatever iOS last said: a "resigned" with no "became active" after it must not
+  /// leave Undo dead.
+  func used(_ keyboard: KeyboardViewController) {
+    guard watched === keyboard else { return }
+    appIsActive = true
   }
 
   /// A key, the trackpad, a button of ours, or words we typed.
@@ -273,7 +283,7 @@ enum OutsideNote: Equatable {
     if !appIsActive { askedFor = nil }
     updateNote()
     // Nothing waits from here to the words being in the field.
-    guard verdict == .type, appIsActive, watched === keyboard,
+    guard verdict == .type, appIsActive, !undoWaits, watched === keyboard,
       keyboard.currentDocumentIdentifier != nil
     else { return }
     session.insertAppWords(words) { text in
@@ -297,21 +307,43 @@ enum OutsideNote: Equatable {
     offer = nil
   }
 
-  /// One tap on Undo. The keys stop taking touches until it is over.
+  /// One tap on Undo. The keys stop taking touches until it is over. A tap that cannot be honoured
+  /// says so and takes the button away: it never just does nothing.
   func takeBack(in keyboard: KeyboardViewController) {
-    guard !isAsking, appIsActive, watched === keyboard, let job = offer else { return }
+    used(keyboard)
+    // Already at work: the outcome is said when it ends.
+    guard !undoWaits, !isTakingBack else { return }
+    guard watched === keyboard, offer != nil else { return refuseUndo() }
     touched(keyboard)
-    isAsking = true
-    isTakingBack = true
-    offer = nil
+    undoWaits = true
     keyboard.hold(true)
     Task {
+      // iOS may still be answering an earlier question about the field, and Undo asks its own.
+      while isAsking { try? await Task.sleep(for: .milliseconds(10)) }
+      undoWaits = false
+      // Meanwhile a recording may have begun, or something may have covered the app.
+      guard watched === keyboard, appIsActive, let job = offer else {
+        keyboard.hold(false)
+        return refuseUndo()
+      }
+      isAsking = true
+      isTakingBack = true
+      offer = nil
       // Said once the keys work again.
       if let outcome = await remove(job, from: keyboard) { UIAccessibility.announce(outcome) }
       // A dictation that began while it deleted was not asked about yet. Words that came meanwhile
       // wait behind Insert: nothing was asked as their dictation began.
       await watchTheApp()
     }
+  }
+
+  private func refuseUndo() {
+    offer = nil
+    UIAccessibility.announce(Self.nothingRemoved)
+  }
+
+  private static var nothingRemoved: String {
+    String(localized: "Could not undo. Nothing was removed.")
   }
 
   /// Each piece is read from iOS and checked before it is deleted. Any doubt ends it, and
@@ -352,7 +384,7 @@ enum OutsideNote: Equatable {
       outcome = String(localized: "Only the end was removed. The beginning is still there.")
     } else {
       keyboard.holdSpaceAgain()
-      outcome = String(localized: "Could not undo. Nothing was removed.")
+      outcome = Self.nothingRemoved
     }
     watch.tookBack(keyboard.fieldReading, isDone: job.isDone, at: Date())
     updateNote()
@@ -400,6 +432,7 @@ enum OutsideNote: Equatable {
 
   func microphoneTapped(in keyboard: KeyboardViewController) {
     if session == nil { appeared(in: keyboard) }
+    used(keyboard)
     forgetOffer()
     if let outside {
       // Not `touched`: its words still type themselves if they were due. While they are being
@@ -460,6 +493,7 @@ enum OutsideNote: Equatable {
   }
 
   func insertWaitingText(in keyboard: KeyboardViewController) {
+    used(keyboard)
     session?.insertWaitingText {
       keyboard.insert($0)
       // The app's card says where its words are. Words a keyboard made say nothing about those.

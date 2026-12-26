@@ -63,6 +63,7 @@ final class KeyboardViewController: UIInputViewController {
     keys.onEdit = { [weak self] in self?.typed() }
     keys.onTouch = { [weak self] in
       guard let self else { return }
+      dictation.used(self)
       dictation.forgetOffer()
       dictation.touched(self)
     }

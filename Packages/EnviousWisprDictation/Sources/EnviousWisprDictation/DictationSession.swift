@@ -49,6 +49,7 @@ import Observation
 
   public private(set) var phase: Phase = .idle {
     didSet {
+      if phase != .listening { level = 0 }
       guard phase == .idle, mustLookAgain else { return }
       mustLookAgain = false
       Task { await recover() }
@@ -164,7 +165,6 @@ import Observation
     polishModel = polisher?.chosenModel
     unfinishedAudio = nil
     polishProblem = nil
-    level = 0
     signsSinceAudio = 0
     phase = .starting
     microphone.start()
@@ -186,7 +186,6 @@ import Observation
       stopTimers()
       // Even before the first audio arrives, the microphone may hold a short word.
       phase = .transcribing
-      level = 0
       ending = .lastWord
       if !atOnce { waitForLastWord() }
     }
@@ -213,7 +212,6 @@ import Observation
     if unfinishedAudio == nil { journal?.discard() } else { journal?.setAside() }
     audio = Data()
     unfinishedAudio = nil
-    level = 0
     phase = .idle
   }
 
@@ -337,8 +335,10 @@ import Observation
       if audio.isEmpty, !piece.isEmpty { journal?.begin(language: locale.identifier) }
       audio.append(piece)
       journal?.add(piece)
-      level = phase == .listening ? meter.hear(piece) : 0
-      if phase == .listening { watchTheTime() }
+      if phase == .listening {
+        level = meter.hear(piece)
+        watchTheTime()
+      }
     case .stopped, .interrupted:
       guard isRecording || ending != nil else { return }
       transcribe()
@@ -369,7 +369,6 @@ import Observation
   private func transcribe() {
     stopTimers()
     ending = nil
-    level = 0
     // The microphone is off from here on.
     if endedByLimit { timeLimit = .reached } else if timeLimit == .near { timeLimit = nil }
     endedByLimit = false
@@ -452,7 +451,6 @@ import Observation
   private func fail(_ problem: Problem) {
     stopTimers()
     ending = nil
-    level = 0
     if timeLimit == .near { timeLimit = nil }
     endedByLimit = false
     audio = Data()

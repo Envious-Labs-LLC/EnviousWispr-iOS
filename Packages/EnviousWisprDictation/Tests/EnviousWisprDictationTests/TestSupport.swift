@@ -11,9 +11,14 @@ import Testing
   var onEvent: ((MicrophoneEvent) -> Void)?
   private(set) var calls: [Call] = []
   private(set) var signs = 0
+  /// Says that it has stopped before `stop` returns, as the Simulator's microphone does.
+  @ObservationIgnored var answersAtOnce = false
 
   func start() { calls.append(.start) }
-  func stop() { calls.append(.stop) }
+  func stop() {
+    calls.append(.stop)
+    if answersAtOnce { send(.stopped) }
+  }
   func cancel() { calls.append(.cancel) }
   func keepAlive() { signs += 1 }
 

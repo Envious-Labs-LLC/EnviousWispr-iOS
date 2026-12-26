@@ -358,6 +358,13 @@ package struct InverseTextNormalizer: Sendable {
       return " \u{0}\(protected.count - 1)\u{0} "
     }
     t = reSub(#"\b(?:a |an )?(?:quarter|half)\s+(?:past|to)\s+\w+"#, t) { protect($0) }
+    // "It is 10 to 4 now" tells the time. A range there, "it is 5 to 8 days", has more to say.
+    t = reSub(
+      #"\bit(?:\s+is|\s+was|['’]s)\s+(?:(?:about|almost|nearly|only|already|just|now)\s+)?"#
+        + #"(?:five|ten|twenty(?:[\s-]five)?|5|10|20|25)\s+to\s+"#
+        + #"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|1[0-2]|[1-9])"#
+        + #"(?=\s*(?:$|[.,;:!?…)"”](?!\d)|\b(?:now|already|when|and|but|so|here|there)\b))"#, t
+    ) { protect($0) }
     t = reSub(
       #"\beleventh hour\b|\bseventh heaven\b|\bthe fourth wall\b|\bthe fifth wheel\b"#
         + #"|\bthe fifth column\b|\bthe fourth estate\b|\bfirst among equals\b"#, t
@@ -1649,9 +1656,10 @@ package struct InverseTextNormalizer: Sendable {
     let centsPat =
       #"\s((?<c>"# + Self.numberRun(Self.numtokNoAnd) + #")\s+cents?)"# + endB
     t = reSub(centsPat, t) { m in
-      guard let c = Self.wordsToInt(Self.splitWords((m.g("c") ?? "").lowercased())) else {
-        return nil
-      }
+      guard let c = Self.wordsToInt(Self.splitWords((m.g("c") ?? "").lowercased())),
+        // 50 Cent is a name. An amount is "1 cent" or "50 cents".
+        c == 1 || m.whole.lowercased().hasSuffix("s")
+      else { return nil }
       return " $\(String(format: "%.2f", Double(c) / 100.0)) "
     }
     let pctPat =

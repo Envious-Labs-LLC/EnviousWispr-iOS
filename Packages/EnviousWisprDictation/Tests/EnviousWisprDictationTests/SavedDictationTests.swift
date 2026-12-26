@@ -639,6 +639,23 @@ import Testing
     #expect(try store().records().count == 1)
   }
 
+  @Test(arguments: [DictationActorKind.keyboard, .app])
+  func settingTheClockBackHidesNoRecordingCutOff(owner: DictationActorKind) async throws {
+    let now = Date()
+    clock = { now.addingTimeInterval(86_400) }
+    let left = Keyboard(store(staleAfter: 10), [], owner: owner)
+    left.say()
+    await left.saved()
+
+    clock = { now }
+    let next = DictationJournal(store: store(staleAfter: 10), owner: .keyboard)
+    #expect(await next.liveDictation(of: owner) == nil, "or the microphone key waits for it")
+    #expect(
+      try DictationHistory(store: store(staleAfter: 10)).items().map(\.status) == [.interrupted])
+    let recording = try #require(await next.leftovers(besides: []).recording)
+    #expect(await next.takeUp(recording) != nil)
+  }
+
   @Test func dictationWorksWhenNothingCanBeSaved() async throws {
     try Data().write(to: folder)  // A file where the folder should be.
     let keyboard = keyboard(.success("Typed."), .success("Waits."))

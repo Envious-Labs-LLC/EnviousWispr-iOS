@@ -19,8 +19,39 @@ struct HistoryView: View {
   @State private var couldNotDelete = false
 
   var body: some View {
+    Group {
+      // Nothing to search before the first one.
+      if past.all?.isEmpty == true {
+        NothingDictated()
+      } else {
+        list
+      }
+    }
+    .background(Wall())
+    .navigationTitle("History")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      if past.all?.isEmpty == false {
+        Button("Delete all") { isDeletingAll = true }
+          .confirmationDialog(
+            "Delete everything you dictated from this iPhone?", isPresented: $isDeletingAll,
+            titleVisibility: .visible
+          ) {
+            Button("Delete all", role: .destructive) { delete(past.all?.map(\.id) ?? []) }
+          }
+      }
+    }
+    .closesForDictation($isDeletingAll)
+    .closesForDictation($couldNotDelete)
+    .alert("Not everything could be deleted", isPresented: $couldNotDelete) {
+    } message: {
+      Text("Your iPhone may be full. Free up some space, then try again.")
+    }
+  }
+
+  private var list: some View {
     let found = past.matching(search)
-    List {
+    return List {
       ForEach(days(of: found), id: \.first?.id) { day in
         Section {
           ForEach(day) { item in
@@ -51,44 +82,10 @@ struct HistoryView: View {
       }
     }
     .overlay {
-      if past.all?.isEmpty == true {
-        ContentUnavailableView(
-          "Nothing dictated yet", systemImage: "text.bubble", description: whereKept)
-      } else if past.all != nil, found.isEmpty {
-        ContentUnavailableView.search(text: search)
-      }
+      if past.all != nil, found.isEmpty { ContentUnavailableView.search(text: search) }
     }
     .searchable(text: $search)
     .scrollContentBackground(.hidden)
-    .background(Wall())
-    .navigationTitle("History")
-    .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      if past.all?.isEmpty == false {
-        Button("Delete all") { isDeletingAll = true }
-          .confirmationDialog(
-            "Delete everything you dictated from this iPhone?", isPresented: $isDeletingAll,
-            titleVisibility: .visible
-          ) {
-            Button("Delete all", role: .destructive) { delete(past.all?.map(\.id) ?? []) }
-          }
-      }
-    }
-    .closesForDictation($isDeletingAll)
-    .closesForDictation($couldNotDelete)
-    .alert("Not everything could be deleted", isPresented: $couldNotDelete) {
-    } message: {
-      Text("Your iPhone may be full. Free up some space, then try again.")
-    }
-  }
-
-  /// What an iPhone backup takes. Only the recordings are marked to be left out (`BackupTests`), and
-  /// Apple calls that mark guidance, so the page promises no more than that the app asks.
-  private var whereKept: Text {
-    Text(
-      "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary. EnviousWispr asks iOS to leave your recordings out."
-    )
-    .quiet()
   }
 
   private static let day = {
@@ -115,15 +112,66 @@ struct HistoryView: View {
   }
 }
 
+/// What an iPhone backup takes. Only the recordings are marked to be left out (`BackupTests`), and
+/// Apple calls that mark guidance, so the page promises no more than that the app asks.
+@MainActor private var whereKept: Text {
+  Text(
+    "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary. EnviousWispr asks iOS to leave your recordings out."
+  )
+  .quiet()
+}
+
+/// The history before the first dictation: what will be here, and the button that gets there.
+private struct NothingDictated: View {
+  @Environment(\.dynamicTypeSize) private var textSize
+
+  var body: some View {
+    GeometryReader { page in
+      ScrollView {
+        VStack(spacing: 0) {
+          Spacer(minLength: 16)
+          GlowingLips().frame(width: textSize.isAccessibilitySize ? 100 : 150)
+          Text("Nothing dictated yet")
+            .font(.headline(24, like: .title2))
+            .foregroundStyle(Color(Palette.text))
+            .accessibilityAddTraits(.isHeader)
+            .padding(.top, 24)
+          Text("What you dictate appears here, to copy, write again or delete.")
+            .quiet()
+            .padding(.top, 8)
+          Button("Dictate", systemImage: "mic.fill") {
+            Task { try? await AppDictation.shared.toggle() }
+          }
+          .buttonStyle(.main)
+          // Or the microphone hears VoiceOver.
+          .accessibilityAddTraits(.startsMediaSession)
+          .frame(maxWidth: 240)
+          .padding(.top, 22)
+          Spacer(minLength: 24)
+          Spacer(minLength: 0)
+          whereKept.font(.footnote).padding(.bottom, 16)
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 32)
+        .frame(maxWidth: .infinity, minHeight: page.size.height)
+      }
+      .scrollBounceBehavior(.basedOnSize)
+    }
+  }
+}
+
 private struct PastDictationRow: View {
   let item: DictationHistoryItem
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       if item.isWritten {
-        Text(verbatim: item.displayText).lineLimit(3)
+        Text(verbatim: item.displayText)
+          .lineLimit(3)
+          .foregroundStyle(Color(Palette.text))
       } else {
-        Text("Not turned into text yet").italic()
+        Label("Not turned into text yet", systemImage: "arrow.clockwise")
+          .foregroundStyle(Color(Palette.accent))
       }
       Group {
         if item.status == .readyToInsert {
@@ -134,6 +182,7 @@ private struct PastDictationRow: View {
       }
       .font(.footnote).foregroundStyle(Color(Palette.secondaryText))
     }
+    .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
   }
 }
@@ -144,6 +193,7 @@ struct PastDictationView: View {
   let past: PastDictations
 
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var textSize
   /// The words last copied, so that the button is ready again once they change.
   @State private var copied: String?
   @State private var isDeleting = false
@@ -152,10 +202,24 @@ struct PastDictationView: View {
   }
 
   var body: some View {
-    Form {
+    ScrollView {
       if let item = past.all?.first(where: { $0.id == id }) {
-        if item.isWritten { words(of: item) } else { recording(of: item) }
-        Button("Delete", role: .destructive) { isDeleting = true }
+        VStack(alignment: .leading, spacing: 14) {
+          Text(
+            item.record.createdAt, format: .dateTime.weekday(.wide).day().month().hour().minute()
+          )
+          .quiet()
+          .font(.subheadline.weight(.semibold))
+          .padding(.horizontal, 18)
+          if item.isWritten { words(of: item) } else { recording(of: item) }
+          Button(role: .destructive) {
+            isDeleting = true
+          } label: {
+            Text("Delete")
+              .frame(maxWidth: .infinity, minHeight: 50)
+              .contentShape(.rect)
+          }
+          .foregroundStyle(Color(Palette.problem))
           .asksBeforeDeleting($isDeleting) {
             Task {
               if await past.delete([id]) {
@@ -165,25 +229,23 @@ struct PastDictationView: View {
               }
             }
           }
-          .foregroundStyle(Color(Palette.problem))
-          .listRowBackground(Color(Palette.surface))
+        }
+        .padding(16)
       }
     }
-    .scrollContentBackground(.hidden)
     .background(Wall())
+    .foregroundStyle(Color(Palette.text))
     .navigationTitle("Dictation")
     .navigationBarTitleDisplayMode(.inline)
   }
 
   @ViewBuilder private func words(of item: DictationHistoryItem) -> some View {
-    Section {
-      Text(verbatim: item.displayText)
-        .textSelection(.enabled)
-        .accessibilityIdentifier("words")
-      Button(copied == item.displayText ? "Copied" : "Copy", systemImage: "doc.on.doc") {
-        UIPasteboard.general.string = item.displayText
-        copied = item.displayText
-      }
+    Text(verbatim: item.displayText)
+      .font(.dictation(item.displayText, in: textSize))
+      .textSelection(.enabled)
+      .accessibilityIdentifier("words")
+      .padding(.horizontal, 18)
+    ButtonPair {
       if item.canBeWrittenAgain {
         again(DictationSetup.polisher.chosenModel == nil ? "Write again" : "Polish again") {
           let before = item.displayText
@@ -193,59 +255,89 @@ struct PastDictationView: View {
             problem.map(explanation)
             ?? (after == before ? String(localized: "The words stay the same.") : nil)
         }
+        .buttonStyle(.second)
       }
-    } header: {
-      Text(item.record.createdAt, format: .dateTime.weekday(.wide).day().month().hour().minute())
-        .quiet()
-    } footer: {
-      if let note { Text(note).quiet() }
+    } main: {
+      Button(copied == item.displayText ? "Copied" : "Copy", systemImage: "doc.on.doc") {
+        UIPasteboard.general.string = item.displayText
+        copied = item.displayText
+      }
+      .buttonStyle(.main)
     }
-    .listRowBackground(Color(Palette.surface))
+    .padding(.top, 8)
+    progress
+    if let note { Text(note).quiet().font(.footnote).padding(.horizontal, 18) }
     if let heard = item.record.rawText, heard != item.displayText {
-      Section {
-        Text(verbatim: heard).textSelection(.enabled)
-      } header: {
-        Text("What was heard").quiet()
+      Card(spacing: 8) {
+        Text("What was heard")
+          .quiet()
+          .font(.subheadline.weight(.semibold))
+          .accessibilityAddTraits(.isHeader)
+        Text(Self.marked(heard, written: item.displayText)).textSelection(.enabled)
       }
-      .listRowBackground(Color(Palette.surface))
+      .padding(.top, 8)
     }
   }
 
-  private func recording(of item: DictationHistoryItem) -> some View {
-    Section {
+  @ViewBuilder private func recording(of item: DictationHistoryItem) -> some View {
+    Card(spacing: 8) {
       Text("This recording was not turned into text yet.")
-      if item.canRetryTranscription {
-        again("Try again") {
-          note = await past.tryAgain(item).map(explanation)
+      Group {
+        if let note {
+          Text(note).quiet()
+        } else if let end = item.audioExpiresAt {
+          Text("It is kept until \(end, format: .dateTime.day().month(.wide)).").quiet()
         }
       }
-    } header: {
-      Text(item.record.createdAt, format: .dateTime.weekday(.wide).day().month().hour().minute())
-        .quiet()
-    } footer: {
-      if let note {
-        Text(note).quiet()
-      } else if let end = item.audioExpiresAt {
-        Text("It is kept until \(end, format: .dateTime.day().month(.wide)).").quiet()
-      }
+      .font(.footnote)
     }
-    .listRowBackground(Color(Palette.surface))
+    if item.canRetryTranscription {
+      again("Try again") {
+        note = await past.tryAgain(item).map(explanation)
+      }
+      .buttonStyle(.main)
+      progress
+    }
   }
 
   private func again(
     _ title: LocalizedStringKey, _ act: @escaping @MainActor () async -> Void
   ) -> some View {
-    HStack {
-      Button(title, systemImage: "arrow.clockwise") {
-        note = nil
-        Task { await act() }
-      }
-      if past.writing.contains(id) {
-        Spacer()
-        ProgressView()
-      }
+    Button(title) {
+      note = nil
+      Task { await act() }
     }
     .disabled(past.writing.contains(id))
+  }
+
+  @ViewBuilder private var progress: some View {
+    if past.writing.contains(id) { ProgressView().frame(maxWidth: .infinity) }
+  }
+
+  /// What was heard, with the words that did not make it into the writing struck through. Capitals
+  /// and punctuation do not count as a change.
+  static func marked(_ heard: String, written: String) -> AttributedString {
+    func plain(_ word: Substring) -> String {
+      word.lowercased().trimmingCharacters(in: .punctuationCharacters)
+    }
+    let words = heard.split(whereSeparator: \.isWhitespace)
+    let change = written.split(whereSeparator: \.isWhitespace).map(plain)
+      .difference(from: words.map(plain))
+    let gone = Set(
+      change.removals.map { removal in
+        switch removal {
+        case .remove(let offset, _, _), .insert(let offset, _, _): offset
+        }
+      })
+    var marked = AttributedString(heard)
+    for index in gone {
+      // With the space before it, when that word went too, so that one line runs through both.
+      let start = gone.contains(index - 1) ? words[index - 1].endIndex : words[index].startIndex
+      guard let range = Range(start..<words[index].endIndex, in: marked) else { continue }
+      marked[range].strikethroughStyle = .single
+      marked[range].foregroundColor = Color(Palette.problem)
+    }
+    return marked
   }
 
   private func explanation(_ problem: PastDictations.Problem) -> String {

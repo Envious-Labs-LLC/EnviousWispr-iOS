@@ -20,23 +20,25 @@ struct TypingView: View {
         Text(problem).foregroundStyle(Color(Palette.problem))
           .listRowBackground(Color(Palette.surface))
       }
-      choice(
-        "Autocorrect", \.autocorrect,
-        note:
-          "Fixes mistakes as you type. When off, suggestions still show and your text replacements still work."
-      )
-      choice(
-        "Automatic capitals", \.automaticCapitals,
-        note: "Capitals at the start of a sentence.")
-      choice(
-        "Double space period", \.doubleSpacePeriod,
-        note: "Two quick spaces type a period.")
-      choice(
-        "Key vibration", \.keyVibration,
-        note: "iOS allows vibration only with Allow Full Access.")
-      Text("The keyboard follows these the next time it opens.")
-        .foregroundStyle(Color(Palette.secondaryText))
-        .listRowBackground(Color.clear)
+      Section {
+        choice(
+          "Autocorrect", \.autocorrect,
+          note:
+            "Fixes mistakes as you type. When off, suggestions still show and your text replacements still work."
+        )
+        choice(
+          "Automatic capitals", \.automaticCapitals,
+          note: "Capitals at the start of a sentence.")
+        choice(
+          "Double space period", \.doubleSpacePeriod,
+          note: "Two quick spaces type a period.")
+        choice(
+          "Key vibration", \.keyVibration,
+          note: "iOS allows vibration only with Allow Full Access.")
+      } footer: {
+        Text("The keyboard follows these the next time it opens.").quiet()
+      }
+      .listRowBackground(Color(Palette.surface))
     }
     .scrollContentBackground(.hidden)
     .background(Wall())
@@ -46,17 +48,18 @@ struct TypingView: View {
   }
 
   private func choice(
-    _ title: LocalizedStringKey, _ key: WritableKeyPath<TypingSettings, Bool>,
+    _ title: LocalizedStringResource, _ key: WritableKeyPath<TypingSettings, Bool>,
     note: LocalizedStringKey
   ) -> some View {
-    Section {
-      Toggle(
-        title,
-        isOn: Binding(get: { settings[keyPath: key] }, set: { save($0, to: key) }))
-    } footer: {
-      Text(note).quiet()
+    Toggle(isOn: Binding(get: { settings[keyPath: key] }, set: { save($0, to: key) })) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title).foregroundStyle(Color(Palette.text))
+        Text(note).font(.footnote).foregroundStyle(Color(Palette.secondaryText))
+      }
+      .padding(.vertical, 4)
     }
-    .listRowBackground(Color(Palette.surface))
+    .tint(Color(Palette.on))
+    .accessibilityIdentifier(title.key)
   }
 
   /// A switch stays where it was when the choice can't be saved.

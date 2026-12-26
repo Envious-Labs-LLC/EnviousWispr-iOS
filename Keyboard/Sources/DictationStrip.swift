@@ -198,18 +198,24 @@ private final class Middle: UIView {
     // With the row's own spacing, at least 8 pt stay between the words and what stands to their
     // right. Words that never have lips keep the whole middle, as before there were lips.
     let width = mood == nil ? bounds.width : bounds.width - 4
+    // The same lips in every state, in their own proportions: as high as a full voice still
+    // fits inside the strip.
+    let lipsHeight = max(
+      0,
+      ((bounds.height - 1) * LipsShape.size.height / LipsShape.heightWithFullVoice).rounded(.down)
+    )
+    let shaped = CGSize(
+      width: lipsHeight * LipsShape.size.width / LipsShape.size.height, height: lipsHeight)
     switch mood {
     case .listening, .writing:
-      // They narrow before the words wrap, and never leave. Lower than usual: an open mouth
-      // reaches well above and below its frame.
-      lipsSize = CGSize(
-        width: min(max(width - Self.gap - oneLine, 44), 76),
-        height: min(22, bounds.height / 1.9))
+      // They never leave: the words make room by getting smaller, then by wrapping.
+      lipsSize = shaped
       if oneLine > width - Self.gap - lipsSize.width { font = Self.small }
-    case .still where oneLine <= width - Self.gap - 35:
+    case .still where oneLine <= width - Self.gap - shaped.width:
       // Beside words that wait they give way first.
-      lipsSize = CGSize(width: 35, height: min(24, bounds.height))
-    case .still, .closed, nil:
+      lipsSize = shaped
+    // The keyboard's lips are never calm: that is the first run's.
+    case .still, .calm, .closed, nil:
       break
     }
     words.font = font

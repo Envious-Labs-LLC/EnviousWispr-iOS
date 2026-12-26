@@ -41,11 +41,22 @@ final class ModelSessionDelegate: NSObject, URLSessionDownloadDelegate {
     model.files.first { taskName(of: $0, in: model) == task.taskDescription }
   }
 
+  private static func isFile(_ status: Int?) -> Bool { status == 200 || status == 206 }
+
+  /// Answers worth asking again after: too slow, too many, or a fault on the server's side.
+  private static func isPassing(_ status: Int?) -> Bool {
+    guard let status else { return false }
+    return status == 408 || status == 429 || (500..<600).contains(status)
+  }
+
   func urlSession(
     _ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64
   ) {
-    guard let file = Self.file(of: downloadTask, in: store.model) else { return }
+    // An error page is not the file arriving.
+    guard Self.isFile((downloadTask.response as? HTTPURLResponse)?.statusCode),
+      let file = Self.file(of: downloadTask, in: store.model)
+    else { return }
     events.yield(.progress(downloadTask, file: file.name, received: totalBytesWritten))
   }
 
@@ -55,8 +66,11 @@ final class ModelSessionDelegate: NSObject, URLSessionDownloadDelegate {
   ) {
     guard let file = Self.file(of: downloadTask, in: store.model) else { return }
     let status = (downloadTask.response as? HTTPURLResponse)?.statusCode
-    guard status == 200 || status == 206 else {
-      events.yield(.refused(downloadTask, file: file.name))
+    guard Self.isFile(status) else {
+      events.yield(
+        Self.isPassing(status)
+          ? .stopped(downloadTask, file: file.name, Stop())
+          : .refused(downloadTask, file: file.name))
       return
     }
     do {

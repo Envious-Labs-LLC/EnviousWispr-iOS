@@ -45,14 +45,29 @@ enum LipsShape {
 }
 
 extension LipsShape.Column {
-  /// The same pair in an open mouth. `apart` moves the lips away from each other, `voice` also
-  /// makes them larger. Both go from 0 to about 1.
-  func open(apart: CGFloat, voice: CGFloat) -> (upper: LipsShape.Bar, lower: LipsShape.Bar) {
-    var (up, low) = (upper, lower)
-    up.y -= (apart * 3 + voice * 13) * reach
-    up.height += voice * 10 * reach
-    low.y += (apart * 3 + voice * 3) * reach
-    low.height += voice * 9 * reach
+  /// The same pair grown by the voice, each lip from 0 to 1 of a full voice. The lips stay where
+  /// they meet and grow away from it, the middle of the mouth most.
+  func grown(upper: CGFloat, lower: CGFloat) -> (upper: LipsShape.Bar, lower: LipsShape.Bar) {
+    var (up, low) = (self.upper, self.lower)
+    let rise = 10 * reach * upper
+    up.y -= rise
+    up.height += rise
+    low.height += 9 * reach * lower
     return (up, low)
   }
+}
+
+extension LipsShape {
+  /// How far each lip moves away from the other at a full voice.
+  static let apartAtFullVoice: CGFloat = 1.6
+
+  /// The height, about the middle of `size`, that the lips take up with a full voice.
+  static let heightWithFullVoice: CGFloat = {
+    let middle = size.height / 2
+    let reaches = columns.map { column in
+      let pair = column.grown(upper: 1, lower: 1)
+      return max(middle - pair.upper.y, pair.lower.y + pair.lower.height - middle)
+    }
+    return 2 * ((reaches.max() ?? middle) + apartAtFullVoice)
+  }()
 }

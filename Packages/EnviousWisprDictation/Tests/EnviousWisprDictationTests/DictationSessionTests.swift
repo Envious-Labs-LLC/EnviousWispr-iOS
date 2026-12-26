@@ -55,10 +55,13 @@ import Testing
     session.finish()
     session.finish()
     #expect(microphone.calls == [.start], "a second tap changes nothing")
+    #expect(session.isMicrophoneOn, "nothing may speak yet")
     microphone.speak(seconds: 0.25)
     pause.elapse(.milliseconds(300))
     #expect(await eventually { microphone.calls == [.start, .stop] })
+    #expect(session.isMicrophoneOn)
     microphone.send(.stopped)
+    #expect(!session.isMicrophoneOn)
     #expect(await eventually { session.phase == .idle })
     #expect(speech.heardByteCounts == [40_000])
   }

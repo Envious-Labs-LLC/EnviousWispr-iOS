@@ -12,7 +12,7 @@ import SwiftUI
   var body: some Scene {
     WindowGroup {
       // A download that an earlier run left goes on by itself.
-      SetupView().task { await ModelDownload.eg1.open() }
+      AppView().task { await ModelDownload.eg1.open() }
     }
     // iOS runs this when it wakes the app for the download.
     .backgroundTask(

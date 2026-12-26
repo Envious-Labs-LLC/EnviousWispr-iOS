@@ -3,7 +3,8 @@ import UIKit
 /// The EnviousWispr lips. While EnviousWispr listens they move with the voice, and nothing else
 /// ever moves them: moving lips mean that it hears you.
 ///
-/// An open mouth reaches about two fifths of its height above and below its own frame.
+/// The lips keep their own proportions: in a frame of another shape they are as large as fits,
+/// in its middle. An open mouth reaches about two fifths of their height above and below them.
 ///
 /// Eighteen plain colour layers. iOS draws the way between two positions, so fifteen changes a
 /// second look smooth and cost next to nothing.
@@ -79,12 +80,13 @@ final class LipsView: UIView {
   }
 
   private func place(over duration: TimeInterval) {
-    let unit = CGSize(
-      width: bounds.width / LipsShape.size.width, height: bounds.height / LipsShape.size.height)
-    guard unit.width > 0, unit.height > 0 else { return }
-    // Wider than usual, as above the keys, the bars take up about half of the extra room.
-    let width = LipsShape.barWidth * (unit.height + (unit.width - unit.height) * 0.55)
-    let spare = LipsShape.barWidth * unit.width - width
+    // One unit for both directions, so that no frame can stretch the lips.
+    let unit = min(
+      bounds.width / LipsShape.size.width, bounds.height / LipsShape.size.height)
+    guard unit > 0 else { return }
+    let left = (bounds.width - LipsShape.size.width * unit) / 2
+    let top = (bounds.height - LipsShape.size.height * unit) / 2
+    let width = LipsShape.barWidth * unit
     let time = CACurrentMediaTime() - began
     CATransaction.begin()
     CATransaction.setDisableActions(duration == 0)
@@ -97,11 +99,11 @@ final class LipsView: UIView {
       // Shut, both lips are one flat line.
       if mood == .closed { (open.upper, open.lower) = (LipsShape.line, LipsShape.line) }
       for (layer, bar) in [(bars[index].upper, open.upper), (bars[index].lower, open.lower)] {
-        let height = bar.height * unit.height
+        let height = bar.height * unit
         layer.bounds = CGRect(x: 0, y: 0, width: width, height: height)
         layer.position = CGPoint(
-          x: column.x * unit.width + spare / 2 + width / 2, y: bar.y * unit.height + height / 2)
-        layer.cornerRadius = LipsShape.barRadius * min(unit.width, unit.height)
+          x: left + column.x * unit + width / 2, y: top + bar.y * unit + height / 2)
+        layer.cornerRadius = LipsShape.barRadius * unit
         layer.opacity = pose.light
       }
     }

@@ -360,6 +360,17 @@ struct TextCleanupTests {
     }
   #endif
 
+  @Test(
+    "A word that is a hesitation only in other languages stays, in the names Apple gives them",
+    arguments: [
+      ("tr_TR", "Er ya da geç gelecek."), ("nb_NO", "Dette er en god idé."),
+      ("nl_NL", "Er is een probleem."), ("pt_BR", "Eu tenho um livro."),
+    ])
+  func wordsOfOtherLanguagesStay(language: String, sentence: String) {
+    let cleanup = TextCleanup(options: TextCleanupOptions(language: language))
+    #expect(cleanup.clean(sentence) == sentence)
+  }
+
   // MARK: - 5. Round 1 Regression Fixes
 
   @Test("Newlines are preserved across WordCorrector and FillerRemoval")

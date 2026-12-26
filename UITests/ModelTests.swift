@@ -90,6 +90,23 @@ import XCTest
     XCTAssertTrue(app.buttons["Download"].appears(within: 10))
   }
 
+  func testEG1ThatCannotStartSaysThatAKeyStillPolishes() {
+    openPage(Self.new)
+    openPage(Self.offered)
+    app.turnOnAIPolish(key: "not-a-real-key")
+
+    openPage(Self.offered + ["-standInFails", "YES"])
+    reach(app.buttons["Download"]).tap()
+    let stillPolishing = app.staticTexts[
+      "EG-1 could not start on this iPhone. Your Claude key keeps polishing."]
+    XCTAssertTrue(stillPolishing.appears(within: 30))
+
+    // Back to the key, which is removed for the next test.
+    reach(app.buttons["Claude"]).tap()
+    app.waitForPolishStatus("AI polish is on")
+    app.turnOffAIPolish()
+  }
+
   /// EG-1 on, then Claude's key saved and a model tapped, so that the question before anything can
   /// be sent is on the screen.
   private func askAboutClaudeWithEG1On() -> XCUIElement {

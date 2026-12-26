@@ -53,6 +53,9 @@ struct PolishView: View {
     }
     // Removing EG-1 can change what is saved.
     .onChange(of: eg1.choice) { setup.reload() }
+    // A tap whose answer from the Keychain has not come goes with the page, so that it never
+    // undoes a choice made later.
+    .onDisappear { setup.close() }
   }
 
   /// One list, so that exactly one choice is on.
@@ -60,7 +63,7 @@ struct PolishView: View {
     Section {
       if ModelOffer.isOn {
         EG1Block(
-          company: setup.saved, isCompanyOn: setup.isSavedOn, isPicked: isEG1Picked, pick: pickEG1)
+          company: setup.saved, keyInUse: EG1Words.keyInUse, isPicked: isEG1Picked, pick: pickEG1)
         VStack(alignment: .leading, spacing: 2) {
           Text("With your own key").font(.subheadline.weight(.semibold))
           Text("Your text goes to the company you choose.").font(.footnote)
@@ -276,19 +279,15 @@ struct PolishView: View {
 
 /// EG-1 at the top of the list: what it is, and whatever of it is on its way, on, or wrong.
 private struct EG1Block: View {
-  /// The company saved, if any: its key is what EG-1 would take over from.
+  /// The company saved, if any.
   let company: CloudPolishProvider?
-  let isCompanyOn: Bool
+  /// The one that polishes now and would stop, or goes on until EG-1 is ready.
+  let keyInUse: String?
   let isPicked: Bool
   let pick: () -> Void
   @Environment(\.dynamicTypeSize) private var textSize
   private let choice = OnDevicePolish.choice
   private let download = ModelDownload.eg1
-
-  /// The company that polishes now and would stop, or goes on until EG-1 is ready.
-  private var keyInUse: String? {
-    isCompanyOn && choice.choice != .on ? company?.name : nil
-  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -372,16 +371,16 @@ private struct EG1Block: View {
           size(bytes)
         } else {
           EG1Preparing()
-          if let keyInUse { quiet(keeps(keyInUse)) }
+          if let keyInUse { quiet(EG1Words.keeps(keyInUse)) }
           ModelRemoveButton(title: "Remove EG-1")
         }
       default:
         if isPicked {
           ModelRows(
-            whileComing: keyInUse.map { Text(keeps($0)) }
+            whileComing: keyInUse.map { Text(EG1Words.keeps($0)) }
               ?? Text(
                 "It turns on when it is ready. Until then your words are tidied, not polished."),
-            whileStopped: Text(keyInUse.map(keeps) ?? EG1Words.untilReady))
+            whileStopped: Text(EG1Words.untilReady))
         } else {
           introduction
           ModelRows(whileComing: Text("You can use other apps while it downloads."))
@@ -412,7 +411,7 @@ private struct EG1Block: View {
 
   /// Chosen, but not on this iPhone: after an update with a new model, or on a restored iPhone.
   @ViewBuilder private var gone: some View {
-    Text(keyInUse.map(keeps) ?? EG1Words.notHere)
+    Text(EG1Words.notHere)
     Button("Download", action: pick).buttonStyle(.second)
     footnote(cost)
   }
@@ -449,10 +448,6 @@ private struct EG1Block: View {
         localized:
           "\(downloaded) on Wi-Fi. About \(installed) once it runs. Works in the app and Control Center; the keyboard's own microphone types tidied text."
       )
-  }
-
-  private func keeps(_ company: String) -> String {
-    String(localized: "Your \(company) key keeps polishing until EG-1 is ready.")
   }
 
   private func size(_ bytes: Int64) -> some View {
@@ -513,9 +508,6 @@ extension CloudPolishProvider {
   private(set) var tapped: CloudPolishProvider?
   /// The company that the key and the model here are about.
   var provider: CloudPolishProvider? { tapped ?? saved }
-  /// Whether the saved company polishes, also while another one's row is open.
-  var isSavedOn: Bool { provider == saved ? isOn : wasSavedOn }
-  private var wasSavedOn = false
   var model: CloudPolishModel? {
     didSet {
       guard let provider, model != oldValue else { return }
@@ -555,7 +547,6 @@ extension CloudPolishProvider {
   /// or leaving halfway, changes nothing.
   func pick(_ company: CloudPolishProvider?) {
     guard let company else { return take(nil) }
-    if provider == saved { wasSavedOn = isOn }
     // A company not open yet is taken up when the Keychain answers about its key.
     open(company)
     takeIfAble()

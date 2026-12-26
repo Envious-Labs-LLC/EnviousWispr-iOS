@@ -128,21 +128,37 @@ struct EG1SetupCard: View {
 
 /// What EG-1 says on both its pages.
 enum EG1Words {
+  /// The company that still gets the words while EG-1 is not on, by name. It is what the keyboard
+  /// goes by, so that no page says the words stay here while a key is polishing them.
+  static var keyInUse: String? {
+    PolishSettings(appGroup: appGroup)?.chosenModel?.provider.name
+  }
+
+  static func keeps(_ company: String) -> String {
+    String(localized: "Your \(company) key keeps polishing until EG-1 is ready.")
+  }
+
   static var notHere: String {
-    String(
-      localized:
-        "EG-1 is not on this iPhone yet. Until it is, your words are tidied, not polished.")
+    keyInUse.map(keeps)
+      ?? String(
+        localized:
+          "EG-1 is not on this iPhone yet. Until it is, your words are tidied, not polished.")
   }
 
   static var isOn: String { String(localized: "EG-1 is on and sends nothing.") }
 
   static var untilReady: String {
-    String(localized: "Until EG-1 is ready your words are tidied, not polished.")
+    keyInUse.map(keeps)
+      ?? String(localized: "Until EG-1 is ready your words are tidied, not polished.")
   }
 
   static var couldNotStart: String {
-    String(
-      localized: "EG-1 could not start on this iPhone, so your words are tidied, not polished.")
+    guard let company = keyInUse else {
+      return String(
+        localized: "EG-1 could not start on this iPhone, so your words are tidied, not polished.")
+    }
+    return String(
+      localized: "EG-1 could not start on this iPhone. Your \(company) key keeps polishing.")
   }
 
   /// Where it polishes, which is everywhere but the keyboard's own microphone.

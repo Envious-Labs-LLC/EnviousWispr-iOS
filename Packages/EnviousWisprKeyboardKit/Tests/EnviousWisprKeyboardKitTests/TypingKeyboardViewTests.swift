@@ -260,11 +260,11 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertEqual(target.text, "A\n")
 
     // A field that reports its text while the finger is on the key still gets its return.
-    target.text = ""
+    target.empty()
     view.fieldChanged()
     let late = try finger(on: .returnKey, in: view)
     view.plane.began(id: 3, sample: late)
-    target.text = "x"
+    target.insertText("x")
     view.plane.ended(id: 3, sample: late)
     XCTAssertEqual(touches, 2)
     XCTAssertEqual(target.text, "x\n")

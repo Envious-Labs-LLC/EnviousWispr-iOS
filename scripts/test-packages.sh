@@ -5,8 +5,9 @@ cd "$(dirname "$0")/.."
 source scripts/xcode-env.sh
 scripts/build-mnn.sh macos
 for package in Packages/*/; do
-  # The typing keyboard needs UIKit, so it runs in a simulator: scripts/test-keyboard-kit.sh.
+  # The typing keyboard needs UIKit: scripts/test-keyboard-kit.sh.
   [[ $package == Packages/EnviousWisprKeyboardKit/ ]] && continue
   echo "== $package"
-  xcrun swift test --package-path "$package"
+  # One build folder for all, so that what they share is built once.
+  xcrun swift test --package-path "$package" --scratch-path .build/packages
 done

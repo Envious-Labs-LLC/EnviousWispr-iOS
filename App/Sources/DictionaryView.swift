@@ -30,11 +30,6 @@ struct DictionaryView: View {
 
   private var list: some View {
     Form {
-      Text(
-        "Names and words that EnviousWispr should spell your way, when you speak and when you type."
-      )
-      .foregroundStyle(Color(Palette.secondaryText))
-      .listRowBackground(Color.clear)
       if words.isUnreadable {
         startOver
       } else {
@@ -44,15 +39,21 @@ struct DictionaryView: View {
             textSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
           row {
-            TextField("Name or word", text: $newWord)
-              .focused($isAdding)
-              .autocorrectionDisabled()
-              .submitLabel(.done)
-              .onSubmit(add)
+            TextField(
+              "Name or word", text: $newWord,
+              // The system's own grey is too pale on the card.
+              prompt: Text("Name or word").foregroundStyle(Color(Palette.secondaryText))
+            )
+            .focused($isAdding)
+            .autocorrectionDisabled()
+            .submitLabel(.done)
+            .onSubmit(add)
             Button("Add", action: add).disabled(isBlank)
           }
           .id("new word")
           if let problem = words.problem { Text(problem).foregroundStyle(Color(Palette.problem)) }
+        } header: {
+          about
         }
         .listRowBackground(Color(Palette.surface))
         Section {
@@ -61,7 +62,11 @@ struct DictionaryView: View {
               WordView(record: record, words: words)
             } label: {
               VStack(alignment: .leading, spacing: 2) {
+                // One word shrinks to stay whole: a hyphen here would look like part of it.
+                let isOneWord = !record.word.contains(where: \.isWhitespace)
                 Text(verbatim: record.word)
+                  .lineLimit(isOneWord ? 1 : nil)
+                  .minimumScaleFactor(isOneWord ? 0.4 : 1)
                 if !record.aliases.isEmpty {
                   Text("Instead of \(record.aliases.formatted(.list(type: .or)))")
                     .font(.footnote).foregroundStyle(Color(Palette.secondaryText))
@@ -74,12 +79,27 @@ struct DictionaryView: View {
         .listRowBackground(Color(Palette.surface))
       }
     }
+    .contentMargins(.top, 8, for: .scrollContent)
+  }
+
+  private var about: some View {
+    Text(
+      "Names and words that EnviousWispr should spell your way, when you speak and when you type."
+    )
+    .quiet()
+    .font(.body)
+    .textCase(nil)
+    .padding(.bottom, 8)
+    // The largest text needs the width of the cards.
+    .listRowInsets(textSize.isAccessibilitySize ? EdgeInsets() : nil)
   }
 
   private var startOver: some View {
     Section {
       Text("Your dictionary could not be read.")
       Button("Start a new one", action: words.startOver)
+    } header: {
+      about
     } footer: {
       Text("The old file is kept on this iPhone.").quiet()
     }

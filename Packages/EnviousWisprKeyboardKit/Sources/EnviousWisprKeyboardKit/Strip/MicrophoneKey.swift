@@ -6,8 +6,7 @@ public enum MicrophoneKeyState: Equatable, Sendable {
   case unavailable
   case ready
   case starting
-  /// `level`: how loud the person is, 0 to 1.
-  case listening(level: Float)
+  case listening
   /// Turning the recording into text.
   case working
 }
@@ -108,11 +107,6 @@ final class MicrophoneKey: UIControl {
     capsule.alpha = isRecording && isHighlighted ? 0.75 : 1
     spinner.color = palette.textBase
     if dictation == .working { spinner.startAnimating() } else { spinner.stopAnimating() }
-    // The capsule swells a little with the voice, inside the strip.
-    var level: CGFloat = 0
-    if case .listening(let loudness) = dictation { level = CGFloat(min(max(loudness, 0), 1)) }
-    let swell = 1 + 0.12 * level
-    capsule.transform = CGAffineTransform(scaleX: swell, y: swell)
     // The tap that starts it quiets VoiceOver, or the microphone would hear it.
     accessibilityTraits = dictation == .ready ? [.button, .startsMediaSession] : .button
     accessibilityLabel =

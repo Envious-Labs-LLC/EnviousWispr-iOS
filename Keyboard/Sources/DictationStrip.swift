@@ -113,7 +113,7 @@ final class DictationStrip: UIView {
     close.isHidden = !state.hasClose
     insert.isHidden = !state.offersInsert
     language.isHidden = state.language == nil
-    // Set only when it changes: this runs several times a second while the keyboard listens.
+    // Set only when it changes, or the button would redraw itself every time.
     if let choice = state.language, language.configuration?.title != choice.title {
       language.configuration?.title = choice.title
       language.accessibilityLabel = choice.spokenName

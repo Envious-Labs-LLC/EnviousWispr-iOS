@@ -6,7 +6,7 @@ public enum EG1Condition: Equatable, Sendable {
   case missing
   case unprepared
   case ready
-  /// Its copy answered wrongly, or could not be made.
+  /// Its copy answered wrongly, could not be made, or iOS closed the app while it was being made.
   case failed
 }
 
@@ -16,6 +16,8 @@ struct EG1Folders: Sendable {
   let cacheRoot: URL
   /// Names the engine, its settings and the chip: a copy made for one is noise to another.
   let key: String
+  /// Tells a try going on now from one that the app was closed in.
+  let launch = UUID()
 
   typealias State = EG1Condition
 
@@ -27,6 +29,8 @@ struct EG1Folders: Sendable {
   fileprivate struct Mark: Codable {
     var model: [String: Int]
     var prepared: [String: Int]
+    /// The launch that is trying. Only in the mark of a try.
+    var launch: UUID?
   }
 
   /// Prepared mark metadata ready for an atomic write inside an external lock.
@@ -38,6 +42,9 @@ struct EG1Folders: Sendable {
 
   private static let readyMark = "ready.json"
   private static let failedMark = "failed.json"
+  /// There while a copy is being made. Making one takes the most memory of all, and iOS may close
+  /// the app for it without a word: left over from an earlier launch, it is a try that failed.
+  private static let tryingMark = "trying.json"
   /// Readable while the iPhone is locked, as the Action button dictates then too.
   private static let protection = FileProtectionType.completeUntilFirstUserAuthentication
 
@@ -54,7 +61,27 @@ struct EG1Folders: Sendable {
     {
       return .ready
     }
-    return read(Self.failedMark, in: folder)?.model == weights ? .failed : .unprepared
+    if read(Self.failedMark, in: folder)?.model == weights { return .failed }
+    if let trying = read(Self.tryingMark, in: folder), trying.model == weights,
+      trying.launch != launch
+    {
+      return .failed
+    }
+    return .unprepared
+  }
+
+  /// An empty folder with the mark of a try. `endTry` takes the mark away again.
+  func beginTry(for model: URL) throws -> URL {
+    let folder = try startOver(for: model)
+    try write(
+      Mark(model: weights(of: model) ?? [:], prepared: [:], launch: launch), Self.tryingMark,
+      in: folder)
+    return folder
+  }
+
+  /// However the try ended, the app is still there to say so.
+  func endTry(for model: URL) {
+    try? FileManager.default.removeItem(at: prepared(for: model).appending(path: Self.tryingMark))
   }
 
   /// An empty folder for a new copy. Every older copy goes first: each is as large as the model.
@@ -74,7 +101,7 @@ struct EG1Folders: Sendable {
     let folder = prepared(for: model)
     var sizes: [String: Int] = [:]
     for name in try FileManager.default.contentsOfDirectory(atPath: folder.path)
-    where name != Self.readyMark && name != Self.failedMark {
+    where ![Self.readyMark, Self.failedMark, Self.tryingMark].contains(name) {
       let file = folder.appending(path: name)
       try FileManager.default.setAttributes(
         [.protectionKey: Self.protection], ofItemAtPath: file.path)
@@ -108,8 +135,9 @@ struct EG1Folders: Sendable {
 
   /// For a person who tries again: a copy that failed is made once more.
   func forgetFailure(for model: URL) {
-    try? FileManager.default.removeItem(
-      at: prepared(for: model).appending(path: Self.failedMark))
+    for mark in [Self.failedMark, Self.tryingMark] {
+      try? FileManager.default.removeItem(at: prepared(for: model).appending(path: mark))
+    }
   }
 
   /// For a copy that no longer loads, so that it is made again.

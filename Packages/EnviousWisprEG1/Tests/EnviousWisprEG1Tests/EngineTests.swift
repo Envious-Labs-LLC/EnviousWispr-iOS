@@ -70,7 +70,7 @@ private final class EngineRef: Sendable {
 
 /// A model folder and the engine over it, as the app has them.
 private struct Bench {
-  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let root: URL
   let engine: EG1Engine
   let loads = Count()
   let clock = IdleClock()
@@ -82,11 +82,13 @@ private struct Bench {
   var copy: URL { folders.prepared(for: model) }
 
   init(
+    root: URL = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString),
     brokenLoad: Bool = false,
     reply: @escaping @Sendable (String) -> String? = { $0 },
     onLoad: @escaping @Sendable (_ loadCount: Int, _ engine: EG1Engine?) -> Void = { _, _ in },
     beforeCommit: @escaping @Sendable (_ engine: EG1Engine?) -> Void = { _ in }
   ) throws {
+    self.root = root
     folders = EG1Folders(cacheRoot: root, key: "test")
     let ref = EngineRef()
     let (loads, clock, continuation) = (loads, clock, gone.continuation)
@@ -237,6 +239,8 @@ struct EngineTests {
     defer { bench.remove() }
     #expect(await bench.engine.prepare() == false)
     #expect(bench.loads.now == 1)
+    // The app was not closed, so its next start tries again by itself.
+    #expect(EG1Folders(cacheRoot: bench.root, key: "test").state(for: bench.model) == .unprepared)
     #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
     #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "failed.json").path))
     #expect(!bench.engine.isReady)
@@ -244,6 +248,33 @@ struct EngineTests {
     #expect(bench.loads.now == 3)
     #expect(bench.engine.isReady)
     #expect(FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
+  }
+
+  /// iOS closes an app that takes too much memory without a word. Every opening then tried again,
+  /// and could be closed again.
+  @Test(arguments: [1, 2])
+  func aTryThatTheAppWasClosedInWaitsForThePerson(load: Int) async throws {
+    let left = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let root = Mutex<URL?>(nil)
+    let during = Mutex<EG1Condition?>(nil)
+    let bench = try Bench(onLoad: { loadCount, engine in
+      guard loadCount == load, let root = root.withLock(\.self) else { return }
+      during.withLock { $0 = engine?.condition }
+      // What is on the iPhone at this moment is what the next opening finds.
+      try? FileManager.default.copyItem(at: root, to: left)
+    })
+    defer { bench.remove() }
+    root.withLock { $0 = bench.root }
+    #expect(await bench.engine.prepare())
+    #expect(during.withLock(\.self) == .unprepared, "this try is still going on")
+    let next = try Bench(root: left)
+    defer { next.remove() }
+    #expect(next.engine.condition == .failed)
+    #expect(await next.engine.prepare() == false)
+    #expect(next.loads.now == 0)
+    next.engine.forgetFailure()
+    #expect(await next.engine.prepare())
+    #expect(EG1Folders(cacheRoot: left, key: "test").state(for: next.model) == .ready)
   }
 
   @Test func cancellingPrepareMidProofLeavesUnpreparedAndAllowsRetry() async throws {

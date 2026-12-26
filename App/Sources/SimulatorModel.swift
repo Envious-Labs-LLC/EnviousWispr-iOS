@@ -11,7 +11,8 @@
   /// - `-modelServer <url>` fetches the real files from a server on this Mac.
   /// - `-standInModel YES` is a tiny model made here, with no network, run by a stand-in engine,
   ///   as the real one cannot read it. `-standInReset YES` removes what an earlier run downloaded
-  ///   of it, and what it chose. `-standInFails YES` is a model that cannot be made ready.
+  ///   of it, and what it chose. `-standInFails YES` is a model that cannot be made ready, and
+  ///   `-standInStops YES` one that a memory warning cuts off each time.
   /// - `-modelPath cellular|hotspot|lowData|offline` says which network the iPhone is on, which the
   ///   Simulator cannot.
   /// - `-modelFreeSpace <bytes>` says how much room there is.
@@ -52,7 +53,9 @@
     }
 
     static func engine() -> any EG1Running {
-      StandInEngine(fails: UserDefaults.standard.bool(forKey: "standInFails"))
+      let asked = UserDefaults.standard
+      return StandInEngine(
+        fails: asked.bool(forKey: "standInFails"), isCutOff: asked.bool(forKey: "standInStops"))
     }
 
     /// Kept, so that a launch iOS makes by itself asks the same server.
@@ -82,8 +85,12 @@
     }
     private let state = Mutex(State())
     private let fails: Bool
+    private let isCutOff: Bool
 
-    init(fails: Bool) { self.fails = fails }
+    init(fails: Bool, isCutOff: Bool) {
+      self.fails = fails
+      self.isCutOff = isCutOff
+    }
 
     var condition: EG1Condition {
       state.withLock {
@@ -101,6 +108,7 @@
 
     func prepare() async -> Bool {
       try? await Task.sleep(for: .seconds(1))
+      guard !isCutOff else { return false }
       state.withLock {
         $0.hasFailed = fails && $0.folder != nil
         $0.isPrepared = !fails && $0.folder != nil

@@ -164,9 +164,10 @@ actor EG1Engine {
     case .unprepared: break
     }
     unload()
+    defer { folders.endTry(for: folder) }
     // A copy that answers wrongly may have been made wrong, so it is made once more.
     for _ in 0..<2 {
-      guard self.stamp == stamp, !Task.isCancelled, let copy = try? folders.startOver(for: folder)
+      guard self.stamp == stamp, !Task.isCancelled, let copy = try? folders.beginTry(for: folder)
       else { return false }
       let config = folder.appending(path: "config.json")
       // The first load writes the copy. The second reads it, as every later load will.

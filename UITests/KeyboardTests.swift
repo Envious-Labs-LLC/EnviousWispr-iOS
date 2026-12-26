@@ -397,7 +397,8 @@ import XCTest
     openAnotherApp(recordingAfter: 25)
     let finish = settings.buttons["Finish dictation"]
     XCTAssertTrue(finish.appears(within: 40))
-    XCTAssertTrue(settings.buttons["Cancel dictation"].exists)
+    // The key follows the app's record at once. The strip waits for iOS to say which box is open.
+    XCTAssertTrue(settings.buttons["Cancel dictation"].appears(within: 10))
     finish.tap()
     eventually("the app's words are in the box") { self.searched.contains("Simulator recording") }
 
@@ -438,7 +439,7 @@ import XCTest
     XCTAssertTrue(settings.buttons["Start dictation"].appears(within: 15), "the keyboard came late")
     // Words that an earlier test left would cover what is checked.
     let insert = settings.buttons["Insert"]
-    if insert.exists { settings.buttons["Dismiss"].tap() }
+    if insert.appears(within: 2) { settings.buttons["Dismiss"].tap() }
   }
 
   /// How many dictations in the history read like this. Two can be as long as each other.

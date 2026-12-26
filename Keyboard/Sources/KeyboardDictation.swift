@@ -111,6 +111,7 @@ enum OutsideNote: Equatable {
     Task { await look() }
     // The app may have downloaded one since this keyboard was last up.
     Task { downloaded = await DictationSetup.languages.downloaded() }
+    KeyboardMemory.noteOpening()
   }
 
   /// Leaving mid-sentence keeps the words. They wait behind Insert, even back in the same field.
@@ -550,6 +551,13 @@ enum OutsideNote: Equatable {
     }
     Task { [weak self, session] in
       for await limit in Observations({ session.timeLimit }) { self?.tell(of: limit) }
+    }
+    // The tightest point for memory is somewhere in a dictation.
+    Task { [session] in
+      var watch: KeyboardMemory.Watch?
+      for await isBusy in Observations({ session.isRecording || session.isWriting }) {
+        watch = isBusy ? watch ?? KeyboardMemory.Watch() : nil
+      }
     }
   }
 

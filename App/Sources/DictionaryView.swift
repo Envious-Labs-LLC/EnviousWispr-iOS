@@ -6,6 +6,7 @@ import SwiftUI
 struct DictionaryView: View {
   @State private var words = OwnWordList()
   @State private var newWord = ""
+  @State private var problem: String?
   @FocusState private var isAdding: Bool
   @Environment(\.dynamicTypeSize) private var textSize
 
@@ -24,6 +25,8 @@ struct DictionaryView: View {
     .background(Wall())
     .navigationTitle("Dictionary")
     .navigationBarTitleDisplayMode(.inline)
+    // It may have been about a word that was changed or deleted on its page.
+    .onChange(of: words.records) { problem = nil }
     // Or iOS brings the keyboard back up when the person returns from a word.
     .onDisappear { isAdding = false }
   }
@@ -51,7 +54,7 @@ struct DictionaryView: View {
             Button("Add", action: add).disabled(isBlank)
           }
           .id("new word")
-          if let problem = words.problem { Text(problem).foregroundStyle(Color(Palette.problem)) }
+          if let problem { Text(problem).foregroundStyle(Color(Palette.problem)) }
         } header: {
           about
         }
@@ -78,7 +81,7 @@ struct DictionaryView: View {
               }
             }
           }
-          .onDelete { rows in words.remove(rows.map { words.records[$0].id }) }
+          .onDelete { rows in problem = words.remove(rows.map { words.records[$0].id }) }
         }
         .listRowBackground(Color(Palette.surface))
       }
@@ -106,7 +109,7 @@ struct DictionaryView: View {
   private var startOver: some View {
     Section {
       Text("Your dictionary could not be read.")
-      Button("Start a new one", action: words.startOver)
+      Button("Start a new one") { problem = words.startOver() }
     } header: {
       about
     } footer: {
@@ -118,7 +121,8 @@ struct DictionaryView: View {
   /// The field stays open, because names seldom come alone. With nothing in it, done closes it.
   private func add() {
     guard !isBlank else { return }
-    if words.add(newWord) { newWord = "" }
+    problem = words.add(newWord)
+    if problem == nil { newWord = "" }
     isAdding = true
   }
 }
@@ -131,6 +135,7 @@ private struct WordView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var word: String
   @State private var heardAs: String
+  @State private var problem: String?
   @FocusState private var typing: Field?
 
   private enum Field { case word, heardAs }
@@ -156,7 +161,8 @@ private struct WordView: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       Button("Save") {
-        if words.change(record, to: word, heardAs: heardAs) { dismiss() }
+        problem = words.change(record, to: word, heardAs: heardAs)
+        if problem == nil { dismiss() }
       }
       .disabled(word.allSatisfy(\.isWhitespace))
     }
@@ -187,10 +193,13 @@ private struct WordView: View {
         .quiet()
       }
       .listRowBackground(Color(Palette.surface))
-      if let problem = words.problem { Text(problem).foregroundStyle(Color(Palette.problem)) }
+      if let problem {
+        Text(problem).foregroundStyle(Color(Palette.problem))
+          .listRowBackground(Color(Palette.surface))
+      }
       Button("Delete", role: .destructive) {
-        words.remove([record.id])
-        dismiss()
+        problem = words.remove([record.id])
+        if problem == nil { dismiss() }
       }
       .foregroundStyle(Color(Palette.problem))
       .listRowBackground(Color(Palette.surface))
@@ -198,19 +207,18 @@ private struct WordView: View {
   }
 }
 
-/// The words as they are saved now.
+/// The words as they are saved now. Each change says what went wrong, for the page that made it.
 @MainActor @Observable private final class OwnWordList {
   @ObservationIgnored private let store = CustomDictionaryStore(appGroup: appGroup)
 
   private(set) var records: [CustomWordRecord] = []
   private(set) var isUnreadable = false
-  private(set) var problem: String?
 
   init() { refresh() }
 
-  func add(_ word: String) -> Bool { save { _ = try $0.add(word: word) } }
+  func add(_ word: String) -> String? { save { _ = try $0.add(word: word) } }
 
-  func change(_ record: CustomWordRecord, to word: String, heardAs: String) -> Bool {
+  func change(_ record: CustomWordRecord, to word: String, heardAs: String) -> String? {
     save {
       _ = try $0.update(
         id: record.id, word: word,
@@ -219,17 +227,17 @@ private struct WordView: View {
     }
   }
 
-  func remove(_ ids: [UUID]) {
-    _ = save { store in for id in ids { try store.remove(id: id) } }
+  func remove(_ ids: [UUID]) -> String? {
+    save { store in for id in ids { try store.remove(id: id) } }
   }
 
-  func startOver() { _ = save { try $0.quarantineCorruptedFile() } }
+  func startOver() -> String? { save { try $0.quarantineCorruptedFile() } }
 
-  private func save(_ change: (CustomDictionaryStore) throws -> Void) -> Bool {
+  private func save(_ change: (CustomDictionaryStore) throws -> Void) -> String? {
+    var problem: String?
     do {
       guard let store else { throw CustomDictionaryError.busy }
       try change(store)
-      problem = nil
     } catch CustomDictionaryError.duplicateWord(let word) {
       problem = String(localized: "\(word) is already in your dictionary.")
     } catch {
@@ -238,7 +246,7 @@ private struct WordView: View {
     // Here, because the same problem twice does not change the page.
     if let problem { UIAccessibility.announce(problem) }
     refresh()
-    return problem == nil
+    return problem
   }
 
   private func refresh() {

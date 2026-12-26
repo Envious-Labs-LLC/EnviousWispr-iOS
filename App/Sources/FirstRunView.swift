@@ -57,10 +57,6 @@ struct FirstRunView: View {
   /// No room for the pictures, and the buttons scroll with the page.
   private var isCramped: Bool { textSize.isAccessibilitySize || height == .compact }
 
-  private var isAwaitingApple: Bool {
-    page == .language && languages.need == .downloading(nil)
-  }
-
   var body: some View {
     NavigationStack {
       Group {
@@ -92,8 +88,8 @@ struct FirstRunView: View {
       }
     }
     .tint(Color(Palette.accent))
-    .sheet(isPresented: $isAskingForHelp) { sheet($isAskingForHelp) { HelpView() } }
-    .sheet(isPresented: $isChoosingLanguage) { sheet($isChoosingLanguage) { LanguageView() } }
+    .sheet(isPresented: $isAskingForHelp) { ClosableSheet { HelpView() } }
+    .sheet(isPresented: $isChoosingLanguage) { ClosableSheet { LanguageView() } }
     // A dictation from the Action button covers these pages, not the other way round.
     .closesForDictation($isAskingForHelp)
     .closesForDictation($isChoosingLanguage)
@@ -112,14 +108,6 @@ struct FirstRunView: View {
     .task { await languages.refresh() }
     .onChange(of: languages.hasRead, initial: true) {
       if languages.hasRead, needsLanguage == nil { needsLanguage = languages.need != .nothing }
-    }
-    // Apple goes on with a download it started by itself and says nothing when it is there.
-    .task(id: isAwaitingApple) {
-      guard isAwaitingApple else { return }
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(2))
-        await languages.refresh()
-      }
     }
     .onChange(of: sightings) {
       // Visible counts: coming back, the keyboard can be up before the app is fully active.
@@ -150,19 +138,6 @@ struct FirstRunView: View {
       isKeyboardReady = KeyboardSetup.isDone
       Task { await languages.refresh() }
     }
-  }
-
-  private func sheet(
-    _ isShown: Binding<Bool>, @ViewBuilder content: () -> some View
-  ) -> some View {
-    NavigationStack {
-      content().toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Close", systemImage: "xmark") { isShown.wrappedValue = false }
-        }
-      }
-    }
-    .tint(Color(Palette.accent))
   }
 
   // MARK: - Before the keyboard

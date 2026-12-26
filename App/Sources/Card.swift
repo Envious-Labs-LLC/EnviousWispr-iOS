@@ -98,3 +98,21 @@ struct CardLine: View {
       .padding(.leading, CardSymbol.inset(in: textSize))
   }
 }
+
+/// A page shown over another, with a button to close it: sideways it fills the screen, and no swipe
+/// takes it away.
+struct ClosableSheet<Content: View>: View {
+  @ViewBuilder let content: Content
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      content.toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Close", systemImage: "xmark") { dismiss() }
+        }
+      }
+    }
+    .tint(Color(Palette.accent))
+  }
+}

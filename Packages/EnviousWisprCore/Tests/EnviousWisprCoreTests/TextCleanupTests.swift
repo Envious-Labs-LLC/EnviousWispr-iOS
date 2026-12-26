@@ -165,14 +165,23 @@ struct TextCleanupTests {
   }
 
   @Test(
-    "A word that is a hesitation only in other languages stays, in the names Apple gives them",
+    "A time of day and a name are not turned into a range or an amount",
     arguments: [
-      ("tr_TR", "Er ya da geç gelecek."), ("nb_NO", "Dette er en god idé."),
-      ("nl_NL", "Er is een probleem."), ("pt_BR", "Eu tenho um livro."),
+      ("It is 10 to 4 now.", "It is 10 to 4 now."),
+      ("It's 5 to 8. We should go.", "It's 5 to 8. We should go."),
+      ("It was almost twenty to nine when he came.", "It was almost twenty to nine when he came."),
+      ("We left. it's 15 to 4 now.", "We left. It's 15 to 4 now."),
+      ("It is ten to four in the afternoon.", "It is ten to four in the afternoon."),
+      ("50 Cent is a rapper.", "50 Cent is a rapper."),
+      ("It is ten dollars and 50 Cent sings.", "It is $10 and 50 Cent sings."),
+      ("It is ten dollars and fifty cents.", "It is $10.50."),
+      ("It is 5 to 8 days.", "It is 5-8 days."),
+      ("We won five to three.", "We won 5-3."),
+      ("It cost fifty cents.", "It cost $0.50."),
+      ("It cost one cent.", "It cost $0.01."),
     ])
-  func wordsOfOtherLanguagesStay(language: String, sentence: String) {
-    let cleanup = TextCleanup(options: TextCleanupOptions(language: language))
-    #expect(cleanup.clean(sentence) == sentence)
+  func timesAndNamesStayAsHeard(heard: String, typed: String) {
+    #expect(TextCleanup(options: TextCleanupOptions(language: "en")).clean(heard) == typed)
   }
 
   // MARK: - 3. Custom Dictionary Word Matching (WordCorrector)
@@ -282,6 +291,17 @@ struct TextCleanupTests {
       #expect(source.contains("Set<String>") == false)
     }
   #endif
+
+  @Test(
+    "A word that is a hesitation only in other languages stays, in the names Apple gives them",
+    arguments: [
+      ("tr_TR", "Er ya da geç gelecek."), ("nb_NO", "Dette er en god idé."),
+      ("nl_NL", "Er is een probleem."), ("pt_BR", "Eu tenho um livro."),
+    ])
+  func wordsOfOtherLanguagesStay(language: String, sentence: String) {
+    let cleanup = TextCleanup(options: TextCleanupOptions(language: language))
+    #expect(cleanup.clean(sentence) == sentence)
+  }
 
   // MARK: - 5. Round 1 Regression Fixes
 

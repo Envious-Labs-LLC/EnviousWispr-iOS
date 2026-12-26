@@ -23,6 +23,27 @@ final class EmojiPanelTests: XCTestCase {
     XCTAssertEqual(letters.frame.width, keyWidth, accuracy: 0.5)
   }
 
+  /// Moving on to a field that takes no emoji closes the panel and shows that field's keys, as iOS
+  /// leaves its own emoji keyboard there. In another text field the panel stays.
+  func testThePanelClosesWhenTheNextFieldTakesNoEmoji() {
+    for (keyboard, stays) in [
+      (UIKeyboardType.emailAddress, false), (.numberPad, false), (.default, true),
+    ] {
+      let target = FixtureTextTarget()
+      target.documentIdentifier = UUID()
+      let view = TypingKeyboardView.upright(target)
+      view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+      view.fieldChanged()
+      view.openEmoji()
+      XCTAssertNotNil(view.emojiPanel)
+      target.documentIdentifier = UUID()
+      target.keyboardType = keyboard
+      view.textChanged()
+      XCTAssertEqual(view.emojiPanel != nil, stays, "\(keyboard.rawValue)")
+      XCTAssertEqual(view.plane.isHidden, stays, "\(keyboard.rawValue)")
+    }
+  }
+
   /// iOS hands a keyboard extension only the touches that land on something its layers draw, so
   /// a touch between two emoji, between two rows or beside a category icon used to reach nothing:
   /// a swipe started there did nothing and a glide couldn't be caught.
@@ -62,6 +83,54 @@ final class EmojiPanelTests: XCTestCase {
     XCTAssertTrue(
       missed.isEmpty, "\(what): \(missed.count) points draw nothing, as \(missed.prefix(3))",
       file: file, line: line)
+  }
+
+  /// The search leaves the grid where it was: its first column stood a few points past the edge.
+  func testTheGridStandsWhereItWasAfterASearch() throws {
+    let view = TypingKeyboardView.upright(FixtureTextTarget())
+    view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+    view.openEmoji()
+    let grid = try XCTUnwrap(
+      view.emojiPanel?.subviews.compactMap { $0 as? UICollectionView }.first)
+    let maxX = grid.contentSize.width - grid.bounds.width
+    XCTAssertGreaterThan(maxX, 700)
+    for x in [0, 700] as [CGFloat] {
+      grid.contentOffset.x = x
+      view.openEmoji(search: "dog")
+      view.endEmojiSearch()
+      // iOS takes the search's room away a moment later.
+      view.layoutIfNeeded()
+      grid.layoutIfNeeded()
+      view.frame.size.height = view.preferredHeight
+      view.layoutIfNeeded()
+      grid.layoutIfNeeded()
+      XCTAssertEqual(grid.contentOffset.x, x, accuracy: 0.5)
+      let headers = grid.visibleSupplementaryViews(
+        ofKind: UICollectionView.elementKindSectionHeader
+      ).compactMap { $0 as? EmojiSectionHeader }
+      let first = try XCTUnwrap(headers.min { $0.frame.minX < $1.frame.minX })
+      XCTAssertGreaterThanOrEqual(first.frame.minX + first.shift, x, "its name is in view")
+    }
+  }
+
+  /// Frequently used fills the landscape grid's three rows, the phone turned before the panel
+  /// opens or during a search.
+  func testFrequentlyUsedFillsTheRowsOfATurnedPhone() throws {
+    for turnsInSearch in [false, true] {
+      let view = TypingKeyboardView.upright(FixtureTextTarget())
+      view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+      view.layoutIfNeeded()
+      if turnsInSearch { view.openEmoji(search: "dog") }
+      view.traitOverrides.verticalSizeClass = .compact
+      view.updateTraitsIfNeeded()
+      view.frame = CGRect(x: 0, y: 0, width: 874, height: view.preferredHeight)
+      view.layoutIfNeeded()
+      if turnsInSearch { view.endEmojiSearch() } else { view.openEmoji() }
+      view.layoutIfNeeded()
+      let panel = try XCTUnwrap(view.emojiPanel)
+      XCTAssertEqual(panel.gridRows, 3)
+      XCTAssertEqual(panel.sections[0].entries.count, 24, "in a search: \(turnsInSearch)")
+    }
   }
 
   func testDefaultGlyphRendererBoundsAndPurge() throws {
@@ -111,5 +180,26 @@ final class EmojiPanelTests: XCTestCase {
     XCTAssertFalse(panel.isHidden)
     XCTAssertTrue(view.plane.isHidden)
     XCTAssertTrue(grid.visibleCells.contains { ($0 as? EmojiCell)?.emoji != nil })
+  }
+
+  /// The panel opened and closed after a dictation leaves the space before the next word.
+  func testClosingThePanelKeepsTheSpaceHeldAfterADictation() {
+    let target = FixtureTextTarget()
+    let view = TypingKeyboardView.upright(target)
+    view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+    view.fieldChanged()
+    view.layoutIfNeeded()
+    view.insert({ _ in "One." }, spacing: { _, _ in true })
+    // As the keyboard does once iOS has said which field the words went into.
+    view.forgetOwnTyping()
+    view.holdSpaceAgain(spacing: { _, _ in true })
+    XCTAssertTrue(view.engine.isUppercase)
+    view.openEmoji()
+    view.closeEmojiPanel()
+    XCTAssertTrue(view.engine.isUppercase)
+    let a = view.engine.layout.key(.character("a"))!.frame
+    view.engine.touchBegan(id: 1, at: CGPoint(x: a.midX, y: a.midY))
+    view.engine.touchEnded(id: 1, at: CGPoint(x: a.midX, y: a.midY))
+    XCTAssertEqual(target.text, "One. A")
   }
 }

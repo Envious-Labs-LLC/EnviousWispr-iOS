@@ -126,7 +126,11 @@ struct HomeView: View {
       CardLine()
       page("Help and privacy", symbol: "questionmark.circle") { HelpView() }
     }
-    .onAppear(perform: readPolisher)
+    .onAppear {
+      readPolisher()
+      // Our keyboard adds to the history on the app's own pages too.
+      if PastDictations.app.all != nil { Task { await PastDictations.app.refresh() } }
+    }
     .onChange(of: OnDevicePolish.choice.choice) { readPolisher() }
   }
 

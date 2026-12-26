@@ -295,6 +295,8 @@ extension TypingKeyboardView {
       plane.cancelAllTouches()
       engine.configureForField()
       refreshEmojiKey()
+      // The next field takes no emoji (an email address, a number): it gets its keys.
+      if !engine.showsEmoji { closeEmojiPanel() }
     } else {
       engine.textDidChange()
     }
@@ -515,7 +517,7 @@ extension TypingKeyboardView {
     }
     if let key = layout.key(.globe) { globe.frame = key.hitFrame.offsetBy(dx: 0, dy: lift) }
     globe.isHidden = !showsGlobe
-    layoutEmoji(content: content, lift: lift)
+    layoutEmoji(lift: lift)
     plane.invalidateChanges()
     updateCallout()
     if heightChanged { onPreferredHeightChange?() }

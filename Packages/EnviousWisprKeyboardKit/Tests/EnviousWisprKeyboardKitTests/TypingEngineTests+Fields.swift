@@ -286,6 +286,52 @@ extension TypingEngineTests {
     XCTAssertEqual(engine.layout.layer, .letters)
   }
 
+  /// Send empties the field: the next message starts on letters, as on Apple's keyboard (iOS
+  /// 27.3, Messages). Deleting it all yourself, or a report about a field still empty, leaves the
+  /// page you are on.
+  func testTheAppEmptyingTheFieldGoesBackToItsFirstPage() {
+    func send() {
+      target.empty()
+      engine.textDidChange()
+    }
+    // An empty strip, so that neither it nor the capital changes at Send: only the page tells the
+    // view to draw again.
+    target.autocorrectionType = .no
+    engine.configureForField()
+    for page in [KeyboardLayer.numbers, .symbols] {
+      type("a ")
+      now += 1
+      engine.textDidChange()
+      tap(.layerSwitch(.numbers))
+      if page == .symbols { tap(.layerSwitch(.symbols)) }
+      var drawn: KeyboardLayer?
+      engine.onChange = { [unowned self] in drawn = engine.layout.layer }
+      send()
+      XCTAssertEqual(drawn, .letters, "\(page)")
+      XCTAssertEqual(engine.layout.layer, .letters, "\(page)")
+    }
+
+    tap(.layerSwitch(.numbers))
+    engine.textDidChange()
+    XCTAssertEqual(engine.layout.layer, .numbers, "still empty")
+    tap(.character("5"))
+    now += 1
+    engine.textDidChange()
+    tap(.delete)
+    engine.textDidChange()
+    now += 1
+    engine.textDidChange()
+    XCTAssertEqual(engine.layout.layer, .numbers, "deleted by hand")
+
+    target.keyboardType = .numbersAndPunctuation
+    engine.configureForField()
+    tap(.character("5"))
+    now += 1
+    engine.textDidChange()
+    send()
+    XCTAssertEqual(engine.layout.layer, .numbers, "a field that starts on numbers")
+  }
+
   /// A number pad field gets the keyboard's own pad (Apple's keys, no pop-up, no holds), whatever
   /// the posture.
   func testNumberPadFieldsTypeOnTheirOwnPad() {

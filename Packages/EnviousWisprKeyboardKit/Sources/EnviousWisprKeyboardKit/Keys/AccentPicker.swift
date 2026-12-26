@@ -275,20 +275,19 @@ nonisolated struct AccentMenu: Equatable, Sendable {
 @MainActor
 final class AccentCalloutView: UIView {
   var palette = KeyboardPalette(isDark: false) {
-    didSet { if palette != oldValue { setNeedsDisplay() } }
+    didSet { if palette != oldValue { canvas.setNeedsDisplay() } }
   }
   private(set) var menu: AccentMenu?
+  private lazy var canvas = PopUpCanvas { [weak self] in self?.drawMenu() }
   /// The skin-tone picker's options' size (fixed cells).
-  var optionFontSize: CGFloat = 22 { didSet { setNeedsDisplay() } }
+  var optionFontSize: CGFloat = 22 { didSet { canvas.setNeedsDisplay() } }
   /// An option set apart from the rest by a hairline (an emoji's untoned form).
-  var separatedOption: String? { didSet { setNeedsDisplay() } }
+  var separatedOption: String? { didSet { canvas.setNeedsDisplay() } }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    isOpaque = false
-    backgroundColor = .clear
     isUserInteractionEnabled = false
-    contentMode = .redraw
+    addSubview(canvas)
   }
 
   @available(*, unavailable)
@@ -298,13 +297,18 @@ final class AccentCalloutView: UIView {
     guard menu != self.menu else { return }
     self.menu = menu
     isHidden = menu == nil
-    setNeedsDisplay()
+    canvas.show(menu?.bubbleFrame)
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    canvas.show(menu?.bubbleFrame)
   }
 
   /// Apple's options are 21.5 pt, selected or not.
   static let font = UIFont.systemFont(ofSize: 21.5, weight: .regular)
 
-  override func draw(_ rect: CGRect) {
+  private func drawMenu() {
     guard let menu, let context = UIGraphicsGetCurrentContext() else { return }
     if menu.fixedCells { return drawFixed(menu, in: context) }
     let pill = UIBezierPath(roundedRect: menu.bubbleFrame, cornerRadius: AccentMenu.cornerRadius)

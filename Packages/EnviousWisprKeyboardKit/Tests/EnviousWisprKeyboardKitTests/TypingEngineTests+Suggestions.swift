@@ -149,12 +149,21 @@ extension TypingEngineTests {
   }
 
   /// Typing over a selected word mid-sentence and then a space: the space already there is enough.
-  func testASpaceBeforeASpaceMidSentenceIsHeldForTheNextWord() {
+  /// A second press asks for one more, and the next word goes in after it.
+  func testTheFirstSpaceMidSentenceIsHeldForTheNextWordAndASecondPressTypesIt() {
     typeOverBrown()
     type("black ")
     XCTAssertEqual(target.text, "the quick black fox", "one space, not two")
+    type("cat")
+    XCTAssertEqual(target.text, "the quick black cat fox", "the next word gets the space")
     tap(.space)
-    XCTAssertEqual(target.text, "the quick black fox", "nor after a second press")
+    XCTAssertEqual(target.text, "the quick black cat fox")
+    tap(.space)
+    XCTAssertEqual(target.text, "the quick black cat  fox", "a second press is one you asked for")
+    for _ in 0..<5 { tap(.delete) }
+    XCTAssertEqual(target.text, "the quick black fox")
+    tap(.space)
+    tap(.space)
     type("cat")
     XCTAssertEqual(target.text, "the quick black cat fox", "the next word gets the space")
     tap(.space)
@@ -169,6 +178,60 @@ extension TypingEngineTests {
     tap(.space)
     XCTAssertEqual(
       target.text, "the quick black cat, fox  jumps", "after a space, a space you asked for")
+  }
+
+  /// Mid-sentence every press of the space bar after the held one types one space, however quick,
+  /// and never a full stop. Delete takes back the last one and nothing else.
+  func testEachFurtherSpaceMidSentenceTypesOneAndNeverAFullStop() {
+    for pause in [0.1, 1] {
+      let field = FixtureTextTarget(text: "Hello world")
+      field.adjustTextPosition(byCharacterOffset: -6)
+      let keys = TypingEngine(
+        suggestionExecution: .immediate, target: field, autocorrect: AutocorrectEngine())
+      keys.width = 393
+      keys.clock = { [unowned self] in now }
+      keys.configureForField()
+      func press(_ kind: KeyKind) {
+        let key = keys.layout.key(kind)!.frame
+        now += pause
+        keys.touchBegan(id: 1, at: CGPoint(x: key.midX, y: key.midY))
+        keys.touchEnded(id: 1, at: CGPoint(x: key.midX, y: key.midY))
+      }
+      press(.space)
+      XCTAssertEqual(field.text, "Hello world", "held, \(pause)")
+      press(.space)
+      XCTAssertEqual(field.text, "Hello  world", "\(pause)")
+      press(.space)
+      press(.space)
+      XCTAssertEqual(field.text, "Hello    world", "\(pause)")
+      press(.delete)
+      press(.delete)
+      XCTAssertEqual(field.text, "Hello  world", "\(pause)")
+      for letter in ["b", "i", "g"] { press(.character(letter)) }
+      XCTAssertEqual(field.text, "Hello big world", "\(pause)")
+
+      press(.space)
+      press(.space)
+      press(.delete)
+      XCTAssertEqual(field.text, "Hello big world", "delete takes the second press's, \(pause)")
+      press(.delete)
+      XCTAssertEqual(field.text, "Hello bi world", "and leaves none held, \(pause)")
+    }
+  }
+
+  /// After a pick mid-sentence the first press is the one pressed out of habit; the next types.
+  func testASecondSpaceAfterAPickMidSentenceIsTyped() {
+    typeOverBrown()
+    type("blac")
+    engine.acceptSuggestion(suggestion("black"))
+    now += 0.15
+    tap(.space)
+    XCTAssertEqual(target.text, "the quick black fox")
+    now += 0.15
+    tap(.space)
+    XCTAssertEqual(target.text, "the quick black  fox")
+    type("cat")
+    XCTAssertEqual(target.text, "the quick black cat fox")
   }
 
   /// A held space reads as a typed one for the strip and the keys' page: the strip offers the

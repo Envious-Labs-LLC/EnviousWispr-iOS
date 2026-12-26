@@ -136,7 +136,9 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   func insert(_ text: String) {
-    keys.insert { InsertionSpacing.text(text, after: $0) }
+    keys.insert(
+      { InsertionSpacing.text(text, after: $0) },
+      spacing: { InsertionSpacing.text($0, after: $1) != $0 })
     UIAccessibility.announce(text)
   }
 

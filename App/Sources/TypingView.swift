@@ -39,7 +39,7 @@ struct TypingView: View {
         .listRowBackground(Color.clear)
     }
     .scrollContentBackground(.hidden)
-    .background(Color(Palette.background))
+    .background(Wall())
     .navigationTitle("Typing")
     .navigationBarTitleDisplayMode(.inline)
     .announcing(problem)

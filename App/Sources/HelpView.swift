@@ -24,7 +24,7 @@ struct HelpView: View {
       about
     }
     .scrollContentBackground(.hidden)
-    .background(Color(Palette.background))
+    .background(Wall())
     .navigationTitle("Help and privacy")
     .navigationBarTitleDisplayMode(.inline)
     .announcing(isCopied ? String(localized: "Copied") : nil)

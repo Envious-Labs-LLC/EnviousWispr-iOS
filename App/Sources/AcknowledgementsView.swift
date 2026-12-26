@@ -18,7 +18,7 @@ struct AcknowledgementsView: View {
       .padding(20)
       .textSelection(.enabled)
     }
-    .background(Color(Palette.background))
+    .background(Wall())
     .foregroundStyle(Color(Palette.text))
     .navigationTitle("Acknowledgements")
     .navigationBarTitleDisplayMode(.inline)

@@ -30,7 +30,7 @@ struct DictateCard: View {
           .accessibilityIdentifier("dictated words")
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(12)
-          .background(Color(Palette.background), in: .rect(cornerRadius: 12))
+          .background(Color(Palette.field), in: .rect(cornerRadius: 14))
       }
     }
     .announcing(outcome)
@@ -38,19 +38,18 @@ struct DictateCard: View {
 
   @ViewBuilder private var buttons: some View {
     Button(action: toggle) { Label(action, systemImage: icon) }
-      .buttonStyle(.borderedProminent)
-      .foregroundStyle(Color(Palette.onAccent))
+      .buttonStyle(.main)
       .disabled(session.isWriting)
       // Or the microphone hears VoiceOver.
       .accessibilityAddTraits(session.isRecording ? [] : .startsMediaSession)
     if session.isRecording || session.isWriting {
-      Button("Cancel", action: dictation.cancel)
+      Button("Cancel", action: dictation.cancel).buttonStyle(.second)
     } else if session.unfinishedAudio != nil {
-      Button("Keep in History", action: dictation.cancel)
+      Button("Keep in History", action: dictation.cancel).buttonStyle(.second)
     }
     if let language = dictation.languageSwitch {
       Button(language.title, action: dictation.switchLanguage)
-        .buttonStyle(.bordered)
+        .buttonStyle(.second)
         .accessibilityLabel(language.spokenName)
         .accessibilityIdentifier("language")
     }

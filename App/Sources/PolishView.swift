@@ -37,7 +37,7 @@ struct PolishView: View {
       }
     }
     .scrollContentBackground(.hidden)
-    .background(Color(Palette.background))
+    .background(Wall())
     .navigationTitle("Cleanup and AI polish")
     .navigationBarTitleDisplayMode(.inline)
     .announcing(setup.provider != nil && setup.hasKey == nil ? nil : status)

@@ -48,7 +48,7 @@ struct HistoryView: View {
     }
     .searchable(text: $search)
     .scrollContentBackground(.hidden)
-    .background(Color(Palette.background))
+    .background(Wall())
     .navigationTitle("History")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -160,7 +160,7 @@ private struct PastDictationView: View {
       }
     }
     .scrollContentBackground(.hidden)
-    .background(Color(Palette.background))
+    .background(Wall())
     .navigationTitle("Dictation")
     .navigationBarTitleDisplayMode(.inline)
   }

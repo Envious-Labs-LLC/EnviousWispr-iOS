@@ -19,7 +19,7 @@ struct DictionaryView: View {
         }
     }
     .scrollContentBackground(.hidden)
-    .background(Color(Palette.background))
+    .background(Wall())
     .navigationTitle("Dictionary")
     .navigationBarTitleDisplayMode(.inline)
     // Or iOS brings the keyboard back up when the person returns from a word.
@@ -119,7 +119,7 @@ private struct WordView: View {
     }
     .autocorrectionDisabled()
     .scrollContentBackground(.hidden)
-    .background(Color(Palette.background))
+    .background(Wall())
     .navigationTitle(Text(verbatim: record.word))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {

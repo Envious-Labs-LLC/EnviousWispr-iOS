@@ -98,12 +98,13 @@ public struct FieldWatch: Sendable {
     start(reading, at: now)
   }
 
-  /// Our own Undo is done. Its tap was the touch, so the mark keeps that time and takes the text as
-  /// it is now: a dictation that began while Undo deleted is not held back. Another box starts
-  /// from now, and a mark lost since the tap stays lost.
-  public mutating func tookBack(_ reading: FieldReading, at now: Date) {
+  /// Our own Undo has ended. Its tap was the touch, so after a whole Undo the mark keeps that time
+  /// and takes the text as it is now: a dictation that began while it deleted is not held back.
+  /// Stopped short, the person may have moved the cursor, so the time starts again, as it does in
+  /// another box. A mark lost since the tap stays lost.
+  public mutating func tookBack(_ reading: FieldReading, isDone: Bool, at now: Date) {
     guard let marked = mark else { return }
-    guard marked.reading.field == reading.field else { return start(reading, at: now) }
+    guard isDone, marked.reading.field == reading.field else { return start(reading, at: now) }
     mark = Mark(since: marked.since, reading: reading)
   }
 

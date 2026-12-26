@@ -300,7 +300,7 @@ struct FieldWatchTests {
   @Test func wordsOfADictationThatBeganWhileUndoDeletedAreTyped() {
     var watch = Self.onScreen(Self.reading(before: "Hi there"))
     watch.touched(Self.reading(before: "Hi there"), at: Self.at(4))
-    watch.tookBack(Self.reading(), at: Self.at(8))
+    watch.tookBack(Self.reading(), isDone: true, at: Self.at(8))
     let asked = watch.askAtStart(of: Self.at(5))
     #expect(asked)
     watch.changed(Self.reading(), isOwnEcho: false, at: Self.at(8))
@@ -311,14 +311,14 @@ struct FieldWatchTests {
   @Test func wordsOfADictationThatBeganBeforeTheUndoTapWait() {
     var watch = Self.watching(Self.reading(before: "Hi there"))
     watch.touched(Self.reading(before: "Hi there"), at: Self.at(6))
-    watch.tookBack(Self.reading(), at: Self.at(8))
+    watch.tookBack(Self.reading(), isDone: true, at: Self.at(8))
     #expect(Self.verdict(of: [Self.reading()], from: watch) == .hold)
   }
 
   @Test func undoThatEndsInAnotherBoxStartsTheTimeThere() {
     var watch = Self.onScreen()
     watch.touched(Self.reading(), at: Self.at(4))
-    watch.tookBack(Self.reading(field: UUID()), at: Self.at(8))
+    watch.tookBack(Self.reading(field: UUID()), isDone: true, at: Self.at(8))
     #expect(!watch.isWatching(since: Self.at(5)))
   }
 
@@ -326,7 +326,23 @@ struct FieldWatchTests {
     var watch = Self.onScreen()
     watch.touched(Self.reading(), at: Self.at(4))
     watch.leftForeground()
-    watch.tookBack(Self.reading(), at: Self.at(8))
+    watch.tookBack(Self.reading(), isDone: true, at: Self.at(8))
+    #expect(!watch.isWatching(since: Self.at(9)))
+  }
+
+  @Test func undoStoppedShortStartsTheTimeAgain() {
+    var watch = Self.onScreen()
+    watch.touched(Self.reading(), at: Self.at(4))
+    watch.tookBack(Self.reading(), isDone: false, at: Self.at(8))
+    #expect(!watch.isWatching(since: Self.at(5)))
+    #expect(watch.isWatching(since: Self.at(9)))
+  }
+
+  @Test func undoStoppedShortByLeavingTheAppStillForgets() {
+    var watch = Self.onScreen()
+    watch.touched(Self.reading(), at: Self.at(4))
+    watch.leftForeground()
+    watch.tookBack(Self.reading(), isDone: false, at: Self.at(8))
     #expect(!watch.isWatching(since: Self.at(9)))
   }
 

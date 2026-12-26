@@ -354,12 +354,7 @@ enum OutsideNote: Equatable {
       keyboard.holdSpaceAgain()
       outcome = String(localized: "Could not undo. Nothing was removed.")
     }
-    // Stopped short, the person may have moved the cursor, so the time starts again here.
-    if job.isDone {
-      watch.tookBack(keyboard.fieldReading, at: Date())
-    } else {
-      watch.touched(keyboard.fieldReading, at: Date())
-    }
+    watch.tookBack(keyboard.fieldReading, isDone: job.isDone, at: Date())
     updateNote()
     return outcome
   }

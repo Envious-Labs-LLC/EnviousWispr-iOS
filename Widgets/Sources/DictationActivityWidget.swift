@@ -12,13 +12,19 @@ struct DictationActivityWidget: Widget {
       return DynamicIsland {
         DynamicIslandExpandedRegion(.bottom) { StatusRow(status: status) }
       } compactLeading: {
-        StatusIcon(status: status)
+        Mouth(status: status, height: 18)
       } compactTrailing: {
         if let since = status.listeningSince {
           Elapsed(since: since).frame(maxWidth: 44)
+        } else if let outcome = status.outcome {
+          // The lips beside it already carry the words for VoiceOver.
+          Image(systemName: outcome == .words ? "checkmark" : "exclamationmark")
+            .font(.body.bold())
+            .foregroundStyle(outcome == .words ? .green : .white)
+            .accessibilityHidden(true)
         }
       } minimal: {
-        StatusIcon(status: status)
+        Mouth(status: status, height: 18)
       }
       .keylineTint(Color(Palette.accent))
     }
@@ -30,7 +36,7 @@ private struct StatusRow: View {
 
   var body: some View {
     HStack(spacing: 12) {
-      StatusIcon(status: status).font(.title2)
+      Mouth(status: status, height: 34)
       StatusText(status: status)
       if status.canFinish { FinishButton().fixedSize() }
     }
@@ -39,9 +45,12 @@ private struct StatusRow: View {
 
 /// A state in words and pictures.
 private struct Status {
+  /// How a dictation ended: with words, or with nothing to show.
+  enum Outcome { case words, nothing }
+
   let title: String
   let detail: String?
-  let icon: String
+  var outcome: Outcome?
   var listeningSince: Date?
   var canFinish = false
 
@@ -50,51 +59,50 @@ private struct Status {
       // Only a dictation whose app iOS has closed is ever left standing.
       title = String(localized: "Dictation ended")
       detail = String(localized: "What you said is saved in the EnviousWispr keyboard.")
-      icon = "mic.slash.fill"
+      outcome = .nothing
       return
     }
     switch context.state {
     case .starting:
       title = String(localized: "Starting")
       detail = nil
-      icon = "mic"
     case .listening(let since, let warning):
       title = warning ?? String(localized: "Listening")
       detail = nil
-      icon = warning == nil ? "mic.fill" : "timer"
       listeningSince = since
       canFinish = true
     case .writing(let limit):
       title = String(localized: "Writing")
       detail = limit
-      icon = "ellipsis"
     case .ready(let isCopied, let note, let limit):
-      let outcome =
+      let place =
         isCopied ? String(localized: "Copied") : String(localized: "Your words are ready")
-      title = limit ?? outcome
+      title = limit ?? place
       // With a note, the limit's headline would leave out where the words went.
-      let more = limit == nil ? note : note.map { "\(outcome). \($0)" }
+      let more = limit == nil ? note : note.map { "\(place). \($0)" }
       detail =
         more
         ?? (isCopied
           ? String(localized: "Paste your words, or tap Insert in the EnviousWispr keyboard.")
           : String(localized: "Tap Insert in the EnviousWispr keyboard."))
-      icon = "checkmark"
+      outcome = .words
     case .failed(let message):
       title = String(localized: "No text")
       detail = message
-      icon = "exclamationmark"
+      outcome = .nothing
     }
   }
 }
 
-private struct StatusIcon: View {
+private struct Mouth: View {
   let status: Status
+  let height: CGFloat
 
   var body: some View {
-    Image(systemName: status.icon)
-      .foregroundStyle(Color(Palette.accent))
+    StillLips(isClosed: status.outcome == .nothing, height: height)
+      .accessibilityElement()
       .accessibilityLabel(status.title)
+      .accessibilityAddTraits(.isImage)
   }
 }
 
@@ -103,7 +111,15 @@ private struct StatusText: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
-      Text(status.title).font(.headline)
+      HStack(spacing: 6) {
+        Text(status.title)
+        if status.outcome == .words {
+          Image(systemName: "checkmark.circle.fill")
+            .foregroundStyle(.green)
+            .accessibilityHidden(true)
+        }
+      }
+      .font(.headline)
       if let since = status.listeningSince {
         Elapsed(since: since).font(.subheadline)
       } else if let detail = status.detail {
@@ -130,7 +146,8 @@ private struct FinishButton: View {
   var body: some View {
     Button(intent: FinishDictationIntent()) { Label("Stop", systemImage: "stop.fill") }
       .buttonStyle(.borderedProminent)
-      .tint(Color(Palette.accent))
-      .foregroundStyle(Color(Palette.onAccent))
+      .controlSize(.large)
+      .tint(Color(Palette.button))
+      .foregroundStyle(Color(Palette.onButton))
   }
 }

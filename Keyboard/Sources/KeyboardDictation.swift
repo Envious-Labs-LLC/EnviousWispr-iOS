@@ -313,7 +313,9 @@ enum OutsideNote: Equatable {
     used(keyboard)
     // Already at work: the outcome is said when it ends.
     guard !undoWaits, !isTakingBack else { return }
-    guard watched === keyboard, offer != nil else { return refuseUndo() }
+    // A keyboard that is not watched has no say in the offer: it may be another keyboard's.
+    guard watched === keyboard else { return }
+    guard offer != nil else { return refuseUndo() }
     touched(keyboard)
     undoWaits = true
     keyboard.hold(true)
@@ -321,8 +323,10 @@ enum OutsideNote: Equatable {
       // iOS may still be answering an earlier question about the field, and Undo asks its own.
       while isAsking { try? await Task.sleep(for: .milliseconds(10)) }
       undoWaits = false
+      // Another keyboard may have taken over: its offer and its field are not this tap's.
+      guard watched === keyboard else { return keyboard.hold(false) }
       // Meanwhile a recording may have begun, or something may have covered the app.
-      guard watched === keyboard, appIsActive, let job = offer else {
+      guard appIsActive, let job = offer else {
         keyboard.hold(false)
         return refuseUndo()
       }

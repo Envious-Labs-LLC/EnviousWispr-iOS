@@ -64,8 +64,11 @@ extension TypingEngine {
       didEdit()
       return
     }
+    let swipedFinished = afterSwipe ? finishedWord : nil
     insert(ending)
-    if !afterSwipe, let token {
+    if afterSwipe {
+      finishedWord = swipedFinished
+    } else if let token {
       rememberFinishedWord(
         typed: token, taps: taps, space: point, after: prefix, following: earlier)
     }

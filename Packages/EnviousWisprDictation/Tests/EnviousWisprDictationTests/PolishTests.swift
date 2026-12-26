@@ -167,12 +167,14 @@ final class StuckPolisher: TextPolishing {
     #expect(typed.isEmpty)
   }
 
-  @Test func theWordsAreTypedAnywayWhenPolishFails() async throws {
+  /// The last two are how a company refuses a model it switched off.
+  @Test(arguments: [CloudPolishFallbackReason.apiKeyRejected, .modelUnavailable, .badRequest])
+  func theWordsAreTypedAnywayWhenPolishFails(reason: CloudPolishFallbackReason) async throws {
     dictate()
-    polisher.fail(.apiKeyRejected, keeping: "We all met tuesday.")
+    polisher.fail(reason, keeping: "We all met tuesday.")
     #expect(await eventually { self.session.phase == .idle })
     #expect(typed == ["We all met tuesday."])
-    #expect(session.polishProblem?.reason == .apiKeyRejected)
+    #expect(session.polishProblem?.reason == reason)
     #expect(session.polishProblem?.provider == .claude)
 
     dictate()
@@ -353,6 +355,52 @@ struct PolishSettingsTests {
     #expect(settings.provider == nil)
   }
 
+  /// The bytes the app saved for models since taken off the list.
+  @Test(arguments: [
+    (
+      #"{"id":"gpt-4.1-mini","isRecommended":false,"provider":"openAI","temperature":0}"#,
+      CloudPolishModel(provider: .openAI, id: "gpt-4.1-mini", temperature: 0)
+    ),
+    (
+      #"{"id":"gpt-5.6-terra","isRecommended":false,"provider":"openAI","thinkingMode":{"openAIEffort":{"_0":"none"}}}"#,
+      CloudPolishModel(provider: .openAI, id: "gpt-5.6-terra", thinkingMode: .openAIEffort("none"))
+    ),
+    (
+      #"{"id":"gemini-2.5-flash","isRecommended":false,"provider":"gemini","temperature":0,"thinkingMode":{"geminiBudget":{"_0":0}}}"#,
+      CloudPolishModel(
+        provider: .gemini, id: "gemini-2.5-flash", thinkingMode: .geminiBudget(0), temperature: 0)
+    ),
+    (
+      #"{"id":"claude-sonnet-5","isRecommended":false,"provider":"claude","thinkingMode":{"claudeDisabled":{}}}"#,
+      CloudPolishModel(provider: .claude, id: "claude-sonnet-5", thinkingMode: .claudeDisabled)
+    ),
+  ])
+  func aModelThatLeftTheListIsStillTheOneSent(saved: String, model: CloudPolishModel) throws {
+    #expect(try chosen(from: saved, for: model.provider) == model)
+  }
+
+  @Test func aModelStillListedIsSentWithTheSettingsOfToday() throws {
+    let saved =
+      #"{"id":"gemini-3.8-flash","isRecommended":true,"provider":"gemini","temperature":0,"thinkingMode":{"geminiLevel":{"_0":"low"}}}"#
+    let model = try #require(try chosen(from: saved, for: .gemini))
+    #expect(model.id == "gemini-3.8-flash")
+    #expect(model.temperature == nil)
+    #expect(model.thinkingMode == .geminiLevel("low"))
+  }
+
+  /// What is sent when these bytes are what the app saved.
+  private func chosen(
+    from saved: String, for provider: CloudPolishProvider
+  ) throws -> CloudPolishModel? {
+    let name = "polish-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    defaults.set(Data(saved.utf8), forKey: "polish.model.\(provider.rawValue)")
+    let settings = PolishSettings(defaults: defaults)
+    settings.provider = provider
+    return settings.chosenModel
+  }
+
   @Test(arguments: [
     ("Yeah.", "en", false), ("On my way", "en", false), ("I am on my way", "en", true),
     ("はい、わかりました。", "ja", true), ("はい。", "ja", false), ("Estoy de camino ya", "es_MX", true),
@@ -372,8 +420,8 @@ struct PolishSettingsTests {
 
   @Test func modelsHaveReadableNames() {
     let names = CloudPolishProvider.allCases.flatMap(CloudPolishModel.choices).map(\.displayName)
-    #expect(names.prefix(3) == ["GPT-5.6 Luna", "GPT-5.6 Terra", "GPT-4.1 mini"])
-    #expect(names.contains("Gemini 3.8 Flash"))
-    #expect(names.suffix(3) == ["Claude Haiku 5.5", "Claude Sonnet 5", "Claude Sonnet 5.5"])
+    #expect(names.prefix(3) == ["GPT-6 Luna", "GPT-5.6 Luna", "GPT-6.1 Terra"])
+    #expect(names.contains("Gemini 3.5 Flash Lite"))
+    #expect(names.suffix(3) == ["Claude Haiku 5.5", "Claude Sonnet 5.6", "Claude Sonnet 5.5"])
   }
 }

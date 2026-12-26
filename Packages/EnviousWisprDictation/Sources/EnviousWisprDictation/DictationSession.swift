@@ -340,15 +340,20 @@ import Observation
     guard let newest = waiting.last else { return }
     if let id = newest.claim?.recordID { used.insert(id) }
     type(newest.words.text)
-    forgetWaitingText()
+    if let typed = takeNewest() { journal?.settle(typed) }
     polishProblem = newest.polishProblem
   }
 
-  /// Turns down the words `waitingText` has, or settles them once they are typed.
+  /// Turns down the words `waitingText` has.
   public func forgetWaitingText() {
-    guard let newest = waiting.popLast() else { return }
+    if let turnedDown = takeNewest() { journal?.turnDown(turnedDown) }
+  }
+
+  /// The words `waitingText` has, off the list and not to be brought back by this process.
+  private func takeNewest() -> WaitingText? {
+    guard let newest = waiting.popLast() else { return nil }
     if let id = newest.claim?.recordID { used.insert(id) }
-    journal?.settle(newest)
+    return newest
   }
 
   /// What the journal has just put away on disk for newer words leaves the list too. One it could

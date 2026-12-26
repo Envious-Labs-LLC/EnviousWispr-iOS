@@ -104,6 +104,9 @@ final class DictationStrip: UIView {
       middle.say(nil, or: nil)
       return
     }
+    // The buttons first, so that the middle has its width when the words are fitted to it.
+    insert.isHidden = !state.offersInsert
+    language.isHidden = state.language == nil
     if said?.message != state.message || said?.waiting != state.waiting {
       said = state
       middle.say(state.message, or: state.waiting)
@@ -112,15 +115,13 @@ final class DictationStrip: UIView {
       // Nobody using VoiceOver would otherwise know. Never while recording: it would be heard.
       if !state.isBusy, state.isSpoken {
         // Laid out first, so that the beginning it shows is the one said.
-        middle.layoutIfNeeded()
+        layoutIfNeeded()
         UIAccessibility.announce(
           state.waiting == nil ? state.message : "\(state.message). \(status.text ?? "")")
       }
     }
     close.accessibilityLabel =
       state.isBusy ? String(localized: "Cancel dictation") : String(localized: "Dismiss")
-    insert.isHidden = !state.offersInsert
-    language.isHidden = state.language == nil
     // Set only when it changes, or the button would redraw itself every time.
     if let choice = state.language, language.configuration?.title != choice.title {
       language.configuration?.title = choice.title

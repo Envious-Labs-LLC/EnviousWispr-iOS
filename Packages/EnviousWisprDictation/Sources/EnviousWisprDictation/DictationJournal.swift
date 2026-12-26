@@ -338,10 +338,20 @@ public actor DictationJournal {
     }
   }
 
-  /// These words are in a field now, or were turned down. Either way nobody offers them again.
+  /// These words are in a field now. Nobody offers them again.
   nonisolated func settle(_ text: WaitingText) {
     inOrder { journal in
       if let claim = text.claim { journal.file(text.words, claim: claim) }
+    }
+  }
+
+  /// The person turned these words down: into the history. Nobody typed them, so ones the history
+  /// refuses stay saved.
+  nonisolated func turnDown(_ text: WaitingText) {
+    inOrder { journal in
+      guard let claim = text.claim else { return }
+      _ = try? journal.store.finishDelivery(
+        claim: claim, raw: text.words.heard, final: text.words.text)
     }
   }
 

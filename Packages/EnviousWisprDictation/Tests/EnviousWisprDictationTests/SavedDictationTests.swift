@@ -496,6 +496,22 @@ import Testing
     #expect(board.session.waitingText == "Cut off.")
   }
 
+  /// The cross on a full iPhone: nobody typed the words, so they are not deleted.
+  @Test func wordsTurnedDownThatTheHistoryRefusesStaySaved() async throws {
+    await leaveInKeyboard("Older.")
+    let older = try #require(try store().records().first?.id)
+    let board = keyboard()
+    await board.session.recover()
+    let history = folder.appending(path: "delivered").path
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: history)
+    defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: history) }
+    board.session.forgetWaitingText()
+    await board.saved()
+    #expect(board.session.waitingText == nil, "off this keyboard's strip")
+    #expect(try !store().audio(id: older).isEmpty, "with its recording")
+    #expect(await offered() == ["Older."])
+  }
+
   /// A full iPhone takes nothing more into the history. Nobody typed these words, so they stay.
   @Test func wordsTheHistoryRefusesGoOnWaiting() async throws {
     await leaveInKeyboard("Older.")

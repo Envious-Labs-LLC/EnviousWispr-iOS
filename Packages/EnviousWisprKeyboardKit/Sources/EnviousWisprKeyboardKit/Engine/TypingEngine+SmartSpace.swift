@@ -16,6 +16,10 @@ import Foundation
 /// without anything after the cursor: "seconds." and a tap on a reads "seconds. A". The keys show
 /// that capital at once, delete deletes a character, and with nothing after the cursor to stand
 /// for the space, the space bar types it.
+///
+/// Where a letter or a digit follows the cursor, dictated text also types the space to it at once,
+/// after the cursor (`typeBeforeSeparator`): "seconds. |Fox" would join the next typed word to
+/// "Fox", so it reads "seconds.| Fox".
 @MainActor
 extension TypingEngine {
   /// Marks a space never goes before: closing punctuation, quotes and apostrophes.
@@ -57,6 +61,39 @@ extension TypingEngine {
     else { return }
     suggestionSpaceBefore = before
     hostTextSpacing = spacing
+  }
+
+  /// Whether dictated or inserted `words` need a space between them and `after`, the text after
+  /// the cursor: it starts with a letter or a digit, the field takes words, and `spacing` puts a
+  /// space there.
+  func needsSeparator(between words: String, and after: String?, by spacing: HostTextSpacing?)
+    -> Bool
+  {
+    guard field.takesWords, let after, let next = after.first, next.isLetter || next.isNumber else {
+      return false
+    }
+    return spacing?(after, words) == true
+  }
+
+  /// Types `words` and a space, then steps the cursor back before the space. The edit's record
+  /// leaves the space out, as it is not before the cursor.
+  func typeBeforeSeparator(_ words: String) {
+    withOwnEdit {
+      edit(typing: words + " ")
+      hostShadow?.expected.removeLast()
+      hostShadow?.raw.removeLast()
+      target.adjustTextPosition(byCharacterOffset: -1)
+    }
+  }
+
+  /// Whether a change the field reports is our own separator coming back. iOS gives the text after
+  /// the cursor only up to the end of its sentence (measured on 27.2), so the space can return
+  /// without the word after it.
+  var isSeparatorEcho: Bool {
+    guard let sent = separatorSent, !hasSelection, textBefore == suggestionSpaceBefore,
+      let after = target.documentContextAfterInput
+    else { return false }
+    return after.first == " " && sent.hasPrefix(after)
   }
 
   /// The text before the cursor as the strip reads it: with a held space, as after a typed

@@ -22,7 +22,7 @@ struct HomeView: View {
     }
     .tint(Color(Palette.accent))
     .task {
-      for await _ in Announcement.keyboardIsReady.posts { refresh() }
+      for await _ in Announcement.keyboardChanged.posts { refresh() }
     }
     .task { await languages.refresh() }
     // The keyboard adds to the history while the app is away.

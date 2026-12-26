@@ -30,13 +30,13 @@ struct FirstRunView: View {
   @State private var isOpeningSettings = false
   @State private var practice = ""
   @FocusState private var isPractising: Bool
-  /// How often our keyboard has said that it is on screen.
-  @State private var sightings = 0
-  @State private var isKeyboardOpen = false
-  @State private var isDictating = false
-  /// How often our keyboard has typed dictated words. Words typed by hand, and words still waiting
-  /// behind Insert or turned down, are not among them.
-  @State private var dictations = 0
+  #if targetEnvironment(simulator)
+    @FocusState private var strayFocus: Bool
+  #endif
+  /// What our keyboard last wrote about where it is.
+  @State private var keyboard = KeyboardState.Screen.gone
+  /// Our keyboard typed dictated words into the field. Words typed by hand, and words still waiting
+  /// behind Insert or turned down, do not count.
   @State private var hasSpoken = false
 
   @State private var isAskingForHelp = false
@@ -51,7 +51,7 @@ struct FirstRunView: View {
       if !isKeyboardReady { return .keyboard }
     }
     if hasSpoken { return .done }
-    return isKeyboardOpen ? .speak : .open
+    return keyboard == .gone ? .open : .speak
   }
 
   /// No room for the pictures, and the buttons scroll with the page.
@@ -89,43 +89,15 @@ struct FirstRunView: View {
     // A dictation from the Action button covers these pages, not the other way round.
     .closesForDictation($isAskingForHelp)
     .closesForDictation($isChoosingLanguage)
+    // A keyboard that iOS ended may never have written that it left.
+    .onAppear { KeyboardState.note(.gone) }
     .task {
-      for await _ in Announcement.keyboardIsDictating.posts { isDictating = true }
+      for await _ in Announcement.keyboardChanged.posts { look() }
     }
-    .task {
-      for await _ in Announcement.keyboardIsNotDictating.posts { isDictating = false }
-    }
-    .task {
-      for await _ in Announcement.keyboardIsReady.posts {
-        isKeyboardReady = KeyboardSetup.isDone
-        sightings += 1
-      }
-    }
+    .onChange(of: practice) { look() }
     .task { await languages.refresh() }
     .onChange(of: languages.hasRead, initial: true) {
       if languages.hasRead, needsLanguage == nil { needsLanguage = languages.need != .nothing }
-    }
-    .onChange(of: sightings) {
-      // Visible counts: coming back, the keyboard can be up before the app is fully active.
-      if isPractising, scenePhase != .background { isKeyboardOpen = true }
-    }
-    // Switched to another keyboard, and the microphone above the keys went with ours. Ours says so
-    // again when it comes back.
-    .onReceive(
-      NotificationCenter.default.publisher(
-        for: UITextInputMode.currentInputModeDidChangeNotification)
-    ) { _ in
-      if scenePhase == .active { isKeyboardOpen = false }
-    }
-    // Not while the app is away: iOS holds a message for a sleeping app until it wakes, and words
-    // typed into another app would then count as typed here.
-    .task(id: scenePhase == .background) {
-      guard scenePhase != .background else { return }
-      for await _ in Announcement.wordsTyped.posts { dictations += 1 }
-    }
-    .onChange(of: dictations) {
-      // Into this field, then, and not into one on a sheet over it.
-      if isPractising, scenePhase != .background { hasSpoken = true }
     }
     .onChange(of: scenePhase) { _, phase in
       guard phase == .active else { return }
@@ -343,7 +315,14 @@ struct FirstRunView: View {
     Group {
       if isCramped { scrollingPractice } else { pinnedPractice }
     }
-    .task { isPractising = true }
+    .task {
+      isPractising = true
+      // A message from the keyboard can come late or never, so the page also looks for itself.
+      while !hasSpoken {
+        look()
+        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+      }
+    }
     // Turning the iPhone moves the field, and the keyboard would close with the old one.
     .onChange(of: isCramped) { isPractising = true }
     .onChange(of: AppDictation.shared.page == .closed) { _, isClosed in
@@ -368,7 +347,7 @@ struct FirstRunView: View {
         if page == .speak {
           // Points at the microphone above the keys.
           // Another tap on "here" would end the dictation that just began.
-          Label(isDictating ? "Tap when done" : "Tap here", systemImage: "arrow.down")
+          Label(keyboard == .busy ? "Tap when done" : "Tap here", systemImage: "arrow.down")
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color(Palette.onButton))
             .padding(.horizontal, 14)
@@ -407,9 +386,18 @@ struct FirstRunView: View {
 
   private var practiceField: some View {
     PracticeField(text: $practice)
-      .focused($isPractising)
+      .focused(practiceFocus)
       .padding(14)
       .background(Color(Palette.field), in: .rect(cornerRadius: 16))
+  }
+
+  private var practiceFocus: FocusState<Bool>.Binding {
+    #if targetEnvironment(simulator)
+      // For a UI test, `-simulatorNoFocusState YES`: the field takes typing and the page is never
+      // told that it has the focus.
+      if UserDefaults.standard.bool(forKey: "simulatorNoFocusState") { return $strayFocus }
+    #endif
+    return $isPractising
   }
 
   private enum Picture { case full, small }
@@ -432,11 +420,16 @@ struct FirstRunView: View {
         title("Now open it here.")
         secondary("Hold the globe key, then choose EnviousWispr.").padding(.top, lineGap)
         if let picture, !isCramped { GlobeList(isShort: picture == .small).padding(.top, 16) }
+        // Without Full Access our keyboard can write nothing for this page to read.
+        secondary(
+          "If nothing changes when our keyboard comes up, turn on Allow Full Access in Settings."
+        )
+        .font(.footnote)
+        .padding(.top, 14)
         // The mark was wrong: the keyboard is off, or gone again.
         quiet("EnviousWispr is not in the list") {
           KeyboardSetup.clear()
           isKeyboardReady = false
-          isKeyboardOpen = false
           needsLanguage = false
           firstRun = .pending
         }
@@ -506,6 +499,14 @@ struct FirstRunView: View {
   }
 
   // MARK: - What happens
+
+  /// Reads what the keyboard wrote and what stands in the field. In whatever order, and however
+  /// often this is asked, the answer is what holds now.
+  private func look() {
+    isKeyboardReady = KeyboardSetup.isDone
+    keyboard = KeyboardState.screen
+    if !practice.isEmpty, KeyboardState.hasJustTypedDictation { hasSpoken = true }
+  }
 
   private func finish() { firstRun = .finished }
 

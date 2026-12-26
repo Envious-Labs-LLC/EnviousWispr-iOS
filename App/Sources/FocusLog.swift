@@ -14,6 +14,12 @@
     private static let log = Logger(subsystem: "ew.focus", category: "focus")
 
     @MainActor static func watch() {
+      // For a UI test: an iPhone can say that the keyboard changed after ours is already up.
+      var token: Int32 = 0
+      notify_register_dispatch("ew.input-mode.again", &token, .main) { _ in
+        NotificationCenter.default.post(
+          name: UITextInputMode.currentInputModeDidChangeNotification, object: nil)
+      }
       let events: [(String, Notification.Name)] = [
         ("typing began", UITextView.textDidBeginEditingNotification),
         ("typing ENDED", UITextView.textDidEndEditingNotification),

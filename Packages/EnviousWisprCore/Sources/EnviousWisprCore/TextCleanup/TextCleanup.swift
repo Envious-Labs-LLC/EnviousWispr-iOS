@@ -132,7 +132,9 @@ public struct TextCleanup: Sendable {
       text = FillerRemoval.removingFillers(
         from: text,
         language: baseLanguage ?? options.language,
-        englishVetoed: baseLanguage == nil
+        englishVetoed: baseLanguage == nil,
+        // The number rules read capitals, and give sentences theirs once they are done.
+        handsOnCapital: !(isEnglishRoute && options.normalizeText)
       )
     }
 
@@ -202,6 +204,11 @@ public struct TextCleanup: Sendable {
     guard let heardFirst = heard.first(where: { !$0.isWhitespace }), heardFirst.isUppercase else {
       return text
     }
+    return capitalizingFirstWord(in: text)
+  }
+
+  /// Gives the first word its capital, unless it is no ordinary word: iPhone, package.json, k8s.
+  static func capitalizingFirstWord(in text: String) -> String {
     guard let firstIndex = text.firstIndex(where: { !$0.isWhitespace }),
       text[firstIndex].isLowercase
     else {

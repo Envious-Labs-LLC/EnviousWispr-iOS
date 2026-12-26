@@ -639,6 +639,32 @@ import Testing
     #expect(try store().records().count == 1)
   }
 
+  @Test func wordsOfASecondTryAreSavedAlthoughAKeyboardCameUpMeanwhile() async throws {
+    let app = Keyboard(store(), [.failure(.unreadableAudio), .success("Once.")], owner: .app)
+    app.hasField = false
+    app.say()
+    app.finish()
+    #expect(await eventually { app.session.phase == .failed(.transcriptionFailed) })
+    await app.saved()
+    let other = keyboard(.success("Once."))
+    await other.session.recover()
+    #expect(other.session.phase == .failed(.transcriptionFailed))
+
+    app.session.retry()
+    #expect(await eventually { app.session.phase == .idle })
+    #expect(app.session.waitingText == "Once.")
+    #expect(try store().records().map(\.state) == [.ready])
+
+    await other.session.recover()
+    #expect(other.session.phase == .idle, "it no longer offers to try again")
+    #expect(other.session.waitingText == "Once.")
+    other.insert()
+    #expect(other.typed == ["Once."])
+    #expect(other.session.waitingText == nil)
+    await other.saved()
+    #expect(try history() == ["Once."])
+  }
+
   @Test func dictationWorksWhenNothingCanBeSaved() async throws {
     try Data().write(to: folder)  // A file where the folder should be.
     let keyboard = keyboard(.success("Typed."), .success("Waits."))

@@ -112,6 +112,10 @@ import XCTest
     let app = XCUIApplication()
     reopen(app)
     app.openDictionary()
+    // The done key on an empty box closes the keyboard and says nothing.
+    app.type("\n", into: app.dictionaryField)
+    XCTAssertTrue(app.keys.firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["That could not be saved. Try again."].exists)
     app.addToDictionary("Zephyrly")
     app.dictionaryField.typeText("zephyrly\n")
     XCTAssertTrue(

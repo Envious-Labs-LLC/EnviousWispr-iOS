@@ -235,6 +235,9 @@ import Observation
     waiting.reduce(nil) { ($0 ?? "") + InsertionSpacing.text($1.words.text, after: $0) }
   }
 
+  /// Whether the words waiting include what the app put on the clipboard.
+  public var offersWordsOfTheApp: Bool { waiting.contains { $0.claim?.owner.kind == .app } }
+
   /// They stop being offered only after `type` has put them in a field.
   public func insertWaitingText(_ type: (String) -> Void) {
     guard let waitingText else { return }

@@ -500,10 +500,10 @@ import Testing
   @Test func wordsTheHistoryRefusesGoOnWaiting() async throws {
     await leaveInKeyboard("Older.")
     let older = try #require(try store().records().first?.id)
-    // A folder where the history would put the record, so that it cannot be written there.
-    try FileManager.default.createDirectory(
-      at: folder.appending(path: "delivered/\(older.uuidString).json/in-the-way"),
-      withIntermediateDirectories: true)
+    // Nothing can be written where the history keeps its records.
+    let history = folder.appending(path: "delivered").path
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: history)
+    defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: history) }
     await leaveInKeyboard("Newer.")
     #expect(await offered() == ["Older.", "Newer."])
     #expect(try !store().audio(id: older).isEmpty, "with its recording")

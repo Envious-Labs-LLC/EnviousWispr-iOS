@@ -33,6 +33,9 @@ import XCTest
     eventually("the recording's text follows the typed word") {
       self.typed.hasPrefix("The Simulator recording")
     }
+    // The keys show the capital that the space after a sentence brings.
+    app.keys["A"].tap()
+    eventually("the next letter starts a new word") { self.typed.hasSuffix("seconds. A") }
   }
 
   /// The choice is made in the app and read by the keyboard's own process.

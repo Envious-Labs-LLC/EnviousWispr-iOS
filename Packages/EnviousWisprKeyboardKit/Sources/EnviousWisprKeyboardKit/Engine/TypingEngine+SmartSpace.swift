@@ -11,6 +11,11 @@ import Foundation
 /// Apple's keyboard (iOS 27.2, a UITextField) types the second space after a typed word ("black
 /// fox" with two spaces), and after a picked suggestion a word typed next joins the one after it
 /// ("black catfox"). Holding the space reads right both ways.
+///
+/// Dictated and inserted text holds the space after it too (`holdSpaceAfterHostText`), with or
+/// without anything after the cursor: "seconds." and a tap on a reads "seconds. A". The keys show
+/// that capital at once, delete deletes a character, and with nothing after the cursor to stand
+/// for the space, the space bar types it.
 @MainActor
 extension TypingEngine {
   /// Marks a space never goes before: closing punctuation, quotes and apostrophes.
@@ -41,7 +46,17 @@ extension TypingEngine {
   /// Whether a held space waits for the next key: nothing has changed since it was held.
   var spacePending: Bool {
     guard let held = suggestionSpaceBefore, held.last?.isWhitespace == false else { return false }
-    return held == editableContext && textAfterSeparates
+    return held == editableContext && (hostTextSpacing != nil || textAfterSeparates)
+  }
+
+  /// Holds the space after dictated or inserted text, in a field that takes words, where
+  /// `spacing` puts one before a next word.
+  func holdSpaceAfterHostText(_ spacing: @escaping HostTextSpacing) {
+    guard field.takesWords, !hasSelection, let before = typingContext,
+      before.last?.isWhitespace == false, spacing("a", rawTypingContext)
+    else { return }
+    suggestionSpaceBefore = before
+    hostTextSpacing = spacing
   }
 
   /// The text before the cursor as the strip reads it: with a held space, as after a typed
@@ -58,6 +73,8 @@ extension TypingEngine {
       layerState.didInsert(" ", field: field)
       rebuildLayoutIfNeeded()
     }
+    // The keys show a capital the space brings now; a shift you turn off after stays off.
+    refreshAutoCapitalization()
     refreshSuggestions()
   }
 
@@ -90,21 +107,24 @@ extension TypingEngine {
   /// that does not attach to the previous word); else a swiped word's (`spaceAfterSwipedWord`).
   func spaceBeforeNextWord(_ text: String) {
     guard spacePending, let first = text.first,
-      !Self.attachesAfterWord(first, before: typingContext)
+      !Self.attachesAfterWord(first, before: typingContext),
+      hostTextSpacing?(text, rawTypingContext) != false
     else {
       return spaceAfterSwipedWord(before: text)
     }
     retroactiveRepair.clearTransient()
     suggestionSpaceBefore = nil
     edit(typing: " ")
-    if shift.state == .off { refreshAutoCapitalization() }
   }
 
-  /// Delete right after a held space takes it back and deletes nothing. True when it did.
+  /// Delete right after a held space takes it back and deletes nothing. True when it did. Not
+  /// after dictated text, whose last character delete takes.
   func dropsHeldSpace() -> Bool {
-    guard spacePending else { return false }
+    guard spacePending, hostTextSpacing == nil else { return false }
     retroactiveRepair.clearTransient()
     suggestionSpaceBefore = nil
+    // The capital the space brought goes with it.
+    refreshAutoCapitalization()
     refreshSuggestions()
     onChange?()
     return true

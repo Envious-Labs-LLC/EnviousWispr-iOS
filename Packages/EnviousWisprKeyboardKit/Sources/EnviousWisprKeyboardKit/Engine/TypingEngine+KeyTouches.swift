@@ -152,19 +152,27 @@ extension TypingEngine {
     case .space:
       if touch.isTrackpad {
         liftTrackpad(&touch)
-      } else if !touch.committed {
+      } else if !touch.committed, !isSwipedAway(touch) {
         typeSpace(at: unsplit(touch.startPoint))
       }
     case .returnKey:
-      typeReturn()
+      if !isSwipedAway(touch) { typeReturn() }
     case .layerSwitch:
       layerSwitchEnded(touch, at: point)
     case .emoji:
-      onEmojiKey?()
+      if !isSwipedAway(touch) { onEmojiKey?() }
     case .delete, .microphone, .globe:
       break
     }
     onChange?()
+  }
+
+  /// A finger that lifts two key heights or more above where it went down was not pressing its
+  /// key. On an iPhone with a home button that is Control Center's swipe from the screen's bottom
+  /// edge, which iOS ends here as an ordinary lift, so space, return and emoji, which act on the
+  /// lift, must tell it from a tap. A shorter flick still counts, as on Apple's keyboard.
+  private func isSwipedAway(_ touch: ActiveTouch) -> Bool {
+    touch.downPoint.y - touch.point.y >= 2 * touch.key.frame.height
   }
 
   func touchCancelled(id: Int) {

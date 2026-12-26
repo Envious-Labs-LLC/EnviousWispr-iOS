@@ -80,6 +80,7 @@ struct EG1SetupCard: View {
       case .notDownloaded:
         Text(EG1Words.notHere)
         Button("Download") { Task { await choice.choose() } }.buttonStyle(.second)
+        cost
       default:
         ModelRows(
           whileComing: Text("You can go on. It turns on when it is ready."),
@@ -98,6 +99,11 @@ struct EG1SetupCard: View {
     } main: {
       Button("Download") { Task { await choice.choose() } }.buttonStyle(.second)
     }
+    cost
+  }
+
+  /// What a Download here fetches and takes, under its button.
+  private var cost: some View {
     Text(footnote).font(.footnote).foregroundStyle(Color(Palette.secondaryText))
   }
 

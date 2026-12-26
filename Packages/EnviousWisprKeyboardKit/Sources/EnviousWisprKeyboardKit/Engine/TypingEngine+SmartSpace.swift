@@ -123,6 +123,8 @@ extension TypingEngine {
     guard spacePending, hostTextSpacing == nil else { return false }
     retroactiveRepair.clearTransient()
     suggestionSpaceBefore = nil
+    // The capital the space brought goes with it.
+    refreshAutoCapitalization()
     refreshSuggestions()
     onChange?()
     return true

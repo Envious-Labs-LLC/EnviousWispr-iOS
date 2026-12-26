@@ -152,6 +152,19 @@ extension TypingEngineTests {
     XCTAssertEqual(target.text, "onea")
   }
 
+  /// Delete that takes back a held space takes its capital with it.
+  func testDeleteTakesTheHeldSpaceCapitalWithIt() {
+    emptyField(" next", capitals: .sentences)
+    target.adjustTextPosition(byCharacterOffset: -5)
+    type("done")
+    punctuate(".")
+    tap(.space)
+    tap(.delete)
+    XCTAssertFalse(engine.isUppercase)
+    type("com")
+    XCTAssertEqual(target.text, "Done.com next")
+  }
+
   func testASwipeAfterDictationGetsOneSpace() {
     dictate("one.")
     down(1, .character("h"))

@@ -112,4 +112,25 @@ final class EmojiPanelTests: XCTestCase {
     XCTAssertTrue(view.plane.isHidden)
     XCTAssertTrue(grid.visibleCells.contains { ($0 as? EmojiCell)?.emoji != nil })
   }
+
+  /// The panel opened and closed after a dictation leaves the space before the next word.
+  func testClosingThePanelKeepsTheSpaceHeldAfterADictation() {
+    let target = FixtureTextTarget()
+    let view = TypingKeyboardView.upright(target)
+    view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+    view.fieldChanged()
+    view.layoutIfNeeded()
+    view.insert({ _ in "One." }, spacing: { _, _ in true })
+    // As the keyboard does once iOS has said which field the words went into.
+    view.forgetOwnTyping()
+    view.holdSpaceAgain(spacing: { _, _ in true })
+    XCTAssertTrue(view.engine.isUppercase)
+    view.openEmoji()
+    view.closeEmojiPanel()
+    XCTAssertTrue(view.engine.isUppercase)
+    let a = view.engine.layout.key(.character("a"))!.frame
+    view.engine.touchBegan(id: 1, at: CGPoint(x: a.midX, y: a.midY))
+    view.engine.touchEnded(id: 1, at: CGPoint(x: a.midX, y: a.midY))
+    XCTAssertEqual(target.text, "One. A")
+  }
 }

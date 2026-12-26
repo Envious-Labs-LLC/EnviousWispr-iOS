@@ -71,7 +71,9 @@ extension TypingKeyboardView {
     panel.removeFromSuperview()
     emojiPanel = nil
     for view in [plane, strip, microphone] { view.isHidden = false }
-    engine.textDidChange()
+    // Closing the panel changes no text: a space held after a dictation stays held.
+    engine.refreshAutoCapitalization()
+    engine.refreshSuggestions()
     refreshReturnKey()
     refreshStrip()
     setNeedsLayout()

@@ -36,6 +36,35 @@ final class TypingKeyboardViewTests: XCTestCase {
     await Task { @MainActor in }.value
   }
 
+  // MARK: The keys' picture
+
+  func testTheKeysPictureLeavesOutTheBarAndNothingMoves() throws {
+    let view = makeKeyboard(FixtureTextTarget(text: ""))
+    for isSearching in [false, true] {
+      // The emoji search makes the keyboard taller, with the bar and the keys further down.
+      if isSearching { view.openEmoji(search: "pizza") }
+      view.frame.size.height = view.preferredHeight
+      view.layoutIfNeeded()
+      let layout = view.engine.layout
+      let plane = view.plane
+      let top = view.callout.frame.minY
+      XCTAssertEqual(top > 0, isSearching)
+      XCTAssertEqual(
+        plane.bounds.height, view.bounds.height - top - layout.stripBarFrame.height)
+      for key in layout.keys where key.row >= 0 {
+        XCTAssertTrue(plane.bounds.contains(key.frame), "\(key.kind)")
+        XCTAssertGreaterThan(key.frame.minY, plane.bounds.minY + 3, "\(key.kind)")
+        XCTAssertEqual(
+          view.convert(key.frame, from: plane).minY, top + key.frame.minY, accuracy: 0.001)
+      }
+      let q = try XCTUnwrap(layout.key(.character("q"))).frame
+      XCTAssertEqual(
+        try XCTUnwrap(element(.character("q"), in: view)).accessibilityFrameInContainerSpace, q)
+      let trail = try XCTUnwrap(plane.swipe).trail
+      XCTAssertEqual(trail.convert(q.origin, to: plane), q.origin, "where a swipe is drawn")
+    }
+  }
+
   // MARK: Pop-ups
 
   /// A picture as large as the keyboard takes close to 4 MB, and iOS ends a keyboard that takes too

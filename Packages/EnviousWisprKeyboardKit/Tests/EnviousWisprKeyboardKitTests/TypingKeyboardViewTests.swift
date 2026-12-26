@@ -258,6 +258,16 @@ final class TypingKeyboardViewTests: XCTestCase {
     view.plane.ended(id: 2, sample: enter)
     XCTAssertEqual(touches, 2)
     XCTAssertEqual(target.text, "A\n")
+
+    // A field that reports its text while the finger is on the key still gets its return.
+    target.text = ""
+    view.fieldChanged()
+    let late = try finger(on: .returnKey, in: view)
+    view.plane.began(id: 3, sample: late)
+    target.text = "x"
+    view.plane.ended(id: 3, sample: late)
+    XCTAssertEqual(touches, 2)
+    XCTAssertEqual(target.text, "x\n")
   }
 
   func testTheMicrophoneKeyIsOffWhileItWrites() {
@@ -272,7 +282,10 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertFalse(view.microphone.accessibilityActivate())
     XCTAssertEqual(taps, 0)
     XCTAssertTrue(view.microphone.accessibilityTraits.contains(.notEnabled))
+    view.microphone.press(at: 2)
     view.microphoneState = .ready
+    view.microphone.lift(at: 2.1)
+    XCTAssertEqual(taps, 0, "it came down while the key was off")
     XCTAssertFalse(view.microphone.accessibilityTraits.contains(.notEnabled))
   }
 

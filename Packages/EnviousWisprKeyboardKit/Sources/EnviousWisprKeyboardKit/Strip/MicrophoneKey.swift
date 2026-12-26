@@ -56,6 +56,7 @@ final class MicrophoneKey: UIControl {
   /// Dictation starts under the finger, so a hold misses no words. Everything else waits for the
   /// finger to lift, and can be slid away from.
   func press(at time: TimeInterval) {
+    wasOffAtPress = isOff
     guard dictation == .ready else { return }
     holdBegan = time
     onTap?()
@@ -64,10 +65,13 @@ final class MicrophoneKey: UIControl {
   /// While the words are being written there is nothing for the key to do, so it is off: no
   /// light, click or vibration.
   private var isOff: Bool { dictation == .working }
+  /// A finger that came down on the key while it was off starts nothing when it lifts, though the
+  /// key has come back meanwhile.
+  private var wasOffAtPress = false
 
   func lift(at time: TimeInterval) {
     guard let began = holdBegan else {
-      if !isOff { onTap?() }
+      if !isOff, !wasOffAtPress { onTap?() }
       return
     }
     holdBegan = nil

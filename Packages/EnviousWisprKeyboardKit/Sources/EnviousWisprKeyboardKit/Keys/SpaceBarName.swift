@@ -4,10 +4,11 @@ import UIKit
 /// person sees which keyboard they are on. It fades by itself and goes at once with the first key.
 /// VoiceOver goes on reading the key as the space bar.
 final class SpaceBarName: UILabel {
-  /// How long it stays once the keyboard is up, and how long it takes to go.
-  static let hold: TimeInterval = 1.0
-  static let fade: TimeInterval = 0.25
-  private static let pointSize: CGFloat = 16
+  /// How long it stays once the keyboard is up, and how long it takes to go: about a second in all,
+  /// with letters of this size, as Apple's on iOS 27.
+  static let hold: TimeInterval = 0.75
+  static let fade: TimeInterval = 0.2
+  private static let pointSize: CGFloat = 17
   /// Letters are no smaller than this share of that size.
   private static let smallestScale: CGFloat = 0.75
   private static let margin: CGFloat = 6

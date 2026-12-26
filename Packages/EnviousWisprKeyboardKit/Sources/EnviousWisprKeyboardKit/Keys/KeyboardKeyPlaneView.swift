@@ -10,7 +10,7 @@ final class KeyboardKeyPlaneView: UIView {
     didSet {
       guard palette != oldValue else { return }
       swipe?.trail.palette = palette
-      spaceName?.textColor = palette.spaceNameInk
+      spaceName?.textColor = palette.keyText
       setNeedsDisplay()
     }
   }
@@ -780,10 +780,12 @@ final class KeyboardKeyPlaneView: UIView {
           // What another finger still holds goes in as this one lands, which can bring the
           // return key back.
           engine.commitHeldRolloverTouches()
-          // A key that is off does nothing: no light, click or vibration.
-          if isOff(kind) { return }
+          // The emoji key that is off takes no press at all.
+          if kind == .emoji { return }
         }
-        onKeyDown?(kind)
+        // A key that is off gives no light, click or vibration. A return key still takes the
+        // finger: what the field holds when it lifts decides, as a field may report late.
+        if !isOff(kind) { onKeyDown?(kind) }
       }
       engine.touchBegan(id: id, at: sample.point)
       if var active = engine.touches[id] {
@@ -927,7 +929,7 @@ final class KeyboardKeyPlaneView: UIView {
   func showSpaceName() {
     dropSpaceName()
     let name = SpaceBarName()
-    name.textColor = palette.spaceNameInk
+    name.textColor = palette.keyText
     addSubview(name)
     spaceName = name
     placeSpaceName()

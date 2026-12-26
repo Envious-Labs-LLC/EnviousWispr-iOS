@@ -137,6 +137,7 @@ struct HelpView: View {
       } label: {
         // One long word: it shrinks to stay whole.
         Text("Acknowledgements")
+          .font(.body)
           .lineLimit(1)
           .minimumScaleFactor(0.4)
           .dynamicTypeSize(...DynamicTypeSize.accessibility4)
@@ -199,6 +200,8 @@ private struct HelpRow: View {
     HStack(spacing: CardSymbol.gap) {
       if CardSymbol.inset(in: textSize) > 0 { CardSymbol(name: symbol) }
       Text(title)
+        // Named here, or the row's own font ignores the limit below.
+        .font(.body)
         .foregroundStyle(Color(Palette.text))
         // One size short of the largest, where a small iPhone would break "microphone".
         .dynamicTypeSize(...DynamicTypeSize.accessibility4)
@@ -219,6 +222,7 @@ private struct HelpTopicView<Detail: View>: View {
       VStack(alignment: .leading, spacing: 14) {
         Text(title)
           .font(.headline(23, like: .title2))
+          .dynamicTypeSize(...DynamicTypeSize.accessibility4)
           .accessibilityAddTraits(.isHeader)
           .padding(.horizontal, 18)
         Card(spacing: 12) { detail() }

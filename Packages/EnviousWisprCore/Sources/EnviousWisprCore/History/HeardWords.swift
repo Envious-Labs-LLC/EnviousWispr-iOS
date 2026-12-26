@@ -8,16 +8,21 @@ public enum HeardWords {
   /// gone: after such a rewrite a page struck nearly all through only looks like a fault.
   public static func dropped(from heard: String, written: String) -> [Range<String.Index>] {
     let before = words(in: heard)
-    // Counted, not matched in order: a word that the writing only moved is still there.
-    var left: [String: Int] = [:]
-    for word in words(in: written) { left[word.plain, default: 0] += 1 }
-    var gone: [Int] = []
-    for (index, word) in before.enumerated() {
-      if left[word.plain, default: 0] > 0 {
-        left[word.plain, default: 0] -= 1
-      } else {
-        gone.append(index)
+    // Lined up in order, so the word struck is the one that went and not a later one like it.
+    var added: [String: Int] = [:]
+    var removed: [Int] = []
+    for change in words(in: written).map(\.plain).difference(from: before.map(\.plain)) {
+      switch change {
+      case .insert(_, let word, _): added[word, default: 0] += 1
+      case .remove(let index, _, _): removed.append(index)
       }
+    }
+    // A word that the writing only moved is still there.
+    let gone = removed.sorted().filter { index in
+      let word = before[index].plain
+      guard added[word, default: 0] > 0 else { return true }
+      added[word, default: 0] -= 1
+      return false
     }
     guard gone.count * 2 <= before.count else { return [] }
     var stretches: [Range<String.Index>] = []

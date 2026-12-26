@@ -1,9 +1,13 @@
 import XCTest
 
-/// Sets the keyboard up through Settings, the way a person does, then types and dictates with it.
-/// The Simulator has a fake microphone and no speech engine, so this proves that a
-/// recording made inside the keyboard becomes text in the field, not that the words are right.
-@MainActor final class KeyboardTests: XCTestCase {
+/// The end to end run: what only the running app, keyboard and a second app can show. It runs before
+/// a build goes to testers, and when a change touches recording, transcribing or typing the words:
+/// `scripts/test-app.sh`. Everything else is proven by the packages' tests, or looked at by hand.
+/// The numbers are the order they run in, the heart first.
+///
+/// The Simulator has a fake microphone and no speech engine, so this proves that a recording becomes
+/// text in the field, not that the words are right.
+@MainActor final class EndToEndTests: XCTestCase {
   private static var isSetUp = false
   private let app = XCUIApplication()
   private let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
@@ -19,7 +23,7 @@ import XCTest
   /// The tests that type call `showKeyboard()`. The others begin on another page of the app.
   override func setUp() async throws {
     continueAfterFailure = false
-    isInFirstRun = name.contains("TheFirstTime")
+    isInFirstRun = name.contains("TheFirstWords")
     // The first run's own test starts a first run of its own, whatever ran before it, with the
     // keyboard already on in Settings or not.
     if isInFirstRun || !Self.isSetUp {
@@ -35,8 +39,10 @@ import XCTest
     if !isInFirstRun { reopen(app) }
   }
 
-  /// With `setUp` it is the whole first run: microphone, Settings, our keyboard, the first words.
-  func testAPersonTurnsTheKeyboardOnInSettingsAndOpensItTheFirstTime() {
+  // MARK: The heart
+
+  /// A new iPhone: microphone, Settings, our keyboard, the first words.
+  func test1TurningTheKeyboardOnAndTheFirstWords() {
     // The page after Settings. Where iOS already brings up our keyboard there, it has gone on.
     let after = app.staticTexts.matching(
       NSPredicate(
@@ -67,403 +73,88 @@ import XCTest
     XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 10))
   }
 
-  func testTypingIsCorrectedAndDictationFollowsIt() {
-    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
-    XCTAssertFalse(app.buttons["Turn on the keyboard"].exists, "that step is done")
-    showKeyboard()
-    for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
-    eventually("the misspelling was put right") { self.typed == "The " }
-    startListening()
-    let lips = lipsPlace
-    eventually("the lips are beside Listening") { self.areLipsDrawn(in: lips) }
-    app.buttons["Finish dictation"].tap()
-    eventually("the recording's text follows the typed word") {
-      self.typed.hasPrefix("The Simulator recording")
-    }
-    eventually("the lips leave with the message") { !self.areLipsDrawn(in: lips) }
-    // The keys show the capital that the space after a sentence brings.
-    app.keys["A"].tap()
-    eventually("the next letter starts a new word") { self.typed.hasSuffix("seconds. A") }
-  }
-
-  /// One tap takes the last dictation back, and nothing that stood there before. The next key
-  /// takes the offer away.
-  func testUndoTakesTheLastDictationBack() {
-    showKeyboard()
-    for key in ["T", "h", "e", "Space"] { app.keys[key].tap() }
-    eventually("the typed word is in") { self.typed == "The " }
-    let undo = app.buttons["Undo dictation"]
-    XCTAssertFalse(undo.exists)
-    startListening()
-    app.buttons["Finish dictation"].tap()
-    eventually("the recording's text follows") { self.typed.hasPrefix("The Simulator recording") }
-    XCTAssertTrue(undo.appears(within: 5))
-    undo.tap()
-    eventually("the field is as before") { self.typed == "The " }
-    XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
-
-    startListening()
-    app.buttons["Finish dictation"].tap()
-    eventually("the recording's text follows") { self.typed.hasPrefix("The Simulator recording") }
-    XCTAssertTrue(undo.appears(within: 5))
-    app.keys["A"].tap()
-    XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
-  }
-
-  /// In the middle of text the dictation gets a space of its own, which goes with it.
-  func testUndoInFrontOfTextLeavesTheTextAsItWas() {
-    showKeyboard()
-    for key in ["T", "a", "i", "l"] { app.keys[key].tap() }
-    eventually("the typed word is in") { self.typed == "Tail" }
-    // Held and slid left, the space bar moves the cursor, here to the start.
-    let space = app.keys["Space"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-    space.press(forDuration: 1, thenDragTo: space.withOffset(CGVector(dx: -180, dy: 0)))
-    startListening()
-    app.buttons["Finish dictation"].tap()
-    eventually("the recording's text is in front") {
-      self.typed.hasPrefix("Simulator recording") && self.typed.hasSuffix(" Tail")
-    }
-    let undo = app.buttons["Undo dictation"]
-    XCTAssertTrue(undo.appears(within: 5))
-    undo.tap()
-    eventually("the field holds what it held") { self.typed == "Tail" }
-  }
-
-  /// The choice is made in the app and read by the keyboard's own process.
-  func testWithAutocorrectOffTheWordStaysAsTyped() {
-    // The other tests expect the switch on, whatever happens here.
-    addTeardownBlock { @MainActor in
-      self.reopen(self.app)
-      self.turn("Autocorrect", on: "Typing", to: true)
-    }
-    turn("Autocorrect", on: "Typing", to: false)
-    app.backToStart()
-    showKeyboard()
-    for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
-    eventually("the word is as typed") { self.typed == "Teh " }
-  }
-
-  /// Switched off in the app and read by the keyboard's own process.
-  func testWithCleanupOffTheWordsAreAsHeard() {
-    // The other tests expect the switch on, whatever happens here.
-    addTeardownBlock { @MainActor in
-      self.reopen(self.app)
-      self.turn("Clean up my words", on: "Cleanup and AI polish", to: true)
-    }
-    turn("Clean up my words", on: "Cleanup and AI polish", to: false)
-    app.backToStart()
-    showKeyboard()
-    startListening()
-    app.buttons["Finish dictation"].tap()
-    eventually("the filler stays") { self.typed.hasPrefix("Um, simulator recording") }
-  }
-
-  private func turn(_ name: String, on page: String, to on: Bool) {
-    app.openPage(page)
-    let toggle = app.switches[name]
-    // At the foot of a long page, where the list may not have made the row yet.
-    for _ in 0..<4 where !toggle.appears(within: 3) { app.swipeUp() }
-    XCTAssertTrue(toggle.appears(within: 10))
-    let wanted = on ? "1" : "0"
-    // A tap on the row's middle leaves a SwiftUI switch as it is.
-    if toggle.value as? String != wanted { toggle.switches.firstMatch.tap() }
-    eventually("the switch is \(on ? "on" : "off")") { toggle.value as? String == wanted }
-  }
-
-  /// The card under Dictate on the first page.
-  func testTheFirstPageOffersEG1UntilItIsRefusedOrUsed() {
-    let offered = ["-standInModel", "YES"]
-    let new = offered + ["-standInReset", "YES"]
-    addTeardownBlock { @MainActor in
-      // Nothing chosen and nothing downloaded for the next test.
-      self.app.launchArguments = new
-      self.reopen(self.app)
-      self.app.launchArguments = []
-    }
-    // With the keyboard done, the card is the first one on the page.
-    showKeyboard()
-    app.launchArguments = new
-    reopen(app)
-    let refuse = app.scrollViews.buttons["Not now"]
-    XCTAssertTrue(refuse.appears(within: 20))
-    refuse.tap()
-    XCTAssertTrue(refuse.waitForNonExistence(timeout: 5))
-    app.launchArguments = offered
-    reopen(app)
-    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
-    // Not `appears`: a card that came back late would still be seen.
-    XCTAssertFalse(refuse.waitForExistence(timeout: 3))
-
-    app.launchArguments = new
-    reopen(app)
-    let download = app.scrollViews.buttons["Download"]
-    XCTAssertTrue(download.appears(within: 20))
-    while !download.isHittable { app.swipeUp() }
-    download.tap()
-    let ready = app.staticTexts["EG-1 is ready. Tap Dictate above."]
-    XCTAssertTrue(ready.appears(within: 30))
-    app.swipeDown()
-    app.scrollViews.buttons["Dictate"].tap()
-    app.buttons["Finish"].tap()
-    let words = app.staticTexts["dictated words"]
-    eventually("EG-1 polished them") { words.exists && words.label.hasPrefix("EG-1 heard: ") }
-    app.buttons["Done"].tap()
-    XCTAssertTrue(ready.waitForNonExistence(timeout: 5))
-  }
-
-  /// Typed, and said: the word is also heard as what the Simulator always hears.
-  func testWordsFromTheDictionaryAreSpelledTheirWay() {
-    // Whatever happens here, the other tests expect to hear their words as they are.
-    addTeardownBlock { @MainActor in
-      self.reopen(self.app)
-      self.app.openDictionary()
-      self.app.deleteFromDictionary("SimCorder")
-    }
-    app.openDictionary()
-    app.addToDictionary("SimCorder")
-    app.changeInDictionary("SimCorder", heardAs: "simulator recording")
-    app.backToStart()
-    showKeyboard()
-    for key in "Simcorder".map(String.init) + ["Space"] { app.keys[key].tap() }
-    eventually("the typed word has its capitals") { self.typed == "SimCorder " }
-    startListening()
-    app.buttons["Finish dictation"].tap()
-    eventually("so has the spoken one") { self.typed.hasPrefix("SimCorder SimCorder, ") }
-  }
-
-  func testWhatWasTypedIsInTheHistoryUntilItIsDeleted() {
-    showKeyboard()
-    // One to delete from its page, one by swiping, and one for "Delete all".
-    var words = ""
-    for _ in 0..<3 {
-      let before = typed
+  func test2TypingAndDictating() {
+    continueAfterFailure = true
+    addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+    part("a typed word is put right, and dictation follows it") {
+      XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
+      XCTAssertFalse(app.buttons["Turn on the keyboard"].exists, "that step is done")
+      showKeyboard()
+      for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
+      eventually("the misspelling was put right") { self.typed == "The " }
       startListening()
+      let lips = lipsPlace
+      eventually("the lips are beside Listening") { self.areLipsDrawn(in: lips) }
+      app.buttons["Finish dictation"].tap()
+      eventually("the recording's text follows the typed word") {
+        self.typed.hasPrefix("The Simulator recording")
+      }
+      eventually("the lips leave with the message") { !self.areLipsDrawn(in: lips) }
+      // The keys show the capital that the space after a sentence brings.
+      app.keys["A"].tap()
+      eventually("the next letter starts a new word") { self.typed.hasSuffix("seconds. A") }
+    }
+    part("holding the microphone") {
+      showKeyboard()
+      app.buttons["Start dictation"].press(forDuration: 6)
+      eventually("the recording's text is in the field") {
+        self.typed.hasPrefix("Simulator recording")
+      }
+    }
+    part("cancelling on the keyboard types nothing") {
+      showKeyboard()
+      startListening()
+      app.buttons["Cancel dictation"].tap()
+      // Not `appears`: the second also gives wrong words time to show, before the checks for none.
+      XCTAssertTrue(app.buttons["Start dictation"].waitForExistence(timeout: 5))
+      XCTAssertFalse(app.staticTexts["Listening"].exists)
+      XCTAssertFalse(typed.contains("Simulator recording"))
+    }
+    part("cancelling in the app keeps no words") {
+      app.startDictating()
+      app.buttons["Cancel"].tap()
+      XCTAssertTrue(app.buttons["Finish"].waitForNonExistence(timeout: 5))
+      XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 5))
+      XCTAssertFalse(app.staticTexts["dictated words"].exists)
+    }
+    part("a turned iPhone keeps the words") {
+      // In the keyboard it goes on listening, and the words are typed sideways.
+      showKeyboard()
+      turnDownWaitingWords(in: app)
+      let insert = app.buttons["Insert"]
+      startListening()
+      turn(.landscapeLeft)
+      XCTAssertTrue(app.staticTexts["Listening"].appears(within: 10))
       app.buttons["Finish dictation"].tap()
       eventually("the recording's text is in the field") {
-        self.typed.count > before.count && self.typed.hasSuffix("seconds.")
+        self.typed.hasPrefix("Simulator recording")
       }
-      words = String(typed.dropFirst(before.count)).trimmingCharacters(in: .whitespaces)
-    }
-    XCTAssertTrue(words.hasPrefix("Simulator recording"))
-    reopen(app)
-    app.openPage("History")
-    // The day above it is a cell too.
-    let newest = app.cells.buttons.firstMatch
-    XCTAssertTrue(newest.appears(within: 10))
-    var row = newest.label
-    var count = rows(reading: row)
-    newest.tap()
-    XCTAssertTrue(app.buttons["Copy"].appears(within: 5))
-    XCTAssertEqual(app.staticTexts["words"].label, words)
 
-    // Deleting asks first, and putting the question away keeps the dictation.
-    let question = app.sheets["Delete this dictation from this iPhone?"]
-    app.buttons["Delete"].tap()
-    XCTAssertTrue(question.appears(within: 5))
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
-    XCTAssertTrue(question.waitForNonExistence(timeout: 5))
-    XCTAssertEqual(app.staticTexts["words"].label, words)
-    app.buttons["Delete"].tap()
-    XCTAssertTrue(question.appears(within: 5))
-    question.buttons["Delete"].tap()
-    eventually("it is gone from the list") {
-      self.app.navigationBars["History"].exists && self.rows(reading: row) == count - 1
-    }
+      // In the app the words and what to tap stay on screen.
+      turn(.portrait)
+      reopen(app)
+      app.scrollViews.buttons["Dictate"].tap()
+      let status = app.staticTexts["dictation status"]
+      eventually("the app is listening") { status.exists && status.label == "Listening" }
+      let finish = app.buttons["Finish"]
+      turn(.landscapeLeft)
+      eventually("it still listens") { self.isOnScreen(status) && self.isOnScreen(finish) }
+      finish.tap()
+      let words = app.staticTexts["dictated words"]
+      let done = app.buttons["Done"]
+      eventually("the words are on screen") { self.isOnScreen(words) && self.isOnScreen(done) }
+      turn(.portrait)
+      eventually("the words stay on screen") { self.isOnScreen(words) }
+      done.tap()
 
-    // So does a swipe in the list.
-    row = newest.label
-    count = rows(reading: row)
-    newest.swipeLeft()
-    app.buttons["Delete"].tap()
-    XCTAssertTrue(question.appears(within: 5))
-    XCTAssertEqual(rows(reading: row), count)
-    question.buttons["Delete"].tap()
-    eventually("the swiped one is gone") { self.rows(reading: row) == count - 1 }
-
-    app.buttons["Delete all"].tap()
-    let everything = app.sheets["Delete everything you dictated from this iPhone?"]
-    XCTAssertTrue(everything.appears(within: 5))
-    everything.buttons["Delete all"].tap()
-    XCTAssertTrue(app.staticTexts["Nothing dictated yet"].appears(within: 10))
-  }
-
-  func testHoldingTheMicrophoneTypesWhenTheFingerLifts() {
-    showKeyboard()
-    app.buttons["Start dictation"].press(forDuration: 6)
-    eventually("the recording's text is in the field") {
-      self.typed.hasPrefix("Simulator recording")
+      // Or they wait in the keyboard for the next test.
+      showKeyboard()
+      insert.tap()
+      eventually("the words are in the field") { self.typed.hasPrefix("Simulator recording") }
     }
   }
 
-  /// With a key no company knows, and with no network either, the words arrive as they were.
-  func testTheWordsAreTypedWhenAIPolishFails() {
-    app.openAIPolish()
-    app.turnOnAIPolish(key: "not-a-real-key")
-    app.backToStart()
-    showKeyboard()
-    // Words an earlier dictation left to insert would be said in place of what this one says.
-    turnDownWaitingWords(in: app)
-    let before = typed
-    startListening()
-    app.buttons["Finish dictation"].tap()
-    eventually("the recording's text is in the field") {
-      self.typed.contains("Simulator recording")
-    }
-    XCTAssertTrue(app.polishStatus("Typed without AI polish.").appears(within: 5))
-    // The message covers Undo. Putting it away is not typing, so Undo is there after it.
-    app.buttons["Dismiss"].tap()
-    XCTAssertTrue(app.buttons["Undo dictation"].appears(within: 5))
-    app.buttons["Undo dictation"].tap()
-    eventually("the field is as before") { self.typed == before }
-    reopen(app)
-    app.openAIPolish()
-    app.turnOffAIPolish()
-  }
-
-  /// As with the Action button: the app listens while the keyboard is on screen.
-  func testWordsDictatedInTheAppAreOfferedInTheKeyboard() {
-    showKeyboard()
-    let insert = app.buttons["Insert"]
-    turnDownWaitingWords(in: app)
-    let status = app.staticTexts["dictation status"]
-    // The button is on the first page. iOS has a hidden key of the same name.
-    app.backToStart()
-    app.scrollViews.buttons["Dictate"].tap()
-    eventually("the app is listening") { status.exists && status.label == "Listening" }
-    app.buttons["Finish"].tap()
-    eventually("the words are copied") {
-      status.exists && status.label == "Copied to the clipboard."
-    }
-    XCTAssertTrue(app.staticTexts["dictated words"].label.hasPrefix("Simulator recording"))
-    app.buttons["Done"].tap()
-    showKeyboard()
-    XCTAssertTrue(insert.appears(within: 5))
-    insert.tap()
-    eventually("the words are in the field") { self.typed.hasPrefix("Simulator recording") }
-  }
-
-  /// The app's words are on the clipboard and in the history. Once a newer dictation is typed,
-  /// they no longer stand in front of it, also after the next key.
-  func testANewDictationTakesTheAppsOlderWordsOffTheStrip() {
-    showKeyboard()
-    turnDownWaitingWords(in: app)
-    let status = app.staticTexts["dictation status"]
-    // As in the test above: the button is on the first page.
-    app.backToStart()
-    app.scrollViews.buttons["Dictate"].tap()
-    eventually("the app is listening") { status.exists && status.label == "Listening" }
-    app.buttons["Finish"].tap()
-    eventually("the words are copied") {
-      status.exists && status.label == "Copied to the clipboard."
-    }
-    app.buttons["Done"].tap()
-    showKeyboard()
-    let insert = app.buttons["Insert"]
-    XCTAssertTrue(insert.appears(within: 5))
-    startListening()
-    app.buttons["Finish dictation"].tap()
-    let undo = app.buttons["Undo dictation"]
-    XCTAssertTrue(undo.appears(within: 15))
-    XCTAssertFalse(insert.exists)
-    app.keys["A"].tap()
-    XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
-    XCTAssertFalse(insert.exists)
-  }
-
-  /// Added in the app, switched above the keys while speaking, and used by the app as well.
-  func testSwitchingLanguagesAboveTheKeys() {
-    addTeardownBlock { @MainActor in
-      // The tests share one iPhone, and the others speak English.
-      let app = XCUIApplication()
-      self.reopen(app)
-      app.openLanguages()
-      app.removeLanguage("Spanish (Spain)")
-    }
-    app.openLanguages()
-    app.pickLanguage("Spanish (Spain)")
-    XCTAssertTrue(app.navigationBars["Speech language"].appears(within: 20))
-    app.backToStart()
-    showKeyboard()
-
-    startListening()
-    app.buttons["Language: Spanish"].tap()
-    XCTAssertTrue(app.buttons["Language: English"].appears(within: 5))
-    app.buttons["Finish dictation"].tap()
-    eventually("it was heard in English") { self.typed.hasPrefix("Simulator recording, ") }
-    app.backToStart()
-    eventually("the app follows what was chosen on the keyboard") {
-      self.app.buttons["Speech language"].label.contains("English")
-    }
-    showKeyboard()
-    startListening()
-    app.buttons["Language: English"].tap()
-    XCTAssertTrue(app.buttons["Language: Spanish"].appears(within: 5))
-    app.buttons["Finish dictation"].tap()
-    eventually("and then in Spanish") { self.typed.contains("Simulator recording in Spanish") }
-
-    reopen(app)
-    app.scrollViews.buttons["Dictate"].tap()
-    XCTAssertTrue(app.buttons["Language: Spanish"].appears(within: 15))
-    app.buttons["Finish"].tap()
-    let words = app.staticTexts["dictated words"]
-    eventually("the app hears Spanish too") {
-      words.exists && words.label.hasPrefix("Simulator recording in Spanish")
-    }
-    app.buttons["Done"].tap()
-    // So that they are not waiting for the next test.
-    showKeyboard()
-    app.buttons["Insert"].tap()
-    eventually("the words are in the field") { self.typed.contains("in Spanish") }
-  }
-
-  func testTurningTheIPhoneKeepsTheDictation() {
-    addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
-    // In the keyboard it goes on listening, and the words are typed sideways.
-    showKeyboard()
-    turnDownWaitingWords(in: app)
-    let insert = app.buttons["Insert"]
-    startListening()
-    turn(.landscapeLeft)
-    XCTAssertTrue(app.staticTexts["Listening"].appears(within: 10))
-    app.buttons["Finish dictation"].tap()
-    eventually("the recording's text is in the field") {
-      self.typed.hasPrefix("Simulator recording")
-    }
-
-    // In the app the words and what to tap stay on screen.
-    turn(.portrait)
-    reopen(app)
-    app.scrollViews.buttons["Dictate"].tap()
-    let status = app.staticTexts["dictation status"]
-    eventually("the app is listening") { status.exists && status.label == "Listening" }
-    let finish = app.buttons["Finish"]
-    turn(.landscapeLeft)
-    eventually("it still listens") { self.isOnScreen(status) && self.isOnScreen(finish) }
-    finish.tap()
-    let words = app.staticTexts["dictated words"]
-    let done = app.buttons["Done"]
-    eventually("the words are on screen") { self.isOnScreen(words) && self.isOnScreen(done) }
-    turn(.portrait)
-    eventually("the words stay on screen") { self.isOnScreen(words) }
-    done.tap()
-
-    // Or they wait in the keyboard for the next test.
-    showKeyboard()
-    insert.tap()
-    eventually("the words are in the field") { self.typed.hasPrefix("Simulator recording") }
-  }
-
-  func testCancellingTypesNothing() {
-    showKeyboard()
-    startListening()
-    app.buttons["Cancel dictation"].tap()
-    // Not `appears`: the second also gives wrong words time to show, before the checks for none.
-    XCTAssertTrue(app.buttons["Start dictation"].waitForExistence(timeout: 5))
-    XCTAssertFalse(app.staticTexts["Listening"].exists)
-    XCTAssertFalse(typed.contains("Simulator recording"))
-  }
-
-  func testLeavingMidSentenceKeepsTheWordsBehindInsert() {
+  func test3LeavingKeepsTheWords() {
     showKeyboard()
     let insert = app.buttons["Insert"]
     // Words that an earlier test left would pass for the ones below.
@@ -486,7 +177,7 @@ import XCTest
     eventually("the field is as before") { self.typed == before }
   }
 
-  func testClosingTheAppEndsTheRecordingAndKeepsTheWords() {
+  func test4ClosingTheAppKeepsTheWords() {
     showKeyboard()
     startListening()
     reopen(app)
@@ -504,7 +195,7 @@ import XCTest
 
   /// The Action button can start a dictation while the keyboard is up. Its microphone key then
   /// finishes that one, and its cross throws it away.
-  func testTheKeyboardEndsADictationTheAppRecords() {
+  func test5TheKeyboardEndsADictationTheAppRecords() {
     showKeyboard()
     openAnotherApp(recordingAfter: 25)
     let finish = settings.buttons["Finish dictation"]
@@ -525,7 +216,7 @@ import XCTest
   }
 
   /// The Action button while the keyboard records finishes that recording, and starts none.
-  func testADictationStartedOutsideFinishesTheKeyboardsOwn() {
+  func test6AnOutsidePressEndsTheKeyboardsDictation() {
     showKeyboard()
     openAnotherApp(recordingAfter: 25)
     settings.buttons["Start dictation"].tap()
@@ -536,6 +227,163 @@ import XCTest
     }
     // A recording of the app would show above the keys. The wait gives one time to begin.
     XCTAssertFalse(settings.buttons["Finish dictation"].waitForExistence(timeout: 5))
+  }
+
+  // MARK: Nothing is lost, and everything can be reached
+
+  func test7NothingIsDeletedWithoutAYes() {
+    continueAfterFailure = true
+    part("the history keeps a dictation until it is deleted with a yes") {
+      showKeyboard()
+      // One to delete from its page, one by swiping, and one for "Delete all".
+      var words = ""
+      for _ in 0..<3 {
+        let before = typed
+        startListening()
+        app.buttons["Finish dictation"].tap()
+        eventually("the recording's text is in the field") {
+          self.typed.count > before.count && self.typed.hasSuffix("seconds.")
+        }
+        words = String(typed.dropFirst(before.count)).trimmingCharacters(in: .whitespaces)
+      }
+      XCTAssertTrue(words.hasPrefix("Simulator recording"))
+      reopen(app)
+      app.openPage("History")
+      // The day above it is a cell too.
+      let newest = app.cells.buttons.firstMatch
+      XCTAssertTrue(newest.appears(within: 10))
+      var row = newest.label
+      var count = rows(reading: row)
+      newest.tap()
+      XCTAssertTrue(app.buttons["Copy"].appears(within: 5))
+      XCTAssertEqual(app.staticTexts["words"].label, words)
+
+      // Deleting asks first, and putting the question away keeps the dictation.
+      let question = app.sheets["Delete this dictation from this iPhone?"]
+      app.buttons["Delete"].tap()
+      XCTAssertTrue(question.appears(within: 5))
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+      XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+      XCTAssertEqual(app.staticTexts["words"].label, words)
+      app.buttons["Delete"].tap()
+      XCTAssertTrue(question.appears(within: 5))
+      question.buttons["Delete"].tap()
+      eventually("it is gone from the list") {
+        self.app.navigationBars["History"].exists && self.rows(reading: row) == count - 1
+      }
+
+      // So does a swipe in the list.
+      row = newest.label
+      count = rows(reading: row)
+      newest.swipeLeft()
+      app.buttons["Delete"].tap()
+      XCTAssertTrue(question.appears(within: 5))
+      XCTAssertEqual(rows(reading: row), count)
+      question.buttons["Delete"].tap()
+      eventually("the swiped one is gone") { self.rows(reading: row) == count - 1 }
+
+      app.buttons["Delete all"].tap()
+      let everything = app.sheets["Delete everything you dictated from this iPhone?"]
+      XCTAssertTrue(everything.appears(within: 5))
+      everything.buttons["Delete all"].tap()
+      XCTAssertTrue(app.staticTexts["Nothing dictated yet"].appears(within: 10))
+    }
+    part("a dictation from outside closes the question, and deletes nothing") {
+      app.startDictating()
+      app.buttons["Finish"].tap()
+      XCTAssertTrue(app.buttons["Done"].appears(within: 20))
+      app.launchArguments = ["-simulatorDictateAfter", "20"]
+      reopen(app)
+      app.launchArguments = []
+      app.openPage("History")
+      app.buttons["Delete all"].tap()
+      let question = app.sheets["Delete everything you dictated from this iPhone?"]
+      XCTAssertTrue(question.appears(within: 5))
+      XCTAssertTrue(app.buttons["Finish"].appears(within: 40))
+      XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+      app.buttons["Cancel"].tap()
+      XCTAssertTrue(app.buttons["Delete all"].appears(within: 5), "the dictations are still there")
+    }
+  }
+
+  func test8VoiceOverAndContrast() throws {
+    continueAfterFailure = true
+    XCTContext.runActivity(named: "Part: text stands out from what is behind it") { _ in
+      let words = [Palette.text, Palette.secondaryText, Palette.accent, Palette.problem]
+      // The darkest and the lightest spot of the picture on the wall, which only the day has.
+      let walls: [(UIUserInterfaceStyle, UIColor)] = [
+        (.light, Palette.colour(0xDCD3EE)), (.light, Palette.colour(0xFADCD4)),
+        (.light, Palette.background), (.dark, Palette.background),
+      ]
+      for (look, wall) in walls {
+        let traits = UITraitCollection(userInterfaceStyle: look)
+        func check(_ text: UIColor, on layers: [UIColor], _ place: String) {
+          let behind = layers.reduce(wall.resolvedColor(with: traits)) {
+            laid($1.resolvedColor(with: traits), over: $0)
+          }
+          let light = [text.resolvedColor(with: traits), behind].map(luminance).sorted()
+          let contrast = (light[1] + 0.05) / (light[0] + 0.05)
+          XCTAssertGreaterThan(contrast, 4.5, "\(text) on the \(place), look \(look.rawValue)")
+        }
+        for text in words {
+          check(text, on: [], "wall")
+          check(text, on: [Palette.surface], "card")
+          check(text, on: [Palette.surface, Palette.field], "field")
+        }
+        check(Palette.text, on: [Palette.surface, Palette.tint], "tint")
+        check(Palette.accent, on: [Palette.surface, Palette.tint], "tint")
+        check(Palette.onButton, on: [Palette.button], "button")
+        check(Palette.onAccent, on: [Palette.accent], "accent")
+      }
+    }
+    reopen(app)
+    func check() throws {
+      // The audit looks for what is wrong, so what a page fills in late has to be there.
+      Thread.sleep(forTimeInterval: 1)  // settle: no one element says that a page is finished
+      try app.audit(
+        for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
+    }
+    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
+    try check()
+    app.startDictating()
+    app.buttons["Finish"].tap()
+    XCTAssertTrue(app.staticTexts["dictated words"].appears(within: 20))
+    try check()
+    app.buttons["Done"].tap()
+    app.openPage("History")
+    XCTAssertTrue(app.navigationBars["History"].appears(within: 10))
+    try check()
+    app.backToStart()
+    app.openDictionary()
+    try check()
+    app.backToStart()
+    app.openPage("Typing")
+    XCTAssertTrue(app.switches["Autocorrect"].appears(within: 10))
+    try check()
+    app.backToStart()
+    app.openLanguages()
+    try check()
+    app.buttons["Add a language"].tap()
+    XCTAssertTrue(app.navigationBars["Add a language"].appears(within: 10))
+    try check()
+    app.backToStart()
+    app.openAIPolish()
+    app.buttons["Claude"].tap()
+    app.waitForPolishStatus("Add your Claude key")
+    try check()
+    app.buttons["Off"].tap()
+    app.waitForPolishStatus("AI polish is off")
+  }
+
+  // MARK: Steps
+
+  /// A part of a test, named in the report. Each starts the app afresh, so that one that failed
+  /// leaves the others to run.
+  private func part(_ name: String, _ check: () -> Void) {
+    XCTContext.runActivity(named: "Part: \(name)") { _ in
+      reopen(app)
+      check()
+    }
   }
 
   /// Starts our app so that it records `delay` seconds later, as the Action button makes it, and
@@ -777,6 +625,19 @@ import XCTest
     // On a busy Mac one look at the app can outlast the whole wait, so a last look decides.
     XCTAssertTrue(
       result == .completed || condition(), "Never happened: \(what)\n\(app.debugDescription)")
+  }
+
+  nonisolated private func laid(_ colour: UIColor, over behind: UIColor) -> UIColor {
+    let (top, bottom) = (colour.cgColor.components!, behind.cgColor.components!)
+    let mixed = (0..<3).map { top[$0] * top[3] + bottom[$0] * (1 - top[3]) }
+    return UIColor(red: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
+  }
+
+  nonisolated private func luminance(_ colour: UIColor) -> CGFloat {
+    let linear = colour.cgColor.components!.prefix(3).map {
+      $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
   }
 }
 

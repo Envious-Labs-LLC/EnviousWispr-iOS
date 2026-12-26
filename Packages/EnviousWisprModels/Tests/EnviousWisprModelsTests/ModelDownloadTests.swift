@@ -31,6 +31,20 @@ import Testing
     }
   }
 
+  @Test func aFinishedModelIsStillThereAtTheNextLaunch() async throws {
+    let phone = try await Phone()
+    await phone.download.start()
+    try await phone.download.reaches("ready") { $0.isReady }
+    phone.end()
+    let asked = phone.server.requests.count
+
+    let again = phone.launchedAgain()
+    await again.open()
+    try await again.reaches("ready") { $0.isReady }
+    #expect(again.readyFolder() != nil)
+    #expect(phone.server.requests.count == asked, "nothing is downloaded a second time")
+  }
+
   @Test func aFileThatDoesNotMatchIsThrownAway() async throws {
     let phone = try await Phone()
     var spoiled = phone.files[Phone.big]!

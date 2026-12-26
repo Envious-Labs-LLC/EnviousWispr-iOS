@@ -355,4 +355,20 @@ struct PolishTests {
       await polish.polish(long, locale: english)
         == CloudPolishResult(text: long, didPolish: false, fallbackReason: .modelUnavailable))
   }
+
+  /// What the page's "Try again" goes by.
+  @Test func aFailedLoadIsNotTriedAgainUntilItIsForgotten() async throws {
+    let bench = try Bench(brokenLoad: true)
+    defer { bench.remove() }
+    #expect(await bench.engine.prepare() == false)
+    #expect(bench.engine.condition == .failed)
+    let loads = bench.loads.now
+    #expect(await bench.engine.prepare() == false)
+    #expect(bench.loads.now == loads)
+    bench.engine.forgetFailure()
+    #expect(bench.engine.condition == .unprepared)
+    #expect(await bench.engine.prepare() == false)
+    #expect(bench.loads.now > loads, "it is tried from the start again")
+    #expect(bench.engine.condition == .failed)
+  }
 }

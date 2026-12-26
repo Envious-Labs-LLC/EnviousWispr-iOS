@@ -16,6 +16,14 @@ import Observation
 /// EG-1 as the person's choice: the one place that joins the engine, the download and what was
 /// saved. Nothing else touches the three together.
 @MainActor @Observable public final class EG1Choice: OnDevicePolishing {
+  /// What to say when its copy could not be made.
+  public enum Trouble: Equatable {
+    /// No company gets the words, so they are only tidied.
+    case tidiedOnly
+    /// The person's key goes on polishing.
+    case keyPolishes(CloudPolishProvider)
+  }
+
   /// Making the model ready, which takes seconds.
   public private(set) var isPreparing = false
   /// Its copy could not be made, so the words are tidied only.
@@ -53,6 +61,14 @@ import Observation
   }
 
   public var isChosen: Bool { choice == .on }
+
+  /// Nil unless its copy could not be made. It goes by what the keyboard goes by, so that no page
+  /// says the words stay here while a key is polishing them.
+  public var trouble: Trouble? {
+    guard couldNotStart else { return nil }
+    guard let company = settings?.chosenModel?.provider else { return .tidiedOnly }
+    return .keyPolishes(company)
+  }
 
   nonisolated public func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
     await engine.polish(text, locale: locale)

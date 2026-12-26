@@ -1,6 +1,15 @@
 import Dispatch
 import EnviousWisprCore
 
+/// The Keychain, or what stands in for it in a test.
+protocol APIKeyStoring: Sendable {
+  func keyPresence(for provider: CloudPolishProvider) -> KeyPresence
+  func saveKey(_ key: String, for provider: CloudPolishProvider) throws
+  func deleteKey(for provider: CloudPolishProvider) throws
+}
+
+extension KeychainAPIKeyStore: APIKeyStoring {}
+
 /// The person's own keys, in the Keychain that the app and the keyboard share. iOS can take long
 /// to answer, so the work waits in a line of its own and never holds up the screen.
 public struct PolishKeys: Sendable {
@@ -8,11 +17,15 @@ public struct PolishKeys: Sendable {
     label: "com.enviouswispr.ios.polish-keys", qos: .userInitiated)
 
   private let appGroup: String
-  private let store: KeychainAPIKeyStore
+  private let store: any APIKeyStoring
 
   public init(appGroup: String) {
+    self.init(appGroup: appGroup, store: KeychainAPIKeyStore(accessGroup: appGroup))
+  }
+
+  init(appGroup: String, store: any APIKeyStoring) {
     self.appGroup = appGroup
-    store = KeychainAPIKeyStore(accessGroup: appGroup)
+    self.store = store
   }
 
   public func isSaved(for provider: CloudPolishProvider) async -> Bool {

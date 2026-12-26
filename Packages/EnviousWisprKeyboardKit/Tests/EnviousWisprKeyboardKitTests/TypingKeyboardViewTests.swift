@@ -192,6 +192,45 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertNil(view.emojiPanel)
   }
 
+  // MARK: Dictation
+
+  func testADictationIsTypedAtTheCursorAndCanBeTakenBack() throws {
+    let target = FixtureTextTarget(text: "Tail")
+    target.adjustTextPosition(byCharacterOffset: -4)
+    let view = makeKeyboard(target)
+    let typed = try XCTUnwrap(
+      view.insert({ _ in "Simulator recording" }, spacing: { _, _ in true }))
+    XCTAssertEqual(target.text, "Simulator recording Tail")
+    XCTAssertEqual(typed.words, "Simulator recording")
+    XCTAssertTrue(typed.separator, "a space of its own goes with it")
+    XCTAssertEqual(
+      target.documentContextBeforeInput, "Simulator recording",
+      "the cursor stays with the words, before that space")
+    XCTAssertTrue(view.takeBack(typed.words.count))
+    XCTAssertEqual(target.text, " Tail", "only the words are taken")
+  }
+
+  func testUndoIsOfferedFirstInTheStripAndATapAsksForIt() throws {
+    let view = makeKeyboard(FixtureTextTarget(text: ""))
+    var undos = 0
+    view.onUndo = { undos += 1 }
+    XCTAssertFalse(words(in: view).contains("Undo dictation"))
+    view.undoChip = .offered
+    view.layoutIfNeeded()
+    XCTAssertEqual(words(in: view).first, "Undo dictation")
+    let button = try XCTUnwrap(
+      view.strip.subviews.compactMap { $0 as? UIControl }
+        .first { $0.accessibilityLabel == "Undo dictation" })
+    button.sendActions(for: .touchUpInside)
+    XCTAssertEqual(undos, 1)
+    view.undoChip = .working
+    button.sendActions(for: .touchUpInside)
+    XCTAssertEqual(undos, 1, "not while it is being taken back")
+    view.undoChip = .hidden
+    view.layoutIfNeeded()
+    XCTAssertFalse(words(in: view).contains("Undo dictation"))
+  }
+
   // MARK: Own words
 
   func testYourOwnWordsAreOfferedAndNeverCorrectedAway() async throws {

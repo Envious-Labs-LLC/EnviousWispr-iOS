@@ -173,6 +173,7 @@ struct CustomDictionaryStoreTests {
       #expect(renamedBeta.createdAt == beta.createdAt)
       #expect(renamedBeta.updatedAt == clock.now)
       #expect(renamedBeta.word == "Beta")
+      #expect(renamedBeta.aliases == ["b-alias"])
 
       // Empty word in update throws .emptyWord without altering record.
       expectDictionaryError(.emptyWord) {

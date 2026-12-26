@@ -78,10 +78,10 @@ scripts/test-packages.sh
 scripts/test-keyboard-kit.sh
 ```
 
-GitHub checks a pull request in a few minutes and starts no Simulator: formatting, the package tests, the typing keys' tests built for the Mac, and that the app, the keyboard, the UI tests and the store pictures build. What needs a Simulator runs on your own Mac: all of `scripts/test-keyboard-kit.sh`, which also tests the page the keyboard records in. The UI tests take long, so run them only for a change to recording, transcribing or typing the words, and only the ones for what you changed:
+GitHub checks a pull request in a few minutes and starts no Simulator: formatting, the package tests, the typing keys' tests built for the Mac, and that the app, the keyboard, the end to end tests and the store pictures build. What needs a Simulator runs on your own Mac: `scripts/test-keyboard-kit.sh`, which also tests the page the keyboard records in, and the end to end run, eight tests on a Simulator of their own that together take under 10 minutes. Run that once before a build goes to testers, and when a change touches recording, transcribing or typing the words:
 
 ```bash
-scripts/test-app.sh "iPhone 17" -only-testing:EnviousWisprUITests/KeyboardTests/testCancellingTypesNothing
+scripts/test-app.sh
 ```
 
 ## License

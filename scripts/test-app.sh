@@ -1,6 +1,8 @@
 #!/bin/bash
-# Builds the app and keyboard and runs the UI tests on a simulator of their own, so the
-# setup steps are always tested from a clean iPhone. Results land in build/ui-tests.xcresult.
+# The end to end run: builds the app and keyboard and runs their eight tests on a simulator of
+# their own, so the setup steps are always tested from a clean iPhone. Run it once before a build
+# goes to testers, and when a change touches recording, transcribing or typing the words. It takes
+# under 10 minutes. Results land in build/ui-tests.xcresult.
 # Usage: test-app.sh [model] [xcodebuild options, such as -only-testing:...]
 set -euo pipefail
 cd "$(dirname "$0")/.."

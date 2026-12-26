@@ -7,7 +7,7 @@ import SwiftUI
 /// person's own key, one of them or none, and the cleanup switch. Each choice is saved as it is
 /// made, and the keyboard uses it from the next dictation.
 struct PolishView: View {
-  @State private var setup = PolishSetup()
+  @State private var setup = PolishSetup.ofTheApp()
   @Environment(\.accessibilityReduceMotion) private var reducesMotion
   @FocusState private var isTypingKey: Bool
   private static let saveKeyRow = "save key"
@@ -374,8 +374,8 @@ private struct EG1Block: View {
   }
 
   @ViewBuilder private var content: some View {
-    if isPicked, choice.couldNotStart {
-      ModelProblem(words: EG1Words.couldNotStart)
+    if isPicked, let trouble = choice.trouble {
+      ModelProblem(words: EG1Words.couldNotStart(trouble))
       Button("Try again") { Task { await choice.tryAgain() } }.buttonStyle(.second)
       ModelRemoveButton(title: "Remove EG-1")
     } else {
@@ -517,197 +517,35 @@ extension CloudPolishProvider {
   }
 }
 
-/// What is saved now. Nothing here is a draft except the key being typed.
-@MainActor @Observable final class PolishSetup {
+extension PolishSetup {
   static let sample = String(
     localized: "so i think we should we should meet on tuesday no wait wednesday at noon")
 
-  @ObservationIgnored private let settings = PolishSettings(appGroup: appGroup)
-  @ObservationIgnored private let keys = PolishKeys(appGroup: appGroup)
-
-  /// The company saved: the one that polishes, or is remembered. Saved by `take`, never by reading
-  /// it: opening the page changes nothing.
-  private(set) var saved: CloudPolishProvider?
-  /// A company whose row was tapped and that is not saved, as it cannot polish yet.
-  private(set) var tapped: CloudPolishProvider?
-  /// The company that the key and the model here are about.
-  var provider: CloudPolishProvider? { tapped ?? saved }
-  var model: CloudPolishModel? {
-    didSet {
-      guard let provider, model != oldValue else { return }
-      settings?.choose(model, for: provider)
-      answer = nil
-    }
-  }
-  /// The model waiting for a yes, while the question is on screen.
-  private(set) var asking: CloudPolishModel?
-  var isAsking: Bool {
-    get { asking != nil }
-    set { if !newValue { asking = nil } }
-  }
-  private var isAllowed = false
-  var typedKey = ""
-  /// Nil until the Keychain has answered.
-  private(set) var hasKey: Bool?
-  private(set) var isChangingKey = false
-  private(set) var keyProblem: String? {
-    didSet { if let keyProblem { UIAccessibility.announce(keyProblem) } }
-  }
-  private(set) var isTrying = false
-  /// What came back from the trial, or why nothing did.
-  private(set) var answer: String? {
-    didSet { if let answer { UIAccessibility.announce(answer) } }
-  }
-
-  init() {
-    saved = settings?.provider
-    refresh()
-  }
-
-  var isOn: Bool { hasKey == true && model != nil && isAllowed }
-
-  /// A company, or Off. Off is saved at once. A company is saved only when it can polish, with a
-  /// key, a model and a yes to what it is sent: until then what was chosen goes on, and refusing,
-  /// or leaving halfway, changes nothing.
-  func pick(_ company: CloudPolishProvider?) {
-    guard let company else { return take(nil) }
-    // A company not open yet is taken up when the Keychain answers about its key.
-    open(company)
-    takeIfAble()
-  }
-
-  /// EG-1 was tapped, so no company's row stays open for it.
-  func close() { open(nil) }
-
-  /// Removing EG-1 while it was on leaves AI polish off.
-  func reload() {
-    let before = provider
-    saved = settings?.provider
-    if provider != before { refresh() }
-  }
-
-  /// Before the first words can go to a company, the person is asked.
-  func choose(_ picked: CloudPolishModel) {
-    guard isAllowed else {
-      asking = picked
-      return
-    }
-    model = picked
-    takeIfAble()
-  }
-
-  func allowSending(with picked: CloudPolishModel) {
-    settings?.allow(true, for: picked.provider)
-    isAllowed = true
-    model = picked
-    takeIfAble()
-  }
-
-  private func open(_ company: CloudPolishProvider?) {
-    let before = provider
-    tapped = company
-    if provider != before { refresh() }
-  }
-
-  /// Takes up the company tapped, if it can polish. At once, as the page then says it is on, and
-  /// the app may be closed the next moment.
-  private func takeIfAble() {
-    guard let company = tapped, isOn else { return }
-    take(company)
-  }
-
-  /// Saves the choice. It leaves EG-1, and the first page stops offering it.
-  private func take(_ company: CloudPolishProvider?) {
-    let before = provider
-    EG1SetupCard.dismiss()
-    OnDevicePolish.choice.choose(company)
-    saved = company
-    tapped = nil
-    if provider != before { refresh() }
-  }
-
-  /// A model chosen in an older version stays on offer.
-  var models: [CloudPolishModel] {
-    guard let provider else { return [] }
-    let choices = CloudPolishModel.choices(for: provider)
-    guard let model, !choices.contains(where: { $0.id == model.id }) else { return choices }
-    return choices + [model]
-  }
-
-  func saveKey() async {
-    guard let provider, !typedKey.allSatisfy(\.isWhitespace) else { return }
-    let key = typedKey
-    await changeKey(
-      of: provider, to: true, orSay: String(localized: "Your key could not be saved. Try again.")
-    ) {
-      try await keys.save(key, for: provider)
-    }
-  }
-
-  /// Polish without a key would only fail, so its model goes as well.
-  func removeKey() async {
-    guard let provider else { return }
-    await changeKey(
-      of: provider, to: false, orSay: String(localized: "Your key could not be removed. Try again.")
-    ) {
-      try await keys.remove(for: provider)
-      settings?.choose(nil, for: provider)
-    }
-  }
-
-  /// Another company may be chosen before the Keychain answers. The answer is not about that one.
-  private func changeKey(
-    of changed: CloudPolishProvider, to isSaved: Bool, orSay problem: String,
-    _ change: () async throws -> Void
-  ) async {
-    guard !isChangingKey else { return }
-    isChangingKey = true
-    defer { isChangingKey = false }
-    do {
-      try await change()
-      if changed == provider { show(hasKey: isSaved) }
-    } catch {
-      if changed == provider { keyProblem = problem }
-    }
+  /// As the app's page has it.
+  static func ofTheApp() -> PolishSetup {
+    PolishSetup(
+      settings: PolishSettings(appGroup: appGroup), keys: PolishKeys(appGroup: appGroup),
+      couldNotSave: String(localized: "Your key could not be saved. Try again."),
+      couldNotRemove: String(localized: "Your key could not be removed. Try again."),
+      takeUp: { company in
+        // A choice made here: the first page stops offering EG-1.
+        EG1SetupCard.dismiss()
+        OnDevicePolish.choice.choose(company)
+      },
+      announce: { UIAccessibility.announce($0) })
   }
 
   func tryIt() async {
-    guard let model else { return }
-    isTrying = true
-    answer = nil
-    let result = await AIPolish(appGroup: appGroup).polish(
-      Self.sample, with: model, locale: Locale(identifier: "en_US")
-    ) { try await Task.sleep(for: DictationSession.Limits().polish) }
-    isTrying = false
-    guard model == self.model else { return }
-    answer =
-      result.didPolish
-      ? result.text
-      : result.fallbackReason.map {
-        PolishProblem(provider: model.provider, reason: $0).explanation
-      }
-  }
-
-  private func refresh() {
-    show(hasKey: nil)
-    guard let provider else { return }
-    Task {
-      let isSaved = await keys.isSaved(for: provider)
-      if provider == self.provider, hasKey == nil {
-        hasKey = isSaved
-        takeIfAble()
-      }
+    await tryIt { model in
+      let result = await AIPolish(appGroup: appGroup).polish(
+        Self.sample, with: model, locale: Locale(identifier: "en_US")
+      ) { try await Task.sleep(for: DictationSession.Limits().polish) }
+      return result.didPolish
+        ? result.text
+        : result.fallbackReason.map {
+          PolishProblem(provider: model.provider, reason: $0).explanation
+        }
     }
-  }
-
-  private func show(hasKey: Bool?) {
-    typedKey = ""
-    keyProblem = nil
-    answer = nil
-    asking = nil
-    self.hasKey = hasKey
-    isAllowed = provider.map { settings?.isAllowed($0) == true } ?? false
-    model = provider.flatMap { settings?.model(for: $0) }
   }
 }
 

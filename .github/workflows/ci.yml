@@ -15,12 +15,12 @@ permissions:
   contents: read
 
 jobs:
-  # Says which checks this change can affect. The three checks below always report: one that
-  # cannot be affected passes on a small Linux machine without doing its work.
+  # Says which checks this change can affect. The checks below always report: one that cannot be
+  # affected passes on a small Linux machine without doing its work.
   #
   # A check takes 5 minutes at most, so none starts a Simulator, which alone takes GitHub's Macs 4
-  # to 6 minutes. The tests that need one run on our own Macs: scripts/test-app.sh for the UI tests,
-  # scripts/test-keyboard-kit.sh for those of the typing keys and the recording page.
+  # to 6 minutes. The tests that need one run on our own Macs: scripts/test-app.sh for the end to
+  # end run, scripts/test-keyboard-kit.sh for the typing keys and the recording page.
   changes:
     name: What changed
     runs-on: ubuntu-latest

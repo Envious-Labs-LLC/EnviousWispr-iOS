@@ -53,6 +53,7 @@ let project = Project(
             "UIInterfaceOrientationLandscapeRight",
           ],
           "ITSAppUsesNonExemptEncryption": false,
+          "UIAppFonts": ["PlusJakartaSans-Bold.ttf"],
           "NSSupportsLiveActivities": true,
           // A dictation started outside the app goes on while another app is on screen.
           "UIBackgroundModes": ["audio"],

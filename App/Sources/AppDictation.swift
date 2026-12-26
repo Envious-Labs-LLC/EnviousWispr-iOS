@@ -9,9 +9,17 @@ import UniformTypeIdentifiers
 @MainActor @Observable final class AppDictation {
   static let shared = AppDictation()
 
+  /// What lies over the app, whatever page is open.
+  enum Page: Equatable {
+    case closed
+    case running
+    /// They stay until the person puts them away.
+    case words(String)
+    case failed(DictationSession.Problem)
+  }
+
   let session: DictationSession
-  /// What was said last.
-  private(set) var words: String?
+  private(set) var page = Page.closed
   private(set) var isCopied = false
   /// The keyboard has typed them.
   private(set) var isInserted = false
@@ -19,12 +27,12 @@ import UniformTypeIdentifiers
   private(set) var note: String?
 
   @ObservationIgnored private let indicator = DictationIndicator()
-  /// Words arrived that nobody has been told about.
-  @ObservationIgnored private var hasNews = false
+  /// Words that nobody has been told about.
+  @ObservationIgnored private var news: String?
   @ObservationIgnored private var backgroundTime: BackgroundTime?
   /// What was last told about the dictation.
   @ObservationIgnored private var shown = Moment(phase: .idle, limit: nil)
-  @ObservationIgnored private var listeningSince = Date.now
+  private(set) var listeningSince = Date.now
 
   private struct Moment: Equatable, Sendable {
     var phase: DictationSession.Phase
@@ -76,6 +84,34 @@ import UniformTypeIdentifiers
       let moments = Observations { Moment(phase: session.phase, limit: session.timeLimit) }
       for await moment in moments { self?.show(moment) }
     }
+    #if targetEnvironment(simulator)
+      // As the Action button does, for a UI test: `-simulatorDictateAfter 8`, in seconds.
+      let delay = UserDefaults.standard.integer(forKey: "simulatorDictateAfter")
+      if delay > 0 {
+        Task { [weak self] in
+          try? await Task.sleep(for: .seconds(delay))
+          try? await self?.toggle()
+        }
+      }
+    #endif
+  }
+
+  /// How loud the voice is, from 0 to 1. The Simulator hears none, so it shows a made-up one.
+  var level: Float {
+    #if targetEnvironment(simulator)
+      let time = Date.now.timeIntervalSince(listeningSince)
+      return Float(max(0, sin(time * 0.9)) * (0.55 + 0.4 * sin(time * 7) * sin(time * 2.3)))
+    #else
+      session.level
+    #endif
+  }
+
+  /// Where the last words are waiting. No news once the keyboard has typed them.
+  var place: String? {
+    if isInserted { return nil }
+    return isCopied
+      ? String(localized: "Copied to the clipboard.")
+      : String(localized: "Ready to insert from the keyboard.")
   }
 
   func toggle(openApp: DictationCommands.OpenApp = {}) async throws {
@@ -107,7 +143,14 @@ import UniformTypeIdentifiers
     session.finish(atOnce: atOnce)
   }
 
-  func cancel() { session.cancel() }
+  /// Puts the page away. Whatever still runs is thrown away, and a recording that failed stays in
+  /// the history.
+  func close() {
+    page = .closed
+    // Words that came in this very moment are thrown away too, and do not open the page again.
+    news = nil
+    if session.phase == .idle { session.forgetTimeLimit() } else { session.cancel() }
+  }
 
   /// Beside "Listening", for someone who speaks more than one language.
   var languageSwitch: LanguageSwitch? {
@@ -130,8 +173,7 @@ import UniformTypeIdentifiers
   }
 
   private func take(_ text: String) {
-    words = text
-    hasNews = true
+    news = text
     isInserted = false
     let clipboard = UIPasteboard.general
     let before = clipboard.changeCount
@@ -157,28 +199,35 @@ import UniformTypeIdentifiers
       }
     }
     let limit = now.limit == .reached ? LimitWording.reached : nil
+    let isAway = UIApplication.shared.applicationState == .background
     switch now.phase {
-    case .idle where hasNews:
-      hasNews = false
+    case .idle where news != nil:
       note = session.leaveWaitingTextToTheKeyboard().map {
         String(localized: "Written without AI polish. \($0.explanation)")
       }
+      // Nobody waits in front of the app for what was said elsewhere. It is in the history.
+      page = isAway ? .closed : .words(news ?? "")
+      news = nil
       Announcement.wordsWaiting.post()
       end(with: .ready(isCopied: isCopied, note: note, limit: limit))
     case .idle:
+      page = .closed
       indicator.clear()
       stopRunning()
     case .starting:
-      words = nil
-      note = nil
+      page = .running
     case .listening:
+      page = .running
       if before.phase != .listening { listeningSince = .now }
       let warning = now.limit == .near ? LimitWording.near : nil
       indicator.show(.listening(since: listeningSince, warning: warning), alert: alert)
     case .transcribing, .polishing:
+      page = .running
       keepRunning()
       indicator.show(.writing(limit: limit), alert: alert)
     case .failed(let problem):
+      // What can still be saved is worth showing when the person comes back.
+      page = isAway && session.unfinishedAudio == nil ? .closed : .failed(problem)
       end(with: .failed(LimitWording.before(problem.explanation, now.limit)))
     }
   }

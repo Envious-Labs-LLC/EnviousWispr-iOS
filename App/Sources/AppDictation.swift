@@ -174,6 +174,7 @@ import UniformTypeIdentifiers
     } else {
       self.isFromOutside = isFromOutside
       session.start(locale: DictationSetup.choice.current)
+      await session.hasStarted()
     }
   }
 
@@ -234,6 +235,8 @@ import UniformTypeIdentifiers
   private func show(_ now: Moment) {
     let before = shown
     shown = now
+    // Nobody touches the screen while they speak, and a locked iPhone hides how to finish.
+    UIApplication.shared.isIdleTimerDisabled = now.phase.isRecording
     // The last minute has begun, or the limit has turned the microphone off.
     let isNews = now.limit != nil && now.limit != before.limit
     // The limit message being put away changes nothing here.

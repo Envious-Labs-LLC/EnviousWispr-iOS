@@ -39,18 +39,25 @@ public struct AppleSpeech: SpeechTranscribing {
 
     let words = Task { try await engine.finalText() }
     let (inputs, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
-    do {
-      try await analyzer.start(inputSequence: inputs)
-      try Self.feed(audio, as: format) { feed.yield(AnalyzerInput(buffer: $0)) }
-      feed.finish()
-      // Without this the engine keeps its last guess to itself and the ending is lost.
-      try await analyzer.finalizeAndFinishThroughEndOfInput()
-      return try await words.value.trimmingCharacters(in: .whitespacesAndNewlines)
-    } catch {
-      feed.finish()
-      words.cancel()
-      await analyzer.cancelAndFinishNow()
-      throw error
+    return try await withTaskCancellationHandler {
+      do {
+        // Told to stop before it starts, the engine would never answer.
+        try Task.checkCancellation()
+        try await analyzer.start(inputSequence: inputs)
+        try Self.feed(audio, as: format) { feed.yield(AnalyzerInput(buffer: $0)) }
+        feed.finish()
+        // Without this the engine keeps its last guess to itself and the ending is lost.
+        try await analyzer.finalizeAndFinishThroughEndOfInput()
+        return try await words.value.trimmingCharacters(in: .whitespacesAndNewlines)
+      } catch {
+        feed.finish()
+        words.cancel()
+        await analyzer.cancelAndFinishNow()
+        throw error
+      }
+    } onCancel: {
+      // The engine takes no notice of a cancelled task: it goes on, beside the next try.
+      Task { await analyzer.cancelAndFinishNow() }
     }
   }
 

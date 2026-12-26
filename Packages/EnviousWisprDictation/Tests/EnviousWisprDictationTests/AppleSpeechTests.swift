@@ -47,6 +47,16 @@
       #expect(await SpeechLanguage.readiness(of: Self.english) == .ready)
     }
 
+    @Test(.enabled("needs Apple's English speech files", isReady), .timeLimit(.minutes(1)))
+    func aCancelledTryEndsWithoutWords() async throws {
+      let audio = try spokenAudio("Please bring the blue folder.")
+      let writing = Task { @Sendable in
+        try await AppleSpeech().transcribe(audio, locale: Self.english)
+      }
+      writing.cancel()
+      await #expect(throws: CancellationError.self) { try await writing.value }
+    }
+
     /// As in a keyboard that iOS lets reserve nothing.
     @Test(.enabled("needs Apple's English speech files", isReady), .timeLimit(.minutes(1)))
     func writesWithoutAReservation() async throws {

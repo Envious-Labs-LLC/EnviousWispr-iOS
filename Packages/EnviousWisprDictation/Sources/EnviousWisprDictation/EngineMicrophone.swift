@@ -120,12 +120,14 @@ actor EngineRecorder {
     }
   }
 
-  /// Headphones came or went. The engine has stopped, and the new microphone may sound different.
+  /// Headphones came or went, and the engine has stopped. It can still expect the sound of the old
+  /// microphone, and iOS closes an app that listens for the wrong one, so a new engine takes over.
   private func microphoneChanged() {
     guard let engine, !engine.isRunning, !isStopping else { return }
     letGo(of: engine)
+    engine.stop()
     handOverRest()
-    do { try listen(with: engine) } catch { close(with: .interrupted) }
+    do { try listen(with: makeEngine()) } catch { close(with: .interrupted) }
   }
 
   /// Turns the microphone off. Without an event nobody hears any more of this recording.

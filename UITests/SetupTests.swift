@@ -18,7 +18,12 @@ import XCTest
     func check() throws {
       Thread.sleep(forTimeInterval: 1)  // settle: no one element says that a page stopped moving
       try app.performAccessibilityAudit(
-        for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
+        for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
+      ) { issue in
+        // VoiceOver reads the address as it is written; the audit calls any address unreadable.
+        issue.auditType == .sufficientElementDescription
+          && issue.element?.label == "hello@enviouswispr.com"
+      }
     }
     func scroll(to name: String) -> XCUIElement {
       let element = app.descendants(matching: .any).matching(

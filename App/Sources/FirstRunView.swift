@@ -33,6 +33,7 @@ struct FirstRunView: View {
   /// How often our keyboard has said that it is on screen.
   @State private var sightings = 0
   @State private var isKeyboardOpen = false
+  @State private var isDictating = false
   /// How often our keyboard has typed dictated words. Words typed by hand, and words still waiting
   /// behind Insert or turned down, are not among them.
   @State private var dictations = 0
@@ -96,6 +97,12 @@ struct FirstRunView: View {
     // A dictation from the Action button covers these pages, not the other way round.
     .closesForDictation($isAskingForHelp)
     .closesForDictation($isChoosingLanguage)
+    .task {
+      for await _ in Announcement.keyboardIsDictating.posts { isDictating = true }
+    }
+    .task {
+      for await _ in Announcement.keyboardIsNotDictating.posts { isDictating = false }
+    }
     .task {
       for await _ in Announcement.keyboardIsReady.posts {
         isKeyboardReady = KeyboardSetup.isDone
@@ -346,7 +353,8 @@ struct FirstRunView: View {
         practiceField
         if page == .speak {
           // Points at the microphone above the keys.
-          Label("Tap here", systemImage: "arrow.down")
+          // Another tap on "here" would end the dictation that just began.
+          Label(isDictating ? "Tap when done" : "Tap here", systemImage: "arrow.down")
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color(Palette.onButton))
             .padding(.horizontal, 14)

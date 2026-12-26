@@ -13,6 +13,10 @@ enum Announcement: String {
   /// The keyboard has typed dictated words into a field, whoever made them.
   case wordsTyped = "words-typed"
   case keyboardIsReady = "keyboard-ready"
+  /// The keyboard's own microphone is busy, from the tap until the words are written.
+  case keyboardIsDictating = "keyboard-dictating"
+  /// The keyboard's own microphone waits for a tap.
+  case keyboardIsNotDictating = "keyboard-not-dictating"
   /// The button beside "Listening" chose another language.
   case languageChosen = "language-chosen"
 

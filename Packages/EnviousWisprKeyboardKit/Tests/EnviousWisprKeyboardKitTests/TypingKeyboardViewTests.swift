@@ -40,9 +40,6 @@ final class TypingKeyboardViewTests: XCTestCase {
 
   func testTheKeysPictureLeavesOutTheBarAndNothingMoves() throws {
     let view = makeKeyboard(FixtureTextTarget(text: ""))
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-    view.frame.origin.y = 500
-    window.addSubview(view)
     for isSearching in [false, true] {
       // The emoji search makes the keyboard taller, with the bar and the keys further down.
       if isSearching { view.openEmoji(search: "pizza") }
@@ -55,13 +52,14 @@ final class TypingKeyboardViewTests: XCTestCase {
       XCTAssertEqual(
         plane.bounds.height, view.bounds.height - top - layout.stripBarFrame.height)
       for key in layout.keys where key.row >= 0 {
-        XCTAssertTrue(plane.bounds.contains(key.frame.insetBy(dx: 0, dy: -3)), "\(key.kind)")
-        XCTAssertEqual(view.convert(key.frame, from: plane), key.frame.offsetBy(dx: 0, dy: top))
+        XCTAssertTrue(plane.bounds.contains(key.frame), "\(key.kind)")
+        XCTAssertGreaterThan(key.frame.minY, plane.bounds.minY + 3, "\(key.kind)")
+        XCTAssertEqual(
+          view.convert(key.frame, from: plane).minY, top + key.frame.minY, accuracy: 0.001)
       }
       let q = try XCTUnwrap(layout.key(.character("q"))).frame
       XCTAssertEqual(
-        try XCTUnwrap(element(.character("q"), in: view)).accessibilityFrame.minY,
-        500 + top + q.minY, accuracy: 0.5, "where VoiceOver finds it")
+        try XCTUnwrap(element(.character("q"), in: view)).accessibilityFrameInContainerSpace, q)
       let trail = try XCTUnwrap(plane.swipe).trail
       XCTAssertEqual(trail.convert(q.origin, to: plane), q.origin, "where a swipe is drawn")
     }

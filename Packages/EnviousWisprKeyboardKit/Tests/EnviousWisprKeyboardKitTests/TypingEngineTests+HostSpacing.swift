@@ -118,6 +118,7 @@ extension TypingEngineTests {
 
     emptyField(" next", capitals: .sentences)
     target.adjustTextPosition(byCharacterOffset: -5)
+    engine.textDidChange()
     type("done")
     punctuate(".")
     tap(.space)
@@ -156,6 +157,7 @@ extension TypingEngineTests {
   func testDeleteTakesTheHeldSpaceCapitalWithIt() {
     emptyField(" next", capitals: .sentences)
     target.adjustTextPosition(byCharacterOffset: -5)
+    engine.textDidChange()
     type("done")
     punctuate(".")
     tap(.space)

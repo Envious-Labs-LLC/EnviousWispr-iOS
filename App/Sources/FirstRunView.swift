@@ -214,6 +214,8 @@ struct FirstRunView: View {
         }
       }
       .multilineTextAlignment(.leading)
+      // Whole, or the lips get smaller: a squeezed card cuts its words short.
+      .fixedSize(horizontal: false, vertical: true)
       .padding(.top, 24)
       // Before the tap it says what leaving would cost.
       Group {
@@ -418,7 +420,9 @@ struct FirstRunView: View {
         }
       }
       // Without its speech files the microphone above the keys cannot write anything.
-      if page != .done, languages.need != .nothing { LanguageStep().padding(.top, 16) }
+      if page != .done, languages.need != .nothing {
+        LanguageStep().fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+      }
     }
     .multilineTextAlignment(.center)
     .padding(.horizontal, 20)

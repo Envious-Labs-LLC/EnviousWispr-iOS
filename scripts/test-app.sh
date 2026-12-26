@@ -23,6 +23,9 @@ started=$(date +%s)
 if ! run -resultBundlePath build/ui-tests.xcresult -parallel-testing-enabled NO "${@:2}" \
   test-without-building; then
   scripts/print-crashes.py "$started" || true
+  echo "== When the app's fields were typed in and the keyboard came and went"
+  xcrun simctl spawn "$device" log show --last 1h --style compact \
+    --predicate 'subsystem == "ew.focus"' | cut -c1-2500 || true
   echo "== What the iPhone noted about the keyboard"
   xcrun simctl spawn "$device" log show --last 1h --style compact --predicate \
     '(process == "EnviousWisprKeyboard" OR eventMessage CONTAINS "enviouswispr.ios.keyboard")

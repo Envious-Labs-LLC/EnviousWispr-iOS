@@ -76,7 +76,12 @@ tuist generate
 ```bash
 scripts/test-packages.sh
 scripts/test-keyboard-kit.sh
-scripts/test-app.sh
+```
+
+GitHub checks a pull request in a few minutes and starts no Simulator: formatting, the package tests, the typing keys' tests built for the Mac, and that the app, the keyboard, the UI tests and the store pictures build. What needs a Simulator runs on your own Mac: all of `scripts/test-keyboard-kit.sh`, which also tests the page the keyboard records in. The UI tests take long, so run them only for a change to recording, transcribing or typing the words, and only the ones for what you changed:
+
+```bash
+scripts/test-app.sh "iPhone 17" -only-testing:EnviousWisprUITests/KeyboardTests/testCancellingTypesNothing
 ```
 
 ## License

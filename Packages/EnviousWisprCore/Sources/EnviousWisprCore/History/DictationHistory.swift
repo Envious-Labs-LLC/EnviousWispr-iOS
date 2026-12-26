@@ -120,7 +120,7 @@ public final class DictationHistory: Sendable {
         throw DictationHistoryError.noSavedAudio(id)
       }
     case .recording, .captured:
-      if store.currentDate.timeIntervalSince(initialRecord.heartbeatAt) >= store.staleAfter {
+      if store.isAbandoned(initialRecord) {
         let pieces = try store.audioPieceURLs(id: id)
         guard !pieces.isEmpty else {
           throw DictationHistoryError.noSavedAudio(id)
@@ -204,8 +204,7 @@ public final class DictationHistory: Sendable {
   ) -> DictationHistoryStatus {
     switch record.state {
     case .recording, .captured:
-      return currentNow.timeIntervalSince(record.heartbeatAt) >= store.staleAfter
-        ? .interrupted : .active
+      return store.isAbandoned(record, at: currentNow) ? .interrupted : .active
     case .ready:
       return .readyToInsert
     case .delivering:

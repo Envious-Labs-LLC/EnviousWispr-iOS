@@ -26,4 +26,12 @@ extension Font {
   static func headline(_ size: CGFloat, like style: Font.TextStyle) -> Font {
     .custom("PlusJakartaSans-Bold", size: size, relativeTo: style)
   }
+
+  /// The words of a dictation: a sentence large, a page of text at reading size. In the largest
+  /// text every word has to fit on a line.
+  static func dictation(_ words: String, in textSize: DynamicTypeSize) -> Font {
+    if textSize.isAccessibilitySize { return words.count > 240 ? .body : .body.bold() }
+    return words.count > 240
+      ? .body : words.count > 90 ? .headline(23, like: .title2) : .headline(31, like: .largeTitle)
+  }
 }

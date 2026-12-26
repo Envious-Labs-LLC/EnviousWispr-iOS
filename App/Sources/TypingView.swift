@@ -4,6 +4,7 @@ import SwiftUI
 /// How the keyboard types. Each switch is saved as it is flipped, and the keyboard follows them the
 /// next time it opens.
 struct TypingView: View {
+  @Environment(\.dynamicTypeSize) private var textSize
   private let store: TypingSettingsStore?
   @State private var settings: TypingSettings
   @State private var problem: String?
@@ -20,23 +21,25 @@ struct TypingView: View {
         Text(problem).foregroundStyle(Color(Palette.problem))
           .listRowBackground(Color(Palette.surface))
       }
-      choice(
-        "Autocorrect", \.autocorrect,
-        note:
-          "Fixes mistakes as you type. When off, suggestions still show and your text replacements still work."
-      )
-      choice(
-        "Automatic capitals", \.automaticCapitals,
-        note: "Capitals at the start of a sentence.")
-      choice(
-        "Double space period", \.doubleSpacePeriod,
-        note: "Two quick spaces type a period.")
-      choice(
-        "Key vibration", \.keyVibration,
-        note: "iOS allows vibration only with Allow Full Access.")
-      Text("The keyboard follows these the next time it opens.")
-        .foregroundStyle(Color(Palette.secondaryText))
-        .listRowBackground(Color.clear)
+      Section {
+        choice(
+          "Autocorrect", \.autocorrect,
+          note:
+            "Fixes mistakes as you type. When off, suggestions still show and your text replacements still work."
+        )
+        choice(
+          "Automatic capitals", \.automaticCapitals,
+          note: "Capitals at the start of a sentence.")
+        choice(
+          "Double space period", \.doubleSpacePeriod,
+          note: "Two quick spaces type a period.")
+        choice(
+          "Key vibration", \.keyVibration,
+          note: "iOS allows vibration only with Allow Full Access.")
+      } footer: {
+        Text("The keyboard follows these the next time it opens.").quiet()
+      }
+      .listRowBackground(Color(Palette.surface))
     }
     .scrollContentBackground(.hidden)
     .background(Wall())
@@ -45,18 +48,28 @@ struct TypingView: View {
     .announcing(problem)
   }
 
-  private func choice(
-    _ title: LocalizedStringKey, _ key: WritableKeyPath<TypingSettings, Bool>,
+  @ViewBuilder private func choice(
+    _ title: LocalizedStringResource, _ key: WritableKeyPath<TypingSettings, Bool>,
     note: LocalizedStringKey
   ) -> some View {
-    Section {
-      Toggle(
-        title,
-        isOn: Binding(get: { settings[keyPath: key] }, set: { save($0, to: key) }))
-    } footer: {
-      Text(note).quiet()
+    let words = VStack(alignment: .leading, spacing: 3) {
+      Text(title).foregroundStyle(Color(Palette.text))
+      Text(note).font(.footnote).foregroundStyle(Color(Palette.secondaryText))
     }
-    .listRowBackground(Color(Palette.surface))
+    .padding(.vertical, 4)
+    let isOn = Binding(get: { settings[keyPath: key] }, set: { save($0, to: key) })
+    let toggle = Toggle(isOn: isOn) { words }
+      .tint(Color(Palette.on))
+      .accessibilityIdentifier(title.key)
+    // Beside the switch, the largest text breaks a word in two, so the switch goes below.
+    if textSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: 8) {
+        words.accessibilityHidden(true)  // the switch says them
+        toggle.labelsHidden()
+      }
+    } else {
+      toggle
+    }
   }
 
   /// A switch stays where it was when the choice can't be saved.

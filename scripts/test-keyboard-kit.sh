@@ -20,9 +20,10 @@ run() {
 rm -rf build/keyboard-kit-tests.xcresult build/recorder-tests.xcresult
 if [[ ${1:-} == --on-mac ]]; then
   destination="platform=macOS,variant=Mac Catalyst"
+  # Optimized, or GitHub's Macs take over 3 minutes to run these tests.
   run EnviousWisprKeyboardKit -resultBundlePath "$root/build/keyboard-kit-tests.xcresult" \
     -skip-testing:EnviousWisprKeyboardKitTests/EmojiSuggesterTests/testAnEmojiCellDrawsItsEmojiWhereALabelDid \
-    test
+    SWIFT_OPTIMIZATION_LEVEL=-O ENABLE_TESTABILITY=YES test
   exit
 fi
 model="${1:-iPhone 17}"

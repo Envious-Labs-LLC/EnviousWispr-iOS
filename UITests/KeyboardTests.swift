@@ -38,18 +38,32 @@ import XCTest
   /// The choice is made in the app and read by the keyboard's own process.
   func testWithAutocorrectOffTheWordStaysAsTyped() {
     // The other tests expect the switch on, whatever happens here.
-    addTeardownBlock { @MainActor in self.setAutocorrect(on: true) }
-    setAutocorrect(on: false)
+    addTeardownBlock { @MainActor in self.turn("Autocorrect", on: "Typing", to: true) }
+    turn("Autocorrect", on: "Typing", to: false)
     reopen(app)
     showKeyboard()
     for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
     eventually("the word is as typed") { self.typed == "Teh " }
   }
 
-  private func setAutocorrect(on: Bool) {
+  /// Switched off in the app and read by the keyboard's own process.
+  func testWithCleanupOffTheWordsAreAsHeard() {
+    // The other tests expect the switch on, whatever happens here.
+    addTeardownBlock { @MainActor in
+      self.turn("Clean up my words", on: "Cleanup and AI polish", to: true)
+    }
+    turn("Clean up my words", on: "Cleanup and AI polish", to: false)
     reopen(app)
-    app.openPage("Typing")
-    let toggle = app.switches["Autocorrect"]
+    showKeyboard()
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    eventually("the filler stays") { self.typed.hasPrefix("Um, simulator recording") }
+  }
+
+  private func turn(_ name: String, on page: String, to on: Bool) {
+    reopen(app)
+    app.openPage(page)
+    let toggle = app.switches[name]
     XCTAssertTrue(toggle.appears(within: 10))
     let wanted = on ? "1" : "0"
     // A tap on the row's middle leaves a SwiftUI switch as it is.
@@ -190,6 +204,42 @@ import XCTest
     eventually("the words are in the field") { self.typed.contains("in Spanish") }
   }
 
+  func testTurningTheIPhoneKeepsTheDictation() {
+    addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+    // In the keyboard it goes on listening, and the words are typed sideways.
+    showKeyboard()
+    let insert = app.buttons["Insert"]
+    if insert.exists { app.buttons["Dismiss"].tap() }
+    startListening()
+    turn(.landscapeLeft)
+    XCTAssertTrue(app.staticTexts["Listening"].appears(within: 10))
+    app.buttons["Finish dictation"].tap()
+    eventually("the recording's text is in the field") {
+      self.typed.hasPrefix("Simulator recording")
+    }
+
+    // In the app, with the keyboard closed, the card follows each turn.
+    turn(.portrait)
+    reopen(app)
+    app.scrollViews.buttons["Dictate"].tap()
+    let status = app.staticTexts["dictation status"]
+    eventually("the app is listening") { status.exists && status.label == "Listening" }
+    let title = app.staticTexts["Dictate without the keyboard"]
+    let finish = app.buttons["Finish"]
+    turn(.landscapeLeft)
+    eventually("the card is on screen") { self.isOnScreen(title) && self.isOnScreen(finish) }
+    finish.tap()
+    let words = app.staticTexts["dictated words"]
+    eventually("the words are on screen") { self.isOnScreen(title) && self.isOnScreen(words) }
+    turn(.portrait)
+    eventually("the words stay on screen") { self.isOnScreen(words) }
+
+    // Or they wait in the keyboard for the next test.
+    showKeyboard()
+    insert.tap()
+    eventually("the words are in the field") { self.typed.hasPrefix("Simulator recording") }
+  }
+
   func testCancellingTypesNothing() {
     showKeyboard()
     startListening()
@@ -236,6 +286,20 @@ import XCTest
     // Not `appears`: the second it takes to look gives the recording some words to keep, finish
     // or throw away, as a person who speaks does.
     XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 15))
+  }
+
+  private func turn(_ orientation: UIDeviceOrientation) {
+    XCUIDevice.shared.orientation = orientation
+    let window = app.windows.firstMatch
+    eventually("the screen has turned") {
+      (window.frame.width > window.frame.height) == orientation.isLandscape
+    }
+  }
+
+  /// Whole on screen, and not under the bar at the top.
+  private func isOnScreen(_ element: XCUIElement) -> Bool {
+    element.exists && element.isHittable && app.windows.firstMatch.frame.contains(element.frame)
+      && element.frame.minY >= app.navigationBars.firstMatch.frame.maxY
   }
 
   private func leaveAndComeBack() {

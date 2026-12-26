@@ -52,7 +52,8 @@ final class EmojiGlyphRenderer {
   private var head: Node?
   private var tail: Node?
 
-  private let fontData: CFData?
+  private var fontData: CFData?
+  private var descriptors: [String: CTFontDescriptor] = [:]
   private var font: CGFont?
   private var fontName: String?
   private var sizedFonts: [CGFloat: CTFont] = [:]
@@ -82,7 +83,7 @@ final class EmojiGlyphRenderer {
     }
   }
 
-  init(byteLimit: Int = 2 << 20, rendersPerFont: Int = 32) {
+  init(byteLimit: Int = 1 << 20, rendersPerFont: Int = 12) {
     self.byteLimit = byteLimit
     self.rendersPerFont = max(1, rendersPerFont)
     fontData = Self.emojiFontData()
@@ -125,6 +126,7 @@ final class EmojiGlyphRenderer {
     tail = nil
     cachedBytes = 0
     dropFont()
+    descriptors.removeAll()
   }
 
   // MARK: - Drawing
@@ -249,11 +251,18 @@ final class EmojiGlyphRenderer {
       let started = CACurrentMediaTime()
       // The face of that name in the font file, made from its bytes, so its caches are
       // its own and go with it.
-      let faces =
-        (CTFontManagerCreateFontDescriptorsFromData(fontData) as? [CTFontDescriptor]) ?? []
-      let face = faces.first {
-        (CTFontDescriptorCopyAttribute($0, kCTFontNameAttribute) as? String) == name
-      }
+      let face: CTFontDescriptor? =
+        if let cached = descriptors[name] {
+          cached
+        } else {
+          ((CTFontManagerCreateFontDescriptorsFromData(fontData) as? [CTFontDescriptor]) ?? [])
+            .first {
+              let found =
+                (CTFontDescriptorCopyAttribute($0, kCTFontNameAttribute) as? String)
+              if let found { descriptors[found] = $0 }
+              return found == name
+            }
+        }
       guard let face else { return nil }
       font = CTFontCopyGraphicsFont(CTFontCreateWithFontDescriptor(face, size, nil), nil)
       fontName = name

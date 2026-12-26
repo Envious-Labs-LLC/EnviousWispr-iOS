@@ -85,11 +85,13 @@ final class KeyboardKeyPlaneView: UIView {
 
   override var isHidden: Bool {
     didSet {
-      guard isHidden else { return }
-      let target: CGFloat = engine.isTrackpadActive ? 0 : 1
-      let needsRepaint = glyphFade != nil || glyphAlpha != target
-      endGlyphFade(at: target)
-      if needsRepaint { setNeedsDisplay() }
+      guard isHidden != oldValue else { return }
+      if isHidden {
+        endGlyphFade(at: engine.isTrackpadActive ? 0 : 1)
+        releaseBacking()
+      } else {
+        setNeedsDisplay()
+      }
     }
   }
 
@@ -841,7 +843,8 @@ final class KeyboardKeyPlaneView: UIView {
   func invalidateChanges() {
     let layout = engine.layout
     let hideGlyphs = engine.isTrackpadActive
-    guard lastDrawnLayoutRevision == engine.layoutRevision,
+    guard layer.contents != nil,
+      lastDrawnLayoutRevision == engine.layoutRevision,
       lastDrawnLayer == layout.layer,
       lastDrawnUppercase == engine.isUppercase,
       lastDrawnShift == engine.shift,
@@ -877,8 +880,13 @@ final class KeyboardKeyPlaneView: UIView {
     }
   }
 
+  func releaseBacking() {
+    layer.contents = nil
+  }
+
   func tearDown() {
     endGlyphFade(at: engine.isTrackpadActive ? 0 : 1)
+    releaseBacking()
     swipe = nil
     onKeyDown = nil
     onAccentMenuOpened = nil

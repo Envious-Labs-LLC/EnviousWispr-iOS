@@ -164,6 +164,30 @@ struct TextCleanupTests {
     #expect(bothOff.clean("um twenty three comma") == "um twenty three comma")
   }
 
+  @Test(
+    "A short form does not end a sentence, and a name keeps its small letter",
+    arguments: [
+      "We meet at 7:15 a.m. on Monday.", "They left at 5 p.m. and slept.",
+      "The U.S. economy grew.", "It is cold in the U.K. now.", "Pick one, e.g. chips.",
+      "It is apples vs. oranges.", "Acme Inc. is hiring.", "Sam Hill Jr. is here.",
+      "Walk down Fifth Ave. near the park.", "It takes approx. two hours.",
+      "We moved. eBay too.", "Is it out? iPad sales rose.",
+    ])
+  func shortFormsAndNamesKeepTheirSmallLetter(sentence: String) {
+    #expect(TextCleanup(options: TextCleanupOptions(language: "en")).clean(sentence) == sentence)
+  }
+
+  @Test(
+    "A sentence still begins with a capital",
+    arguments: [
+      ("we left. then it rained", "we left. Then it rained"),
+      ("is it far? yes. a mile", "is it far? Yes. A mile"),
+      ("wait! he said so.\nand left", "wait! He said so.\nAnd left"),
+    ])
+  func sentencesStillBeginWithACapital(heard: String, typed: String) {
+    #expect(TextCleanup(options: TextCleanupOptions(language: "en")).clean(heard) == typed)
+  }
+
   // MARK: - 3. Custom Dictionary Word Matching (WordCorrector)
 
   @Test(

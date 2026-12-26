@@ -2961,13 +2961,30 @@ package struct InverseTextNormalizer: Sendable {
   /// normalisation form. Matched through `firstMatch` (NSRegularExpression):
   /// `String.range(of:options:)` misses a bare `\n` for the class `[\r\n]` (measured 2026-09-18).
   static let slashSentenceBreak =
-    #"(?:(?<![^\p{L}\p{M}][\p{L}\p{M}])(?<!^[\p{L}\p{M}])(?<!\b(?i:"#
-    + slashAbbreviations.joined(separator: "|") + #"))\.|[!?…])["'”’»)\]}]*\s|\R"#
+    "(?:" + periodEndingSentence(besides: slashAbbreviations) + #"|[!?…])["'”’»)\]}]*\s|\R"#
+
+  /// A period that is not part of a short form: not after a single letter, nor after one of these.
+  private static func periodEndingSentence(besides shortForms: [String]) -> String {
+    #"(?<![^\p{L}\p{M}][\p{L}\p{M}])(?<!^[\p{L}\p{M}])(?<!\b(?i:"#
+      + shortForms.joined(separator: "|") + #"))\."#
+  }
 
   /// Titles and Latin abbreviations a recogniser writes with a period mid-sentence. Closed
   /// list; the single-letter rule in `slashSentenceBreak` covers "e.g.", "i.e." and "p.m.".
   static let slashAbbreviations = [
     "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "mt", "vs", "etc",
+  ]
+
+  /// The first letter of a sentence that begins in lower case. The recogniser writes its own
+  /// capitals, so a small letter after "p.m.", "U.S." or "Inc." is one it meant, and so is the one
+  /// in "eBay".
+  private static let sentenceStart =
+    "((?:" + periodEndingSentence(besides: slashAbbreviations + writtenShortForms)
+    + #"|[!?])\s+)([a-z])(?![\p{L}]*\p{Lu})"#
+
+  /// More short forms that are not also words, or a sentence that ends in one would run on.
+  private static let writtenShortForms = [
+    "inc", "ltd", "co", "corp", "dept", "ave", "blvd", "rd", "approx", "est",
   ]
 
   /// - Parameter spokenPunctuation: when false, the nine mark commands and backslash are skipped
@@ -3084,8 +3101,8 @@ package struct InverseTextNormalizer: Sendable {
         return " \(command.lowercased()) "
       }
     }
-    // capitalize sentence starts crudely (no case-insensitivity: targets lowercase only)
-    t = reSub(#"(^|[.!?]\s+)([a-z])"#, t, caseInsensitive: false) { m in
+    // Case matters here: only a small letter needs its capital.
+    t = reSub(Self.sentenceStart, t, caseInsensitive: false) { m in
       (m.g(1) ?? "") + (m.g(2) ?? "").uppercased()
     }
     return t

@@ -61,7 +61,10 @@ extension TypingKeyboardView {
   /// The row's suggestions for the text before the cursor and your use, and the grid's
   /// "Frequently used".
   private func fillEmojiPanel() {
-    emojiPanel?.fill(before: engine.typingContext)
+    guard let panel = emojiPanel else { return }
+    // How many Frequently used holds goes by the rows.
+    panel.metrics = engine.layout.metrics
+    panel.fill(before: engine.typingContext)
   }
 
   func closeEmojiPanel() {
@@ -182,12 +185,16 @@ extension TypingKeyboardView {
     if restoringPanel { onTouch?() }
   }
 
-  func layoutEmoji(content: CGRect, lift: CGFloat) {
+  func layoutEmoji(lift: CGFloat) {
     let layout = engine.layout
     let metrics = layout.metrics
     let inset = layout.horizontalInset
-    if let panel = emojiPanel {
-      panel.frame = routedTarget.isSearching ? content : bounds
+    // The panel keeps its size while the search hides it and until iOS takes the search's room
+    // away: another size would send its grid back to the start.
+    if let panel = emojiPanel, !routedTarget.isSearching {
+      let height = min(bounds.height, preferredHeight)
+      panel.frame = CGRect(
+        x: 0, y: bounds.height - height, width: bounds.width, height: height)
       panel.metrics = metrics
       panel.horizontalInset = inset
     }

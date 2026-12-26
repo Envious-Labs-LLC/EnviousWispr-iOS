@@ -106,7 +106,8 @@ import os
   func insertWaitingText(in keyboard: KeyboardViewController) {
     session?.insertWaitingText {
       keyboard.insert($0)
-      Announcement.wordsInserted.post()
+      // The app's card says where its words are. Words a keyboard made say nothing about those.
+      if session?.offersWordsOfTheApp == true { Announcement.wordsInserted.post() }
     }
   }
 

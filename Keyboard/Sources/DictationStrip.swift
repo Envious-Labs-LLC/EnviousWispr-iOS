@@ -146,15 +146,17 @@ private final class Middle: UIView {
     let oneLine = text.size(withAttributes: [.font: Self.plain]).width.rounded(.up)
     var lipsSize = CGSize.zero
     var font = Self.plain
+    // With the row's own spacing, at least 8 pt stay between the words and what stands to their right.
+    let width = bounds.width - 4
     switch mood {
     case .listening, .writing:
       // They narrow before the words wrap, and never leave. Lower than usual: an open mouth
       // reaches well above and below its frame.
       lipsSize = CGSize(
-        width: min(max(bounds.width - Self.gap - oneLine, 44), 76),
+        width: min(max(width - Self.gap - oneLine, 44), 76),
         height: min(22, bounds.height / 1.9))
-      if oneLine > bounds.width - Self.gap - lipsSize.width { font = Self.small }
-    case .still where oneLine <= bounds.width - Self.gap - 35:
+      if oneLine > width - Self.gap - lipsSize.width { font = Self.small }
+    case .still where oneLine <= width - Self.gap - 35:
       // Beside words that wait they give way first.
       lipsSize = CGSize(width: 35, height: min(24, bounds.height))
     case .still, .closed, nil:
@@ -163,12 +165,13 @@ private final class Middle: UIView {
     words.font = font
     lips.isHidden = lipsSize == .zero
     let taken = lips.isHidden ? 0 : lipsSize.width + Self.gap
-    let room = max(bounds.width - taken, 0)
+    let room = max(width - taken, 0)
     let fitted = words.sizeThatFits(CGSize(width: room, height: bounds.height))
     let size = CGSize(
       width: min(fitted.width.rounded(.up), room),
       height: min(fitted.height.rounded(.up), bounds.height))
-    let left = (bounds.width - taken - size.width) / 2
+    // Centred between the buttons, until that would bring them too close on the right.
+    let left = min((bounds.width - taken - size.width) / 2, width - taken - size.width)
     lips.frame = CGRect(
       x: left, y: (bounds.height - lipsSize.height) / 2, width: lipsSize.width,
       height: lipsSize.height)

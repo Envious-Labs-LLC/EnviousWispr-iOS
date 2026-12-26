@@ -1,5 +1,8 @@
 import SwiftUI
 
+/// One size short of the largest, where a small iPhone would break "microphone".
+private let largestWholeWord = DynamicTypeSize.accessibility4
+
 /// What to do when something goes wrong, how to write to us, and what happens to a person's words.
 /// Every sentence here is a promise: change it with the code it describes.
 struct HelpView: View {
@@ -150,7 +153,7 @@ struct HelpView: View {
           .font(.body)
           .lineLimit(1)
           .minimumScaleFactor(0.4)
-          .dynamicTypeSize(...DynamicTypeSize.accessibility4)
+          .dynamicTypeSize(...largestWholeWord)
       }
       Button {
         UIPasteboard.general.string = "EnviousWispr \(Self.version)"
@@ -213,8 +216,7 @@ private struct HelpRow: View {
         // Named here, or the row's own font ignores the limit below.
         .font(.body)
         .foregroundStyle(Color(Palette.text))
-        // One size short of the largest, where a small iPhone would break "microphone".
-        .dynamicTypeSize(...DynamicTypeSize.accessibility4)
+        .dynamicTypeSize(...largestWholeWord)
     }
     .frame(minHeight: 44)
   }
@@ -232,7 +234,7 @@ private struct HelpTopicView<Detail: View>: View {
       VStack(alignment: .leading, spacing: 14) {
         Text(title)
           .font(.headline(23, like: .title2))
-          .dynamicTypeSize(...DynamicTypeSize.accessibility4)
+          .dynamicTypeSize(...largestWholeWord)
           .accessibilityAddTraits(.isHeader)
           .padding(.horizontal, 18)
         Card(spacing: 12) { detail() }

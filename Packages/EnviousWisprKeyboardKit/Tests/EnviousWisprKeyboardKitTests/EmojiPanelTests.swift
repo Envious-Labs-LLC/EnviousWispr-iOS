@@ -133,6 +133,11 @@ final class EmojiPanelTests: XCTestCase {
       view.layoutIfNeeded()
       grid.layoutIfNeeded()
       XCTAssertEqual(grid.contentOffset.x, x, accuracy: 0.5)
+      let headers = grid.visibleSupplementaryViews(
+        ofKind: UICollectionView.elementKindSectionHeader
+      ).compactMap { $0 as? EmojiSectionHeader }
+      let first = try XCTUnwrap(headers.min { $0.frame.minX < $1.frame.minX })
+      XCTAssertGreaterThanOrEqual(first.frame.minX + first.shift, x, "its name is in view")
     }
   }
 

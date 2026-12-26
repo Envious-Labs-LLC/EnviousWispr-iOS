@@ -476,19 +476,23 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
     forElementKind elementKind: String,
     at indexPath: IndexPath
   ) {
-    keepHeadersInView()
+    // Not among the grid's visible ones yet.
+    if let header = view as? EmojiSectionHeader { keepInView(header) }
   }
 
   /// A section's name stays at the grid's left edge while the section scrolls past, and
   /// the next section's name pushes it out.
   private func keepHeadersInView() {
-    let left = grid.contentOffset.x
     for case let header as EmojiSectionHeader in grid.visibleSupplementaryViews(
       ofKind: UICollectionView.elementKindSectionHeader)
     {
-      let room = max(0, header.frame.width - header.label.intrinsicContentSize.width - 16)
-      header.shift = min(room, max(0, left - header.frame.minX))
+      keepInView(header)
     }
+  }
+
+  private func keepInView(_ header: EmojiSectionHeader) {
+    let room = max(0, header.frame.width - header.label.intrinsicContentSize.width - 16)
+    header.shift = min(room, max(0, grid.contentOffset.x - header.frame.minX))
   }
 
   private func measureSections() {

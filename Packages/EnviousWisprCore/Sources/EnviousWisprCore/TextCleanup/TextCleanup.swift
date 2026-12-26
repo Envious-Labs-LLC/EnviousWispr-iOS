@@ -202,6 +202,11 @@ public struct TextCleanup: Sendable {
     guard let heardFirst = heard.first(where: { !$0.isWhitespace }), heardFirst.isUppercase else {
       return text
     }
+    return capitalizingFirstWord(in: text)
+  }
+
+  /// Gives the first word its capital, unless it is no ordinary word: iPhone, package.json, k8s.
+  static func capitalizingFirstWord(in text: String) -> String {
     guard let firstIndex = text.firstIndex(where: { !$0.isWhitespace }),
       text[firstIndex].isLowercase
     else {

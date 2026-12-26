@@ -44,6 +44,45 @@ struct TextCleanupTests {
     #expect(cleanup.clean("Um, the gap is 5 mm.") == "The gap is 5 mm.")
   }
 
+  @Test("Keeps names written in capitals that are spelled like a filler")
+  func keepsNamesInCapitals() {
+    for options in [Self.englishFillersOnly, TextCleanupOptions(language: "en")] {
+      let cleanup = TextCleanup(options: options)
+
+      #expect(cleanup.clean("She went to the ER last night.") == "She went to the ER last night.")
+      #expect(cleanup.clean("Take her to the ER, please.") == "Take her to the ER, please.")
+      #expect(cleanup.clean("ER visits are up.") == "ER visits are up.")
+      #expect(cleanup.clean("I studied at UM in Ann Arbor.") == "I studied at UM in Ann Arbor.")
+      #expect(cleanup.clean("Um, he works in the ER.") == "He works in the ER.")
+      #expect(cleanup.clean("Er, I think so.") == "I think so.")
+      #expect(cleanup.clean("He was, Um, late.") == "He was, late.")
+    }
+  }
+
+  @Test("Leaves no space behind an opening mark when a filler goes")
+  func leavesNoSpaceBehindAnOpeningMark() {
+    let cleanup = TextCleanup(options: Self.englishFillersOnly)
+
+    #expect(cleanup.clean("\"Um, I think so,\" she said.") == "\"I think so,\" she said.")
+    #expect(cleanup.clean("He said (uh, maybe) no.") == "He said (maybe) no.")
+    #expect(cleanup.clean("He said \"no\" um twice.") == "He said \"no\" twice.")
+
+    let spanish = TextCleanup(options: TextCleanupOptions(language: "es"))
+    #expect(spanish.clean("Vamos. ¡Ah, qué bien!") == "Vamos. ¡Qué bien!")
+  }
+
+  @Test("Hands the capital of a filler that began a sentence to the next word")
+  func handsOnTheCapitalOfAFiller() {
+    let spanish = TextCleanup(options: TextCleanupOptions(language: "es"))
+    #expect(spanish.clean("Vamos. Ah, claro que sí.") == "Vamos. Claro que sí.")
+    #expect(spanish.clean("¿Vienes? Hmm, um, no sé.") == "¿Vienes? No sé.")
+
+    let english = TextCleanup(options: Self.englishFillersOnly)
+    #expect(english.clean("We left. Um, then it rained.") == "We left. Then it rained.")
+    #expect(english.clean("We left. Um, iPhone sales rose.") == "We left. iPhone sales rose.")
+    #expect(english.clean("We left at 5 p.m. um and slept.") == "We left at 5 p.m. and slept.")
+  }
+
   @Test("Protects custom dictionary tokens from filler removal")
   func protectsCustomDictionaryTokensFromFillerRemoval() {
     let cleanup = TextCleanup(

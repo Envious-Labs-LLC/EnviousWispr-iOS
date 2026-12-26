@@ -86,9 +86,10 @@ struct SetupView: View {
           TypingView()
         }
         page(
-          "AI polish", isOptional: true,
+          "Cleanup and AI polish",
           detail: Text(
-            "Turn what you said into clean writing, with your own OpenAI, Gemini or Claude key.")
+            "Choose how your words are written, with or without your own OpenAI, Gemini or Claude key."
+          )
         ) { PolishView() }
         NavigationLink("Acknowledgements") { AcknowledgementsView() }
           .font(.footnote)

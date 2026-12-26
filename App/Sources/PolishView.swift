@@ -2,15 +2,17 @@ import EnviousWisprCore
 import EnviousWisprDictation
 import SwiftUI
 
-/// Turns AI polish on: a company, the person's own key, and a model. Each choice is saved as it
-/// is made, and the keyboard uses it from the next dictation.
+/// How spoken words are written: the cleanup switch, and AI polish with a company, the person's own
+/// key, and a model. Each choice is saved as it is made, and the keyboard uses it from the next
+/// dictation.
 struct PolishView: View {
   @State private var setup = PolishSetup()
 
   var body: some View {
     Form {
+      CleanupSection()
       Text(
-        "Turns what you said into clean writing before it is typed, using your own account with one of these companies."
+        "AI polish turns what you said into clean writing before it is typed, using your own account with one of these companies. It rewrites your words even when cleanup is off."
       )
       .foregroundStyle(Color(Palette.secondaryText))
       .listRowBackground(Color.clear)
@@ -35,14 +37,14 @@ struct PolishView: View {
     }
     .scrollContentBackground(.hidden)
     .background(Color(Palette.background))
-    .navigationTitle("AI polish")
+    .navigationTitle("Cleanup and AI polish")
     .navigationBarTitleDisplayMode(.inline)
     .announcing(setup.provider != nil && setup.hasKey == nil ? nil : status)
   }
 
   private var status: String {
     guard let provider = setup.provider else {
-      return String(localized: "AI polish is off. Your words are tidied on this iPhone only.")
+      return String(localized: "AI polish is off. No AI company gets your words.")
     }
     if setup.isOn {
       return String(

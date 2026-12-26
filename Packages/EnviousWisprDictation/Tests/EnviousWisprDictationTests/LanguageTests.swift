@@ -350,7 +350,7 @@ private final class FakeLanguages: SpeechLanguageSource {
   }
 
   /// The bar stayed where it was, with nothing to tap.
-  @Test func aDownloadThatStandsStillCanBeTriedAgain() async {
+  @Test func aDownloadThatStandsStillCanBeTriedAgain() async throws {
     let (clock, pause) = (ManualClock(), ManualPause())
     let source = FakeLanguages(pause: pause)
     let list = list(source, iPhone: spanish, clock: clock)
@@ -360,7 +360,8 @@ private final class FakeLanguages: SpeechLanguageSource {
     #expect(await eventually { clock.begun[.seconds(30)] == 2 })
     #expect(list.need == .downloading(0.5))
     clock.advance(by: .seconds(30))
-    #expect(await eventually { list.need == .failed(.stalled) })
+    // Without it the first never ends, and neither would this test.
+    try #require(await eventually { list.need == .failed(.stalled) })
     let second = Task { await list.download(spanish) }
     #expect(await first.value == false)
     #expect(await eventually { list.need == .downloading(0.5) })
@@ -402,8 +403,8 @@ private final class FakeLanguages: SpeechLanguageSource {
   }
 
   @Test func aDownloadThatStandsStillWithoutANetworkSaysThat() async {
-    let clock = ManualClock()
-    let source = FakeLanguages(pause: ManualPause())
+    let (clock, pause) = (ManualClock(), ManualPause())
+    let source = FakeLanguages(pause: pause)
     let list = list(source, iPhone: spanish, clock: clock, isOnline: false)
     await list.refresh()
     let download = Task { await list.download(spanish) }
@@ -414,7 +415,8 @@ private final class FakeLanguages: SpeechLanguageSource {
     source.arrive(spanish)
     await list.refresh()
     #expect(list.need == .nothing)
-    download.cancel()
+    pause.elapse(.seconds(1))
+    #expect(await download.value)
   }
 
   /// The page said "Downloading from Apple" until the person left the app and came back.

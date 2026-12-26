@@ -77,6 +77,36 @@ get_source() {
   mv "$work/source" "$source" 2>/dev/null || [ -d "$source" ]
 }
 
+# Apple turns away an upload whose framework does not say why it calls what is on Apple's list.
+# MNN calls stat and fstat, on files in the app's own folders (C617.1). Check a new pin with nm -u.
+privacy_manifest() {
+  cat <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
+PLIST
+}
+
 build() {
   local platform=$1 sdk
   sdk=$(sdk_of "$1")
@@ -111,17 +141,21 @@ build() {
   cmake --build "$tree" --target MNN --parallel "$(sysctl -n hw.ncpu)" >"$work/$platform.log" 2>&1 ||
     { grep -E -A5 'error:' "$work/$platform.log" | head -60 >&2; exit 1; }
 
-  local framework="$tree/MNN.framework" headers info
+  local framework="$tree/MNN.framework" headers info manifest
   if [ "$platform" = macos ]; then
     headers="$framework/Versions/A/Headers" info="$framework/Versions/A/Resources/Info.plist"
+    manifest="$framework/Versions/A/Resources/PrivacyInfo.xcprivacy"
   else
     headers="$framework/Headers" info="$framework/Info.plist"
+    manifest="$framework/PrivacyInfo.xcprivacy"
     plutil -replace MinimumOSVersion -string 26.0 "$info"
     local supported=iPhoneOS
     [ "$platform" = simulator ] && supported=iPhoneSimulator
     plutil -replace CFBundleSupportedPlatforms -json "[\"$supported\"]" "$info"
   fi
   plutil -replace CFBundleName -string MNN "$info"
+  privacy_manifest >"$manifest"
+  plutil -lint -s "$manifest"
   # The engine names itself, so that a model prepared by another build of it is never read.
   echo "#define EG1_MNN_BUILD \"$key\"" >"$headers/EG1Build.h"
   mkdir -p "$built/$platform"

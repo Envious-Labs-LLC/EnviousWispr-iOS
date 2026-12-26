@@ -155,9 +155,14 @@ jobs:
         with:
           path: ~/Library/Caches/enviouswispr-ios/mnn/build
           key: mnn-simulator-${{ hashFiles('scripts/build-mnn.sh', 'scripts/mnn-patches/*.patch', 'scripts/xcode-env.sh') }}
+      # The simulator needs room on this Mac's small disk, and the engine's source is not read
+      # again. The free space is printed to judge a later failure by.
       - name: Build the polish engine
         if: needs.changes.outputs.app != 'false'
-        run: scripts/build-mnn.sh --fetch simulator
+        run: |
+          scripts/build-mnn.sh --fetch simulator
+          rm -rf ~/Library/Caches/enviouswispr-ios/mnn/source
+          df -h /
       - name: Save the built polish engine
         if: needs.changes.outputs.app != 'false' && steps.engine.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

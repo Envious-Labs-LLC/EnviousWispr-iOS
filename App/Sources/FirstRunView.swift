@@ -1,0 +1,566 @@
+import AVFAudio
+import EnviousWisprDictation
+import SwiftUI
+
+/// The pages that lead a new person to their first words, one thing to do on each.
+struct FirstRunView: View {
+  private enum Page {
+    case microphone
+    /// Until Apple has said which speech files are there.
+    case waiting
+    case language
+    case keyboard
+    /// The last three hold the practice field, which stays while the words above it change.
+    case open, speak, done
+  }
+
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.openURL) private var openURL
+  @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.verticalSizeClass) private var height
+  @AppStorage(FirstRun.key) private var firstRun = FirstRun.pending
+  @State private var microphone = AVAudioApplication.shared.recordPermission
+  @State private var isKeyboardReady = KeyboardSetup.isDone
+  /// Nil until Apple has answered. Then whether the language page is still to be passed.
+  @State private var needsLanguage: Bool?
+  private let languages = LanguageList.app
+
+  /// Holds the keyboard page until Settings is over the app. The next page would otherwise flash
+  /// by and raise a keyboard on the way.
+  @State private var isOpeningSettings = false
+  @State private var practice = ""
+  @FocusState private var isPractising: Bool
+  /// How often our keyboard has said that it is on screen.
+  @State private var sightings = 0
+  @State private var isKeyboardOpen = false
+  /// Words dictated since these pages came up are in the field.
+  @State private var hasSpoken = false
+  @State private var began = Date.now
+
+  @State private var isAskingForHelp = false
+  @State private var isChoosingLanguage = false
+
+  private var page: Page {
+    if microphone != .granted { return .microphone }
+    if isOpeningSettings { return .keyboard }
+    if firstRun == .pending {
+      guard let needsLanguage else { return .waiting }
+      if needsLanguage { return .language }
+      if !isKeyboardReady { return .keyboard }
+    }
+    if hasSpoken { return .done }
+    return isKeyboardOpen ? .speak : .open
+  }
+
+  /// No room for the pictures, and the buttons scroll with the page.
+  private var isCramped: Bool { textSize.isAccessibilitySize || height == .compact }
+
+  private var isAwaitingApple: Bool {
+    page == .language && languages.need == .downloading(nil)
+  }
+
+  var body: some View {
+    NavigationStack {
+      Group {
+        switch page {
+        case .microphone: microphonePage
+        case .waiting:
+          SetupPage(step: 1) {
+            ProgressView().padding(.top, 80)
+          } foot: {
+          }
+        case .language: languagePage
+        case .keyboard: keyboardPage
+        case .open, .speak, .done: practicePage
+        }
+      }
+      .background(Wall())
+      .foregroundStyle(Color(Palette.text))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        // Always there while the field is up: not everyone can talk just now.
+        if page == .open || page == .speak {
+          ToolbarItem(placement: .topBarLeading) {
+            Button("Not now", action: finish).font(.subheadline.weight(.semibold))
+          }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Help", systemImage: "questionmark") { isAskingForHelp = true }
+        }
+      }
+    }
+    .tint(Color(Palette.accent))
+    .sheet(isPresented: $isAskingForHelp) { sheet($isAskingForHelp) { HelpView() } }
+    .sheet(isPresented: $isChoosingLanguage) { sheet($isChoosingLanguage) { LanguageView() } }
+    // A dictation from the Action button covers these pages, not the other way round.
+    .closesForDictation($isAskingForHelp)
+    .closesForDictation($isChoosingLanguage)
+    .task {
+      Announcement.keyboardIsReady.whenPosted {
+        isKeyboardReady = KeyboardSetup.isDone
+        sightings += 1
+      }
+      await languages.refresh()
+    }
+    .onChange(of: languages.hasRead, initial: true) {
+      if languages.hasRead, needsLanguage == nil { needsLanguage = languages.need != .nothing }
+    }
+    // Apple goes on with a download it started by itself and says nothing when it is there.
+    .task(id: isAwaitingApple) {
+      guard isAwaitingApple else { return }
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(2))
+        await languages.refresh()
+      }
+    }
+    .onChange(of: sightings) {
+      // Visible counts: coming back, the keyboard can be up before the app is fully active.
+      if isPractising, scenePhase != .background { isKeyboardOpen = true }
+    }
+    .task(id: practice) { await lookForSpokenWords() }
+    .onChange(of: scenePhase) { _, phase in
+      guard phase == .active else { return }
+      isOpeningSettings = false
+      microphone = AVAudioApplication.shared.recordPermission
+      isKeyboardReady = KeyboardSetup.isDone
+      Task { await languages.refresh() }
+    }
+  }
+
+  private func sheet(
+    _ isShown: Binding<Bool>, @ViewBuilder content: () -> some View
+  ) -> some View {
+    NavigationStack {
+      content().toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Close", systemImage: "xmark") { isShown.wrappedValue = false }
+        }
+      }
+    }
+    .tint(Color(Palette.accent))
+  }
+
+  // MARK: - Before the keyboard
+
+  private var microphonePage: some View {
+    let isRefused = microphone == .denied
+    return SetupPage(step: 1) {
+      lips(176)
+      if !isRefused, !isCramped {
+        // What the app is for, before anything is asked.
+        Text("Running ten minutes late. Go ahead and order.")
+          .font(.subheadline)
+          .padding(.horizontal, 16)
+          .padding(.vertical, 10)
+          .background(Color(Palette.field), in: .rect(cornerRadius: 19))
+          .padding(.top, 16)
+          .accessibilityHidden(true)
+      }
+      title("Speak anywhere you can type.")
+      Text(
+        isRefused
+          ? "Allow the microphone for EnviousWispr in Settings." : "First, the microphone."
+      )
+      .font(.headline)
+      .padding(.top, 22)
+      secondary("Your audio is turned into text on this iPhone and is never sent anywhere.")
+        .padding(.top, 8)
+    } foot: {
+      Button(isRefused ? "Open Settings" : "Continue", action: allowMicrophone)
+        .buttonStyle(.main)
+      // The keyboard also types without it.
+      if isRefused { quiet("Not now", action: finish) }
+    }
+  }
+
+  private var languagePage: some View {
+    let need = languages.need
+    let name = languages.current.nameInApp
+    return SetupPage(step: 1) {
+      lips(168)
+      title("Get your language.")
+      Card {
+        Text(verbatim: name).font(.headline)
+        switch need {
+        case .nothing:
+          secondary("Your language is ready.")
+        case .unsupported:
+          secondary(
+            "Speech to text is not available for \(name) yet. Choose the language you speak.")
+        case .download:
+          EmptyView()
+        case .downloading(let progress):
+          ProgressView(value: progress) { Text("Downloading from Apple") }
+        case .failed(let problem):
+          Text(problem.explanation).foregroundStyle(Color(Palette.problem))
+        }
+      }
+      .multilineTextAlignment(.leading)
+      .padding(.top, 24)
+      // Before the tap it says what leaving would cost.
+      Group {
+        switch need {
+        case .nothing, .downloading:
+          secondary("Apple's speech files download once for each language, best on Wi\u{2011}Fi.")
+        case .download, .failed, .unsupported:
+          secondary(
+            "Dictation needs Apple's speech files. They download once for each language, best on Wi\u{2011}Fi."
+          )
+        }
+      }
+      .font(.subheadline)
+      .padding(.top, 14)
+    } foot: {
+      switch need {
+      case .nothing, .downloading:
+        Button("Go on") { needsLanguage = false }.buttonStyle(.main)
+        quiet("Choose another language") { isChoosingLanguage = true }
+      case .download, .failed:
+        // Nothing is downloaded before a tap: it may be on mobile data.
+        Button(need == .download ? "Download" : "Try again") {
+          Task { await languages.download(languages.current) }
+        }
+        .buttonStyle(.main)
+        Button("Choose another language") { isChoosingLanguage = true }
+          .buttonStyle(.second)
+          .padding(.top, 6)
+        quiet("Not now", action: finish)
+      case .unsupported:
+        Button("Choose a language") { isChoosingLanguage = true }.buttonStyle(.main)
+        quiet("Not now", action: finish)
+      }
+    }
+  }
+
+  private var keyboardPage: some View {
+    SetupPage(step: 2) {
+      title("Turn on the keyboard.")
+      Card(spacing: 0) {
+        row(1, "Tap Keyboards", isSwitch: false)
+        line
+        row(2, "Turn on EnviousWispr", isSwitch: true)
+        line
+        row(3, "Turn on Allow Full Access", isSwitch: true)
+      }
+      .multilineTextAlignment(.leading)
+      .padding(.top, 24)
+      secondary(
+        "iOS then shows the same warning as for every keyboard. Ours does not save or send what you type. It needs Full Access for the microphone, so tap Allow."
+      )
+      .font(.subheadline)
+      .padding(.top, 16)
+      secondary("If Settings opens on its main page, tap Apps, then EnviousWispr.")
+        .font(.subheadline)
+        .padding(.top, 10)
+    } foot: {
+      Button("Open Settings") {
+        // Saved first: iOS may end the app while the person is in Settings.
+        isOpeningSettings = true
+        firstRun = .practising
+        openSettings()
+      }
+      .buttonStyle(.main)
+      quiet("Not now", action: finish)
+    }
+  }
+
+  /// One of the three things to do in Settings, drawn the way Settings shows it.
+  private func row(_ number: Int, _ words: LocalizedStringKey, isSwitch: Bool) -> some View {
+    HStack(spacing: 14) {
+      Text(number, format: .number)
+        .font(.subheadline.bold())
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .foregroundStyle(Color(Palette.accent))
+        .frame(width: 28, height: 28)
+        .background(Color(Palette.tint), in: .circle)
+      Text(words).frame(maxWidth: .infinity, alignment: .leading)
+      if !textSize.isAccessibilitySize {
+        Group {
+          if isSwitch {
+            Toggle("", isOn: .constant(true)).labelsHidden().tint(.green)
+              .allowsHitTesting(false)
+          } else {
+            Image(systemName: "chevron.right")
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(Color(Palette.secondaryText))
+          }
+        }
+        .accessibilityHidden(true)
+      }
+    }
+    .frame(minHeight: 54)
+    .accessibilityElement(children: .combine)
+  }
+
+  private var line: some View {
+    Color(Palette.line).frame(height: 1).padding(.leading, 42)
+  }
+
+  // MARK: - The first words
+
+  private var practicePage: some View {
+    // The first that fits above the field: with the picture, with a smaller one, and else without
+    // it, scrolling if it has to. A small iPhone has little room above the keyboard.
+    ViewThatFits(in: .vertical) {
+      practiceWords(picture: .full)
+      practiceWords(picture: .small)
+      ScrollView { practiceWords(picture: nil) }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    // Held above the keyboard, however tall it grows.
+    .safeAreaBar(edge: .bottom) {
+      VStack(spacing: 10) {
+        PracticeField(text: $practice)
+          .focused($isPractising)
+          .padding(14)
+          .background(Color(Palette.field), in: .rect(cornerRadius: 16))
+        if page == .speak, !isCramped {
+          // Points at the microphone above the keys.
+          Label("Tap here", systemImage: "arrow.down")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(Palette.onButton))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color(Palette.button), in: .capsule)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityHidden(true)
+        }
+        if !isCramped { practiceButtons }
+      }
+      .padding(.horizontal, 20)
+      .padding(.bottom, 8)
+    }
+    .task { isPractising = true }
+    .onChange(of: AppDictation.shared.page == .closed) { _, isClosed in
+      if isClosed { isPractising = true }
+    }
+  }
+
+  private enum Picture { case full, small }
+
+  private func practiceWords(picture: Picture?) -> some View {
+    VStack(spacing: 0) {
+      Dashes(step: 3)
+      switch page {
+      case .done:
+        title("That is all it takes.")
+        secondary("It works the same in your other apps.").padding(.top, 8)
+        practiceLips(picture)
+      case .speak:
+        title("Tap the microphone and say something.")
+        secondary("Tap the square when you are done.").padding(.top, 8)
+        practiceLips(picture)
+      default:
+        title("Now open it here.")
+        secondary("Hold the globe key, then choose EnviousWispr.").padding(.top, 8)
+        if let picture, !isCramped { GlobeList(isShort: picture == .small).padding(.top, 16) }
+        // The mark was wrong: the keyboard is off, or gone again.
+        quiet("EnviousWispr is not in the list") {
+          KeyboardSetup.clear()
+          isKeyboardReady = false
+          isKeyboardOpen = false
+          needsLanguage = false
+          firstRun = .pending
+        }
+      }
+      // Without its speech files the microphone above the keys cannot write anything.
+      if page != .done, languages.need != .nothing { LanguageStep().padding(.top, 16) }
+      if isCramped { practiceButtons.padding(.top, 24) }
+    }
+    .multilineTextAlignment(.center)
+    .padding(.horizontal, 20)
+    .frame(maxWidth: .infinity)
+  }
+
+  @ViewBuilder private func practiceLips(_ picture: Picture?) -> some View {
+    if let picture, !isCramped {
+      GlowingLips().frame(width: picture == .full ? 130 : 84)
+        .padding(.top, picture == .full ? 30 : 14)
+    }
+  }
+
+  @ViewBuilder private var practiceButtons: some View {
+    if page == .done {
+      ButtonPair {
+        Button("Done", action: finish).buttonStyle(.second)
+      } main: {
+        Button("Try it in Messages") {
+          finish()
+          if let url = URL(string: "sms:") { openURL(url) }
+        }
+        .buttonStyle(.main)
+      }
+    }
+  }
+
+  // MARK: - Parts
+
+  @ViewBuilder private func lips(_ width: CGFloat) -> some View {
+    if !isCramped { GlowingLips().frame(width: width).padding(.top, 30) }
+  }
+
+  private func title(_ words: LocalizedStringKey) -> some View {
+    Text(words)
+      .font(.headline(26, like: .title))
+      // Never cut short to make room for a picture.
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityAddTraits(.isHeader)
+      .padding(.top, 22)
+  }
+
+  private func secondary(_ words: LocalizedStringKey) -> some View {
+    Text(words)
+      .fixedSize(horizontal: false, vertical: true)
+      .foregroundStyle(Color(Palette.secondaryText))
+  }
+
+  /// A way past a page, said quietly.
+  private func quiet(_ words: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(words)
+        .font(.subheadline.weight(.semibold))
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(.rect)
+    }
+    .foregroundStyle(Color(Palette.accent))
+  }
+
+  // MARK: - What happens
+
+  private func finish() { firstRun = .finished }
+
+  private func allowMicrophone() {
+    guard microphone == .undetermined else { return openSettings() }
+    Task {
+      _ = await AVAudioApplication.requestRecordPermission()
+      microphone = AVAudioApplication.shared.recordPermission
+    }
+  }
+
+  private func openSettings() {
+    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+  }
+
+  /// The keyboard types first and saves the dictation just after, so it is looked for a few times.
+  private func lookForSpokenWords() async {
+    guard !practice.isEmpty, !hasSpoken else { return }
+    for _ in 0..<3 {
+      try? await Task.sleep(for: .seconds(1))
+      if Task.isCancelled { return }
+      await PastDictations.app.refresh()
+      let isSpoken = PastDictations.app.all?.contains {
+        $0.record.createdAt >= began && !$0.displayText.isEmpty
+          && practice.localizedCaseInsensitiveContains($0.displayText)
+      }
+      if isSpoken == true {
+        hasSpoken = true
+        return
+      }
+    }
+  }
+}
+
+/// A page before the practice field: the dashes, what it is about, and the one thing to do at the
+/// bottom, which scrolls with the page when the text is too large to hold it there.
+private struct SetupPage<Content: View, Foot: View>: View {
+  @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.verticalSizeClass) private var height
+  let step: Int
+  @ViewBuilder let content: Content
+  @ViewBuilder let foot: Foot
+
+  var body: some View {
+    let scrolls = textSize.isAccessibilitySize || height == .compact
+    ScrollView {
+      VStack(spacing: 0) {
+        Dashes(step: step)
+        content
+        if scrolls { VStack(spacing: 4) { foot }.padding(.top, 24) }
+      }
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, 24)
+      .frame(maxWidth: .infinity)
+    }
+    .scrollBounceBehavior(.basedOnSize)
+    .safeAreaBar(edge: .bottom) {
+      if !scrolls {
+        VStack(spacing: 4) { foot }.padding(.horizontal, 24).padding(.bottom, 4)
+      }
+    }
+  }
+}
+
+/// How far along: microphone and language, keyboard, first words.
+private struct Dashes: View {
+  let step: Int
+
+  var body: some View {
+    HStack(spacing: 6) {
+      ForEach(1...3, id: \.self) { dash in
+        Capsule()
+          .fill(Color(dash <= step ? Palette.button : Palette.line))
+          .frame(width: 34, height: 4)
+      }
+    }
+    // Read aloud as one thing. The accessibility audit wants 44 points for it, which the second
+    // padding takes back so that nothing moves.
+    .padding(.vertical, 20)
+    .contentShape(.accessibility, Rectangle())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Step \(step) of 3")
+    .padding(.vertical, -20)
+    .padding(.top, 8)
+  }
+}
+
+/// What holding the globe key shows. The sentence above says the same, so VoiceOver skips it.
+private struct GlobeList: View {
+  /// One row fewer, where there is little room.
+  let isShort: Bool
+
+  var body: some View {
+    HStack(alignment: .bottom, spacing: 18) {
+      VStack(spacing: 8) {
+        Image(systemName: "globe")
+          .font(.system(size: 30))
+          .frame(width: 62, height: 52)
+          .background(Color(Palette.field), in: .rect(cornerRadius: 12))
+          .overlay {
+            RoundedRectangle(cornerRadius: 12)
+              .strokeBorder(Color(Palette.button), lineWidth: 2.5)
+          }
+        Text("Hold").font(.footnote.weight(.semibold)).foregroundStyle(Color(Palette.accent))
+      }
+      Image(systemName: "arrow.right")
+        .font(.headline)
+        .foregroundStyle(Color(Palette.secondaryText))
+        .padding(.bottom, 48)
+      VStack(alignment: .leading, spacing: 0) {
+        if !isShort { other("English (US)") }
+        other("Emoji")
+        HStack(spacing: 8) {
+          Text(verbatim: "EnviousWispr").fontWeight(.semibold)
+          Spacer(minLength: 0)
+          Lips().frame(width: 26)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 42)
+        .background(Color(Palette.tint), in: .rect(cornerRadius: 12))
+      }
+      .padding(5)
+      .frame(width: 196)
+      .background(Color(Palette.field), in: .rect(cornerRadius: 18, style: .continuous))
+    }
+    .dynamicTypeSize(...DynamicTypeSize.large)
+    .accessibilityHidden(true)
+  }
+
+  private func other(_ name: LocalizedStringKey) -> some View {
+    Text(name)
+      .foregroundStyle(Color(Palette.secondaryText))
+      .padding(.horizontal, 14)
+      .frame(height: 36)
+  }
+}

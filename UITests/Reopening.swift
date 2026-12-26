@@ -2,9 +2,14 @@ import XCTest
 import notify
 
 @MainActor extension XCTestCase {
-  /// Closes the app and starts it. GitHub's Mac sometimes stalls for longer than XCTest waits for
-  /// either, so only the second try has to work.
-  func reopen(_ app: XCUIApplication) {
+  /// Closes the app and starts it, past the first run unless the test is about those pages.
+  /// GitHub's Mac sometimes stalls for longer than XCTest waits for either, so only the second try
+  /// has to work.
+  func reopen(_ app: XCUIApplication, showingFirstRun: Bool = false) {
+    if let at = app.launchArguments.firstIndex(of: "-firstRun") {
+      app.launchArguments.removeSubrange(at...(at + 1))
+    }
+    if !showingFirstRun { app.launchArguments += ["-firstRun", "finished"] }
     var stalled = false
     let options = XCTExpectedFailure.Options()
     options.isStrict = false

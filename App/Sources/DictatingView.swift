@@ -1,29 +1,32 @@
 import EnviousWisprDictation
 import SwiftUI
 
-/// The app: its first page, and the dictation that can lie over any page.
+/// The app: the pages of a first run or its first page, and the dictation that can lie over any.
 struct AppView: View {
   private let dictation = AppDictation.shared
+  @AppStorage(FirstRun.key) private var firstRun = FirstRun.decided()
 
   var body: some View {
     let page = dictation.page
-    HomeView()
-      // Not while the microphone is on: VoiceOver would go to another button and say its name into
-      // the recording. Until then the button it is on still finishes the dictation.
-      .accessibilityHidden(page != .closed && !dictation.session.isMicrophoneOn)
-      .overlay {
-        if page != .closed { DictatingView(page: page).transition(.opacity) }
+    Group {
+      if firstRun == .finished { HomeView() } else { FirstRunView() }
+    }
+    // Not while the microphone is on: VoiceOver would go to another button and say its name into
+    // the recording. Until then the button it is on still finishes the dictation.
+    .accessibilityHidden(page != .closed && !dictation.session.isMicrophoneOn)
+    .overlay {
+      if page != .closed { DictatingView(page: page).transition(.opacity) }
+    }
+    .animation(.easeOut(duration: 0.2), value: page == .closed)
+    .onChange(of: page == .closed) { _, isClosed in
+      if isClosed {
+        // VoiceOver goes back to the page behind.
+        UIAccessibility.post(notification: .screenChanged, argument: nil)
+      } else {
+        UIApplication.shared.sendAction(
+          #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
       }
-      .animation(.easeOut(duration: 0.2), value: page == .closed)
-      .onChange(of: page == .closed) { _, isClosed in
-        if isClosed {
-          // VoiceOver goes back to the page behind.
-          UIAccessibility.post(notification: .screenChanged, argument: nil)
-        } else {
-          UIApplication.shared.sendAction(
-            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        }
-      }
+    }
   }
 }
 

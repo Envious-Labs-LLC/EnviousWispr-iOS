@@ -21,9 +21,9 @@
   }
 
   /// Apple's real list of languages, with a pretend download: the Simulator cannot fetch speech
-  /// files. The iPhone's own language counts as there already, as it is on most iPhones. The
-  /// launch argument `-simulatorDownload` makes the next ones `slow`, or fail as `offline`,
-  /// `space` or `failed`.
+  /// files. The iPhone's own language counts as there already, as it is on most iPhones, unless
+  /// the launch argument `-simulatorNoLanguage YES` says it is missing. `-simulatorDownload`
+  /// makes the next downloads `slow`, or fail as `offline`, `space` or `failed`.
   public struct SimulatorLanguages: SpeechLanguageSource {
     private static let key = "simulator.downloaded"
 
@@ -43,7 +43,9 @@
 
     public func downloaded() async -> Set<String> {
       var downloaded = Set(defaults.stringArray(forKey: Self.key) ?? [])
-      if let iPhone = await heard(as: SpeechChoice(defaults: defaults).iPhoneLanguage) {
+      if !UserDefaults.standard.bool(forKey: "simulatorNoLanguage"),
+        let iPhone = await heard(as: SpeechChoice(defaults: defaults).iPhoneLanguage)
+      {
         downloaded.insert(iPhone.bcp47)
       }
       return downloaded

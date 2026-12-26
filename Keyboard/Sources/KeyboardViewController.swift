@@ -66,6 +66,7 @@ final class KeyboardViewController: UIInputViewController {
       dictation.touched(self)
     }
     keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
+    strip.level = { [dictation] in dictation.session?.level ?? 0 }
     strip.onClose = { [weak self] in self?.closeStrip() }
     strip.onLanguage = { [weak self] in
       guard let self else { return }
@@ -164,6 +165,10 @@ final class KeyboardViewController: UIInputViewController {
         polishProblem: dictation.session?.polishProblem, timeLimit: dictation.session?.timeLimit,
         outside: dictation.note)
     state?.language = dictation.languageSwitch
+    // The last word is still being recorded for a moment after Finish, and the lips still hear it.
+    if state?.lips == .writing, dictation.session?.isMicrophoneOn == true {
+      state?.lips = .listening
+    }
     strip.show(state)
     keys.stripContent = state == nil ? nil : strip
   }
@@ -188,7 +193,7 @@ final class KeyboardViewController: UIInputViewController {
     switch phase {
     case .idle, .failed: return .ready
     case .starting: return .starting
-    case .listening: return .listening(level: dictation.session?.level ?? 0)
+    case .listening: return .listening
     case .transcribing, .polishing: return .working
     }
   }

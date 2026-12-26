@@ -1,4 +1,4 @@
-import SwiftUI
+import CoreGraphics
 
 /// Where the eighteen bars of the EnviousWispr lips stand, in a space 52.5 wide and 36 high.
 enum LipsShape {

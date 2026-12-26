@@ -6,6 +6,9 @@ import UIKit
 final class DictationStrip: UIView {
   struct State: Equatable {
     var message: String
+    /// Words that wait. The strip shows their beginning in quotes in place of `message`, which
+    /// VoiceOver still says first.
+    var waiting: String?
     /// What the cross does: end the dictation, or put the message away.
     var isBusy = false
     var offersInsert = false
@@ -30,6 +33,8 @@ final class DictationStrip: UIView {
   private let language = UIButton(configuration: .gray())
   private let close = UIButton(configuration: .plain())
   private let insert = UIButton(configuration: .filled())
+  /// What it says now, so that nothing is said twice.
+  private var said: State?
 
   init() {
     super.init(frame: .zero)
@@ -37,8 +42,6 @@ final class DictationStrip: UIView {
     maximumContentSizeCategory = .large
     status.textColor = .label
     status.textAlignment = .center
-    status.numberOfLines = 2
-    status.adjustsFontSizeToFitWidth = true
     status.minimumScaleFactor = 0.8
     status.accessibilityIdentifier = "status"
 
@@ -97,14 +100,22 @@ final class DictationStrip: UIView {
     middle.mood = state?.lips
     middle.lips.show(state?.lips ?? .still, reducingMotion: reducingMotion)
     guard let state else {
-      status.text = nil
+      said = nil
+      middle.say(nil, or: nil)
       return
     }
-    if status.text != state.message {
-      status.text = state.message
-      middle.setNeedsLayout()
+    if said?.message != state.message || said?.waiting != state.waiting {
+      said = state
+      middle.say(state.message, or: state.waiting)
+      // Reading the words says all of them, not only what there is room for.
+      status.accessibilityLabel = state.waiting
       // Nobody using VoiceOver would otherwise know. Never while recording: it would be heard.
-      if !state.isBusy, state.isSpoken { UIAccessibility.announce(state.message) }
+      if !state.isBusy, state.isSpoken {
+        // Laid out first, so that the beginning it shows is the one said.
+        middle.layoutIfNeeded()
+        UIAccessibility.announce(
+          state.waiting == nil ? state.message : "\(state.message). \(status.text ?? "")")
+      }
     }
     close.accessibilityLabel =
       state.isBusy ? String(localized: "Cancel dictation") : String(localized: "Dismiss")
@@ -124,9 +135,14 @@ private final class Middle: UIView {
   let words = UILabel()
   var mood: LipsView.Mood? { didSet { if mood != oldValue { setNeedsLayout() } } }
 
+  /// Words that wait, shown from their beginning in one line.
+  private var waiting: String?
+
   private static let plain = UIFont.systemFont(ofSize: 15, weight: .medium)
   private static let small = UIFont.systemFont(ofSize: 12, weight: .medium)
   private static let gap: CGFloat = 8
+  /// More than one line of the widest iPhone holds.
+  private static let mostShown = 80
 
   init() {
     super.init(frame: .zero)
@@ -137,8 +153,43 @@ private final class Middle: UIView {
 
   @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
+  func say(_ message: String?, or waiting: String?) {
+    self.waiting = waiting
+    words.numberOfLines = waiting == nil ? 2 : 1
+    words.adjustsFontSizeToFitWidth = waiting == nil
+    words.text = waiting.map { Self.beginning(of: $0, fitting: bounds.width - 4) } ?? message
+    setNeedsLayout()
+  }
+
+  /// The words in quotes: all of them when one line of `width` holds them, and else their
+  /// beginning, with the closing quote kept.
+  private static func beginning(of waiting: String, fitting width: CGFloat) -> String {
+    let line = waiting.prefix(mostShown).split(whereSeparator: \.isWhitespace)
+      .joined(separator: " ")
+    func quoted(_ text: some StringProtocol) -> String {
+      String(localized: "\u{201C}\(String(text))\u{201D}")
+    }
+    func fits(_ text: String) -> Bool {
+      // Before the strip is laid out it has no width to fit.
+      width <= 0 || (text as NSString).size(withAttributes: [.font: plain]).width <= width
+    }
+    let whole = quoted(line)
+    if waiting.count <= mostShown, fits(whole) { return whole }
+    var start = line[...]
+    while !start.isEmpty, !fits(quoted(start + "\u{2026}")) { start = start.dropLast() }
+    // Not in the middle of a word, unless that would leave out much.
+    if line.dropFirst(start.count).first?.isWhitespace == false,
+      let space = start.lastIndex(of: " "), start[space...].count <= 12
+    {
+      start = start[..<space]
+    }
+    while let last = start.last, " .,;:".contains(last) { start = start.dropLast() }
+    return quoted(start + "\u{2026}")
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
+    if let waiting { words.text = Self.beginning(of: waiting, fitting: bounds.width - 4) }
     let text = (words.text ?? "") as NSString
     let oneLine = text.size(withAttributes: [.font: Self.plain]).width.rounded(.up)
     var lipsSize = CGSize.zero
@@ -182,7 +233,7 @@ private final class Middle: UIView {
 extension DictationStrip.State {
   /// Nothing to say while dictation rests: the suggestions show.
   init?(
-    phase: DictationSession.Phase, hasWaitingText: Bool, polishProblem: PolishProblem?,
+    phase: DictationSession.Phase, waitingText: String?, polishProblem: PolishProblem?,
     timeLimit: DictationSession.TimeLimit?, outside: OutsideNote?
   ) {
     func limited(_ message: String) -> String { LimitWording.before(message, timeLimit) }
@@ -203,10 +254,11 @@ extension DictationStrip.State {
     default: break
     }
     switch phase {
-    case .idle where hasWaitingText:
+    case .idle where waitingText != nil:
       self.init(
-        message: limited(String(localized: "Your words are ready")), offersInsert: true,
-        lips: .still)
+        message: limited(String(localized: "Your words are ready")),
+        // After the limit, the sentence that says so takes the words' place.
+        waiting: timeLimit == .reached ? nil : waitingText, offersInsert: true, lips: .still)
     case .idle:
       if let polishProblem {
         // Both do not fit, so the limit takes the place of why polish failed.
@@ -230,7 +282,8 @@ extension DictationStrip.State {
     case .polishing:
       self.init(message: limited(String(localized: "Polishing")), isBusy: true, lips: .writing)
     case .failed(let problem):
-      self.init(message: limited(Self.message(for: problem)), offersInsert: hasWaitingText)
+      // Words that wait show once this is put away, so that Insert stands beside them.
+      self.init(message: limited(Self.message(for: problem)))
     }
   }
 

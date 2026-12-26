@@ -194,19 +194,18 @@ final class StuckPolisher: TextPolishing {
     #expect(session.polishProblem?.reason == .timedOut)
   }
 
-  @Test func theReasonIsNotLostWhenMoreWordsJoinTheWait() async {
+  @Test func theReasonStaysWithTheWordsItIsAbout() async {
     hasField = false
     dictate()
     polisher.fail(.timedOut, keeping: "We all met tuesday.")
     #expect(await eventually { self.session.waitingText != nil })
     dictate()
     polisher.succeed("Again and again.", time: 1)
-    #expect(
-      await eventually { self.session.waitingText == "We all met tuesday. Again and again." })
+    #expect(await eventually { self.session.waitingText == "Again and again." })
     await session.recover()
     session.insertWaitingText { typed.append($0) }
-    #expect(typed == ["We all met tuesday. Again and again."])
-    #expect(session.polishProblem?.reason == .timedOut)
+    #expect(typed == ["Again and again."])
+    #expect(session.polishProblem == nil, "the older words' reason is not said about these")
   }
 
   @Test func theAppSaysWhyWordsItLeavesToTheKeyboardWereNotPolished() async throws {

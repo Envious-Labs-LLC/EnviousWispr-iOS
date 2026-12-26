@@ -267,9 +267,7 @@ import XCTest
     app.backToStart()
     showKeyboard()
     // Words an earlier dictation left to insert would be said in place of what this one says.
-    let insert = app.buttons["Insert"]
-    if insert.exists { app.buttons["Dismiss"].tap() }
-    XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
+    turnDownWaitingWords(in: app)
     let before = typed
     startListening()
     app.buttons["Finish dictation"].tap()
@@ -291,8 +289,7 @@ import XCTest
   func testWordsDictatedInTheAppAreOfferedInTheKeyboard() {
     showKeyboard()
     let insert = app.buttons["Insert"]
-    if insert.exists { app.buttons["Dismiss"].tap() }
-    XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
+    turnDownWaitingWords(in: app)
     let status = app.staticTexts["dictation status"]
     // iOS has a hidden key of the same name.
     app.scrollViews.buttons["Dictate"].tap()
@@ -307,6 +304,32 @@ import XCTest
     XCTAssertTrue(insert.appears(within: 5))
     insert.tap()
     eventually("the words are in the field") { self.typed.hasPrefix("Simulator recording") }
+  }
+
+  /// The app's words are on the clipboard and in the history. Once a newer dictation is typed,
+  /// they no longer stand in front of it, also after the next key.
+  func testANewDictationTakesTheAppsOlderWordsOffTheStrip() {
+    showKeyboard()
+    turnDownWaitingWords(in: app)
+    let status = app.staticTexts["dictation status"]
+    app.scrollViews.buttons["Dictate"].tap()
+    eventually("the app is listening") { status.exists && status.label == "Listening" }
+    app.buttons["Finish"].tap()
+    eventually("the words are copied") {
+      status.exists && status.label == "Copied to the clipboard."
+    }
+    app.buttons["Done"].tap()
+    showKeyboard()
+    let insert = app.buttons["Insert"]
+    XCTAssertTrue(insert.appears(within: 5))
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    let undo = app.buttons["Undo dictation"]
+    XCTAssertTrue(undo.appears(within: 15))
+    XCTAssertFalse(insert.exists)
+    app.keys["A"].tap()
+    XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(insert.exists)
   }
 
   /// Added in the app, switched above the keys while speaking, and used by the app as well.
@@ -357,8 +380,8 @@ import XCTest
     addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
     // In the keyboard it goes on listening, and the words are typed sideways.
     showKeyboard()
+    turnDownWaitingWords(in: app)
     let insert = app.buttons["Insert"]
-    if insert.exists { app.buttons["Dismiss"].tap() }
     startListening()
     turn(.landscapeLeft)
     XCTAssertTrue(app.staticTexts["Listening"].appears(within: 10))
@@ -404,8 +427,7 @@ import XCTest
     showKeyboard()
     let insert = app.buttons["Insert"]
     // Words that an earlier test left would pass for the ones below.
-    if insert.exists { app.buttons["Dismiss"].tap() }
-    XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
+    turnDownWaitingWords(in: app)
     startListening()
     leaveAndComeBack()
     // Not `appears`: the second also gives wrong words time to show, before the check for none.
@@ -485,8 +507,15 @@ import XCTest
     search.tap()
     XCTAssertTrue(settings.buttons["Start dictation"].appears(within: 15), "the keyboard came late")
     // Words that an earlier test left would cover what is checked.
-    let insert = settings.buttons["Insert"]
-    if insert.appears(within: 2) { settings.buttons["Dismiss"].tap() }
+    if settings.buttons["Insert"].appears(within: 2) { turnDownWaitingWords(in: settings) }
+  }
+
+  /// Words that an earlier test left would pass for the ones a test makes. At most two wait: the
+  /// app's, and older ones of the keyboard behind them.
+  private func turnDownWaitingWords(in host: XCUIApplication) {
+    let insert = host.buttons["Insert"]
+    for _ in 0..<2 where insert.exists { host.buttons["Dismiss"].tap() }
+    XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
   }
 
   /// How many dictations in the history read like this. Two can be as long as each other.

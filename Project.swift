@@ -118,7 +118,7 @@ let project = Project(
           "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
           "NSExtension": ["NSExtensionPointIdentifier": "com.apple.widgetkit-extension"],
         ]),
-      sources: ["Widgets/**", "Shared/Palette.swift"]
+      sources: ["Widgets/**", "Shared/Palette.swift", "App/Sources/Look/LipsShape.swift"]
     ),
     .target(
       name: "EnviousWisprUITests",

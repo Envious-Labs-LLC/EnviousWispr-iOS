@@ -25,6 +25,8 @@ struct DictionaryView: View {
     .background(Wall())
     .navigationTitle("Dictionary")
     .navigationBarTitleDisplayMode(.inline)
+    // It may have been about a word that was changed or deleted on its page.
+    .onChange(of: words.records) { problem = nil }
     // Or iOS brings the keyboard back up when the person returns from a word.
     .onDisappear { isAdding = false }
   }

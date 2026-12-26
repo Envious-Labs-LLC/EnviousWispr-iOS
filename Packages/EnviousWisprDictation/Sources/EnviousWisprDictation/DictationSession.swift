@@ -235,8 +235,10 @@ import Observation
   private func stopMicrophone() {
     stopTimers()
     ending = .microphone
-    microphone.stop()
+    // First, because a microphone may answer before `stop` returns. The writing has begun then, and
+    // has ended this deadline and set its own.
     startStopDeadline()
+    microphone.stop()
   }
 
   /// Throws the recording away. One that failed stays in the history, to be tried again there.

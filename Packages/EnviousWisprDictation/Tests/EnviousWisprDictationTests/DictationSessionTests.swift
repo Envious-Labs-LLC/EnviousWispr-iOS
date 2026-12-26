@@ -365,6 +365,32 @@ import Testing
     #expect(texts == ["Second time lucky."])
   }
 
+  @Test(arguments: [true, false])
+  func nothingChangesHoweverLongAgoTheWordsCame(answersAtOnce: Bool) async {
+    microphone.answersAtOnce = answersAtOnce
+    var limits = DictationSession.Limits()
+    limits.writingSeconds = 1
+    let session = DictationSession(
+      microphone: microphone, speech: FakeSpeech(.success("All done.")), limits: limits,
+      pause: { [pause] in try await pause($0) })
+    var texts: [String] = []
+    session.deliver = {
+      texts.append($0)
+      return true
+    }
+    session.start(locale: english)
+    microphone.speak(seconds: 2)
+    session.finish(atOnce: true)
+    if !answersAtOnce { microphone.send(.stopped) }
+    #expect(await eventually { session.phase == .idle })
+
+    // Past the length of the recording and the second for the engine.
+    for _ in 1...5 { pause.elapse(.seconds(1)) }
+    #expect(await !eventually(within: .milliseconds(200)) { session.phase != .idle })
+    #expect(session.unfinishedAudio == nil)
+    #expect(texts == ["All done."])
+  }
+
   @Test(arguments: [MicrophoneEvent.audio(Data(count: 3_200)), .failed("broken")])
   func whoeverStartedItWaitsUntilTheMicrophoneIsOnOrFailed(_ event: MicrophoneEvent) async {
     let session = session(FakeSpeech())

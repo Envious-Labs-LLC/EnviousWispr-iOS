@@ -206,6 +206,10 @@ import XCTest
     app.turnOnAIPolish(key: "not-a-real-key")
     reopen(app)
     showKeyboard()
+    // Words an earlier dictation left to insert would be said in place of what this one says.
+    let insert = app.buttons["Insert"]
+    if insert.exists { app.buttons["Dismiss"].tap() }
+    XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
     startListening()
     app.buttons["Finish dictation"].tap()
     eventually("the recording's text is in the field") {

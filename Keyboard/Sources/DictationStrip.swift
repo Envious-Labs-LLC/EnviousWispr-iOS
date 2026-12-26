@@ -12,6 +12,8 @@ final class DictationStrip: UIView {
     /// What the cross does: end the dictation, or put the message away.
     var isBusy = false
     var offersInsert = false
+    /// Takes the Insert button's place, after a word was learned.
+    var offersUndo = false
     var language: LanguageSwitch?
     /// False for what VoiceOver has been told already.
     var isSpoken = true
@@ -22,6 +24,7 @@ final class DictationStrip: UIView {
   var onClose: (() -> Void)?
   var onInsert: (() -> Void)?
   var onLanguage: (() -> Void)?
+  var onUndo: (() -> Void)?
   /// What the lips move with while it listens.
   var level: @MainActor () -> Float {
     get { middle.lips.level }
@@ -33,6 +36,7 @@ final class DictationStrip: UIView {
   private let language = UIButton(configuration: .gray())
   private let close = UIButton(configuration: .plain())
   private let insert = UIButton(configuration: .filled())
+  private var offersUndo = false
   /// What it says now, so that nothing is said twice.
   private var said: State?
 
@@ -57,7 +61,10 @@ final class DictationStrip: UIView {
     insert.configuration?.baseForegroundColor = Palette.onAccent
     insert.setContentCompressionResistancePriority(.required, for: .horizontal)
     insert.setContentHuggingPriority(.required, for: .horizontal)
-    insert.addAction(UIAction { [weak self] _ in self?.onInsert?() }, for: .touchUpInside)
+    insert.addAction(
+      UIAction { [weak self] _ in
+        if self?.offersUndo == true { self?.onUndo?() } else { self?.onInsert?() }
+      }, for: .touchUpInside)
 
     language.configuration?.cornerStyle = .capsule
     language.configuration?.buttonSize = .small
@@ -105,7 +112,10 @@ final class DictationStrip: UIView {
       return
     }
     // The buttons first, so that the middle has its width when the words are fitted to it.
-    insert.isHidden = !state.offersInsert
+    insert.isHidden = !state.offersInsert && !state.offersUndo
+    offersUndo = state.offersUndo
+    let button = state.offersUndo ? String(localized: "Undo") : String(localized: "Insert")
+    if insert.configuration?.title != button { insert.configuration?.title = button }
     language.isHidden = state.language == nil
     if said?.message != state.message || said?.waiting != state.waiting {
       said = state

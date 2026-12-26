@@ -28,6 +28,18 @@ extension TypingEngineTests {
     engine.configureForField()
   }
 
+  // MARK: - Words kept as typed
+
+  func testAWordTheCallerKeepsIsNotCorrected() {
+    open("teh")
+    keys(" ")
+    XCTAssertEqual(target.text, "the ")
+    open("teh")
+    engine.keepsAsTyped = { $0 == "teh" }
+    keys(" ")
+    XCTAssertEqual(target.text, "teh ")
+  }
+
   // MARK: - Selections
 
   func testAKeyOverASelectionTakesOnlyTheSelection() {

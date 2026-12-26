@@ -115,6 +115,11 @@ struct HelpView: View {
           "As your dictated words are typed, the keyboard reads the text around the cursor, to spell names the way they are written there and to lay out a letter's greeting and sign-off. What it reads stays on this iPhone. It is not saved, and it is not sent to a company that polishes."
         )
       }
+      topic("Words it learns", symbol: "character.book.closed") {
+        Text(
+          "With Full Access, when you correct a name the keyboard typed from your voice, it adds that word to your dictionary on this iPhone and shows you, with Undo. You can delete it in Dictionary. Your dictionary words go with your text to a company that polishes, if you use one."
+        )
+      }
       topic("Your dictations", symbol: "text.bubble") {
         Text(
           "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary. EnviousWispr asks iOS to leave your recordings out. You can delete dictations in History."

@@ -238,6 +238,8 @@ extension TypingEngine {
     guard options.autocorrects, let before = editableContext,
       let token = AutocorrectEngine.wordAtCursor(in: before)
     else { return false }
+    // The person's own spelling of a word they dictated: it stays as typed.
+    if keepsAsTyped?(token) == true { return false }
     let corrects = field.takesWords && target.autocorrectionType != .no
     // Typed again just as it was before autocorrect changed it: it stays.
     if corrects, autocorrect.consumeDismantledRetype(beforeInput: before) != nil { return false }

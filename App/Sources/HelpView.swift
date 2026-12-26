@@ -21,6 +21,7 @@ struct HelpView: View {
 
   var body: some View {
     Form {
+      anywhere
       troubles
       privacy
       writing
@@ -57,6 +58,18 @@ struct HelpView: View {
       }
     } header: {
       Text("If something goes wrong").quiet()
+    }
+    .listRowBackground(Color(Palette.surface))
+  }
+
+  /// Nothing is wrong there, so it stands on its own above the troubles.
+  private var anywhere: some View {
+    Section {
+      NavigationLink {
+        AnywhereView()
+      } label: {
+        HelpRow(symbol: "switch.2", title: "Dictate from anywhere")
+      }
     }
     .listRowBackground(Color(Palette.surface))
   }

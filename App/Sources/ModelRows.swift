@@ -7,25 +7,6 @@ enum ModelOffer {
   static var isOn: Bool { true }
 }
 
-extension UIDevice {
-  /// The Action button came with the iPhone 15 Pro, which calls itself "iPhone16,1", and every
-  /// iPhone since has it. Words that name the button are for those only.
-  static let hasActionButton: Bool = {
-    var name = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
-    if name.isEmpty {
-      var system = utsname()
-      uname(&system)
-      name = withUnsafeBytes(of: &system.machine) { raw in
-        String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-      }
-    }
-    guard name.hasPrefix("iPhone"),
-      let generation = Int(name.dropFirst("iPhone".count).prefix { $0 != "," })
-    else { return false }
-    return generation >= 16
-  }()
-}
-
 extension ModelDownload {
   /// EG-1 on this iPhone. One for the whole app: iOS allows one session of a name.
   static let eg1: ModelDownload = {

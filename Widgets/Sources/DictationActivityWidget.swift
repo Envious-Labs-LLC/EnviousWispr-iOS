@@ -15,7 +15,7 @@ struct DictationActivityWidget: Widget {
         Mouth(status: status, height: 18)
       } compactTrailing: {
         if let since = status.listeningSince {
-          Elapsed(since: since).frame(maxWidth: 44)
+          Clock(since: since, isEnding: status.isEnding).frame(maxWidth: 44)
         } else if let outcome = status.outcome {
           // The lips beside it already carry the words for VoiceOver.
           Image(systemName: outcome == .words ? "checkmark" : "exclamationmark")
@@ -24,7 +24,15 @@ struct DictationActivityWidget: Widget {
             .accessibilityHidden(true)
         }
       } minimal: {
-        Mouth(status: status, height: 18)
+        // Room for one sign, so it shows the state.
+        if status.isEnding || status.outcome == .words {
+          Image(systemName: status.isEnding ? "timer" : "checkmark")
+            .font(.body.bold())
+            .foregroundStyle(status.isEnding ? Color(Palette.problem) : .green)
+            .accessibilityLabel(status.title)
+        } else {
+          Mouth(status: status, height: 18)
+        }
       }
       .keylineTint(Color(Palette.accent))
     }
@@ -52,6 +60,8 @@ private struct Status {
   let detail: String?
   var outcome: Outcome?
   var listeningSince: Date?
+  /// The recording is in its last minute.
+  var isEnding = false
   var canFinish = false
 
   init(_ context: ActivityViewContext<DictationActivity>) {
@@ -70,6 +80,7 @@ private struct Status {
       title = warning ?? String(localized: "Listening")
       detail = nil
       listeningSince = since
+      isEnding = warning != nil
       canFinish = true
     case .writing(let limit):
       title = String(localized: "Writing")
@@ -121,7 +132,7 @@ private struct StatusText: View {
       }
       .font(.headline)
       if let since = status.listeningSince {
-        Elapsed(since: since).font(.subheadline)
+        Clock(since: since, isEnding: status.isEnding).font(.subheadline)
       } else if let detail = status.detail {
         Text(detail).font(.subheadline).lineLimit(3)
       }
@@ -130,15 +141,18 @@ private struct StatusText: View {
   }
 }
 
-private struct Elapsed: View {
+/// The time so far. In the last minute, the time left, in red.
+private struct Clock: View {
   let since: Date
+  let isEnding: Bool
 
   var body: some View {
     Text(
       timerInterval: since...since.addingTimeInterval(DictationActivity.longest),
-      countsDown: false
+      countsDown: isEnding
     )
     .monospacedDigit()
+    .foregroundStyle(isEnding ? Color(Palette.problem) : .primary)
   }
 }
 

@@ -224,6 +224,9 @@ extension DownloadProblem {
     case .offline: String(localized: "No internet connection. Connect and try again.")
     case .noSpace:
       String(localized: "Not enough free space on this iPhone. Make room and try again.")
+    case .stalled:
+      String(
+        localized: "The download is not moving. Check your internet connection and try again.")
     case .other: String(localized: "The download did not finish. Try again later.")
     }
   }

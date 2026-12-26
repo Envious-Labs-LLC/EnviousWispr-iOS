@@ -102,7 +102,8 @@
   /// Apple's real list of languages, with a pretend download: the Simulator cannot fetch speech
   /// files. The iPhone's own language counts as there already, as it is on most iPhones, unless
   /// the launch argument `-simulatorNoLanguage YES` says it is missing. `-simulatorDownload`
-  /// makes the next downloads `slow`, or fail as `offline`, `space` or `failed`.
+  /// makes the next downloads `slow`, stop halfway as `stalled`, or fail as `offline`, `space` or
+  /// `failed`. `-simulatorAnswerAfter <s>` is an Apple that takes so long to say what is there.
   public struct SimulatorLanguages: SpeechLanguageSource {
     private static let key = "simulator.downloaded"
 
@@ -113,7 +114,9 @@
     }
 
     public func supported() async -> [Locale] {
-      await AppleLanguages().supported()
+      let wait = UserDefaults.standard.double(forKey: "simulatorAnswerAfter")
+      if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+      return await AppleLanguages().supported()
     }
 
     public func heard(as locale: Locale) async -> Locale? {
@@ -143,7 +146,7 @@
       for done in 1...10 {
         try await Task.sleep(for: step)
         progress(Double(done) / 10)
-        if done == 4 { try fail(wanted) }
+        if done == 4 { try await fail(wanted) }
       }
       let downloaded = Set(defaults.stringArray(forKey: Self.key) ?? []).union([locale.bcp47])
       defaults.set(downloaded.sorted(), forKey: Self.key)
@@ -151,8 +154,10 @@
 
     private var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
 
-    private func fail(_ wanted: String?) throws {
+    private func fail(_ wanted: String?) async throws {
       switch wanted {
+      case "stalled":
+        try await Task.sleep(for: .seconds(600))
       case "offline":
         throw NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)
       case "space":

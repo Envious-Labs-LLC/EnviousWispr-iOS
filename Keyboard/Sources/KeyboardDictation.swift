@@ -344,6 +344,7 @@ enum OutsideNote: Equatable {
     let microphone = WebMicrophone(host: view)
     let session = DictationSession(microphone: microphone, owner: .keyboard)
     session.deliver = { [weak self] in self?.typeIntoField($0) ?? false }
+    session.startedListening = { [weak self] in self?.tapAsItListens() }
     session.hasRoomToRecord = { [weak self] in self?.hasRoomToRecord() ?? true }
     self.microphone = microphone
     self.session = session
@@ -361,6 +362,15 @@ enum OutsideNote: Equatable {
     Task { [weak self, session] in
       for await limit in Observations({ session.timeLimit }) { self?.tell(of: limit) }
     }
+  }
+
+  /// A soft tap, so a person can talk without looking. The web view records in a process of its
+  /// own, and whether iOS mutes this tap meanwhile is unproven on a real iPhone.
+  private func tapAsItListens() {
+    // The keyboard on screen now: later ones reuse this recorder. iOS lets a keyboard vibrate
+    // only with Full Access.
+    guard let keyboard, keyboard.hasFullAccess else { return }
+    UIImpactFeedbackGenerator(style: .soft, view: keyboard.view).impactOccurred()
   }
 
   /// A buzz as the last minute begins, and one more once the limit has turned the microphone off.

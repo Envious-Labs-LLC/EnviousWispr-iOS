@@ -212,8 +212,9 @@ enum OutsideNote: Equatable {
 
   private func waitForAnswer() async {
     answerWait = AnswerWait(asked: .now)
+    // In short steps: each report from iOS moves the end of the wait, mostly closer.
     while let wait = answerWait, ContinuousClock.now < wait.ends {
-      do { try await Task.sleep(until: wait.ends, clock: .continuous) } catch { break }
+      do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
     }
     answerWait = nil
   }

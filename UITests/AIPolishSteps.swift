@@ -62,8 +62,11 @@ import XCTest
   func turnOffAIPolish() {
     waitForPolishStatus("AI polish is on")
     buttons["Remove key"].tap()
+    // With EG-1 above the companies, the words under the key field, and Off, can be below what the
+    // list has made so far.
+    XCTAssertTrue(secureTextFields.firstMatch.appears(within: 30))
+    for _ in 0..<4 where !polishStatus("Add your Claude key").exists { swipeUp() }
     waitForPolishStatus("Add your Claude key")
-    // With EG-1 above the companies, Off can be below what the list has made so far.
     for _ in 0..<4 where !buttons["Off"].exists { swipeUp() }
     buttons["Off"].tap()
     // Not `appears`: what was removed gets a second to go, for a test that checks that it has.

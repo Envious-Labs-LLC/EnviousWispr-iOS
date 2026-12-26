@@ -593,7 +593,7 @@ expected_manifests = [
         "EnviousWispr.app",
         os.path.join(app_bundle, "PrivacyInfo.xcprivacy"),
         {
-            "NSPrivacyAccessedAPICategoryUserDefaults": {"1C8F.1"},
+            "NSPrivacyAccessedAPICategoryUserDefaults": {"1C8F.1", "CA92.1"},
             "NSPrivacyAccessedAPICategorySystemBootTime": {"35F9.1"},
             "NSPrivacyAccessedAPICategoryFileTimestamp": {"C617.1"},
             "NSPrivacyAccessedAPICategoryDiskSpace": {"85F4.1", "E174.1"},

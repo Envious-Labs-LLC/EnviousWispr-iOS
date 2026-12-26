@@ -49,6 +49,10 @@ sdk_of() {
   esac
 }
 
+is_cached() {
+  [ -d "$built/$1/MNN.framework" ] && { [ "$1" != device ] || [ -d "$built/$1/MNN.framework.dSYM" ]; }
+}
+
 # Leaves the pinned commit's files in $kept/source.
 get_source() {
   local source="$kept/source/$commit"
@@ -112,7 +116,7 @@ build() {
   sdk=$(sdk_of "$1")
   command -v cmake >/dev/null || { echo "error: CMake is missing (brew install cmake)." >&2; exit 1; }
   get_source
-  local source="$kept/source/$commit" tree="$work/$platform" generator=() system=() file
+  local source="$kept/source/$commit" tree="$work/$platform" generator=() system=() build_flags=() file
   if ((${#patches[@]})); then
     # Patched in a copy: the kept source stays as the commit has it.
     source="$work/patched"
@@ -125,9 +129,16 @@ build() {
   if [ "$platform" != macos ]; then
     system=(-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_SYSTEM_PROCESSOR=arm64 -DARCHS=arm64)
   fi
+  if [ "$platform" = device ]; then
+    build_flags=(
+      "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g"
+      "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g"
+    )
+  fi
   echo "== building MNN for $platform"
   cmake -S "$source" -B "$tree" ${generator[@]+"${generator[@]}"} \
     ${system[@]+"${system[@]}"} -DCMAKE_BUILD_TYPE=Release \
+    ${build_flags[@]+"${build_flags[@]}"} \
     -DCMAKE_C_COMPILER="$(xcrun --sdk "$sdk" -f clang)" \
     -DCMAKE_CXX_COMPILER="$(xcrun --sdk "$sdk" -f clang++)" \
     -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 \
@@ -158,21 +169,41 @@ build() {
   plutil -lint -s "$manifest"
   # The engine names itself, so that a model prepared by another build of it is never read.
   echo "#define EG1_MNN_BUILD \"$key\"" >"$headers/EG1Build.h"
-  mkdir -p "$built/$platform"
-  mv "$framework" "$built/$platform/MNN.framework" 2>/dev/null ||
-    [ -d "$built/$platform/MNN.framework" ]
+  if [ "$platform" = device ]; then
+    xcrun dsymutil "$framework/MNN" -o "$tree/MNN.framework.dSYM"
+    xcrun strip -x -S "$framework/MNN"
+  fi
+  mkdir -p "$built"
+  local stage
+  stage=$(mktemp -d "$built/.$platform.XXXXXX")
+  mv "$framework" "$stage/MNN.framework"
+  if [ "$platform" = device ]; then
+    mv "$tree/MNN.framework.dSYM" "$stage/MNN.framework.dSYM"
+  fi
+  if [ -e "$built/$platform" ] && ! is_cached "$platform"; then
+    rm -rf "$built/$platform"
+  fi
+  if is_cached "$platform"; then
+    rm -rf "$stage"
+  elif ! mv "$stage" "$built/$platform" 2>/dev/null; then
+    rm -rf "$stage"
+    is_cached "$platform"
+  fi
 }
 
 for platform in "${platforms[@]}"; do
-  [ -d "$built/$platform/MNN.framework" ] || build "$platform"
+  is_cached "$platform" || build "$platform"
 done
 
 # One framework for every platform built so far, written again only when that list changes.
 slices=()
 have=$key
 for platform in macos simulator device; do
-  [ -d "$built/$platform/MNN.framework" ] || continue
+  is_cached "$platform" || continue
   slices+=(-framework "$built/$platform/MNN.framework")
+  if [ "$platform" = device ]; then
+    slices+=(-debug-symbols "$(cd "$built/$platform" && pwd)/MNN.framework.dSYM")
+  fi
   have+=" $platform"
 done
 if [ "$(cat "$frameworks/built" 2>/dev/null)" != "$have" ]; then

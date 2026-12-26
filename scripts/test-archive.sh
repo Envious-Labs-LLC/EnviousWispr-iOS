@@ -15,7 +15,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/test-archive.sh [--archive <path>] [<path/to/EnviousWispr.xcarchive>]
 
-Runs baseline positive verification and 18 negative-case mutation tests (G1-G9)
+Runs baseline positive verification and 21 negative-case mutation tests (G1-G9)
 against disposable APFS clones (cp -c) of an existing EnviousWispr.xcarchive.
 
 Options:
@@ -395,6 +395,33 @@ with open(p, "wb") as f:
 PY
 }
 
+mutate_g5c() {
+  local _dir="$1"
+  local clone="$2"
+  local manifest="$clone/Products/Applications/EnviousWispr.app/PrivacyInfo.xcprivacy"
+  python3 - "$manifest" <<'PY'
+import plistlib, sys
+p = sys.argv[1]
+with open(p, "rb") as f:
+    data = plistlib.load(f)
+api_types = data.get("NSPrivacyAccessedAPITypes", [])
+found_user_defaults = False
+removed_ca92 = False
+for item in api_types:
+    if isinstance(item, dict) and item.get("NSPrivacyAccessedAPIType") == "NSPrivacyAccessedAPICategoryUserDefaults":
+        found_user_defaults = True
+        reasons = item.get("NSPrivacyAccessedAPITypeReasons", [])
+        if "CA92.1" not in reasons:
+            raise SystemExit("CA92.1 was not present in NSPrivacyAccessedAPICategoryUserDefaults")
+        item["NSPrivacyAccessedAPITypeReasons"] = [r for r in reasons if r != "CA92.1"]
+        removed_ca92 = True
+if not found_user_defaults or not removed_ca92:
+    raise SystemExit("NSPrivacyAccessedAPICategoryUserDefaults with CA92.1 was not present")
+with open(p, "wb") as f:
+    plistlib.dump(data, f, fmt=plistlib.FMT_XML)
+PY
+}
+
 mutate_g6a() {
   local _dir="$1"
   local clone="$2"
@@ -505,6 +532,19 @@ mutate_g9b() {
   cp -c -R "$clone/dSYMs/EnviousWisprKeyboard.appex.dSYM" "$clone/dSYMs/EnviousWispr.app.dSYM"
 }
 
+mutate_g9c() {
+  local _dir="$1"
+  local clone="$2"
+  rm -rf "$clone/dSYMs/MNN.framework.dSYM"
+}
+
+mutate_g9d() {
+  local _dir="$1"
+  local clone="$2"
+  rm -rf "$clone/dSYMs/MNN.framework.dSYM"
+  cp -c -R "$clone/dSYMs/EnviousWispr.app.dSYM" "$clone/dSYMs/MNN.framework.dSYM"
+}
+
 run_negative_case "G1"  "FAIL [G1]" mutate_g1
 run_negative_case "G2a" "FAIL [G2]" mutate_g2a
 run_negative_case "G2b" "FAIL [G2]" mutate_g2b
@@ -513,6 +553,7 @@ run_negative_case "G4a" "FAIL [G4]" mutate_g4a
 run_negative_case "G4b" "FAIL [G4]" mutate_g4b
 run_negative_case "G5a" "FAIL [G5]" mutate_g5a
 run_negative_case "G5b" "FAIL [G5]" mutate_g5b
+run_negative_case "G5c" "FAIL [G5]" mutate_g5c "CA92.1"
 run_negative_case "G6a" "FAIL [G6]" mutate_g6a
 run_negative_case "G6b" "FAIL [G6]" mutate_g6b
 run_negative_case "G6c" "FAIL [G6]" mutate_g6c
@@ -523,6 +564,8 @@ run_negative_case "G8b" "FAIL [G8]" mutate_g8b
 run_negative_case "G8c" "FAIL [G8]" mutate_g8c "G8 NOT VERIFIED: unsigned archive"
 run_negative_case "G9a" "FAIL [G9]" mutate_g9a
 run_negative_case "G9b" "FAIL [G9]" mutate_g9b
+run_negative_case "G9c" "FAIL [G9]" mutate_g9c "MNN.framework.dSYM"
+run_negative_case "G9d" "FAIL [G9]" mutate_g9d "MNN.framework UUID"
 
 echo ""
 echo "Archive gate tests: $passed_cases/$total_cases passed, $failed_cases failed."

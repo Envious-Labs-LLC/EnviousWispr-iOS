@@ -516,8 +516,6 @@ import Observation
     let locale = locale
     audio = Data()
     Task {
-      // Ready already, except for a recording tried again, left over or heard in another language.
-      async let ready: Void = cleanup.prepare(for: locale)
       let result: Result<Transcript, any Error>
       do {
         let heard = try await speech.transcribe(recording, locale: locale)
@@ -525,7 +523,6 @@ import Observation
       } catch {
         result = .failure(error)
       }
-      await ready
       // Unless the person cancelled and already speaks again.
       if !isRecording { cleanup.rest() }
       guard current == run else { return }

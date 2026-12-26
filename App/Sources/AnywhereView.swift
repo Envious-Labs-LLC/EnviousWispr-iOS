@@ -59,7 +59,7 @@ struct AnywhereView: View {
         "In Settings, tap Action Button.", "Swipe to Controls and tap the menu under it.",
         "Choose Dictate from EnviousWispr.",
       ])
-      tryIt("Then press and hold it to try.")
+      tryIt("Then press and hold it to try, and again to finish.")
     }
   }
 
@@ -72,7 +72,7 @@ struct AnywhereView: View {
           ? "Swipe up from the bottom of the screen." : "Swipe down from the top right corner.",
         "Tap the plus, then Add a Control.", "Find EnviousWispr and tap Dictate.",
       ])
-      tryIt("Then open Control Center and tap Dictate to try.")
+      tryIt("Then open Control Center and tap Dictate to try, and again to finish.")
     }
   }
 

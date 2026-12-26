@@ -4,8 +4,8 @@ import XCTest
 /// `-simulatorDictateAfter` presses as it and Control Center do.
 @MainActor final class AnywhereTests: XCTestCase {
   private let worked = "It works. You can do that in any app."
-  private let holdIt = "Then press and hold it to try."
-  private let tapIt = "Then open Control Center and tap Dictate to try."
+  private let holdIt = "Then press and hold it to try, and again to finish."
+  private let tapIt = "Then open Control Center and tap Dictate to try, and again to finish."
 
   func testThePageSaysWhenADictationFromOutsideHasArrived() {
     let app = XCUIApplication()

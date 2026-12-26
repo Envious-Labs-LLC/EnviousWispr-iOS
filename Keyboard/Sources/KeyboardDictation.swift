@@ -162,10 +162,11 @@ enum OutsideNote: Equatable {
     updateNote()
   }
 
-  /// Control Center, a call or the like covers the app being typed in, and so the field.
+  /// Control Center, a call or the like covers the app being typed in, and so the field. That ends
+  /// a recording, but not one that is still starting: then it can be iOS asking for the microphone.
   func appResigned(_ keyboard: KeyboardViewController) {
-    guard watched === keyboard else { return }
-    appIsActive = false
+    if watched === keyboard { appIsActive = false }
+    if session?.phase != .starting { left(keyboard) }
   }
 
   func appBecameActive(_ keyboard: KeyboardViewController) {
@@ -180,6 +181,7 @@ enum OutsideNote: Equatable {
 
   /// Another app, Home or the lock: nothing says the same box comes back.
   func appLeft(_ keyboard: KeyboardViewController) {
+    left(keyboard)
     guard watched === keyboard else { return }
     forgetOffer()
     appIsActive = false
@@ -513,6 +515,7 @@ enum OutsideNote: Equatable {
     session.deliver = { [weak self] in self?.typeIntoField($0) ?? false }
     session.startedListening = { [weak self] in self?.tapAsItListens() }
     session.hasRoomToRecord = { [weak self] in self?.hasRoomToRecord() ?? true }
+    session.isMicrophoneAllowed = { MicrophonePermission.isAllowed }
     self.microphone = microphone
     self.session = session
     // The person may dictate with the Action button while this keyboard is up.
@@ -554,16 +557,9 @@ enum OutsideNote: Equatable {
 
   /// iOS ends a keyboard that uses too much memory, even in the middle of a sentence.
   private func hasRoomToRecord() -> Bool {
-    if Self.hasMemoryLeft { return true }
+    if DictationSession.fits(inBytesLeft: os_proc_available_memory()) { return true }
     keyboard?.makeRoom()
-    return Self.hasMemoryLeft
-  }
-
-  /// A dictation may take 20 MB more than a keyboard at rest. iOS says 0 when it does not know,
-  /// as in the Simulator.
-  private static var hasMemoryLeft: Bool {
-    let left = os_proc_available_memory()
-    return left == 0 || left >= 20 << 20
+    return DictationSession.fits(inBytesLeft: os_proc_available_memory())
   }
 
   /// False when the field the recording began in is gone, or Undo is at work in it.

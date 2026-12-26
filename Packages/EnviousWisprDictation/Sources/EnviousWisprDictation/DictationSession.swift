@@ -82,6 +82,9 @@ import Observation
   @ObservationIgnored public var startedListening: (() -> Void)?
   /// Asked before the microphone opens. False when iOS would soon end this process for its memory.
   @ObservationIgnored public var hasRoomToRecord: () -> Bool = { true }
+  /// Asked when iOS refuses the microphone. True when the person has allowed it, so that it is only
+  /// refused in this process.
+  @ObservationIgnored public var isMicrophoneAllowed: () -> Bool = { false }
   /// Audio kept after a transcription failed, so the same words can be tried again.
   @ObservationIgnored public private(set) var unfinishedAudio: Data?
 
@@ -157,6 +160,12 @@ import Observation
     self.pause = pause
     microphone.onEvent = { [weak self] in self?.receive($0) }
   }
+
+  /// Whether a dictation fits in the memory iOS leaves this process, which is 0 when iOS does not
+  /// know, as in the Simulator. A dictation takes about 5 MB there. A keyboard at rest may have
+  /// little more, and one that iOS closes while it records loses no words, so only a certain end is
+  /// a reason to refuse.
+  public static func fits(inBytesLeft left: Int) -> Bool { left == 0 || left >= 5 << 20 }
 
   public var isRecording: Bool { phase.isRecording }
   /// Also in the moment after the person finished, while it still hears the last word.
@@ -486,7 +495,8 @@ import Observation
       guard isRecording || ending != nil else { return }
       // Whatever was already said is still worth turning into text.
       if audio.isEmpty {
-        fail(reason == "NotAllowedError" ? .microphoneRefused : .cannotRecord)
+        let isTheirs = reason == "NotAllowedError" && !isMicrophoneAllowed()
+        fail(isTheirs ? .microphoneRefused : .cannotRecord)
       } else {
         transcribe()
       }

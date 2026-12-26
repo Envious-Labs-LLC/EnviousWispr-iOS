@@ -480,6 +480,28 @@ import Testing
     #expect(session.phase == .failed(.microphoneRefused))
   }
 
+  /// iOS can keep the microphone from a keyboard whose app may use it.
+  @Test(arguments: [
+    ("NotAllowedError", false, DictationSession.Problem.microphoneRefused),
+    ("NotAllowedError", true, .cannotRecord),
+    ("NotReadableError", false, .cannotRecord),
+  ])
+  func asksForThePermissionOnlyWhenItIsMissing(
+    reason: String, isAllowed: Bool, problem: DictationSession.Problem
+  ) {
+    let session = session(FakeSpeech())
+    session.isMicrophoneAllowed = { isAllowed }
+    session.start(locale: english)
+    microphone.send(.failed(reason))
+    #expect(session.phase == .failed(problem))
+  }
+
+  /// A keyboard at rest takes 33 MB, and iOS may allow it no more than 50.
+  @Test(arguments: [(0, true), (17, true), (5, true), (4, false)])
+  func refusesOnlyWhenADictationCannotFit(megabytesLeft: Int, fits: Bool) {
+    #expect(DictationSession.fits(inBytesLeft: megabytesLeft << 20) == fits)
+  }
+
   @Test func withoutEnoughMemoryTheMicrophoneStaysOffUntilThereIsRoom() {
     let session = session(FakeSpeech())
     var hasRoom = false

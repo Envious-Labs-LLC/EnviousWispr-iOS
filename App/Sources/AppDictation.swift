@@ -102,6 +102,16 @@ import UniformTypeIdentifiers
       let moments = Observations { Moment(phase: session.phase, limit: session.timeLimit) }
       for await moment in moments { self?.show(moment) }
     }
+    // iOS asks for the microphone over the app, which is active again after the answer.
+    for name in [
+      UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification,
+    ] {
+      Task {
+        for await _ in NotificationCenter.default.notifications(named: name).map({ _ in }) {
+          MicrophonePermission.note(AVAudioApplication.shared.recordPermission == .granted)
+        }
+      }
+    }
     #if targetEnvironment(simulator)
       // As the Action button does, for a UI test: `-simulatorDictateAfter 8`, in seconds.
       let delay = UserDefaults.standard.integer(forKey: "simulatorDictateAfter")

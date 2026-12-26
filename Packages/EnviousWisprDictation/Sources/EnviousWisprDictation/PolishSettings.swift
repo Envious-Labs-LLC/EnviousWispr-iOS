@@ -22,10 +22,12 @@ public struct PolishSettings {
     nonmutating set { defaults.set(newValue?.rawValue, forKey: Self.providerKey) }
   }
 
-  /// Saved whole, so a choice outlives the list it was made from: nobody's model is swapped.
+  /// Nobody's model is swapped. One still on the list is sent with the list's settings of today,
+  /// which may have changed since it was chosen. One that left the list is as it was saved.
   public func model(for provider: CloudPolishProvider) -> CloudPolishModel? {
-    defaults.data(forKey: Self.modelKey(provider))
+    let saved = defaults.data(forKey: Self.modelKey(provider))
       .flatMap { try? JSONDecoder().decode(CloudPolishModel.self, from: $0) }
+    return CloudPolishModel.choices(for: provider).first { $0.id == saved?.id } ?? saved
   }
 
   public func choose(_ model: CloudPolishModel?, for provider: CloudPolishProvider) {

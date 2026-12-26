@@ -184,10 +184,13 @@ jobs:
           path: ~/Library/Caches/enviouswispr-ios/mnn/build
           key: ${{ steps.engine.outputs.cache-primary-key }}
       # For any simulator, so none has to start. The engine is built for Apple silicon only.
-      - name: Build the app, the keyboard and the UI tests
+      # The store pictures have a UI test target of their own: built here, never run.
+      - name: Build the app, the keyboard, the UI tests and the store pictures
         if: needs.changes.outputs.app != 'false'
         run: |
           tuist generate --no-open
-          xcodebuild -workspace EnviousWispr.xcworkspace -scheme EnviousWispr \
-            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
-            -derivedDataPath .derivedData -quiet build-for-testing
+          for scheme in EnviousWispr EnviousWisprAppStorePictures; do
+            xcodebuild -workspace EnviousWispr.xcworkspace -scheme "$scheme" \
+              -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
+              -derivedDataPath .derivedData -quiet build-for-testing
+          done

@@ -433,8 +433,11 @@ import XCTest
     // Not `appears`: the second also gives wrong words time to show, before the check for none.
     XCTAssertTrue(insert.waitForExistence(timeout: 5))
     XCTAssertFalse(typed.contains("Simulator recording"))
-    let lips = lipsPlace
-    eventually("the lips are beside the words that wait") { self.areLipsDrawn(in: lips) }
+    // The strip says which words Insert types. Words as long as these leave the lips no room.
+    let strip = app.staticTexts["status"]
+    eventually("the strip says the words that wait") {
+      strip.exists && strip.label.contains("Simulator recording")
+    }
     let before = typed
     insert.tap()
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }

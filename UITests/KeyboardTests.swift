@@ -320,9 +320,9 @@ import XCTest
   }
 
   private func allowMicrophone() {
-    let allow = app.buttons["Allow"]
-    guard allow.appears(within: 5) else { return }
-    allow.tap()
+    let next = app.buttons["Continue"]
+    guard next.appears(within: 5) else { return }
+    next.tap()
     let grant = springboard.alerts.buttons["Allow"].firstMatch
     // Not `appears`: a tap on a permission alert in its first moment does nothing.
     XCTAssertTrue(grant.waitForExistence(timeout: 10))

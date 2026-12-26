@@ -9,6 +9,8 @@ final class DictationStrip: UIView {
     /// What the cross does: end the dictation, or put the message away.
     var isBusy = false
     var offersInsert = false
+    /// False for a note about the app's dictation, which the cross cannot end.
+    var hasClose = true
     var language: LanguageSwitch?
     /// False for what VoiceOver has been told already.
     var isSpoken = true
@@ -98,6 +100,7 @@ final class DictationStrip: UIView {
     }
     close.accessibilityLabel =
       state.isBusy ? String(localized: "Cancel dictation") : String(localized: "Dismiss")
+    close.isHidden = !state.hasClose
     insert.isHidden = !state.offersInsert
     language.isHidden = state.language == nil
     // Set only when it changes: this runs several times a second while the keyboard listens.
@@ -112,9 +115,25 @@ extension DictationStrip.State {
   /// Nothing to say while dictation rests: the suggestions show.
   init?(
     phase: DictationSession.Phase, hasWaitingText: Bool, polishProblem: PolishProblem?,
-    timeLimit: DictationSession.TimeLimit?
+    timeLimit: DictationSession.TimeLimit?, outside: OutsideNote?
   ) {
     func limited(_ message: String) -> String { LimitWording.before(message, timeLimit) }
+    // What the app is doing now comes before what this keyboard has left to say.
+    switch (phase, outside) {
+    case (.idle, .some(let note)), (.failed, .some(let note)):
+      let message =
+        switch note {
+        case .dictating(dueHere: true):
+          String(localized: "Dictating. Your words will appear here")
+        case .dictating(dueHere: false):
+          String(localized: "Dictating. Your words will wait for Insert")
+        case .writing: String(localized: "Writing")
+        }
+      // Not spoken: the app's microphone would hear it.
+      self.init(message: message, isBusy: true, hasClose: false)
+      return
+    default: break
+    }
     switch phase {
     case .idle where hasWaitingText:
       self.init(

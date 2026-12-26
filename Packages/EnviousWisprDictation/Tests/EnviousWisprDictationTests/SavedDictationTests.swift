@@ -235,6 +235,67 @@ import Testing
     #expect(third.session.waitingText == nil)
   }
 
+  /// Words of a dictation in the app, which a keyboard may type by itself. Only theirs: what an
+  /// earlier keyboard left behind stays behind Insert.
+  @Test func theAppsWordsAreTypedOnceAndOnlyTheirRecordIsSettled() async throws {
+    let left = keyboard(.success("Kept."))
+    left.hasField = false
+    left.say()
+    left.finish()
+    #expect(await eventually { left.session.waitingText == "Kept." })
+    await left.saved()
+
+    let app = Keyboard(store(), [.success("From the app.")], owner: .app)
+    app.hasField = false
+    let pressed = Date()
+    app.say()
+    app.finish()
+    #expect(await eventually { app.session.waitingText != nil })
+    _ = app.session.leaveWaitingTextToTheKeyboard()
+    await app.saved()
+
+    let second = keyboard()
+    await second.session.recover()
+    let words = try #require(second.session.appWords)
+    #expect(words.startedAt >= pressed && words.startedAt <= Date())
+    var typed: [String] = []
+    let first = second.session.insertAppWords(words) { typed.append($0) }
+    let again = second.session.insertAppWords(words) { typed.append($0) }
+    #expect(first && !again)
+    #expect(typed == ["From the app."])
+    #expect(second.session.waitingText == "Kept.")
+    #expect(second.session.appWords == nil)
+    await second.saved()
+    #expect(try history() == ["From the app."])
+  }
+
+  /// A recording the app left is the keyboard's once taken up, so its words wait behind Insert.
+  @Test func wordsOfARecordingTheAppLeftAreNeverTheApps() async throws {
+    let app = Keyboard(store(), [], owner: .app)
+    app.say()
+    await app.saved()
+    let next = keyboard(.success("Cut off."))
+    #expect(await next.session.dictationOfTheApp() == nil, "it gives no sign of life")
+    await next.session.recover()
+    #expect(await eventually { next.session.waitingText == "Cut off." })
+    #expect(next.session.appWords == nil)
+  }
+
+  @Test func theKeyboardSeesTheAppDictatingUntilItsWordsAreThere() async throws {
+    let app = Keyboard(store(staleAfter: 60), [.success("Done.")], owner: .app)
+    app.hasField = false
+    let next = keyboard(staleAfter: 60)
+    #expect(await next.session.dictationOfTheApp() == nil)
+    app.say()
+    await app.saved()
+    let live = try #require(await next.session.dictationOfTheApp())
+    #expect(live.isRecording)
+    app.finish()
+    #expect(await eventually { app.session.waitingText != nil })
+    await app.saved()
+    #expect(await next.session.dictationOfTheApp() == nil)
+  }
+
   @Test(arguments: [true, false])
   func aRecordingCutOffIsTakenUpAfterTheDictationGoingOn(finishes: Bool) async throws {
     let first = keyboard()

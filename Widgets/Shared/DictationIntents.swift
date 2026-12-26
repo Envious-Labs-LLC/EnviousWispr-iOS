@@ -4,7 +4,7 @@ import AppIntents
 struct DictateIntent: AudioRecordingIntent, LiveActivityIntent {
   static let title: LocalizedStringResource = "Dictate"
   static let description = IntentDescription(
-    "Starts a dictation, or finishes the one you started. Your words go to the clipboard, and the EnviousWispr keyboard offers to insert them."
+    "Starts a dictation, or finishes the one you started. Your words go to the clipboard, and the EnviousWispr keyboard types them or offers to insert them."
   )
   static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 

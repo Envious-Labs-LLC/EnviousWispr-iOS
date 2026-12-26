@@ -53,14 +53,14 @@ import Testing
     let phone = try await Phone()
     phone.server.hold(Phone.big, after: Phone.part)
     await phone.download.start()
-    try await phone.download.reaches("part of the big file") { $0.received >= Phone.part }
+    try await phone.download.reaches("part of the big file") { $0.received >= Phone.someOfBig }
 
     await phone.download.pause()
     guard case .paused(let kept) = phone.download.state else {
       Issue.record("Not paused: \(phone.download.state)")
       return
     }
-    #expect(kept >= Phone.part)
+    #expect(kept >= Phone.someOfBig)
     #expect(phone.launchedAgain().state == .paused(received: kept))
 
     phone.server.letGo()
@@ -74,11 +74,9 @@ import Testing
     let phone = try await Phone()
     phone.server.hold(Phone.big, after: Phone.part)
     await phone.download.start()
-    // Every other file too, so that nothing is left for this downloader when the next one opens.
-    let others = phone.files.filter { $0.key != Phone.big }.reduce(0) { $0 + $1.value.count }
-    let all = Int64(Phone.part + others)
-    try await phone.download.reaches("all but the rest of the big file") { $0.received >= all }
+    try await phone.download.reaches("part of the big file") { $0.received >= Phone.someOfBig }
     await phone.download.pause()
+    phone.end()
 
     let later = phone.launchedAgain()
     await later.open()
@@ -96,7 +94,7 @@ import Testing
     let phone = try await Phone()
     phone.server.hold(Phone.big, after: Phone.part)
     await phone.download.start()
-    try await phone.download.reaches("part of the big file") { $0.received >= Phone.part }
+    try await phone.download.reaches("part of the big file") { $0.received >= Phone.someOfBig }
 
     phone.network.change(to: .cellular)
     try await phone.download.reaches("waiting for Wi-Fi") { $0.wait == .wifi }
@@ -262,7 +260,7 @@ import Testing
     let phone = try await Phone()
     phone.server.hold(Phone.big, after: Phone.part)
     await phone.download.start()
-    try await phone.download.reaches("part of the big file") { $0.received >= Phone.part }
+    try await phone.download.reaches("part of the big file") { $0.received >= Phone.someOfBig }
 
     await phone.download.remove()
 
@@ -288,6 +286,14 @@ import Testing
 @MainActor private final class Phone {
   nonisolated static let revision = "test-model-1"
   nonisolated static let big = "weights.bin"
+  /// Every file but the big one, one byte short of a megabyte in all.
+  private nonisolated static let others = [
+    "config.json": 254, "settings.json": 4138, "graph.bin": 40_000, "words.bin": 955_607,
+  ]
+  /// A count that shows only once some of the big file has arrived. A test cannot wait for more: the
+  /// download tells of its progress once a megabyte, and iOS may keep the last bytes of a file held
+  /// back to itself.
+  nonisolated static let someOfBig = 1_000_000
   /// Well inside the big file.
   nonisolated static let part = 1 << 20
 
@@ -301,10 +307,7 @@ import Testing
   private(set) var download: ModelDownload!
 
   init(on path: NetworkPath = NetworkPath(), freeSpace: Int64 = 1 << 40) async throws {
-    let sizes = [
-      "config.json": 254, "settings.json": 4138, "graph.bin": 40_000, Self.big: 3 << 20,
-      "words.bin": 200_000,
-    ]
+    let sizes = Self.others.merging([Self.big: 3 << 20]) { $1 }
     files = sizes.reduce(into: [:]) { files, file in
       files[file.key] = Data((0..<file.value).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
     }
@@ -332,6 +335,9 @@ import Testing
     try store.makePartFolder()
     if let marker { store.set(marker) }
   }
+
+  /// The app is ended: nothing of this download runs on beside the next one.
+  func end() { download = nil }
 
   /// A new app process over the same folder.
   func launchedAgain() -> ModelDownload {

@@ -11,8 +11,25 @@ import XCTest
   func openPage(_ name: String) {
     let link = buttons[name]
     XCTAssertTrue(link.appears(within: 20))
-    while !link.isHittable { swipeUp() }
+    bringOnScreen(link, named: name)
     link.tap()
+  }
+
+  /// Short drags toward `element`, 15 at most. A full swipe can throw the page past a row, and a
+  /// loop with no end then holds the Mac until the job is cut off. The drags stay above where a
+  /// keyboard would be, and the hold at the end keeps the page from coasting.
+  func bringOnScreen(_ element: XCUIElement, named name: String) {
+    for _ in 0..<15 {
+      if element.isHittable { return }
+      let isBelow = element.frame.midY > frame.midY
+      coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: isBelow ? 0.55 : 0.25))
+        .press(
+          forDuration: 0.05,
+          thenDragTo: coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: isBelow ? 0.25 : 0.55)),
+          withVelocity: .default, thenHoldForDuration: 0.1)
+    }
+    XCTAssertTrue(element.isHittable, "Could not bring \(name) on screen in 15 drags")
   }
 
   /// Back to the top of the first screen, where a fresh start would be, without the ten seconds a

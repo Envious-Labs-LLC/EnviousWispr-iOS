@@ -10,19 +10,17 @@ struct KeyboardMemory: Equatable {
   var inUse: Int
   /// The most in use at any reading.
   var mostInUse: Int
-  /// The least iOS said was left at any reading. 0 when it has never said, as in the Simulator.
-  var leastLeft: Int
-
-  /// Nil when iOS never said what is left.
-  var limit: Int? { leastLeft > 0 ? mostInUse + leastLeft : nil }
+  /// In use plus left, taken from one reading and never from two: iOS can change the limit while the
+  /// keyboard lives. The smallest that any reading gave. 0 when iOS has never said what is left.
+  var limit: Int
 
   /// What `earlier` readings say once this one is added. A keyboard that has not said it opened
   /// shows what it has in use now.
   static func adding(inUse: Int, left: Int, isOpening: Bool, to earlier: Self?) -> Self {
-    let least = [earlier?.leastLeft ?? 0, left].filter { $0 > 0 }.min() ?? 0
+    let limit = [earlier?.limit ?? 0, left > 0 ? inUse + left : 0].filter { $0 > 0 }.min() ?? 0
     return Self(
       inUse: isOpening ? inUse : earlier?.inUse ?? inUse,
-      mostInUse: max(earlier?.mostInUse ?? 0, inUse), leastLeft: least)
+      mostInUse: max(earlier?.mostInUse ?? 0, inUse), limit: limit)
   }
 
   private static let key = "keyboard.memory"
@@ -36,9 +34,9 @@ struct KeyboardMemory: Equatable {
   static var recorded: Self? {
     guard let saved = settings?.dictionary(forKey: key), saved["build"] as? String == build,
       let inUse = saved["inUse"] as? Int, let mostInUse = saved["mostInUse"] as? Int,
-      let leastLeft = saved["leastLeft"] as? Int
+      let limit = saved["limit"] as? Int
     else { return nil }
-    return Self(inUse: inUse, mostInUse: mostInUse, leastLeft: leastLeft)
+    return Self(inUse: inUse, mostInUse: mostInUse, limit: limit)
   }
 
   /// A moment after the keyboard has opened, once what opening it takes has been taken.
@@ -67,10 +65,8 @@ struct KeyboardMemory: Equatable {
       inUse: inUse, left: os_proc_available_memory(), isOpening: isOpening, to: earlier)
     guard now != earlier else { return }
     settings?.set(
-      [
-        "build": build, "inUse": now.inUse, "mostInUse": now.mostInUse,
-        "leastLeft": now.leastLeft,
-      ], forKey: key)
+      ["build": build, "inUse": now.inUse, "mostInUse": now.mostInUse, "limit": now.limit],
+      forKey: key)
   }
 
   /// What iOS counts against this process's limit.

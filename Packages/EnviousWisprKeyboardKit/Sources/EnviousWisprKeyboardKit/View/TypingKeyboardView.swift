@@ -281,13 +281,17 @@ extension TypingKeyboardView {
 
   /// Types text that did not come from the keys, such as dictation, and never into the emoji
   /// search. `text` makes it from what is before the cursor, so the two can be joined with a space.
-  public func insert(_ text: (_ before: String?) -> String) {
+  /// `spacing` says whether a space goes before the next text typed after it.
+  public func insert(
+    _ text: (_ before: String?) -> String,
+    spacing: @escaping (_ next: String, _ before: String?) -> Bool
+  ) {
     routedTarget.document.withCachedContext {
       if routedTarget.isSearching {
         let document = routedTarget.document
         document.insertText(text(document.documentContextBeforeInput))
       } else {
-        engine.insertFromHost(text)
+        engine.insertFromHost(text, spacing: spacing)
       }
     }
   }

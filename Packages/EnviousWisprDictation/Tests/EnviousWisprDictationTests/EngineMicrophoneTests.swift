@@ -15,7 +15,7 @@ import Testing
   /// How much has been heard.
   var seconds: Double {
     events.reduce(0) {
-      if case .audio(let audio, _) = $1 {
+      if case .audio(let audio) = $1 {
         $0 + SpeechAudio.duration(ofBytes: audio.count)
       } else {
         $0
@@ -44,8 +44,10 @@ import Testing
     try await until { self.ending != nil }
     #expect(ending == .stopped)
     #expect(seconds >= played - 0.01 && seconds < played + 0.5, "\(seconds) of \(played)")
-    guard case .audio(_, let level) = events[1] else { return #expect(Bool(false)) }
-    #expect(level > 0.4 && level < 0.6, "the tone is half as loud as it can be: \(level)")
+    guard case .audio(let block) = events[1] else { return #expect(Bool(false)) }
+    let heard = tone(in: block)
+    #expect(abs(heard.frequency - 1_000) < 30, "\(heard.frequency) Hz")
+    #expect(abs(heard.amplitude - 0.5) < 0.05, "half as loud as it can be: \(heard.amplitude)")
     #expect(session.isOpen == false)
   }
 

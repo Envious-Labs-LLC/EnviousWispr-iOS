@@ -10,6 +10,7 @@ final class KeyboardKeyPlaneView: UIView {
     didSet {
       guard palette != oldValue else { return }
       swipe?.trail.palette = palette
+      spaceName?.textColor = palette.spaceNameInk
       setNeedsDisplay()
     }
   }
@@ -28,6 +29,8 @@ final class KeyboardKeyPlaneView: UIView {
   }
   /// A key just let go whose pop-up is still up: drawn held a moment longer, with it.
   var lingeringKind: KeyKind? { didSet { if lingeringKind != oldValue { invalidateChanges() } } }
+  /// The keyboard's name, on the space bar for a moment as it comes up.
+  private(set) var spaceName: SpaceBarName?
   /// Called on every key going down, for clicks and haptics.
   var onKeyDown: ((KeyKind) -> Void)?
   /// Called when long-press accents open.
@@ -763,6 +766,7 @@ final class KeyboardKeyPlaneView: UIView {
   // One finger's samples, from UIKit or a test.
 
   func began(id: Int, sample: TouchSample) {
+    dropSpaceName()
     engine.target.withCachedContext {
       // A second finger on the trackpad types nothing.
       if engine.isTrackpadActive { return }
@@ -880,6 +884,7 @@ final class KeyboardKeyPlaneView: UIView {
   /// Invalidates only the keys whose visual state changed when layout, layer, casing, shift
   /// and trackpad state are unchanged, avoiding 35-key full-plane CoreGraphics redraws on taps.
   func invalidateChanges() {
+    placeSpaceName()
     let layout = engine.layout
     let hideGlyphs = engine.isTrackpadActive
     guard layer.contents != nil,
@@ -917,6 +922,43 @@ final class KeyboardKeyPlaneView: UIView {
       endGlyphFade(at: engine.isTrackpadActive ? 0 : 1)
       keyElements.removeAll()
     }
+  }
+
+  func showSpaceName() {
+    dropSpaceName()
+    let name = SpaceBarName()
+    name.textColor = palette.spaceNameInk
+    addSubview(name)
+    spaceName = name
+    placeSpaceName()
+  }
+
+  /// Once the keyboard is up. With Reduce Motion it goes without a fade.
+  func fadeSpaceName() {
+    guard let name = spaceName else { return }
+    if UIAccessibility.isReduceMotionEnabled {
+      DispatchQueue.main.asyncAfter(deadline: .now() + SpaceBarName.hold) { [weak self] in
+        if self?.spaceName === name { self?.dropSpaceName() }
+      }
+      return
+    }
+    // Core Animation's own: nothing runs on the main thread while it waits or fades.
+    UIView.animate(
+      withDuration: SpaceBarName.fade, delay: SpaceBarName.hold, options: [.allowUserInteraction]
+    ) {
+      name.alpha = 0
+    } completion: { [weak self] isDone in
+      if isDone, self?.spaceName === name { self?.dropSpaceName() }
+    }
+  }
+
+  func dropSpaceName() {
+    spaceName?.removeFromSuperview()
+    spaceName = nil
+  }
+
+  private func placeSpaceName() {
+    spaceName?.place(on: engine.layout.key(.space)?.frame)
   }
 
   func releaseBacking() {

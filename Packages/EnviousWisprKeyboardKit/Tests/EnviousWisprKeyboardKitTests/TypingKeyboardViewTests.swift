@@ -276,6 +276,77 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertFalse(view.microphone.accessibilityTraits.contains(.notEnabled))
   }
 
+  // MARK: The name on the space bar
+
+  /// As the keyboard comes up, as Apple's names its language there. A window without a scene, as
+  /// there is no app here; its own initializers are deprecated.
+  private func comingUp(_ view: TypingKeyboardView) -> UIWindow {
+    let window = (UIWindow.self as NSObject.Type).init() as! UIWindow
+    window.addSubview(view)
+    view.layoutIfNeeded()
+    view.appeared()
+    return window
+  }
+
+  private func shownName(in view: TypingKeyboardView) -> SpaceBarName? {
+    view.plane.spaceName.flatMap { $0.isHidden || $0.superview == nil ? nil : $0 }
+  }
+
+  func testTheSpaceBarSaysWhichKeyboardThisIsUntilAKeyIsPressed() throws {
+    let view = makeKeyboard(FixtureTextTarget())
+    let window = comingUp(view)
+    let name = try XCTUnwrap(shownName(in: view))
+    XCTAssertEqual(name.text, "EnviousWispr")
+    XCTAssertEqual(name.frame, try XCTUnwrap(view.engine.layout.key(.space)).frame)
+    XCTAssertFalse(name.isAccessibilityElement)
+    XCTAssertEqual(element(.space, in: view)?.accessibilityLabel, "Space")
+    try press(.character("a"), in: view)
+    XCTAssertNil(view.plane.spaceName)
+    // A field change does not bring it back, the keyboard coming up again does.
+    view.fieldChanged()
+    view.layoutIfNeeded()
+    XCTAssertNil(view.plane.spaceName)
+    view.disappeared()
+    view.appeared()
+    XCTAssertNotNil(shownName(in: view))
+    withExtendedLifetime(window) {}
+  }
+
+  /// iPhone SE and the minis are 375 pt wide; with the globe and the emoji key beside it the bar is
+  /// at its narrowest there.
+  func testTheNameFitsTheSpaceBarOrIsNotShown() throws {
+    let types: [UIKeyboardType] = [.default, .emailAddress, .URL, .twitter, .webSearch]
+    for width in [375.0, 402.0] {
+      for type in types {
+        let target = FixtureTextTarget()
+        target.keyboardType = type
+        let view = makeKeyboard(target)
+        view.frame.size.width = width
+        let window = comingUp(view)
+        view.engine.showsGlobe = true
+        view.plane.invalidateChanges()
+        XCTAssertNotNil(view.engine.layout.key(.globe))
+        let space = try XCTUnwrap(view.engine.layout.key(.space)).frame
+        if let name = shownName(in: view) {
+          let needed = name.intrinsicContentSize.width
+          XCTAssertLessThanOrEqual(needed, space.width, "never cut off: \(width) \(type.rawValue)")
+          XCTAssertGreaterThanOrEqual(name.font.pointSize, 12, "\(width) \(type.rawValue)")
+        }
+        withExtendedLifetime(window) {}
+      }
+    }
+    // A bar too narrow even for the smaller letters, and a page with no space bar.
+    let name = SpaceBarName()
+    name.place(on: CGRect(x: 0, y: 0, width: 80, height: 42))
+    XCTAssertTrue(name.isHidden)
+    let number = FixtureTextTarget()
+    number.keyboardType = .numberPad
+    let pad = makeKeyboard(number)
+    let window = comingUp(pad)
+    XCTAssertNil(shownName(in: pad))
+    withExtendedLifetime(window) {}
+  }
+
   // MARK: Strip
 
   func testTheHostsViewTakesTheSuggestionsPlace() {

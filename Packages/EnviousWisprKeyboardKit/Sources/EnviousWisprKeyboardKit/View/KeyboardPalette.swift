@@ -97,6 +97,9 @@ struct KeyboardPalette: Equatable {
   /// An off return key's glyph: barely there (10% of the label colour on Apple's, light or dark).
   var returnDisabledInk: UIColor { keyText.withAlphaComponent(0.1) }
 
+  /// The keyboard's name on the space bar, in the grey Apple's writes its language there.
+  var spaceNameInk: UIColor { textMuted }
+
   static let cornerRadius: CGFloat = 8.5
 }
 

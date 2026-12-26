@@ -17,7 +17,7 @@ while IFS= read -r file || [[ -n $file ]]; do
       shared=true app=true
       ;;
     Packages/EnviousWisprCore/Tests/*) shared=true ;;
-    # The typing check runs tests of both these packages in the Simulator.
+    # scripts/test-keyboard-kit.sh runs tests of both these packages in the Simulator.
     Packages/EnviousWisprDictation/Tests/* | Packages/EnviousWisprKeyboardKit/Tests/*)
       shared=true keys=true
       ;;

@@ -3,10 +3,12 @@
 # the keyboard records in, on a simulator of their own, which is deleted afterwards. Results land in
 # build/keyboard-kit-tests.xcresult and build/recorder-tests.xcresult.
 # Usage: test-keyboard-kit.sh [model]
-#        test-keyboard-kit.sh --on-mac
+#        test-keyboard-kit.sh --on-mac [autocorrect|others]
 # --on-mac is what GitHub runs, where starting a simulator takes too long: the typing keyboard's
 # tests built as an iPhone app for the Mac. It leaves out what needs the simulator, one test of how
-# an emoji is drawn and the recording page's tests, which run without it before a merge.
+# an emoji is drawn and the recording page's tests, which run without it before a merge. GitHub runs
+# it as two halves on two Macs, each in under 5 minutes: the autocorrect engine's tests, and all
+# the others.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/xcode-env.sh
@@ -20,10 +22,20 @@ run() {
 rm -rf build/keyboard-kit-tests.xcresult build/recorder-tests.xcresult
 if [[ ${1:-} == --on-mac ]]; then
   destination="platform=macOS,variant=Mac Catalyst"
-  # Optimized, or GitHub's Macs take over 3 minutes to run these tests.
+  autocorrect=EnviousWisprKeyboardKitTests/AutocorrectEngineTests
+  emoji=EnviousWisprKeyboardKitTests/EmojiSuggesterTests/testAnEmojiCellDrawsItsEmojiWhereALabelDid
+  # "others" leaves tests out by name, so a new test is in it without a change here.
+  case ${2:-} in
+    autocorrect) pick=("-only-testing:$autocorrect") ;;
+    others) pick=("-skip-testing:$autocorrect" "-skip-testing:$emoji") ;;
+    "") pick=("-skip-testing:$emoji") ;;
+    *)
+      echo "usage: test-keyboard-kit.sh --on-mac [autocorrect|others]" >&2
+      exit 2
+      ;;
+  esac
   run EnviousWisprKeyboardKit -resultBundlePath "$root/build/keyboard-kit-tests.xcresult" \
-    -skip-testing:EnviousWisprKeyboardKitTests/EmojiSuggesterTests/testAnEmojiCellDrawsItsEmojiWhereALabelDid \
-    SWIFT_OPTIMIZATION_LEVEL=-O ENABLE_TESTABILITY=YES test
+    "${pick[@]}" test
   exit
 fi
 model="${1:-iPhone 17}"

@@ -100,9 +100,14 @@ jobs:
         run: scripts/test-packages.sh
 
   # The keyboard package needs UIKit, which the Mac has when built as an iPhone app for the Mac.
+  # Two Macs: on one, its tests take more than 5 minutes.
   keys:
     name: Typing keys
     needs: changes
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [autocorrect, others]
     # Only the exact word false skips the work, so a failed "What changed" runs it.
     if: ${{ !cancelled() }}
     runs-on: ${{ needs.changes.outputs.keys == 'false' && 'ubuntu-latest' || 'xcode-27' }}
@@ -127,12 +132,12 @@ jobs:
           xcode-version: '27.2'
       - name: Test the typing keys
         if: needs.changes.outputs.keys != 'false'
-        run: scripts/test-keyboard-kit.sh --on-mac
+        run: scripts/test-keyboard-kit.sh --on-mac ${{ matrix.part }}
       - name: Keep the results of a failed run
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: typing-keys-tests
+          name: typing-keys-${{ matrix.part }}-tests
           path: build/keyboard-kit-tests.xcresult
           if-no-files-found: ignore
           retention-days: 7

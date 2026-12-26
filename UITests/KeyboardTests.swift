@@ -391,7 +391,10 @@ import XCTest
         practice.tap()
         continue
       }
-      XCTAssertTrue(next.appears(within: 10))
+      // The message says whether iOS shows a keyboard that XCTest does not see, or none at all.
+      XCTAssertTrue(
+        next.appears(within: 10),
+        "No keyboard to change. Microphone drawn: \(isMicrophoneDrawn)\n\(app.debugDescription)")
       next.press(forDuration: 1.5)
       if choice.appears(within: 5) { choice.tap() } else if tip.exists { tip.tap() }
     }

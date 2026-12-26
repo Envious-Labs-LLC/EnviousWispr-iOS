@@ -112,6 +112,12 @@ struct EG1Folders: Sendable {
       at: prepared(for: model).appending(path: Self.failedMark))
   }
 
+  /// For a person who tries again: a copy that failed is made once more.
+  func forgetFailure(for model: URL) {
+    try? FileManager.default.removeItem(
+      at: prepared(for: model).appending(path: Self.failedMark))
+  }
+
   /// For a copy that no longer loads, so that it is made again.
   func unmark(for model: URL) {
     try? FileManager.default.removeItem(

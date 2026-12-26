@@ -88,7 +88,7 @@ struct LanguageView: View {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 4) {
           Text(verbatim: locale.nameInApp).foregroundStyle(Color(Palette.text))
-          state(of: locale)
+          if languages.hasRead { state(of: locale) }
         }
         Spacer(minLength: 0)
         ChoiceMark(isChosen: isCurrent)

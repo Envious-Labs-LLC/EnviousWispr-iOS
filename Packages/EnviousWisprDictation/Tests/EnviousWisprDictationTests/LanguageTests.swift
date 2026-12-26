@@ -204,6 +204,48 @@ private final class FakeLanguages: SpeechLanguageSource {
     #expect(!list.canRemove)
   }
 
+  /// Apple can take seconds to answer after a start, and the page was empty until then.
+  @Test func showsWhatWasPickedBeforeAppleAnswersAndLetsItGo() async {
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(german)
+    let list = list(FakeLanguages())
+    #expect(!list.hasRead)
+    #expect(list.yours.map(\.bcp47) == ["en-US", "es-ES", "de-DE"])
+    #expect(list.current.bcp47 == "de-DE")
+    await list.remove(german)
+    #expect(list.hasRead)
+    #expect(list.yours.map(\.bcp47) == ["en-US", "es-ES"])
+  }
+
+  @Test func aPickIsHeardAtOnceBeforeAppleAnswers() async {
+    saved.choice().use(spanish, beside: english)
+    let source = FakeLanguages(downloaded: [english, spanish])
+    let list = list(source)
+    #expect(await list.use(english))
+    #expect(saved.choice().current.bcp47 == "en-US")
+    #expect(source.downloads.isEmpty)
+  }
+
+  /// Apple hears Canadian English as another English here.
+  @Test func theLastPickCanGoBeforeAppleAnswers() async {
+    saved.choice().use(spanish, beside: english)
+    let list = list(FakeLanguages(), iPhone: Locale(identifier: "en-CA"))
+    await list.remove(spanish)
+    #expect(list.yours.map(\.bcp47) == ["en-US"])
+    #expect(saved.choice().languages.isEmpty, "it follows the iPhone again")
+  }
+
+  /// The app was closed after a removal, before Apple had named the iPhone's language.
+  @Test func theIPhonesLanguageAloneIsNoLongerAPickAfterAStart() async {
+    saved.choice().add(english)
+    let list = list(FakeLanguages())
+    await list.refresh()
+    #expect(saved.choice().languages.isEmpty)
+    #expect(list.yours.map(\.bcp47) == ["en-US"])
+    #expect(!list.canRemove)
+  }
+
   @Test func asksToDownloadTheIPhonesLanguage() async {
     let source = FakeLanguages()
     let list = list(source, iPhone: spanish)

@@ -198,7 +198,8 @@ private final class SuggestionButton: UIControl {
     let isRevert = suggestion?.kind == .revert
     let isFilled = suggestion != nil || isUndo
     let showsPill = (suggestion?.isBubbled ?? false) || (isFilled && isHighlighted)
-    let ink = isUndo ? palette.accent : showsPill ? palette.stripPillText : palette.stripText
+    // Pressed, Undo is written as the words are: the accent is hard to read on the fill.
+    let ink = showsPill ? palette.stripPillText : isUndo ? palette.accent : palette.stripText
     isUserInteractionEnabled = isFilled
     isAccessibilityElement = isFilled
     accessibilityLabel =

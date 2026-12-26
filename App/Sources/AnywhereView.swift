@@ -11,7 +11,7 @@ struct AnywhereView: View {
         VStack(spacing: 14) {
           if dictation.hasWorkedFromOutside { worked }
           Text(
-            "Start talking in the app you are in. With our keyboard open, your words are typed at the end of your text. If the cursor is elsewhere, or you type or close the keyboard meanwhile, they wait behind Insert, and on the clipboard."
+            "Start talking in the app you are in. With our keyboard open and the cursor at the end of your text, your words are usually typed there. If not, they wait behind Insert, and on the clipboard."
           )
           .foregroundStyle(Color(Palette.secondaryText))
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -59,7 +59,7 @@ struct AnywhereView: View {
         "In Settings, tap Action Button.", "Swipe to Controls and tap the menu under it.",
         "Choose Dictate from EnviousWispr.",
       ])
-      tryIt
+      tryIt("Then press and hold it to try.")
     }
   }
 
@@ -72,7 +72,7 @@ struct AnywhereView: View {
           ? "Swipe up from the bottom of the screen." : "Swipe down from the top right corner.",
         "Tap the plus, then Add a Control.", "Find EnviousWispr and tap Dictate.",
       ])
-      tryIt
+      tryIt("Then open Control Center and tap Dictate to try.")
     }
   }
 
@@ -83,11 +83,12 @@ struct AnywhereView: View {
       .accessibilityAddTraits(.isHeader)
   }
 
-  @ViewBuilder private var tryIt: some View {
+  /// Words to read, not to tap: nothing on this page starts a dictation.
+  @ViewBuilder private func tryIt(_ words: LocalizedStringKey) -> some View {
     if !dictation.hasWorkedFromOutside {
-      Text("Try it now.")
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(Color(Palette.accent))
+      Text(words)
+        .font(.subheadline)
+        .foregroundStyle(Color(Palette.secondaryText))
         .padding(.top, 4)
     }
   }
@@ -109,8 +110,9 @@ private struct Steps: View {
     VStack(alignment: .leading, spacing: 12) {
       ForEach(steps.indices, id: \.self) { index in
         row {
+          // Digits of one width, so that every step starts at the same place.
           Text(verbatim: "\(index + 1)")
-            .font(.subheadline.bold())
+            .font(.subheadline.bold().monospacedDigit())
             .foregroundStyle(Color(Palette.accent))
           Text(steps[index])
         }
@@ -151,6 +153,8 @@ private struct ActionButtonDrawing: View {
 
 /// A corner of Control Center with our microphone picked out.
 private struct ControlCenterDrawing: View {
+  @Environment(\.colorScheme) private var colorScheme
+
   var body: some View {
     HStack(spacing: 14) {
       other("airplane")
@@ -171,6 +175,12 @@ private struct ControlCenterDrawing: View {
         startPoint: .top, endPoint: .bottom),
       in: .rect(cornerRadius: 18, style: .continuous)
     )
+    // In dark the card behind has nearly the same colour, so the panel has an edge of its own.
+    .overlay {
+      if colorScheme == .dark {
+        RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.12))
+      }
+    }
     .accessibilityHidden(true)
   }
 

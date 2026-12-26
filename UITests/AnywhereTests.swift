@@ -4,7 +4,8 @@ import XCTest
 /// `-simulatorDictateAfter` presses as it and Control Center do.
 @MainActor final class AnywhereTests: XCTestCase {
   private let worked = "It works. You can do that in any app."
-  private let tryIt = "Try it now."
+  private let holdIt = "Then press and hold it to try."
+  private let tapIt = "Then open Control Center and tap Dictate to try."
 
   func testThePageSaysWhenADictationFromOutsideHasArrived() {
     let app = XCUIApplication()
@@ -13,7 +14,8 @@ import XCTest
     app.finishDictating()
     app.openAnywhere()
     // The app's own button does not count.
-    XCTAssertTrue(app.staticTexts[tryIt].firstMatch.appears(within: 10))
+    XCTAssertTrue(app.staticTexts[holdIt].appears(within: 10))
+    XCTAssertTrue(app.staticTexts[tapIt].exists)
     XCTAssertFalse(app.staticTexts[worked].exists)
 
     app.launchArguments = ["-simulatorDictateAfter", "20"]
@@ -22,7 +24,8 @@ import XCTest
     XCTAssertTrue(app.buttons["Finish"].appears(within: 40))
     app.finishDictating()
     XCTAssertTrue(app.staticTexts[worked].appears(within: 10))
-    XCTAssertFalse(app.staticTexts[tryIt].exists)
+    XCTAssertFalse(app.staticTexts[holdIt].exists)
+    XCTAssertFalse(app.staticTexts[tapIt].exists)
   }
 
   func testAnSEIsToldOnlyAboutControlCenter() {

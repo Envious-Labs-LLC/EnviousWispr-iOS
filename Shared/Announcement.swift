@@ -6,6 +6,8 @@ import notify
 enum Announcement: String {
   /// The app has words for the keyboard.
   case wordsWaiting = "words-waiting"
+  /// The keyboard has typed the words that were waiting.
+  case wordsInserted = "words-inserted"
   case keyboardIsReady = "keyboard-ready"
   /// The button beside "Listening" chose another language.
   case languageChosen = "language-chosen"

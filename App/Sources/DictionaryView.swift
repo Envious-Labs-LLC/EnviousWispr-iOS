@@ -84,8 +84,9 @@ struct DictionaryView: View {
     .listRowBackground(Color(Palette.surface))
   }
 
-  /// The field stays open, because names seldom come alone.
+  /// The field stays open, because names seldom come alone. With nothing in it, done closes it.
   private func add() {
+    guard !newWord.allSatisfy(\.isWhitespace) else { return }
     if words.add(newWord) { newWord = "" }
     isAdding = true
   }

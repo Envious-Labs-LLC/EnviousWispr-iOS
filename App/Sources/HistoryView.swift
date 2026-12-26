@@ -10,6 +10,8 @@ struct HistoryView: View {
     cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher)
   @State private var search = ""
   @State private var isDeletingAll = false
+  /// The one whose row in the list asks whether it should go.
+  @State private var asking: UUID?
   @State private var couldNotDelete = false
 
   var body: some View {
@@ -23,8 +25,14 @@ struct HistoryView: View {
             } label: {
               PastDictationRow(item: item)
             }
+            // No destructive role: that takes the row away before the question is answered.
+            .swipeActions {
+              Button("Delete", systemImage: "trash") { asking = item.id }.tint(.red)
+            }
+            .asksBeforeDeleting(
+              Binding(get: { asking == item.id }, set: { if !$0 { asking = nil } })
+            ) { delete([item.id]) }
           }
-          .onDelete { rows in delete(rows.map { day[$0].id }) }
         } header: {
           if let date = day.first?.record.createdAt { Text(Self.day.string(from: date)).quiet() }
         }
@@ -138,6 +146,7 @@ private struct PastDictationView: View {
   @Environment(\.dismiss) private var dismiss
   /// The words last copied, so that the button is ready again once they change.
   @State private var copied: String?
+  @State private var isDeleting = false
   @State private var note: String? {
     didSet { if let note { UIAccessibility.announce(note) } }
   }
@@ -146,17 +155,18 @@ private struct PastDictationView: View {
     Form {
       if let item = past.all?.first(where: { $0.id == id }) {
         if item.isWritten { words(of: item) } else { recording(of: item) }
-        Button("Delete", role: .destructive) {
-          Task {
-            if await past.delete([id]) {
-              dismiss()
-            } else {
-              note = String(localized: "That could not be deleted. Your iPhone may be full.")
+        Button("Delete", role: .destructive) { isDeleting = true }
+          .asksBeforeDeleting($isDeleting) {
+            Task {
+              if await past.delete([id]) {
+                dismiss()
+              } else {
+                note = String(localized: "That could not be deleted. Your iPhone may be full.")
+              }
             }
           }
-        }
-        .foregroundStyle(Color(Palette.problem))
-        .listRowBackground(Color(Palette.surface))
+          .foregroundStyle(Color(Palette.problem))
+          .listRowBackground(Color(Palette.surface))
       }
     }
     .scrollContentBackground(.hidden)
@@ -247,6 +257,19 @@ private struct PastDictationView: View {
       String(localized: "Download your speech language on the first page, then try again.")
     case .speech(.languageNotSupported): DictationSession.Problem.languageNotSupported.explanation
     case .speech: String(localized: "That did not work.")
+    }
+  }
+}
+
+extension View {
+  /// Deleting one dictation cannot be undone either, so its page and its row ask first.
+  fileprivate func asksBeforeDeleting(
+    _ isAsking: Binding<Bool>, delete: @escaping @MainActor () -> Void
+  ) -> some View {
+    confirmationDialog(
+      "Delete this dictation from this iPhone?", isPresented: isAsking, titleVisibility: .visible
+    ) {
+      Button("Delete", role: .destructive, action: delete)
     }
   }
 }

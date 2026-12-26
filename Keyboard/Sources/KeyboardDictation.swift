@@ -104,7 +104,10 @@ import os
   }
 
   func insertWaitingText(in keyboard: KeyboardViewController) {
-    session?.insertWaitingText { keyboard.insert($0) }
+    session?.insertWaitingText {
+      keyboard.insert($0)
+      Announcement.wordsInserted.post()
+    }
   }
 
   private func prepareToRecord(in view: UIView) {

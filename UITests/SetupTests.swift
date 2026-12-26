@@ -69,6 +69,23 @@ import XCTest
     XCTAssertTrue(words.firstMatch.appears(within: 20))
   }
 
+  /// The limit is five minutes. Here the Simulator's clock for it is shortened, so the warning and
+  /// the stop come within seconds. The sentences are the real ones.
+  func testTheEndIsAnnouncedAndTheLimitIsSaidWithTheWords() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-simulatorLongest", "25", "-simulatorWarning", "22"]
+    reopen(app)
+    app.scrollViews.buttons["Dictate"].tap()
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let allow = springboard.alerts.buttons["Allow"].firstMatch
+    // Not `appears`: a tap on a permission alert in its first moment does nothing.
+    if allow.waitForExistence(timeout: 5) { allow.tap() }
+    XCTAssertTrue(app.staticTexts["Less than a minute left"].appears(within: 20))
+    let reached = app.staticTexts["5-minute limit reached. Copied to the clipboard."]
+    XCTAssertTrue(reached.appears(within: 60))
+    XCTAssertTrue(app.staticTexts["dictated words"].label.hasPrefix("Simulator recording, "))
+  }
+
   func testADownloadThatFailsSaysWhyAndWorksWhenTriedAgain() {
     let app = XCUIApplication()
     app.launchArguments = ["-simulatorDownload", "offline"]

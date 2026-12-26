@@ -35,10 +35,12 @@ extension DictationSession {
     Announcement.languageChosen.post()
   }
 
-  convenience init(microphone: any Microphone, owner: DictationActorKind) {
+  convenience init(
+    microphone: any Microphone, owner: DictationActorKind, limits: Limits = Limits()
+  ) {
     self.init(
       microphone: microphone, speech: DictationSetup.speech, cleanup: DictationSetup.cleanup,
       polisher: DictationSetup.polisher,
-      journal: DictationJournal(appGroup: appGroup, owner: owner))
+      journal: DictationJournal(appGroup: appGroup, owner: owner), limits: limits)
   }
 }

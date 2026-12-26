@@ -21,6 +21,7 @@ struct HelpView: View {
 
   var body: some View {
     Form {
+      anywhere
       troubles
       privacy
       writing
@@ -49,7 +50,7 @@ struct HelpView: View {
       topic("The microphone key does nothing", symbol: "mic.slash", opensSettings: true) {
         Text("Tap it and read the line above the keys.")
         Text(
-          "If it asks for Full Access, turn on Allow Full Access in Settings. If it asks for the microphone or your language, open EnviousWispr and finish that step on its first page."
+          "If it asks for Full Access, turn on Allow Full Access in Settings. If it asks for the microphone, open EnviousWispr and tap Dictate. If it asks for your language, finish that step on the first page."
         )
         Text(
           "If it still cannot record, tap Dictate on that page. Your words are copied, ready to paste."
@@ -57,6 +58,18 @@ struct HelpView: View {
       }
     } header: {
       Text("If something goes wrong").quiet()
+    }
+    .listRowBackground(Color(Palette.surface))
+  }
+
+  /// Nothing is wrong there, so it stands on its own above the troubles.
+  private var anywhere: some View {
+    Section {
+      NavigationLink {
+        AnywhereView()
+      } label: {
+        HelpRow(symbol: "switch.2", title: "Dictate from anywhere")
+      }
     }
     .listRowBackground(Color(Palette.surface))
   }

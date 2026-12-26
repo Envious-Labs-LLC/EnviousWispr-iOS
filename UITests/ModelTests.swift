@@ -53,7 +53,7 @@ import XCTest
     // It is still on at the next launch.
     openPage(Self.offered)
     XCTAssertTrue(isOn.appears(within: 10))
-    try app.performAccessibilityAudit(
+    try app.audit(
       for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
     reach(app.buttons["EG-1 license"]).tap()
     XCTAssertTrue(app.staticTexts["EG-1"].appears(within: 10))

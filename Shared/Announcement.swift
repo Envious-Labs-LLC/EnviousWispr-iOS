@@ -10,7 +10,13 @@ enum Announcement: String {
   case dictationChanged = "dictation-changed"
   /// The keyboard has typed words that the app made.
   case wordsInserted = "words-inserted"
+  /// The keyboard has typed dictated words into a field, whoever made them.
+  case wordsTyped = "words-typed"
   case keyboardIsReady = "keyboard-ready"
+  /// The keyboard's own microphone is busy, from the tap until the words are written.
+  case keyboardIsDictating = "keyboard-dictating"
+  /// The keyboard's own microphone waits for a tap.
+  case keyboardIsNotDictating = "keyboard-not-dictating"
   /// The button beside "Listening" chose another language.
   case languageChosen = "language-chosen"
   /// The keyboard asked something of the app's dictation.
@@ -26,5 +32,15 @@ enum Announcement: String {
   func whenPosted(_ act: @escaping @MainActor () -> Void) {
     var token: Int32 = 0
     notify_register_dispatch(name, &token, .main) { _ in MainActor.assumeIsolated(act) }
+  }
+
+  /// Each time it is posted, until the task that reads them ends. For a page, which comes and goes.
+  var posts: AsyncStream<Void> {
+    AsyncStream { continuation in
+      var token: Int32 = 0
+      notify_register_dispatch(name, &token, .main) { _ in continuation.yield() }
+      let registered = token
+      continuation.onTermination = { _ in notify_cancel(registered) }
+    }
   }
 }

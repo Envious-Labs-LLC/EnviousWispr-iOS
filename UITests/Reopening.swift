@@ -2,9 +2,14 @@ import XCTest
 import notify
 
 @MainActor extension XCTestCase {
-  /// Closes the app and starts it. GitHub's Mac sometimes stalls for longer than XCTest waits for
-  /// either, so only the second try has to work.
-  func reopen(_ app: XCUIApplication) {
+  /// Closes the app and starts it, past the first run unless the test is about those pages.
+  /// GitHub's Mac sometimes stalls for longer than XCTest waits for either, so only the second try
+  /// has to work.
+  func reopen(_ app: XCUIApplication, showingFirstRun: Bool = false) {
+    if let at = app.launchArguments.firstIndex(of: "-firstRun") {
+      app.launchArguments.removeSubrange(at...(at + 1))
+    }
+    if !showingFirstRun { app.launchArguments += ["-firstRun", "finished"] }
     var stalled = false
     let options = XCTExpectedFailure.Options()
     options.isStrict = false
@@ -25,6 +30,22 @@ import notify
 }
 
 @MainActor extension XCUIApplication {
+  /// Apple's accessibility audit. On a slow Mac it can run out of time, which says nothing about
+  /// the page, so then it runs once more.
+  func audit(
+    for types: XCUIAccessibilityAuditType,
+    _ handle: ((XCUIAccessibilityAuditIssue) throws -> Bool)? = nil
+  ) throws {
+    do {
+      try performAccessibilityAudit(for: types, handle)
+    } catch let error as NSError
+      where error.domain == "com.apple.xcode.xctest.accessibilityAudit" && error.code == -56
+    {
+      print("== the accessibility audit ran out of time, running it once more")
+      try performAccessibilityAudit(for: types, handle)
+    }
+  }
+
   /// Types once the keyboard has its keys. When an app closes while its keyboard is still starting,
   /// iOS keeps that keyboard's process, and crashes it as soon as the next app shows a keyboard.
   func type(_ text: String, into field: XCUIElement) {

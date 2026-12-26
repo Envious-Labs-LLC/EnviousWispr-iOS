@@ -22,8 +22,19 @@ import XCTest
     }
     let search = searchFields.firstMatch
     XCTAssertTrue(search.appears(within: 10))
-    if search.value as? String != name { type(name, into: search) }
-    XCTAssertTrue(languageRow(name).appears(within: 10))
+    if search.value as? String != name {
+      type(name, into: search)
+      // On GitHub's Mac a letter typed as the keyboard comes up may be lost.
+      if search.value as? String != name {
+        let read = search.value as? String ?? ""
+        print("== the search field reads \"\(read)\" for \"\(name)\", typing it once more")
+        let deletes = String(repeating: XCUIKeyboardKey.delete.rawValue, count: read.count)
+        search.typeText(deletes + name)
+      }
+    }
+    XCTAssertTrue(
+      languageRow(name).appears(within: 10),
+      "No row for \(name). The search field reads \"\(search.value ?? "")\"\n\(debugDescription)")
     languageRow(name).tap()
   }
 

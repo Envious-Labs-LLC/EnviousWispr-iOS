@@ -450,11 +450,11 @@ private struct EG1Block: View {
         UIDevice.hasActionButton
           ? String(
             localized:
-              "It polishes what you dictate in the app, or with the Action button or Control Center. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
+              "It polishes what you dictate in the app, or with the Action button, Control Center or Shortcuts. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
           )
           : String(
             localized:
-              "It polishes what you dictate in the app, or with Control Center. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
+              "It polishes what you dictate in the app, or with Control Center or Shortcuts. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
           ))
     }
   }
@@ -465,11 +465,11 @@ private struct EG1Block: View {
     return UIDevice.hasActionButton
       ? String(
         localized:
-          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Works in the app, the Action button and Control Center; the keyboard's own microphone types tidied text."
+          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Works in the app, the Action button, Control Center and Shortcuts; the keyboard's own microphone types tidied text."
       )
       : String(
         localized:
-          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Works in the app and Control Center; the keyboard's own microphone types tidied text."
+          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Works in the app, Control Center and Shortcuts; the keyboard's own microphone types tidied text."
       )
   }
 

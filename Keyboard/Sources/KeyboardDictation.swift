@@ -62,6 +62,8 @@ enum OutsideNote: Equatable {
   /// The keyboard the watch is about. Control Center takes it from `keyboard`, not from here.
   @ObservationIgnored private weak var watched: KeyboardViewController?
   @ObservationIgnored private var appIsActive = true
+  /// What our microphone key shows, for the pages of the app that point at it.
+  @ObservationIgnored private var isMicrophoneBusy = false
   private var live: LiveDictation?
   @ObservationIgnored private var polling: Task<Void, Never>?
   /// Set while iOS is being asked which box the cursor is in.
@@ -103,6 +105,8 @@ enum OutsideNote: Equatable {
     }
     watched = keyboard
     appIsActive = true
+    isMicrophoneBusy = false
+    noteScreen()
     watch.appeared(keyboard.fieldReading, at: Date())
     Task { await look() }
     // The app may have downloaded one since this keyboard was last up.
@@ -127,6 +131,7 @@ enum OutsideNote: Equatable {
     forgetOffer()
     watch.disappeared()
     watched = nil
+    noteScreen()
     polling?.cancel()
     polling = nil
     updateNote()
@@ -172,6 +177,7 @@ enum OutsideNote: Equatable {
   func appBecameActive(_ keyboard: KeyboardViewController) {
     guard watched === keyboard else { return }
     appIsActive = true
+    noteScreen()
     // Words may have come, or the app may have started, while it was covered.
     Task {
       await typeWordsOfTheApp()
@@ -185,8 +191,21 @@ enum OutsideNote: Equatable {
     guard watched === keyboard else { return }
     forgetOffer()
     appIsActive = false
+    // Still up, but over nothing that can be seen.
+    KeyboardState.note(.gone)
     watch.leftForeground()
     updateNote()
+  }
+
+  /// The microphone key of the keyboard on screen changed.
+  func microphoneShows(isBusy: Bool, in keyboard: KeyboardViewController) {
+    guard watched === keyboard, isBusy != isMicrophoneBusy else { return }
+    isMicrophoneBusy = isBusy
+    noteScreen()
+  }
+
+  private func noteScreen() {
+    KeyboardState.note(watched == nil ? .gone : isMicrophoneBusy ? .busy : .up)
   }
 
   /// The keyboard came up, or the app left words: brings in what is waiting.

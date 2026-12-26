@@ -70,7 +70,7 @@ struct HomeView: View {
       Text("Your iPhone may be full. Free up some space, then try again.")
     }
     .task {
-      for await _ in Announcement.keyboardIsReady.posts { refresh() }
+      for await _ in Announcement.keyboardChanged.posts { refresh() }
     }
     .task { await languages.refresh() }
     // The keyboard adds to the history while the app is away, and on the app's own pages.

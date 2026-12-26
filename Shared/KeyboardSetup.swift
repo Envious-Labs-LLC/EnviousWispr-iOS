@@ -8,10 +8,9 @@ enum KeyboardSetup {
 
   static var isDone: Bool { settings?.bool(forKey: key) ?? false }
 
-  /// Said each time the keyboard comes up: the first run waits to hear that it is on screen.
+  /// Marked as the keyboard comes up. It then writes that it is there, in `KeyboardState`.
   static func markDone() {
     if !isDone { settings?.set(true, forKey: key) }
-    Announcement.keyboardIsReady.post()
   }
 
   /// The person says the keyboard is not in the list, so the mark no longer holds.

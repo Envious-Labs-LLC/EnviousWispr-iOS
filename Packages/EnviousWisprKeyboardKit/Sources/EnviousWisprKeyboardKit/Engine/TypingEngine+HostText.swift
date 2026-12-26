@@ -72,7 +72,7 @@ final class DocumentProxyTextTarget: KeyboardTextTarget {
   var hasSnapshot: Bool { snapshot != nil }
   private var snapshotContextDepth = 0
   private var liveCacheDepth = 0
-  private var liveContextCache: LiveContextCache?
+  private var liveContextCache = LiveContextCache()
 
   init(_ proxy: @escaping () -> UITextDocumentProxy?) {
     self.proxy = proxy
@@ -81,13 +81,13 @@ final class DocumentProxyTextTarget: KeyboardTextTarget {
   /// Marks the start of UIKit's `[textWillChange, textDidChange]` state swap window.
   func beginHostUpdate() {
     isHostUpdating = true
-    liveContextCache = nil
+    liveContextCache = LiveContextCache()
   }
 
   /// Captures a consistent snapshot from the proxy and closes any active host-update window.
   func captureSnapshot() {
     isHostUpdating = false
-    liveContextCache = nil
+    liveContextCache = LiveContextCache()
     guard let p = proxy() else {
       snapshot = nil
       return
@@ -124,7 +124,7 @@ final class DocumentProxyTextTarget: KeyboardTextTarget {
     liveCacheDepth += 1
     defer {
       liveCacheDepth -= 1
-      if liveCacheDepth == 0 { liveContextCache = nil }
+      if liveCacheDepth == 0 { liveContextCache = LiveContextCache() }
     }
     return body()
   }
@@ -133,47 +133,49 @@ final class DocumentProxyTextTarget: KeyboardTextTarget {
     withLiveContextCache(body)
   }
 
-  private var usesSnapshotContext: Bool {
-    snapshot == nil || isHostUpdating || snapshotContextDepth > 0
+  private func contextValue<Value>(
+    defaultValue: Value,
+    snapshotValue: (Snapshot) -> Value,
+    cacheKeyPath: WritableKeyPath<LiveContextCache, Value?>,
+    liveRead: (UITextDocumentProxy) -> Value
+  ) -> Value {
+    if snapshot == nil || isHostUpdating || snapshotContextDepth > 0 {
+      return snapshot.map(snapshotValue) ?? defaultValue
+    }
+    if liveCacheDepth > 0 {
+      if let cached = liveContextCache[keyPath: cacheKeyPath] { return cached }
+      let value = proxy().map(liveRead) ?? defaultValue
+      liveContextCache[keyPath: cacheKeyPath] = .some(value)
+      return value
+    }
+    return proxy().map(liveRead) ?? defaultValue
   }
 
   var documentContextBeforeInput: String? {
-    if usesSnapshotContext { return snapshot?.documentContextBeforeInput }
-    if liveCacheDepth > 0 {
-      if let cached = liveContextCache?.before { return cached }
-      let value = proxy()?.documentContextBeforeInput
-      var cache = liveContextCache ?? LiveContextCache()
-      cache.before = .some(value)
-      liveContextCache = cache
-      return value
-    }
-    return proxy()?.documentContextBeforeInput
+    contextValue(
+      defaultValue: nil,
+      snapshotValue: \.documentContextBeforeInput,
+      cacheKeyPath: \.before,
+      liveRead: \.documentContextBeforeInput
+    )
   }
 
   func readDocumentContextAfterInput() -> String? {
-    if usesSnapshotContext { return snapshot?.documentContextAfterInput }
-    if liveCacheDepth > 0 {
-      if let cached = liveContextCache?.after { return cached }
-      let value = proxy()?.documentContextAfterInput
-      var cache = liveContextCache ?? LiveContextCache()
-      cache.after = .some(value)
-      liveContextCache = cache
-      return value
-    }
-    return proxy()?.documentContextAfterInput
+    contextValue(
+      defaultValue: nil,
+      snapshotValue: \.documentContextAfterInput,
+      cacheKeyPath: \.after,
+      liveRead: \.documentContextAfterInput
+    )
   }
 
   var hasText: Bool {
-    if usesSnapshotContext { return snapshot?.hasText ?? false }
-    if liveCacheDepth > 0 {
-      if let cached = liveContextCache?.hasText { return cached }
-      let value = proxy()?.hasText ?? false
-      var cache = liveContextCache ?? LiveContextCache()
-      cache.hasText = value
-      liveContextCache = cache
-      return value
-    }
-    return proxy()?.hasText ?? false
+    contextValue(
+      defaultValue: false,
+      snapshotValue: \.hasText,
+      cacheKeyPath: \.hasText,
+      liveRead: \.hasText
+    )
   }
 
   var autocapitalizationType: UITextAutocapitalizationType? { snapshot?.autocapitalizationType }
@@ -186,16 +188,12 @@ final class DocumentProxyTextTarget: KeyboardTextTarget {
   var isSecureTextEntry: Bool? { snapshot?.isSecureTextEntry }
 
   var selectedText: String? {
-    if usesSnapshotContext { return snapshot?.selectedText }
-    if liveCacheDepth > 0 {
-      if let cached = liveContextCache?.selectedText { return cached }
-      let value = proxy()?.selectedText
-      var cache = liveContextCache ?? LiveContextCache()
-      cache.selectedText = .some(value)
-      liveContextCache = cache
-      return value
-    }
-    return proxy()?.selectedText
+    contextValue(
+      defaultValue: nil,
+      snapshotValue: \.selectedText,
+      cacheKeyPath: \.selectedText,
+      liveRead: \.selectedText
+    )
   }
 
   var documentIdentifier: UUID? {
@@ -213,22 +211,24 @@ final class DocumentProxyTextTarget: KeyboardTextTarget {
     return object.value(forKey: "documentIdentifier") as? UUID
   }
 
+  private func performWrite(_ body: (UITextDocumentProxy) -> Void) {
+    liveContextCache = LiveContextCache()
+    if let proxy = proxy() {
+      body(proxy)
+    }
+    liveContextCache = LiveContextCache()
+  }
+
   func insertText(_ text: String) {
-    liveContextCache = nil
-    proxy()?.insertText(text)
-    liveContextCache = nil
+    performWrite { $0.insertText(text) }
   }
 
   func deleteBackward() {
-    liveContextCache = nil
-    proxy()?.deleteBackward()
-    liveContextCache = nil
+    performWrite { $0.deleteBackward() }
   }
 
   func adjustTextPosition(byCharacterOffset offset: Int) {
-    liveContextCache = nil
-    proxy()?.adjustTextPosition(byCharacterOffset: offset)
-    liveContextCache = nil
+    performWrite { $0.adjustTextPosition(byCharacterOffset: offset) }
   }
 }
 

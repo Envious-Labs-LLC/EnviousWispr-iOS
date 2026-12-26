@@ -256,19 +256,12 @@ extension TypingKeyboardView {
     }
     if !hadSnapshot {
       if emojiPanel == nil { plane.isHidden = false }
-      applyAppearance()
-      guard !routedTarget.isSearching else { return refreshReturnKey() }
-      engine.configureForField()
-      refreshEmojiKey()
-      refreshReturnKey()
-      refreshStrip()
       setNeedsLayout()
-      return
     }
     applyAppearance()
     // While you search emoji the keys still type the query, whatever the field did.
     guard !routedTarget.isSearching else { return refreshReturnKey() }
-    if engine.didSwitchField {
+    if !hadSnapshot || engine.didSwitchField {
       plane.cancelAllTouches()
       engine.configureForField()
       refreshEmojiKey()
@@ -354,8 +347,6 @@ extension TypingKeyboardView {
   /// Releases subviews, observers, timers, and cached decoder/swipe state when the hosting
   /// keyboard controller is going away, so any shell UIKit keeps cannot pin the typing tree.
   public func tearDown() {
-    initialStateFallback?.cancel()
-    initialStateFallback = nil
     disappeared()
     NotificationCenter.default.removeObserver(self)
     if let traitChangeRegistration {

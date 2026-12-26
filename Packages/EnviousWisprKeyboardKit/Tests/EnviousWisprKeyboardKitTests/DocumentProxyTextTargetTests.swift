@@ -142,6 +142,74 @@ final class DocumentProxyTextTargetTests: XCTestCase {
     XCTAssertTrue(view.engine.layout.isNumberPad)
   }
 
+  func testHeldDeleteRepeatStopsWhenFirstTextChangedArrivesAfterFallback() {
+    let proxy = CountingTextDocumentProxy()
+    proxy.text = "hello world"
+    proxy.cursorIndex = proxy.text.count
+
+    let host = CountingInputViewController(proxy: proxy, needsInputModeSwitchKey: true)
+    let view = TypingKeyboardView(host: host, style: KeyboardStyle())
+    view.feedback.playClick = {}
+    view.traitOverrides.verticalSizeClass = .regular
+    view.initialStateFallbackDelay = 0.02
+    view.frame = CGRect(x: 0, y: 0, width: 390, height: view.preferredHeight)
+
+    view.fieldChanged()
+    view.layoutIfNeeded()
+
+    let fallbackUnhid = expectation(description: "fallback unhid plane before delete hold")
+    var didFulfillFallback = false
+    let originalOnChange = view.engine.onChange
+    view.engine.onChange = { [weak view] in
+      originalOnChange?()
+      DispatchQueue.main.async {
+        if !didFulfillFallback, view?.plane.isHidden == false {
+          didFulfillFallback = true
+          fallbackUnhid.fulfill()
+        }
+      }
+    }
+
+    view.appeared()
+    // deadline-fallback: bound the signal wait for `applyFallbackDefaults()` unhiding `plane`.
+    wait(for: [fallbackUnhid], timeout: 2.0)
+    view.engine.onChange = originalOnChange
+    view.layoutIfNeeded()
+
+    let deleteKey = view.engine.layout.key(.delete)!
+    let deletePoint = CGPoint(x: deleteKey.frame.midX, y: deleteKey.frame.midY)
+    view.plane.began(id: 1, sample: TouchSample(point: deletePoint, timestamp: 1.0))
+
+    let repeatTicked = expectation(description: "delete repeat timer ticked")
+    var repeatTicks = 0
+    var didFulfillRepeat = false
+    view.onEdit = {
+      repeatTicks += 1
+      if !didFulfillRepeat, repeatTicks >= 2 {
+        didFulfillRepeat = true
+        repeatTicked.fulfill()
+      }
+    }
+    // deadline-fallback: wait for `deleteTimer` repeat ticks via `onEdit` signal.
+    wait(for: [repeatTicked], timeout: 2.0)
+    view.onEdit = nil
+    XCTAssertLessThan(proxy.text.count, "hello world".count)
+
+    // Deliver the first `textChanged()` while Delete is still held down.
+    view.textChanged()
+    let textAtTextChanged = proxy.text
+    let writesAtTextChanged = proxy.deleteBackwardWrites
+    XCTAssertTrue(view.engine.touches.isEmpty)
+    XCTAssertNil(view.plane.deleteSwipe)
+
+    view.plane.ended(id: 1, sample: TouchSample(point: deletePoint, timestamp: 2.0))
+    // settle: confirm no orphaned `deleteTimer` ticks fire across 2x `repeatInterval` after cancel.
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+
+    XCTAssertEqual(proxy.text, textAtTextChanged)
+    XCTAssertEqual(proxy.deleteBackwardWrites, writesAtTextChanged)
+  }
+
   // MARK: - Case 3: endEmojiSearch() field-switch fix
 
   func testEndEmojiSearchUpdatesEmojiKeyAndSuggestionsAfterSwitchingToEmailField() {

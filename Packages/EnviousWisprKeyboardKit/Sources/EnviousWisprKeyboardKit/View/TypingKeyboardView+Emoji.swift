@@ -162,6 +162,7 @@ extension TypingKeyboardView {
     emojiSearchLift = 0
     onPreferredHeightChange?()
     engine.configureForField()
+    refreshEmojiKey()
     refreshReturnKey()
     if restoringPanel, let panel = emojiPanel {
       plane.isHidden = true

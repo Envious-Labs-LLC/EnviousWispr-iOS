@@ -75,6 +75,11 @@ public final class TypingKeyboardView: UIView {
   var showsEmojiSuggestions = false
 
   private weak var host: UIInputViewController?
+  private let documentTarget: DocumentProxyTextTarget?
+  private let awaitsInitialState: Bool
+  private var cachedNeedsInputModeSwitchKey: Bool?
+  private var initialStateFallback: DispatchWorkItem?
+  var initialStateFallbackDelay: TimeInterval = 0.3
   private let inputModeList = InputModeListTouch()
   /// The key whose pop-up is up, or lingering after the finger lifted.
   private var previewedKind: KeyKind?
@@ -82,6 +87,12 @@ public final class TypingKeyboardView: UIView {
   private var warmUp: DispatchWorkItem?
   private var isWarm = false
   private var traitChangeRegistration: (any UITraitChangeRegistration)?
+
+  /// The current field's identifier from the synchronized UIKit snapshot, or `nil` while the
+  /// host is mid-transition or before the first state packet arrives.
+  public var currentDocumentIdentifier: UUID? {
+    documentTarget?.documentIdentifier ?? routedTarget.document.documentIdentifier
+  }
 
   /// After the keyboard appears, its first frame is on screen by then. Until it is, iOS shows an
   /// empty panel, and goes back to the previous keyboard when one is slow to draw. So the
@@ -91,17 +102,24 @@ public final class TypingKeyboardView: UIView {
   /// Key clicks sound only when the host's own root view adopts `UIInputViewAudioFeedback` and
   /// turns `enableInputClicksWhenVisible` on: UIKit asks the input view, never one inside it.
   public convenience init(host: UIInputViewController, style: KeyboardStyle) {
+    let documentTarget = DocumentProxyTextTarget { [weak host] in host?.textDocumentProxy }
     self.init(
-      target: DocumentProxyTextTarget { [weak host] in host?.textDocumentProxy }, style: style,
-      hasFullAccess: { [weak host] in host?.hasFullAccess ?? false })
+      target: documentTarget, documentTarget: documentTarget, awaitsInitialState: true,
+      style: style, hasFullAccess: { [weak host] in host?.hasFullAccess ?? false })
     self.host = host
     globe.addTarget(self, action: #selector(globeTouched), for: .allTouchEvents)
   }
 
   init(
-    target: KeyboardTextTarget, style: KeyboardStyle, autocorrect: AutocorrectEngine? = nil,
+    target: KeyboardTextTarget,
+    documentTarget: DocumentProxyTextTarget? = nil,
+    awaitsInitialState: Bool = false,
+    style: KeyboardStyle,
+    autocorrect: AutocorrectEngine? = nil,
     hasFullAccess: @escaping () -> Bool = { false }
   ) {
+    self.documentTarget = documentTarget ?? (target as? DocumentProxyTextTarget)
+    self.awaitsInitialState = awaitsInitialState
     self.style = style
     palette = KeyboardPalette(isDark: false, style: style)
     routedTarget = EmojiRoutedTarget(document: target)
@@ -116,11 +134,15 @@ public final class TypingKeyboardView: UIView {
     globe.accessibilityLabel = String(localized: "Next keyboard")
     connect()
     loadModels()
-    engine.configureForField()
-    refreshEmojiKey()
     applyAppearance()
-    refreshReturnKey()
-    refreshStrip()
+    if awaitsInitialState {
+      plane.isHidden = true
+    } else {
+      engine.configureForField()
+      refreshEmojiKey()
+      refreshReturnKey()
+      refreshStrip()
+    }
     traitChangeRegistration = registerForTraitChanges([
       UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self,
     ]) {
@@ -190,24 +212,56 @@ public final class TypingKeyboardView: UIView {
 // MARK: - What the host reports
 
 extension TypingKeyboardView {
+  private func withSnapshotContext(_ body: () -> Void) {
+    if let documentTarget {
+      documentTarget.withSnapshotContext(body)
+    } else {
+      body()
+    }
+  }
+
   /// The keyboard is coming on screen for a (possibly new) field.
   public func fieldChanged() {
-    closeEmojiPanel()
-    plane.cancelAllTouches()
-    feedback.trackpad.tearDown()
-    engine.configureForField()
-    refreshEmojiKey()
-    applyAppearance()
-    refreshReturnKey()
-    refreshStrip()
+    if awaitsInitialState, documentTarget?.hasSnapshot != true {
+      return
+    }
+    withSnapshotContext {
+      closeEmojiPanel()
+      plane.cancelAllTouches()
+      feedback.trackpad.tearDown()
+      if emojiPanel == nil { plane.isHidden = false }
+      engine.configureForField()
+      refreshEmojiKey()
+      applyAppearance()
+      refreshReturnKey()
+      refreshStrip()
+    }
+  }
+
+  /// The host is about to replace its document state on an XPC queue.
+  public func textWillChange() {
+    documentTarget?.beginHostUpdate()
   }
 
   /// The field's text, selection or traits changed.
   public func textChanged() {
+    initialStateFallback?.cancel()
+    initialStateFallback = nil
+    let hadSnapshot = documentTarget?.hasSnapshot ?? true
+    documentTarget?.captureSnapshot()
+    let previousNeedsGlobe = cachedNeedsInputModeSwitchKey
+    cachedNeedsInputModeSwitchKey = host?.needsInputModeSwitchKey
+    if cachedNeedsInputModeSwitchKey != previousNeedsGlobe {
+      setNeedsLayout()
+    }
+    if !hadSnapshot {
+      if emojiPanel == nil { plane.isHidden = false }
+      setNeedsLayout()
+    }
     applyAppearance()
     // While you search emoji the keys still type the query, whatever the field did.
     guard !routedTarget.isSearching else { return refreshReturnKey() }
-    if engine.didSwitchField {
+    if !hadSnapshot || engine.didSwitchField {
       plane.cancelAllTouches()
       engine.configureForField()
       refreshEmojiKey()
@@ -225,25 +279,51 @@ extension TypingKeyboardView {
     _ text: (_ before: String?) -> String,
     spacing: @escaping (_ next: String, _ before: String?) -> Bool
   ) {
-    if routedTarget.isSearching {
-      let document = routedTarget.document
-      document.insertText(text(document.documentContextBeforeInput))
-    } else {
-      engine.insertFromHost(text, spacing: spacing)
+    routedTarget.document.withCachedContext {
+      if routedTarget.isSearching {
+        let document = routedTarget.document
+        document.insertText(text(document.documentContextBeforeInput))
+      } else {
+        engine.insertFromHost(text, spacing: spacing)
+      }
     }
   }
 
   /// The keyboard is on screen.
   public func appeared() {
     feedback.prepare()
+    if awaitsInitialState, documentTarget?.hasSnapshot != true, initialStateFallback == nil {
+      let work = DispatchWorkItem { [weak self] in
+        guard let self else { return }
+        self.initialStateFallback = nil
+        guard self.documentTarget?.hasSnapshot != true else { return }
+        self.applyFallbackDefaults()
+      }
+      initialStateFallback = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + initialStateFallbackDelay, execute: work)
+    }
     guard !isWarm, warmUp == nil else { return }
     let work = DispatchWorkItem { [weak self] in self?.loadDictionaries() }
     warmUp = work
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.afterFirstFrame, execute: work)
   }
 
+  private func applyFallbackDefaults() {
+    withSnapshotContext {
+      engine.configureForField()
+      refreshEmojiKey()
+      applyAppearance()
+      refreshReturnKey()
+      refreshStrip()
+      if emojiPanel == nil { plane.isHidden = false }
+      setNeedsLayout()
+    }
+  }
+
   /// The keyboard left the screen. What it loaded stays for the next time.
   public func disappeared() {
+    initialStateFallback?.cancel()
+    initialStateFallback = nil
     warmUp?.cancel()
     warmUp = nil
     closeEmojiPanel()
@@ -373,7 +453,7 @@ extension TypingKeyboardView {
     var heightChanged = false
     engine.performBatchUpdates {
       heightChanged = syncPosture()
-      engine.showsGlobe = host?.needsInputModeSwitchKey ?? false
+      engine.showsGlobe = cachedNeedsInputModeSwitchKey ?? (host != nil)
       engine.orientation = orientation
       engine.horizontalInset =
         orientation == .landscape ? max(safeAreaInsets.left, safeAreaInsets.right) : 0
@@ -433,9 +513,11 @@ extension TypingKeyboardView {
   }
 
   private func pick(_ suggestion: KeyboardSuggestion) {
-    feedback.keyDown()
-    if suggestion.kind == .emoji { recordEmojiUse(suggestion.replacement) }
-    engine.acceptSuggestion(suggestion)
+    routedTarget.document.withCachedContext {
+      feedback.keyDown()
+      if suggestion.kind == .emoji { recordEmojiUse(suggestion.replacement) }
+      engine.acceptSuggestion(suggestion)
+    }
   }
 
   private func engineEdited() {

@@ -131,8 +131,9 @@ private struct AddLanguageView: View {
         }
         .listRowBackground(Color(Palette.surface))
       } header: {
-        // A tap on a language here downloads it at once.
-        Text("Downloads are best on Wi-Fi.").quiet()
+        // A tap on a language here downloads it at once. Gone while searching: at large text
+        // it pushes the first result under the keyboard.
+        if search.isEmpty { Text("Downloads are best on Wi-Fi.").quiet() }
       }
     }
     .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always))

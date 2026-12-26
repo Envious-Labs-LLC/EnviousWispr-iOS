@@ -137,6 +137,25 @@ struct DownloadProblemTests {
   }
 }
 
+struct AppleLanguagesTests {
+  /// Both engines know German, but only the older one has its files here.
+  private let apple = AppleLanguages {
+    AppleLanguages.Engines(
+      speechSupported: [english, german], speechInstalled: [english],
+      dictationInstalled: [german, spanish])
+  }
+
+  @Test func theKeyboardSwitchesToALanguageThatOnlyTheOlderEngineHas() async {
+    let button = LanguageSwitch(
+      current: english, languages: [english, german], downloaded: await apple.downloaded())
+    #expect(button?.next.bcp47 == "de-DE")
+  }
+
+  @Test func aLanguageIsCompleteWithTheFilesOfItsBestEngine() async {
+    #expect(await apple.complete() == ["en-US", "es-ES"])
+  }
+}
+
 /// Apple's side, told what to do by each test.
 private final class FakeLanguages: SpeechLanguageSource {
   private struct State {
@@ -151,11 +170,17 @@ private final class FakeLanguages: SpeechLanguageSource {
   /// Holds back Apple's answer about which files are there.
   private let answer: ManualPause?
   private let all = [english, british, spanish, german]
+  /// Only an older engine has the files of these.
+  private let older: Set<String>
 
   var downloads: [String] { state.withLock { $0.downloads } }
 
-  init(downloaded: [Locale] = [english], pause: ManualPause? = nil, answer: ManualPause? = nil) {
+  init(
+    downloaded: [Locale] = [english], older: [Locale] = [], pause: ManualPause? = nil,
+    answer: ManualPause? = nil
+  ) {
     state = Mutex(State(downloaded: Set(downloaded.map(\.bcp47))))
+    self.older = Set(older.map(\.bcp47))
     self.pause = pause
     self.answer = answer
   }
@@ -177,7 +202,9 @@ private final class FakeLanguages: SpeechLanguageSource {
       ?? all.first { $0.language.languageCode == locale.language.languageCode }
   }
 
-  func downloaded() async -> Set<String> {
+  func downloaded() async -> Set<String> { await complete().union(older) }
+
+  func complete() async -> Set<String> {
     try? await answer?(.seconds(1))
     return state.withLock { $0.downloaded }
   }
@@ -269,6 +296,12 @@ private final class FakeLanguages: SpeechLanguageSource {
     await reading.value
     #expect(button() == nil)
     #expect(list.need(of: spanish) == .download)
+  }
+
+  @Test func offersTheFilesOfTheBestEngineBesideThoseOfAnOlderOne() async {
+    let list = list(FakeLanguages(older: [german]))
+    await list.refresh()
+    #expect(list.need(of: german) == .download)
   }
 
   /// Apple hears Canadian English as another English here.

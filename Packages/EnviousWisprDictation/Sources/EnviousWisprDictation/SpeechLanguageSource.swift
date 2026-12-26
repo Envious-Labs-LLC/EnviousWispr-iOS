@@ -7,8 +7,10 @@ public protocol SpeechLanguageSource: Sendable {
   func supported() async -> [Locale]
   /// The one of those that `locale` is heard as. Nil when this iPhone cannot write it.
   func heard(as locale: Locale) async -> Locale?
-  /// Those of `supported` whose files are on the iPhone.
+  /// Those of `supported` that can be written with the files on the iPhone.
   func downloaded() async -> Set<String>
+  /// Those of `downloaded` that have the files of the best engine for them.
+  func complete() async -> Set<String>
   /// Where this one stands. It is also kept reserved for this process, so that it can be used.
   func readiness(of locale: Locale) async -> SpeechLanguage.Readiness
   /// Downloads Apple's files, saying how far it got, from 0 to 1. Apple keeps only a few
@@ -18,12 +20,35 @@ public protocol SpeechLanguageSource: Sendable {
   ) async throws
 }
 
+extension SpeechLanguageSource {
+  public func complete() async -> Set<String> { await downloaded() }
+}
+
 /// Apple's own list and downloads.
 public struct AppleLanguages: SpeechLanguageSource {
-  public init() {}
+  /// What Apple's two engines say. `speech` is the better one.
+  struct Engines: Sendable {
+    var speechSupported: [Locale]
+    var speechInstalled: [Locale]
+    var dictationInstalled: [Locale]
+  }
+
+  private let engines: @Sendable () async -> Engines
+
+  public init() {
+    self.init {
+      let hasSpeech = SpeechTranscriber.isAvailable
+      return await Engines(
+        speechSupported: hasSpeech ? SpeechTranscriber.supportedLocales : [],
+        speechInstalled: hasSpeech ? SpeechTranscriber.installedLocales : [],
+        dictationInstalled: DictationTranscriber.installedLocales)
+    }
+  }
+
+  init(engines: @escaping @Sendable () async -> Engines) { self.engines = engines }
 
   public func supported() async -> [Locale] {
-    let speech = await speechSupported()
+    let speech = SpeechTranscriber.isAvailable ? await SpeechTranscriber.supportedLocales : []
     let known = Set(speech.map(\.bcp47))
     return await speech
       + DictationTranscriber.supportedLocales.filter { !known.contains($0.bcp47) }
@@ -33,12 +58,18 @@ public struct AppleLanguages: SpeechLanguageSource {
     await AppleSpeech.Engine.best(for: locale)?.module.selectedLocales.first
   }
 
-  /// Asked of the engine that would be used for each, without reserving any.
+  /// Either engine's files are enough, as for `AppleSpeech.Engine.ready`. Reserves none.
   public func downloaded() async -> Set<String> {
-    let speech = Set(await speechSupported().map(\.bcp47))
-    var installed: [Locale] = []
-    if SpeechTranscriber.isAvailable { installed = await SpeechTranscriber.installedLocales }
-    installed += await DictationTranscriber.installedLocales.filter { !speech.contains($0.bcp47) }
+    let engines = await engines()
+    return Set((engines.speechInstalled + engines.dictationInstalled).map(\.bcp47))
+  }
+
+  /// Reserves none.
+  public func complete() async -> Set<String> {
+    let engines = await engines()
+    let speech = Set(engines.speechSupported.map(\.bcp47))
+    let installed =
+      engines.speechInstalled + engines.dictationInstalled.filter { !speech.contains($0.bcp47) }
     return Set(installed.map(\.bcp47))
   }
 
@@ -65,10 +96,6 @@ public struct AppleLanguages: SpeechLanguageSource {
     }
     defer { watching.cancel() }
     try await request.downloadAndInstall()
-  }
-
-  private func speechSupported() async -> [Locale] {
-    SpeechTranscriber.isAvailable ? await SpeechTranscriber.supportedLocales : []
   }
 
   /// A download fails when Apple's limit of reserved languages is reached.

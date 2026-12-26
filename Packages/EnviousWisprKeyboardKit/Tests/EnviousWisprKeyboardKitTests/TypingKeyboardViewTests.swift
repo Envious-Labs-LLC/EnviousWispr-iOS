@@ -315,12 +315,17 @@ final class TypingKeyboardViewTests: XCTestCase {
       let view = makeKeyboard(FixtureTextTarget(text: "hello"))
       host.addSubview(view)
       host.layoutIfNeeded()
+      view.plane.setNeedsDisplay()
+      view.plane.layer.display()
+      XCTAssertNotNil(view.plane.layer.contents)
       XCTAssertFalse((view.plane.accessibilityElements ?? []).isEmpty)
       weakView = view
       weakPlane = view.plane
       weakEngine = view.engine
       weakSwipe = view.plane.swipe
       XCTAssertNotNil(weakSwipe)
+      view.disappeared()
+      XCTAssertNil(view.plane.layer.contents)
       view.tearDown()
       view.removeFromSuperview()
     }

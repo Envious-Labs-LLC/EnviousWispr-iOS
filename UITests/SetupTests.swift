@@ -9,6 +9,38 @@ import XCTest
     XCTAssertTrue(app.descendants(matching: .any)["practice"].appears(within: 5))
   }
 
+  func testTheHelpPageHasItsLinksAndCopiesTheVersion() throws {
+    let app = XCUIApplication()
+    reopen(app)
+    app.openPage("Help and privacy")
+    XCTAssertTrue(app.staticTexts["The keyboard does not show up"].appears(within: 10))
+    // What VoiceOver needs, as in `AccessibilityTests`, at the top of the page and at its end.
+    func check() throws {
+      Thread.sleep(forTimeInterval: 1)  // settle: no one element says that a page stopped moving
+      try app.performAccessibilityAudit(
+        for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
+    }
+    func scroll(to name: String) -> XCUIElement {
+      let element = app.descendants(matching: .any).matching(
+        NSPredicate(format: "label BEGINSWITH %@", name)
+      ).firstMatch
+      for _ in 0..<10 where !element.isHittable { app.swipeUp() }
+      XCTAssertTrue(element.isHittable, name)
+      return element
+    }
+    try check()
+    for name in ["Email us", "hello@enviouswispr.com", "Privacy policy", "Source code"] {
+      _ = scroll(to: name)
+    }
+    scroll(to: "Version ").tap()
+    let copied = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS 'Copied' OR value CONTAINS 'Copied'"))
+    XCTAssertTrue(copied.firstMatch.appears(within: 5))
+    try check()
+    app.buttons["Acknowledgements"].tap()
+    XCTAssertTrue(app.navigationBars["Acknowledgements"].appears(within: 10))
+  }
+
   /// A Spanish iPhone was heard as English: the app's own words are English, and that is the
   /// language `Locale.current` follows.
   func testASpanishIPhoneIsHeardInSpanish() {

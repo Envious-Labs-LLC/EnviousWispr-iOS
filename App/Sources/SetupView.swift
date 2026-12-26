@@ -12,31 +12,34 @@ struct SetupView: View {
   private let languages = LanguageList.app
   @State private var practice = ""
   @FocusState private var isPractising: Bool
+  @State private var position = ScrollPosition(idType: String.self)
 
   var body: some View {
     NavigationStack {
-      ScrollViewReader { page in
-        scrollingSteps
-          // A keyboard comes up in steps, and iOS follows only the first.
-          .onScrollGeometryChange(for: CGFloat.self) {
-            $0.contentInsets.bottom
-          } action: { before, now in
-            // Not while a finger drags the keyboard away.
-            if now > before { showPractice(on: page) }
-          }
-          // The steps above come, go and get shorter while the person is in the field below them.
-          .onChange(of: languages.need) { showPractice(on: page) }
-          .onChange(of: isKeyboardReady) { showPractice(on: page) }
-          // Also when the Action button started it and iOS had to open the app.
-          .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in
-            if isRecording { withAnimation { page.scrollTo("dictate", anchor: .center) } }
-          }
-      }
-      .background(Color(Palette.background))
-      .foregroundStyle(Color(Palette.text))
-      .navigationTitle("EnviousWispr")
-      // The large title does not fit in the largest text.
-      .navigationBarTitleDisplayMode(textSize.isAccessibilitySize ? .inline : .large)
+      scrollingSteps
+        .onKeyboardGrowth(perform: showPractice)
+        // The steps above come, go and get shorter while the person is in the field below them.
+        .onChange(of: languages.need) { showPractice() }
+        .onChange(of: isKeyboardReady) { showPractice() }
+        // Also when the Action button started it and iOS had to open the app.
+        .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in
+          if isRecording { showDictation() }
+        }
+        // The words make the card taller.
+        .onChange(of: AppDictation.shared.words) { _, words in
+          if words != nil, !position.isPositionedByUser { keepDictationInView() }
+        }
+        // Turning the iPhone keeps how far the page is scrolled, which leaves the card behind.
+        .onScrollGeometryChange(for: CGFloat.self) {
+          $0.containerSize.width
+        } action: { _, _ in
+          keepDictationInView()
+        }
+        .background(Color(Palette.background))
+        .foregroundStyle(Color(Palette.text))
+        .navigationTitle("EnviousWispr")
+        // The large title does not fit in the largest text.
+        .navigationBarTitleDisplayMode(textSize.isAccessibilitySize ? .inline : .large)
     }
     .tint(Color(Palette.accent))
     .task {
@@ -59,7 +62,7 @@ struct SetupView: View {
           .font(.title2.weight(.semibold))
         step(
           "Microphone", isDone: microphone == .granted,
-          detail: "Your audio is turned into text on this iPhone and never leaves it.",
+          detail: "Your audio is turned into text on this iPhone and is never sent anywhere.",
           action: microphone == .denied ? "Open Settings" : "Allow",
           perform: allowMicrophone)
         step(
@@ -91,12 +94,15 @@ struct SetupView: View {
             "Choose how your words are written, with or without your own OpenAI, Gemini or Claude key."
           )
         ) { PolishView() }
-        NavigationLink("Acknowledgements") { AcknowledgementsView() }
-          .font(.footnote)
-          .foregroundStyle(Color(Palette.accent))
+        page(
+          "Help and privacy",
+          detail: Text("What to do when something goes wrong, and what happens to your words.")
+        ) { HelpView() }
       }
+      .scrollTargetLayout()
       .padding(20)
     }
+    .scrollPosition($position)
     .scrollDismissesKeyboard(.interactively)
   }
 
@@ -150,8 +156,24 @@ struct SetupView: View {
     }
   }
 
-  private func showPractice(on page: ScrollViewProxy) {
-    if isPractising { withAnimation { page.scrollTo("practice", anchor: .bottom) } }
+  private func showPractice() {
+    if isPractising { withAnimation { position.scrollTo(id: "practice", anchor: .bottom) } }
+  }
+
+  private func showDictation() {
+    // In the largest text the card is taller than the screen, and what to tap and read is at its end.
+    let anchor: UnitPoint = textSize.isAccessibilitySize ? .bottom : .center
+    withAnimation { position.scrollTo(id: "dictate", anchor: anchor) }
+  }
+
+  /// While a dictation runs the card comes back after any turn. What it shows afterwards comes back
+  /// only if the person has not scrolled on.
+  private func keepDictationInView() {
+    let dictation = AppDictation.shared
+    let session = dictation.session
+    let isRunning = session.isRecording || session.isWriting
+    let isShown = session.phase != .idle || dictation.words != nil
+    if !isPractising, isRunning || (isShown && !position.isPositionedByUser) { showDictation() }
   }
 
   private func refresh() {

@@ -1,4 +1,5 @@
 import XCTest
+import notify
 
 /// The end to end run: what only the running app, keyboard and a second app can show. It runs before
 /// a build goes to testers, and when a change touches recording, transcribing or typing the words:
@@ -51,6 +52,11 @@ import XCTest
     XCTAssertTrue(after.appears(within: 20))
     showKeyboard()
     XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    // An iPhone can report the change of keyboard only now, with ours already up.
+    notify_post("ew.input-mode.again")
+    XCTAssertFalse(
+      app.staticTexts["Tap the microphone and say something."].waitForNonExistence(timeout: 3),
+      "the page asks to open a keyboard that is already up")
     // With another keyboard up, the page no longer points at a microphone that is not there.
     app.buttons["Next keyboard"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["Now open it here."].appears(within: 10))
@@ -62,6 +68,23 @@ import XCTest
     XCTAssertTrue(typed.hasPrefix("Simulator recording"), typed)
     app.buttons["Done"].tap()
     XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 10))
+
+    // The page does not need the keyboard's messages, nor to know where the focus is.
+    app.launchArguments = [
+      "-simulatorFirstRun", "practising", "-simulatorDeafToKeyboard", "YES",
+      "-simulatorNoFocusState", "YES",
+    ]
+    reopen(app, showingFirstRun: true)
+    // Kept until this part ends: `showKeyboard` may start the app again.
+    showKeyboard()
+    XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    app.buttons["Next keyboard"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["Now open it here."].appears(within: 10))
+    showKeyboard()
+    XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    XCTAssertTrue(app.staticTexts["That is all it takes."].appears(within: 20))
 
     // Someone in a meeting cannot talk, so the page with the keyboard open can be left too.
     app.launchArguments = ["-simulatorFirstRun", "practising"]

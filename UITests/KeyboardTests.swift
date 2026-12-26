@@ -11,6 +11,7 @@ import XCTest
 
   private var practice: XCUIElement { app.descendants(matching: .any)["practice"] }
   private var typed: String { practice.value as? String ?? "" }
+  private var isInFirstRun = false
   /// A box in another app, so that ours can record behind it.
   private var search: XCUIElement { settings.searchFields.firstMatch }
   private var searched: String { search.value as? String ?? "" }
@@ -18,24 +19,58 @@ import XCTest
   /// The tests that type call `showKeyboard()`. The others begin on another page of the app.
   override func setUp() async throws {
     continueAfterFailure = false
-    reopen(app)
-    if !Self.isSetUp {
+    isInFirstRun = name.contains("TheFirstTime")
+    // The first run's own test starts a first run of its own, whatever ran before it, with the
+    // keyboard already on in Settings or not.
+    if isInFirstRun || !Self.isSetUp {
+      // As on a new iPhone, up to the page after Settings.
+      app.launchArguments = ["-simulatorFirstRun", "pending"]
+      reopen(app, showingFirstRun: true)
+      app.launchArguments = []
       allowMicrophone()
       turnOnKeyboard()
       Self.isSetUp = true
     }
+    // The first run's own test goes on from there. The others start past it.
+    if !isInFirstRun { reopen(app) }
   }
 
-  /// Runs first, as XCTest goes by name. A new simulator is slow at what it does only once, the
-  /// walk through Settings in `setUp` and iOS opening our keyboard, and sometimes fails at it on a
-  /// busy Mac. Here that fails under its own name and not under a test about typing.
+  /// With `setUp` it is the whole first run: microphone, Settings, our keyboard, the first words.
   func testAPersonTurnsTheKeyboardOnInSettingsAndOpensItTheFirstTime() {
+    // The page after Settings. Where iOS already brings up our keyboard there, it has gone on.
+    let after = app.staticTexts.matching(
+      NSPredicate(
+        format: "label IN %@", ["Now open it here.", "Tap the microphone and say something."])
+    ).firstMatch
+    XCTAssertTrue(after.appears(within: 20))
     showKeyboard()
+    XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    // With another keyboard up, the page no longer points at a microphone that is not there.
+    app.buttons["Next keyboard"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["Now open it here."].appears(within: 10))
+    showKeyboard()
+    XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    XCTAssertTrue(app.staticTexts["That is all it takes."].appears(within: 20))
+    XCTAssertTrue(typed.hasPrefix("Simulator recording"), typed)
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 10))
+
+    // Someone in a meeting cannot talk, so the page with the keyboard open can be left too.
+    app.launchArguments = ["-simulatorFirstRun", "practising"]
+    reopen(app, showingFirstRun: true)
+    app.launchArguments = []
+    showKeyboard()
+    XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    app.buttons["Not now"].tap()
+    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 10))
   }
 
   func testTypingIsCorrectedAndDictationFollowsIt() {
+    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
+    XCTAssertFalse(app.buttons["Turn on the keyboard"].exists, "that step is done")
     showKeyboard()
-    XCTAssertFalse(app.staticTexts["Keyboard"].exists, "that step is done")
     for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
     eventually("the misspelling was put right") { self.typed == "The " }
     startListening()
@@ -135,7 +170,7 @@ import XCTest
     eventually("the switch is \(on ? "on" : "off")") { toggle.value as? String == wanted }
   }
 
-  /// The card under Dictate, which shows once the microphone and the keyboard are done.
+  /// The card under Dictate on the first page.
   func testTheFirstPageOffersEG1UntilItIsRefusedOrUsed() {
     let offered = ["-standInModel", "YES"]
     let new = offered + ["-standInReset", "YES"]
@@ -145,7 +180,7 @@ import XCTest
       self.reopen(self.app)
       self.app.launchArguments = []
     }
-    // The app hears that the keyboard is ready from the keyboard, once it has been open.
+    // With the keyboard done, the card is the first one on the page.
     showKeyboard()
     app.launchArguments = new
     reopen(app)
@@ -294,7 +329,8 @@ import XCTest
     if insert.exists { app.buttons["Dismiss"].tap() }
     XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
     let status = app.staticTexts["dictation status"]
-    // iOS has a hidden key of the same name.
+    // The button is on the first page. iOS has a hidden key of the same name.
+    app.backToStart()
     app.scrollViews.buttons["Dictate"].tap()
     eventually("the app is listening") { status.exists && status.label == "Listening" }
     app.buttons["Finish"].tap()
@@ -327,11 +363,13 @@ import XCTest
     startListening()
     app.buttons["Language: Spanish"].tap()
     XCTAssertTrue(app.buttons["Language: English"].appears(within: 5))
-    eventually("the app's page, behind the keyboard, follows") {
-      self.app.buttons["Speech language"].label.contains("English")
-    }
     app.buttons["Finish dictation"].tap()
     eventually("it was heard in English") { self.typed.hasPrefix("Simulator recording, ") }
+    app.backToStart()
+    eventually("the app follows what was chosen on the keyboard") {
+      self.app.buttons["Speech language"].label.contains("English")
+    }
+    showKeyboard()
     startListening()
     app.buttons["Language: English"].tap()
     XCTAssertTrue(app.buttons["Language: Spanish"].appears(within: 5))
@@ -539,14 +577,27 @@ import XCTest
   }
 
   private func turnOnKeyboard() {
-    // As it is when the tests run again on the same iPhone.
-    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
-    if !app.staticTexts["Keyboard"].exists { return }
+    XCTAssertTrue(app.staticTexts["Turn on the keyboard."].appears(within: 20))
+    // As an earlier test left it, Settings may not go to our page.
+    settings.terminate()
     let row = settings.buttons["Keyboards"]
+    // A person whose keyboard is not there goes back like this.
+    let back = app.buttons["EnviousWispr is not in the list"]
+    let ours = app.buttons["Start dictation"]
+    let onAPage = app.buttons.matching(
+      NSPredicate(
+        format: "label IN %@",
+        ["Open Settings", "EnviousWispr is not in the list", "Start dictation"])
+    ).firstMatch
     // While Settings starts for the first time on a busy Mac, iOS can land on its main page
     // instead of the app's.
     for _ in 0..<3 {
       app.activate()
+      // Open Settings saved that it was asked for, so a later round finds the page after it. With
+      // the keyboard already on, ours can be up there, and has to go before the way back shows.
+      XCTAssertTrue(onAPage.appears(within: 20), app.debugDescription)
+      if ours.exists { app.buttons["Next keyboard"].firstMatch.tap() }
+      if back.appears(within: 2) { back.tap() }
       app.buttons["Open Settings"].firstMatch.tap()
       if row.appears(within: 30) { break }
     }
@@ -570,10 +621,18 @@ import XCTest
     }
     eventually("Full Access is on") { !access.isOff }
     settings.terminate()
-    reopen(app)
+    // Closed and opened again, it is still on the page after Settings.
+    reopen(app, showingFirstRun: true)
+  }
+
+  /// The field to practise in: on the first run's last pages, or at the top of Typing.
+  private func openPractice() {
+    if !practice.exists { app.openPage("Typing") }
+    XCTAssertTrue(practice.appears(within: 10))
   }
 
   private func showKeyboard() {
+    openPractice()
     let next = app.buttons["Next keyboard"]
     // As the app's setup screen says: hold the globe key and choose EnviousWispr.
     let dictation = app.buttons["Start dictation"]
@@ -600,7 +659,8 @@ import XCTest
       // again. A person sees it, so that is no failure.
       if next.exists, isMicrophoneDrawn {
         print("== XCTest does not see the keyboard on screen\n\(app.debugDescription)")
-        reopen(app)
+        reopen(app, showingFirstRun: isInFirstRun)
+        openPractice()
         keyboard.open(until: either)
         continue
       }

@@ -44,7 +44,7 @@ import XCTest
     func check() throws {
       // The audit looks for what is wrong, so what a page fills in late has to be there.
       Thread.sleep(forTimeInterval: 1)  // settle: no one element says that a page is finished
-      try app.performAccessibilityAudit(
+      try app.audit(
         for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
     }
     reopen(app)

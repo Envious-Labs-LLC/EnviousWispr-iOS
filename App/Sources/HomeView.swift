@@ -1,34 +1,20 @@
-import AVFAudio
 import EnviousWisprDictation
 import SwiftUI
 
 /// The first page: how to talk in any app, what was said last, and how it works.
 struct HomeView: View {
   @Environment(\.scenePhase) private var scenePhase
-  @Environment(\.openURL) private var openURL
   @Environment(\.dynamicTypeSize) private var textSize
-  @State private var microphone = AVAudioApplication.shared.recordPermission
+  @AppStorage(FirstRun.key) private var firstRun = FirstRun.finished
   @State private var isKeyboardReady = KeyboardSetup.isDone
   private let languages = LanguageList.app
-  @State private var practice = ""
-  @FocusState private var isPractising: Bool
   /// Who polishes the next dictation, by name. Read as this page comes back and as EG-1 takes
   /// over: nothing else tells of what another page saved.
   @State private var polisher: String?
-  @State private var position = ScrollPosition(idType: String.self)
-
-  private struct Moment: Equatable {
-    var phase: ScenePhase
-    var practice: String
-  }
 
   var body: some View {
     NavigationStack {
       content
-        .onKeyboardGrowth(perform: showPractice)
-        // The steps above come, go and get shorter while the person is in the field below them.
-        .onChange(of: languages.need) { showPractice() }
-        .onChange(of: isKeyboardReady) { showPractice() }
         .background(Wall())
         .foregroundStyle(Color(Palette.text))
         .navigationTitle("EnviousWispr")
@@ -36,14 +22,12 @@ struct HomeView: View {
     }
     .tint(Color(Palette.accent))
     .task {
-      Announcement.keyboardIsReady.whenPosted { refresh() }
-      await languages.refresh()
+      for await _ in Announcement.keyboardIsReady.posts { refresh() }
     }
-    // The keyboard adds to the history: while the app is away, and in the practice field.
-    .task(id: Moment(phase: scenePhase, practice: practice)) {
-      // While someone types, only the last key counts.
-      if !practice.isEmpty { try? await Task.sleep(for: .seconds(1)) }
-      if scenePhase == .active, !Task.isCancelled { await PastDictations.app.refresh() }
+    .task { await languages.refresh() }
+    // The keyboard adds to the history while the app is away.
+    .task(id: scenePhase) {
+      if scenePhase == .active { await PastDictations.app.refresh() }
     }
     .onChange(of: AppDictation.shared.session.isWriting) { _, isWriting in
       if !isWriting { Task { await PastDictations.app.refresh() } }
@@ -61,32 +45,15 @@ struct HomeView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         top
-        EG1SetupCard(isSetUp: microphone == .granted && isKeyboardReady)
-        if microphone != .granted {
-          step(
-            "Microphone",
-            detail: "Your audio is turned into text on this iPhone and is never sent anywhere.",
-            action: microphone == .denied ? "Open Settings" : "Continue",
-            perform: allowMicrophone)
-        }
-        if !isKeyboardReady {
-          step(
-            "Keyboard",
-            detail:
-              "In Settings, tap Keyboards, turn on EnviousWispr, then turn on Allow Full Access. iOS needs Full Access before a keyboard can use the microphone. If you land on the main Settings page, tap Apps, then EnviousWispr.",
-            action: "Open Settings", perform: openSettings)
-        }
+        if !isKeyboardReady { keyboardCard }
+        EG1SetupCard()
         if languages.need != .nothing { LanguageStep() }
-        practiceField.id("practice")
         // Until then the history is a row below.
         if PastDictations.app.all?.isEmpty == false { RecentCard() }
         pages
       }
-      .scrollTargetLayout()
       .padding(16)
     }
-    .scrollPosition($position)
-    .scrollDismissesKeyboard(.interactively)
   }
 
   private var top: some View {
@@ -125,14 +92,15 @@ struct HomeView: View {
     .padding(.vertical, 10)
   }
 
-  private func step(
-    _ title: LocalizedStringKey, detail: LocalizedStringKey, action: LocalizedStringKey,
-    perform: @escaping () -> Void
-  ) -> some View {
+  /// For someone who said "Not now": the way back to the keyboard page.
+  private var keyboardCard: some View {
     Card {
-      Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-      Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-      Button(action, action: perform).buttonStyle(.second).padding(.top, 6)
+      Text("Speak in your other apps").font(.headline).accessibilityAddTraits(.isHeader)
+      Text("Turn on the EnviousWispr keyboard to talk instead of type.")
+        .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
+      Button("Turn on the keyboard") { firstRun = .pending }
+        .buttonStyle(.second)
+        .padding(.top, 6)
     }
   }
 
@@ -178,40 +146,7 @@ struct HomeView: View {
     .accessibilityIdentifier(title.key)
   }
 
-  private var practiceField: some View {
-    Card {
-      Text("Try it").font(.headline).accessibilityAddTraits(.isHeader)
-      Text("Tap below, hold the globe key and choose EnviousWispr, then tap the microphone.")
-        .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-      TextField("Your words appear here", text: $practice, axis: .vertical)
-        .lineLimit(3...8)
-        .focused($isPractising)
-        .accessibilityIdentifier("practice")
-        .padding(12)
-        .background(Color(Palette.field), in: .rect(cornerRadius: 16))
-    }
-  }
-
-  private func showPractice() {
-    if isPractising { withAnimation { position.scrollTo(id: "practice", anchor: .bottom) } }
-  }
-
   private func refresh() {
-    microphone = AVAudioApplication.shared.recordPermission
     isKeyboardReady = KeyboardSetup.isDone
   }
-
-  private func allowMicrophone() {
-    guard microphone == .undetermined else { return openSettings() }
-    Task {
-      _ = await AVAudioApplication.requestRecordPermission()
-      refresh()
-    }
-  }
-
-  private func openSettings() {
-    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-  }
 }
-
-#Preview { HomeView() }

@@ -3,8 +3,8 @@ import EnviousWisprDictation
 import EnviousWisprModels
 import SwiftUI
 
-/// EG-1 offered on the first page, under Dictate, once setup is done: until the person says no, or
-/// takes it and dictates with it.
+/// EG-1 offered on the first page, under Dictate: until the person says no, or takes it and dictates
+/// with it. That page comes only after the first setup, finished or put off with "Not now".
 struct EG1SetupCard: View {
   static let dismissedKey = "eg1.cardDismissed"
 
@@ -13,8 +13,6 @@ struct EG1SetupCard: View {
     if ModelOffer.isOn { UserDefaults.standard.set(true, forKey: dismissedKey) }
   }
 
-  /// The microphone and the keyboard are done.
-  let isSetUp: Bool
   @AppStorage(EG1SetupCard.dismissedKey) private var isDismissed = false
   /// Nil until the Keychain has answered. Whoever saved a key chose for themselves.
   @State private var hasNoKey: Bool?
@@ -23,7 +21,7 @@ struct EG1SetupCard: View {
   private let download = ModelDownload.eg1
 
   var body: some View {
-    if ModelOffer.isOn, isSetUp, !isDismissed {
+    if ModelOffer.isOn, !isDismissed {
       if choice.choice != nil
         || (hasNoKey == true && PolishSettings(appGroup: appGroup)?.provider == nil)
       {

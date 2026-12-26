@@ -8,6 +8,7 @@ struct TypingView: View {
   private let store: TypingSettingsStore?
   @State private var settings: TypingSettings
   @State private var problem: String?
+  @State private var practice = ""
 
   init() {
     let store = TypingSettingsStore(appGroup: appGroup)
@@ -21,6 +22,12 @@ struct TypingView: View {
         Text(problem).foregroundStyle(Color(Palette.problem))
           .listRowBackground(Color(Palette.surface))
       }
+      Section {
+        PracticeField(text: $practice, prompt: "Type or speak here")
+      } header: {
+        Text("Try the keyboard").quiet()
+      }
+      .listRowBackground(Color(Palette.surface))
       Section {
         choice(
           "Autocorrect", \.autocorrect,

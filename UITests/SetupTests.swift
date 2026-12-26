@@ -1,11 +1,70 @@
 import XCTest
 
 @MainActor final class SetupTests: XCTestCase {
-  func testTheFirstPageOffersToDictateAndAPlaceToPractise() {
+  func testTheFirstPageOffersToDictateAndTypingAPlaceToPractise() {
     let app = XCUIApplication()
     reopen(app)
     XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
+    app.openPage("Typing")
     XCTAssertTrue(app.descendants(matching: .any)["practice"].appears(within: 5))
+  }
+
+  /// Nobody is held on a page of the first run: here the microphone is refused, then the language
+  /// is missing with no network. The first page keeps the way back.
+  func testNotNowLeavesTheFirstRunAndTheFirstPageLeadsBack() throws {
+    let app = XCUIApplication()
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    // The other tests expect to be asked again, not refused.
+    addTeardownBlock { @MainActor in app.resetAuthorizationStatus(for: .microphone) }
+    app.resetAuthorizationStatus(for: .microphone)
+    app.launchArguments = [
+      "-simulatorFirstRun", "pending", "-simulatorNoLanguage", "YES",
+      "-simulatorDownload", "offline",
+    ]
+    func answer(_ beginning: String) {
+      app.buttons["Continue"].tap()
+      let button = springboard.alerts.buttons.matching(
+        NSPredicate(format: "label BEGINSWITH %@", beginning)
+      ).firstMatch
+      // Not `appears`: a tap on a permission alert in its first moment does nothing.
+      XCTAssertTrue(button.waitForExistence(timeout: 10))
+      button.tap()
+    }
+    func check() throws {
+      Thread.sleep(forTimeInterval: 1)  // settle: no one element says that a page stopped moving
+      try app.audit(
+        for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
+    }
+
+    reopen(app, showingFirstRun: true)
+    XCTAssertTrue(app.buttons["Continue"].appears(within: 20))
+    answer("Don")
+    XCTAssertTrue(app.buttons["Open Settings"].appears(within: 10))
+    try check()
+    app.buttons["Not now"].tap()
+    XCTAssertTrue(app.buttons["Turn on the keyboard"].appears(within: 10))
+
+    app.resetAuthorizationStatus(for: .microphone)
+    reopen(app, showingFirstRun: true)
+    XCTAssertTrue(app.buttons["Continue"].appears(within: 20))
+    answer("Allow")
+    XCTAssertTrue(app.buttons["Download"].appears(within: 20))
+    app.buttons["Download"].tap()
+    XCTAssertTrue(app.buttons["Try again"].appears(within: 20))
+    try check()
+    app.buttons["Not now"].tap()
+    XCTAssertTrue(app.buttons["Turn on the keyboard"].appears(within: 10))
+
+    // With the language there, the keyboard page is next.
+    app.launchArguments = ["-simulatorFirstRun", "pending"]
+    reopen(app, showingFirstRun: true)
+    XCTAssertTrue(app.staticTexts["Turn on the keyboard."].appears(within: 20))
+    try check()
+    app.buttons["Not now"].tap()
+    let back = app.buttons["Turn on the keyboard"]
+    XCTAssertTrue(back.appears(within: 10))
+    back.tap()
+    XCTAssertTrue(app.staticTexts["Turn on the keyboard."].appears(within: 10))
   }
 
   func testTheHelpPageHasItsLinksAndCopiesTheVersion() throws {
@@ -17,7 +76,7 @@ import XCTest
     // What VoiceOver needs, as in `AccessibilityTests`, at the top of the page and at its end.
     func check() throws {
       Thread.sleep(forTimeInterval: 1)  // settle: no one element says that a page stopped moving
-      try app.performAccessibilityAudit(
+      try app.audit(
         for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
       ) { issue in
         // VoiceOver reads the address as it is written; the audit calls any address unreadable.

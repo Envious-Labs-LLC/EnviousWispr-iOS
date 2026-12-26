@@ -10,6 +10,23 @@ struct DictionaryView: View {
   @Environment(\.dynamicTypeSize) private var textSize
 
   var body: some View {
+    ScrollViewReader { page in
+      list
+        .onKeyboardGrowth {
+          // In the largest text the row is stacked, and its field is at the top of it.
+          let anchor: UnitPoint = textSize.isAccessibilitySize ? .top : .bottom
+          if isAdding { withAnimation { page.scrollTo("new word", anchor: anchor) } }
+        }
+    }
+    .scrollContentBackground(.hidden)
+    .background(Color(Palette.background))
+    .navigationTitle("Dictionary")
+    .navigationBarTitleDisplayMode(.inline)
+    // Or iOS brings the keyboard back up when the person returns from a word.
+    .onDisappear { isAdding = false }
+  }
+
+  private var list: some View {
     Form {
       Text(
         "Names and words that EnviousWispr should spell your way, when you speak and when you type."
@@ -32,6 +49,7 @@ struct DictionaryView: View {
               .onSubmit(add)
             Button("Add", action: add).disabled(newWord.allSatisfy(\.isWhitespace))
           }
+          .id("new word")
           if let problem = words.problem { Text(problem).foregroundStyle(Color(Palette.problem)) }
         }
         .listRowBackground(Color(Palette.surface))
@@ -54,12 +72,6 @@ struct DictionaryView: View {
         .listRowBackground(Color(Palette.surface))
       }
     }
-    .scrollContentBackground(.hidden)
-    .background(Color(Palette.background))
-    .navigationTitle("Dictionary")
-    .navigationBarTitleDisplayMode(.inline)
-    // Or iOS brings the keyboard back up when the person returns from a word.
-    .onDisappear { isAdding = false }
   }
 
   private var startOver: some View {
@@ -87,6 +99,9 @@ private struct WordView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var word: String
   @State private var heardAs: String
+  @FocusState private var typing: Field?
+
+  private enum Field { case word, heardAs }
 
   init(record: CustomWordRecord, words: OwnWordList) {
     self.record = record
@@ -96,9 +111,31 @@ private struct WordView: View {
   }
 
   var body: some View {
+    ScrollViewReader { page in
+      fields
+        .onKeyboardGrowth {
+          if let typing { withAnimation { page.scrollTo(typing, anchor: .bottom) } }
+        }
+    }
+    .autocorrectionDisabled()
+    .scrollContentBackground(.hidden)
+    .background(Color(Palette.background))
+    .navigationTitle(Text(verbatim: record.word))
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      Button("Save") {
+        if words.change(record, to: word, heardAs: heardAs) { dismiss() }
+      }
+      .disabled(word.allSatisfy(\.isWhitespace))
+    }
+  }
+
+  private var fields: some View {
     Form {
       Section {
         TextField("Name or word", text: $word)
+          .focused($typing, equals: .word)
+          .id(Field.word)
       } header: {
         Text("How it should be written").quiet()
       }
@@ -107,6 +144,8 @@ private struct WordView: View {
         TextField("Envious whisper, envy us whisper", text: $heardAs, axis: .vertical)
           .accessibilityLabel("Heard as")
           .accessibilityIdentifier("heard as")
+          .focused($typing, equals: .heardAs)
+          .id(Field.heardAs)
       } header: {
         Text("Heard as").quiet()
       } footer: {
@@ -123,17 +162,6 @@ private struct WordView: View {
       }
       .foregroundStyle(Color(Palette.problem))
       .listRowBackground(Color(Palette.surface))
-    }
-    .autocorrectionDisabled()
-    .scrollContentBackground(.hidden)
-    .background(Color(Palette.background))
-    .navigationTitle(Text(verbatim: record.word))
-    .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      Button("Save") {
-        if words.change(record, to: word, heardAs: heardAs) { dismiss() }
-      }
-      .disabled(word.allSatisfy(\.isWhitespace))
     }
   }
 }

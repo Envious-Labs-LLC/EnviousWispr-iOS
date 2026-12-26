@@ -295,6 +295,8 @@ extension TypingKeyboardView {
       plane.cancelAllTouches()
       engine.configureForField()
       refreshEmojiKey()
+      // The next field takes no emoji (an email address, a number): it gets its keys.
+      if !engine.showsEmoji { closeEmojiPanel() }
     } else {
       engine.textDidChange()
     }

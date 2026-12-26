@@ -1,10 +1,21 @@
 import UIKit
 
+/// Undo for the last dictation, in the strip's first slot.
+public enum UndoChip: Equatable, Sendable {
+  case hidden
+  case offered
+  /// Taking the words back has gone on long enough to show it.
+  case working
+}
+
 /// The row above the keys: three suggestions as Apple's prediction bar sets them, or the host's own
 /// view in their place.
 @MainActor
 final class SuggestionStripView: UIView {
   var onSelect: ((KeyboardSuggestion) -> Void)?
+  var onUndo: (() -> Void)?
+
+  var undoChip = UndoChip.hidden { didSet { if undoChip != oldValue { refresh() } } }
 
   var palette = KeyboardPalette(isDark: false) {
     didSet { if palette != oldValue { refresh() } }
@@ -47,6 +58,7 @@ final class SuggestionStripView: UIView {
     for button in slotButtons {
       button.addAction(
         UIAction { [weak self, weak button] _ in
+          if button?.undo == .offered { self?.onUndo?() }
           guard let suggestion = button?.suggestion else { return }
           self?.onSelect?(suggestion)
         }, for: .touchUpInside)
@@ -64,20 +76,25 @@ final class SuggestionStripView: UIView {
   }
 
   /// Which slot shows each suggestion: in order, except a lone emoji, swiped word or prediction,
-  /// which takes the centre. A revert keeps the left slot.
-  static func slots(for suggestions: [KeyboardSuggestion]) -> [Int] {
+  /// which takes the centre. A revert keeps the left slot. Undo takes the left slot from them all,
+  /// and the first two suggestions take the others.
+  static func slots(for suggestions: [KeyboardSuggestion], besideUndo: Bool = false) -> [Int] {
     if suggestions.count == 1, ![.keepLiteral, .secondary, .revert].contains(suggestions[0].kind) {
       return [1]
     }
+    if besideUndo { return suggestions.indices.prefix(2).map { $0 + 1 } }
     return Array(suggestions.indices.prefix(3))
   }
 
   private var shown: [KeyboardSuggestion] { hostContent == nil ? suggestions : [] }
+  private var showsUndo: Bool { undoChip != .hidden && hostContent == nil }
+  private var slots: [Int] { Self.slots(for: shown, besideUndo: showsUndo) }
 
   private func refresh() {
-    let slots = Self.slots(for: shown)
+    let slots = slots
     for (index, button) in slotButtons.enumerated() {
       button.palette = palette
+      button.undo = index == 0 && showsUndo ? undoChip : .hidden
       button.suggestion = slots.firstIndex(of: index).map { shown[$0] }
     }
     for divider in dividers { divider.backgroundColor = palette.stripDivider }
@@ -114,8 +131,8 @@ final class SuggestionStripView: UIView {
   /// Where each divider stands: only between two filled slots, and never beside a bubble in Apple's
   /// bar or after a revert.
   private var dividerEdges: [CGFloat?] {
-    let slots = Self.slots(for: shown)
-    let filled = Set(slots)
+    let slots = slots
+    let filled = Set(slots).union(showsUndo ? [0] : [])
     let bubbled = Set(zip(shown, slots).filter { $0.0.isBubbled }.map(\.1))
     let isReverting = shown.first?.kind == .revert
     func isPlain(_ index: Int) -> Bool {
@@ -136,10 +153,11 @@ extension KeyboardSuggestion {
   fileprivate var isBubbled: Bool { willAutoReplace || kind == .revert }
 }
 
-/// One slot: a word, an emoji, or a word to put back with its arrow.
+/// One slot: a word, an emoji, a word to put back with its arrow, or Undo for a dictation.
 @MainActor
 private final class SuggestionButton: UIControl {
   var suggestion: KeyboardSuggestion? { didSet { if suggestion != oldValue { refresh() } } }
+  var undo = UndoChip.hidden { didSet { if undo != oldValue { refresh() } } }
   var palette = KeyboardPalette(isDark: false) { didSet { if palette != oldValue { refresh() } } }
   var textCenter: CGFloat = 0 { didSet { if textCenter != oldValue { setNeedsLayout() } } }
   var pillHeight: CGFloat = 0 { didSet { if pillHeight != oldValue { setNeedsLayout() } } }
@@ -176,17 +194,21 @@ private final class SuggestionButton: UIControl {
   override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { refresh() } } }
 
   private func refresh() {
+    let isUndo = undo != .hidden
     let isRevert = suggestion?.kind == .revert
-    let showsPill = suggestion.map { $0.isBubbled || isHighlighted } ?? false
-    let ink = showsPill ? palette.stripPillText : palette.stripText
-    isUserInteractionEnabled = suggestion != nil
-    isAccessibilityElement = suggestion != nil
-    accessibilityLabel = suggestion?.displayText
+    let isFilled = suggestion != nil || isUndo
+    let showsPill = (suggestion?.isBubbled ?? false) || (isFilled && isHighlighted)
+    let ink = isUndo ? palette.accent : showsPill ? palette.stripPillText : palette.stripText
+    isUserInteractionEnabled = isFilled
+    isAccessibilityElement = isFilled
+    accessibilityLabel =
+      isUndo ? String(localized: "Undo dictation") : suggestion?.displayText
     accessibilityHint = isRevert ? String(localized: "Undoes the autocorrection") : nil
-    label.text = suggestion?.displayText
+    label.text = isUndo ? String(localized: "Undo") : suggestion?.displayText
     label.textColor = ink
-    arrow.isHidden = !isRevert
+    arrow.isHidden = !(isRevert || isUndo)
     arrow.tintColor = ink
+    alpha = undo == .working ? 0.4 : 1
     pill.isHidden = !showsPill
     pill.backgroundColor = palette.stripPillFill
     setNeedsLayout()
@@ -194,22 +216,26 @@ private final class SuggestionButton: UIControl {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    guard let suggestion, bounds.width > 0 else { return }
+    guard suggestion != nil || undo != .hidden, bounds.width > 0 else { return }
+    let isEmoji = suggestion?.kind == .emoji
     let arrowSize = arrow.intrinsicContentSize
     let arrowRoom = arrow.isHidden ? 0 : arrowSize.width + Self.arrowGap
     let room = max(20, bounds.width - 12 - arrowRoom)
-    label.font = suggestion.kind == .emoji ? Self.emojiFont : Self.wordFont
+    label.font = isEmoji ? Self.emojiFont : Self.wordFont
     var size = label.intrinsicContentSize
-    if suggestion.kind != .emoji, size.width > room {
+    if !isEmoji, size.width > room {
       label.font = Self.smallFont
       size = label.intrinsicContentSize
     }
     let width = min(room, ceil(size.width))
     let left = (bounds.width - arrowRoom - width) / 2
+    // Undo's arrow stands before its word, a revert's after.
+    let arrowFirst = undo != .hidden
     label.frame = CGRect(
-      x: left, y: textCenter - size.height / 2, width: width, height: size.height)
+      x: arrowFirst ? left + arrowRoom : left, y: textCenter - size.height / 2,
+      width: width, height: size.height)
     arrow.frame = CGRect(
-      x: left + width + Self.arrowGap, y: textCenter - arrowSize.height / 2,
+      x: arrowFirst ? left : left + width + Self.arrowGap, y: textCenter - arrowSize.height / 2,
       width: arrowSize.width, height: arrowSize.height)
     let pillWidth =
       fillsCell ? bounds.width : min(bounds.width, width + arrowRoom + 2 * Self.pillPadding)

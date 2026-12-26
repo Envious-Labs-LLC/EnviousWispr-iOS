@@ -1,4 +1,5 @@
 import EnviousWisprDictation
+import EnviousWisprKeyboardKit
 import Observation
 import UIKit
 import os
@@ -57,6 +58,18 @@ enum OutsideNote: Equatable {
   /// Set while iOS is being asked which box the cursor is in.
   @ObservationIgnored private var answerWait: AnswerWait?
   @ObservationIgnored private var isAsking = false
+  /// How many times iOS has reported the field, to tell an answer from none.
+  @ObservationIgnored private var reports = 0
+
+  /// The last dictation typed, while one tap can still take it back.
+  @ObservationIgnored private var offer: TakeBack? {
+    didSet { if !isTakingBack { undoChip = offer == nil ? .hidden : .offered } }
+  }
+  /// What the strip's first slot shows of it.
+  private(set) var undoChip = UndoChip.hidden
+  @ObservationIgnored private var isTakingBack = false
+  /// Removing longer than this shows on the button.
+  private static let showsWork = Duration.milliseconds(300)
   /// Words iOS has been asked about, so that the cursor is not moved for them twice.
   @ObservationIgnored private var askedFor: UUID?
   /// The same for the start of a dictation, by when it began.
@@ -67,6 +80,8 @@ enum OutsideNote: Equatable {
   func appeared(in keyboard: KeyboardViewController) {
     // A recording never carries over from another keyboard, however that one went away.
     if self.keyboard !== keyboard { endRecording() }
+    // Nor does Undo.
+    if watched !== keyboard { forgetOffer() }
     self.keyboard = keyboard
     guard keyboard.hasFullAccess else { return }
     KeyboardSetup.markDone()
@@ -98,6 +113,7 @@ enum OutsideNote: Equatable {
   /// The keyboard left the screen. An old one still hears the app being typed in.
   func disappeared(_ keyboard: KeyboardViewController) {
     guard watched === keyboard else { return }
+    forgetOffer()
     watch.disappeared()
     watched = nil
     polling?.cancel()
@@ -115,7 +131,11 @@ enum OutsideNote: Equatable {
   /// iOS reported the field's text, selection or traits.
   func fieldReported(in keyboard: KeyboardViewController) {
     guard watched === keyboard else { return }
-    watch.changed(keyboard.fieldReading, isOwnEcho: keyboard.isReportOfOwnTyping, at: Date())
+    reports += 1
+    let isOwnEcho = keyboard.isReportOfOwnTyping
+    watch.changed(keyboard.fieldReading, isOwnEcho: isOwnEcho, at: Date())
+    // The cursor moved, the text changed or another box is open.
+    if !isAsking, !isOwnEcho, let offer, !offer.fits(keyboard.reportedReading) { forgetOffer() }
     answerWait?.heard(at: .now)
     updateNote()
   }
@@ -139,6 +159,7 @@ enum OutsideNote: Equatable {
   /// Another app, Home or the lock: nothing says the same box comes back.
   func appLeft(_ keyboard: KeyboardViewController) {
     guard watched === keyboard else { return }
+    forgetOffer()
     appIsActive = false
     watch.leftForeground()
     updateNote()
@@ -155,6 +176,7 @@ enum OutsideNote: Equatable {
   private func watchTheApp() async {
     guard let session else { return }
     live = await session.dictationOfTheApp()
+    if live?.isRecording == true { forgetOffer() }
     await askAtStart()
     updateNote()
     if live != nil { keepLooking() }
@@ -249,6 +271,103 @@ enum OutsideNote: Equatable {
     }
   }
 
+  // MARK: - Undo
+
+  /// Words of a dictation were just typed. Undo is offered when they can be told apart from what
+  /// stood there.
+  func offerUndo(of typed: HostInsertion, in keyboard: KeyboardViewController) {
+    let job = TakeBack(
+      words: typed.words, separator: typed.separator, before: typed.before, after: typed.after,
+      field: keyboard.currentDocumentIdentifier)
+    offer = job.flatMap { $0.isShown(in: keyboard.typedReading) ? $0 : nil }
+  }
+
+  func forgetOffer() {
+    offer = nil
+  }
+
+  /// One tap on Undo. The keys stop taking touches until it is over.
+  func takeBack(in keyboard: KeyboardViewController) {
+    guard !isAsking, appIsActive, watched === keyboard, let job = offer else { return }
+    isAsking = true
+    isTakingBack = true
+    offer = nil
+    keyboard.hold(true)
+    touched(keyboard)
+    Task {
+      // Said once the keys work again.
+      if let outcome = await remove(job, from: keyboard) { UIAccessibility.announce(outcome) }
+    }
+  }
+
+  /// Each piece is read from iOS and checked before it is deleted. Any doubt ends it, and
+  /// nothing is ever typed back. Returns what VoiceOver is to hear, nil once the keyboard is gone.
+  private func remove(
+    _ job: TakeBack, from keyboard: KeyboardViewController
+  ) async -> String? {
+    let slow = Task { [weak self] in
+      do { try await Task.sleep(for: Self.showsWork) } catch { return }
+      self?.undoChip = .working
+    }
+    defer {
+      slow.cancel()
+      isAsking = false
+      isTakingBack = false
+      undoChip = .hidden
+      keyboard.hold(false)
+    }
+    var job = job
+    var hasRemoved = false
+    while !job.isDone {
+      guard let count = await piece(of: &job, in: keyboard), watched === keyboard, appIsActive,
+        keyboard.takeBack(count)
+      else { break }
+      hasRemoved = true
+    }
+    guard watched === keyboard else { return nil }
+    let outcome: String
+    if job.isDone {
+      // One more answer, so that capitals and suggestions follow the field as it is now.
+      let asked = keyboard.typedReading
+      let answer = await answer(in: keyboard, movingBy: 1)
+      if TakeBack.moved(from: asked, to: answer) {
+        _ = await self.answer(in: keyboard, movingBy: -1)
+      }
+      outcome = String(localized: "Dictation removed")
+    } else if hasRemoved {
+      outcome = String(localized: "Only the end was removed. The beginning is still there.")
+    } else {
+      keyboard.holdSpaceAgain()
+      outcome = String(localized: "Could not undo. Nothing was removed.")
+    }
+    touched(keyboard)
+    return outcome
+  }
+
+  /// How many characters iOS shows to be the end of what is left of the words, or nil.
+  private func piece(of job: inout TakeBack, in keyboard: KeyboardViewController) async -> Int? {
+    let asked = keyboard.typedReading
+    let answer = await answer(in: keyboard, movingBy: 1)
+    if let answer, let count = job.take(answer) { return count }
+    // Asking moved the cursor into other text, such as the next line. Move it back and look there.
+    guard TakeBack.moved(from: asked, to: answer) else { return nil }
+    let back = await self.answer(in: keyboard, movingBy: -1)
+    return back.flatMap { job.take($0) }
+  }
+
+  /// iOS's own answer about the text around the cursor: the cursor is moved, and only what iOS
+  /// reports after that counts. Nil when it reports nothing.
+  private func answer(
+    in keyboard: KeyboardViewController, movingBy offset: Int
+  ) async -> TakeBack.Reading? {
+    keyboard.forgetOwnTyping()
+    let heard = reports
+    keyboard.moveCursor(by: offset)
+    await waitForAnswer()
+    guard reports != heard, watched === keyboard else { return nil }
+    return keyboard.reportedReading
+  }
+
   private func waitForAnswer() async {
     answerWait = AnswerWait(asked: .now)
     // In short steps: each report from iOS moves the end of the wait, mostly closer.
@@ -266,6 +385,7 @@ enum OutsideNote: Equatable {
 
   func microphoneTapped(in keyboard: KeyboardViewController) {
     if session == nil { appeared(in: keyboard) }
+    forgetOffer()
     touched(keyboard)
     guard let session, !session.isWriting else { return }
     if session.isRecording {
@@ -355,9 +475,9 @@ enum OutsideNote: Equatable {
     return left == 0 || left >= 20 << 20
   }
 
-  /// False when the field the recording began in is gone.
+  /// False when the field the recording began in is gone, or Undo is at work in it.
   private func typeIntoField(_ text: String) -> Bool {
-    guard let keyboard, let field, keyboard.currentDocumentIdentifier == field else {
+    guard !isTakingBack, let keyboard, let field, keyboard.currentDocumentIdentifier == field else {
       return false
     }
     keyboard.insert(text)

@@ -290,14 +290,18 @@ extension TypingEngine {
   /// Types text that did not come from the keys, such as dictation. `text` makes it from the text
   /// before the cursor, so the two can be joined with a space. With `spacing`, a word or number
   /// right after the cursor gets its space at once, and the next word typed gets its own, held
-  /// until it starts.
-  func insertFromHost(_ text: (_ before: String?) -> String, spacing: HostTextSpacing? = nil) {
+  /// until it starts. Returns what went in, for taking it back.
+  @discardableResult
+  func insertFromHost(
+    _ text: (_ before: String?) -> String, spacing: HostTextSpacing? = nil
+  ) -> HostInsertion {
     forgetWords()
     swipeRetries.forget()
     autocorrect.forgetCorrection()
     // Read once, before anything is typed: a read at another moment can end the keyboard (#66).
     let after = target.documentContextAfterInput
-    let words = text(rawTypingContext)
+    let before = rawTypingContext
+    let words = text(before)
     let separates = needsSeparator(between: words, and: after, by: spacing)
     if separates {
       typeBeforeSeparator(words)
@@ -307,6 +311,29 @@ extension TypingEngine {
     didEdit(holdingSpaceBy: spacing)
     // Set after `didEdit`, which holds the space afresh.
     if separates, let after { separatorSent = " " + after }
+    return HostInsertion(
+      words: words, separator: separates, before: before ?? "", after: after ?? "")
+  }
+
+  /// Takes `count` characters back from before the cursor. The caller has just read them there in
+  /// what iOS reported.
+  func takeBack(_ count: Int) {
+    forgetWords()
+    swipeRetries.forget()
+    autocorrect.forgetCorrection()
+    rememberTypingContext(before: typingContext.map { String($0.dropLast(count)) }, inserted: "")
+    withOwnEdit {
+      for _ in 0..<count { target.deleteBackward() }
+    }
+    didEdit()
+  }
+
+  /// Holds the space after text that did not come from the keys again, once a reading of the field
+  /// has let it go.
+  func holdSpaceAgain(by spacing: @escaping HostTextSpacing) {
+    holdSpaceAfterHostText(spacing)
+    refreshAutoCapitalization()
+    refreshSuggestions()
   }
 
   /// Call after the keys edited the text.

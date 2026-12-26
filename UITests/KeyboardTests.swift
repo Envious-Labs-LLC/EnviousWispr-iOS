@@ -45,6 +45,49 @@ import XCTest
     eventually("the next letter starts a new word") { self.typed.hasSuffix("seconds. A") }
   }
 
+  /// One tap takes the last dictation back, and nothing that stood there before. The next key
+  /// takes the offer away.
+  func testUndoTakesTheLastDictationBack() {
+    showKeyboard()
+    for key in ["T", "h", "e", "Space"] { app.keys[key].tap() }
+    eventually("the typed word is in") { self.typed == "The " }
+    let undo = app.buttons["Undo dictation"]
+    XCTAssertFalse(undo.exists)
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    eventually("the recording's text follows") { self.typed.hasPrefix("The Simulator recording") }
+    XCTAssertTrue(undo.appears(within: 5))
+    undo.tap()
+    eventually("the field is as before") { self.typed == "The " }
+    XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
+
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    eventually("the recording's text follows") { self.typed.hasPrefix("The Simulator recording") }
+    XCTAssertTrue(undo.appears(within: 5))
+    app.keys["A"].tap()
+    XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
+  }
+
+  /// In the middle of text the dictation gets a space of its own, which goes with it.
+  func testUndoInFrontOfTextLeavesTheTextAsItWas() {
+    showKeyboard()
+    for key in ["T", "a", "i", "l"] { app.keys[key].tap() }
+    eventually("the typed word is in") { self.typed == "Tail" }
+    // Held and slid left, the space bar moves the cursor, here to the start.
+    let space = app.keys["Space"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    space.press(forDuration: 1, thenDragTo: space.withOffset(CGVector(dx: -180, dy: 0)))
+    startListening()
+    app.buttons["Finish dictation"].tap()
+    eventually("the recording's text is in front") {
+      self.typed.hasPrefix("Simulator recording") && self.typed.hasSuffix(" Tail")
+    }
+    let undo = app.buttons["Undo dictation"]
+    XCTAssertTrue(undo.appears(within: 5))
+    undo.tap()
+    eventually("the field holds what it held") { self.typed == "Tail" }
+  }
+
   /// The choice is made in the app and read by the keyboard's own process.
   func testWithAutocorrectOffTheWordStaysAsTyped() {
     // The other tests expect the switch on, whatever happens here.
@@ -309,8 +352,12 @@ import XCTest
     // Not `appears`: the second also gives wrong words time to show, before the check for none.
     XCTAssertTrue(insert.waitForExistence(timeout: 5))
     XCTAssertFalse(typed.contains("Simulator recording"))
+    let before = typed
     insert.tap()
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
+    // Words that Insert typed can be taken back too.
+    app.buttons["Undo dictation"].tap()
+    eventually("the field is as before") { self.typed == before }
   }
 
   func testClosingTheAppEndsTheRecordingAndKeepsTheWords() {

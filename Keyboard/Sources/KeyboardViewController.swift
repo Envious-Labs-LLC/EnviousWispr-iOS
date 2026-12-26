@@ -63,7 +63,12 @@ final class KeyboardViewController: UIInputViewController {
     keys.onEdit = { [weak self] in self?.typed() }
     keys.onTouch = { [weak self] in
       guard let self else { return }
+      dictation.forgetOffer()
       dictation.touched(self)
+    }
+    keys.onUndo = { [weak self] in
+      guard let self else { return }
+      dictation.takeBack(in: self)
     }
     keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
     strip.onClose = { [weak self] in self?.closeStrip() }
@@ -152,6 +157,21 @@ final class KeyboardViewController: UIInputViewController {
   func moveCursor(by offset: Int) { keys.moveCursor(by: offset) }
   func withReportedField(_ body: () -> Void) { keys.withReportedField(body) }
 
+  /// Around the cursor as iOS last reported it, for Undo.
+  var reportedReading: TakeBack.Reading { reading(keys.reportedText) }
+  /// Around the cursor as the keys read it, with our own typing in it.
+  var typedReading: TakeBack.Reading { reading(keys.typedText) }
+  func forgetOwnTyping() { keys.forgetOwnTyping() }
+  func takeBack(_ count: Int) -> Bool { keys.takeBack(count) }
+  func hold(_ isHeld: Bool) { keys.isHeld = isHeld }
+  func holdSpaceAgain() { keys.holdSpaceAgain(spacing: Self.spacesNextWord) }
+
+  private func reading(_ text: CursorText) -> TakeBack.Reading {
+    TakeBack.Reading(
+      field: keys.currentDocumentIdentifier, before: text.before, after: text.after,
+      hasSelection: text.hasSelection)
+  }
+
   override func updateProperties() {
     super.updateProperties()
     let phase = dictation.session?.phase ?? .idle
@@ -166,13 +186,19 @@ final class KeyboardViewController: UIInputViewController {
     state?.language = dictation.languageSwitch
     strip.show(state)
     keys.stripContent = state == nil ? nil : strip
+    keys.undoChip = dictation.undoChip
   }
 
   func insert(_ text: String) {
-    keys.insert(
-      { InsertionSpacing.text(text, after: $0) },
-      spacing: { InsertionSpacing.text($0, after: $1) != $0 })
+    let typed = keys.insert(
+      { InsertionSpacing.text(text, after: $0) }, spacing: Self.spacesNextWord)
     UIAccessibility.announce(text)
+    if let typed { dictation.offerUndo(of: typed, in: self) }
+  }
+
+  /// Whether a space goes before a next word typed after `before`.
+  private static func spacesNextWord(_ next: String, after before: String?) -> Bool {
+    InsertionSpacing.text(next, after: before) != next
   }
 
   /// The app's Typing page, read once each time the keyboard comes up.
@@ -204,6 +230,7 @@ final class KeyboardViewController: UIInputViewController {
 
   /// Typing on puts a message away, so the suggestions come back.
   private func typed() {
+    dictation.forgetOffer()
     dictation.touched(self)
     dictation.messageSeen()
     guard explainsFullAccess else { return }

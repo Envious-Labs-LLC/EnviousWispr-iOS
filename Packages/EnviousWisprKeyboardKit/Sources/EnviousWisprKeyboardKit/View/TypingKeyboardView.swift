@@ -50,6 +50,24 @@ public final class TypingKeyboardView: UIView {
     set { strip.hostContent = newValue }
   }
 
+  /// Undo for the last dictation, in the strip's first slot.
+  public var undoChip: UndoChip {
+    get { strip.undoChip }
+    set { strip.undoChip = newValue }
+  }
+
+  public var onUndo: (() -> Void)?
+
+  /// While set, no key, button or suggestion takes a touch. Touches made then are dropped, not
+  /// typed afterwards.
+  public var isHeld = false {
+    didSet {
+      guard isHeld != oldValue else { return }
+      isUserInteractionEnabled = !isHeld
+      if isHeld { plane.cancelAllTouches() }
+    }
+  }
+
   /// How tall the keyboard should be now. The host gives it this height.
   public var preferredHeight: CGFloat { keysHeight + emojiSearchLift }
   public var onPreferredHeightChange: (() -> Void)?
@@ -164,6 +182,10 @@ public final class TypingKeyboardView: UIView {
 
   private func connect() {
     strip.onSelect = { [weak self] in self?.pick($0) }
+    strip.onUndo = { [weak self] in
+      self?.feedback.keyDown()
+      self?.onUndo?()
+    }
     microphone.onTap = { [weak self] in
       self?.feedback.keyDown()
       self?.onMicrophoneTap?()
@@ -282,18 +304,20 @@ extension TypingKeyboardView {
 
   /// Types text that did not come from the keys, such as dictation, and never into the emoji
   /// search. `text` makes it from what is before the cursor, so the two can be joined with a space.
-  /// `spacing` says whether a space goes before the next text typed after it.
+  /// `spacing` says whether a space goes before the next text typed after it. Returns what went in,
+  /// or nil when it was typed past the emoji search, where it is not kept track of.
+  @discardableResult
   public func insert(
     _ text: (_ before: String?) -> String,
     spacing: @escaping (_ next: String, _ before: String?) -> Bool
-  ) {
+  ) -> HostInsertion? {
     routedTarget.document.withCachedContext {
       if routedTarget.isSearching {
         let document = routedTarget.document
         document.insertText(text(document.documentContextBeforeInput))
-      } else {
-        engine.insertFromHost(text, spacing: spacing)
+        return nil
       }
+      return engine.insertFromHost(text, spacing: spacing)
     }
   }
 
@@ -365,9 +389,11 @@ extension TypingKeyboardView {
     onMicrophoneHoldEnd = nil
     onEdit = nil
     onTouch = nil
+    onUndo = nil
     onPreferredHeightChange = nil
     strip.hostContent = nil
     strip.onSelect = nil
+    strip.onUndo = nil
     microphone.onTap = nil
     microphone.onHoldEnd = nil
     microphone.yieldsTouch = nil

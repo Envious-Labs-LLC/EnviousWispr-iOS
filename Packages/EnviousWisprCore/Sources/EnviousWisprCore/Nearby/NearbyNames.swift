@@ -7,12 +7,6 @@ enum NearbyNames {
   private static let most = 30
   private static let shortest = 3
 
-  private static let calendarWords: Set<String> = [
-    "january", "february", "march", "april", "may", "june", "july", "august", "september",
-    "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday",
-    "saturday", "sunday",
-  ]
-
   /// `parts` in the order of their nearness to the cursor; each is read from its end.
   static func pick(from parts: [String], ordinaryWords: OrdinaryEnglishWords?) -> [String] {
     // Without the list there is no telling a name from a word that starts a sentence.
@@ -45,7 +39,7 @@ enum NearbyNames {
       word.contains(where: \.isLowercase), word.contains(where: \.isUppercase)
     else { return nil }
     let lower = word.lowercased()
-    guard !calendarWords.contains(lower) else { return nil }
+    guard !TextCleanup.englishCalendarWords.contains(lower) else { return nil }
     // A capital inside the word, as in PostHog, is how its owner writes it.
     if word.dropFirst().contains(where: \.isUppercase) { return word }
     return ordinaryWords.contains(lower) ? nil : word

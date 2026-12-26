@@ -32,7 +32,7 @@ public struct TextCleanupOptions: Equatable, Sendable {
 }
 
 public struct TextCleanup: Sendable {
-  private static let englishCalendarWords: Set<String> = [
+  static let englishCalendarWords: Set<String> = [
     "january", "february", "march", "april", "may", "june",
     "july", "august", "september", "october", "november", "december",
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",

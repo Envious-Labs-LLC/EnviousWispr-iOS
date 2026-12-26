@@ -210,14 +210,19 @@ final class KeyboardViewController: UIInputViewController {
   /// greeting and sign-off. Done here, as they are typed, so that nothing read from the box is
   /// saved with the dictation or goes to a company that polishes.
   private func written(_ text: String, after before: String?) -> String {
-    let field = keys.reportedField
-    guard !field.isPrivate else { return text }
-    return NearbyWriting.text(
-      text,
-      in: NearbyWriting.Surroundings(
-        before: before ?? "", selected: textDocumentProxy.selectedText ?? "",
-        after: field.after, takesLetters: takesLetters),
-      locale: dictation.session?.locale ?? .current)
+    var written = text
+    // All of the field that is read here is what iOS last reported.
+    keys.withReportedField {
+      let field = keys.reportedField
+      guard !field.isPrivate else { return }
+      written = NearbyWriting.text(
+        text,
+        in: NearbyWriting.Surroundings(
+          before: before ?? "", selected: textDocumentProxy.selectedText ?? "",
+          after: field.after, takesLetters: takesLetters),
+        locale: dictation.session?.locale ?? .current)
+    }
+    return written
   }
 
   /// A box for running text: not one for a search, an address, a number or a form.

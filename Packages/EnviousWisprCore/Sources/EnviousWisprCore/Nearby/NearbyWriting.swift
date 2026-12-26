@@ -46,11 +46,18 @@ public enum NearbyWriting {
   private static func laidOut(
     _ words: String, _ around: Surroundings, language: String?
   ) -> String {
-    guard around.takesLetters, let language = EmailEnvelope.Language(code: language),
-      around.before.last.map(\.isNewline) ?? true, around.after.first.map(\.isNewline) ?? true,
-      EmailEnvelope.layout(words, language: language, endsLine: false) != nil,
-      let layout = EmailEnvelope.layout(words, language: language), layout.hasSignOff
+    guard around.takesLetters,
+      around.before.last.map(\.isNewline) ?? true, around.after.first.map(\.isNewline) ?? true
     else { return words }
-    return layout.text
+    // Words that waited, or came from the app, can be in another language than this keyboard's.
+    let own = EmailEnvelope.Language(code: language)
+    for language in (own.map { [$0] } ?? []) + EmailEnvelope.Language.allCases.filter({ $0 != own })
+    {
+      guard EmailEnvelope.layout(words, language: language, endsLine: false) != nil,
+        let layout = EmailEnvelope.layout(words, language: language), layout.hasSignOff
+      else { continue }
+      return layout.text
+    }
+    return words
   }
 }

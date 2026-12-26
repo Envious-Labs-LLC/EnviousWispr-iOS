@@ -341,8 +341,10 @@ package enum EmailEnvelope {
     var lines = capitalized(text[start..<after.startIndex])
     if let name {
       let keepsBare = words.noCommaAfterSignOff && after.first.map { !",.!".contains($0) } ?? true
-      lines += (keepsBare ? "" : ",") + "\n" + name
-      if lines.hasPrefix("¡"), tail.contains("!") { lines += "!" }
+      // "Thanks! Alex", "Thanks, Alex!": an exclamation stays where it was said.
+      let mark = after.first == "!" ? "!" : ","
+      lines += (keepsBare ? "" : mark) + "\n" + name
+      if tail.contains("!") { lines += "!" }
     } else {
       let mark = after.trimmingCharacters(in: .whitespaces)
       lines += mark == "," || mark == "?" ? "" : mark

@@ -55,4 +55,16 @@ struct NearbyWritingTests {
     #expect(typed(letter, after: " and more") == letter)
     #expect(typed("The invoice is ready. Thanks, Alex.") == "The invoice is ready. Thanks, Alex.")
   }
+
+  @Test func anExclamationStaysWhereItWasSaid() {
+    #expect(
+      typed("Hi Sam, the invoice is ready. Thanks, Alex!")
+        == "Hi Sam,\n\nThe invoice is ready.\n\nThanks,\nAlex!")
+  }
+
+  @Test func aLetterInAnotherLanguageThanTheKeyboardsIsLaidOut() {
+    #expect(
+      typed("Bonjour Camille, le dossier est prêt. Cordialement, Alex.")
+        .contains("\n\nCordialement,\nAlex"))
+  }
 }

@@ -146,8 +146,9 @@ private final class Middle: UIView {
     let oneLine = text.size(withAttributes: [.font: Self.plain]).width.rounded(.up)
     var lipsSize = CGSize.zero
     var font = Self.plain
-    // With the row's own spacing, at least 8 pt stay between the words and what stands to their right.
-    let width = bounds.width - 4
+    // With the row's own spacing, at least 8 pt stay between the words and what stands to their
+    // right. Words that never have lips keep the whole middle, as before there were lips.
+    let width = mood == nil ? bounds.width : bounds.width - 4
     switch mood {
     case .listening, .writing:
       // They narrow before the words wrap, and never leave. Lower than usual: an open mouth

@@ -36,13 +36,19 @@ import XCTest
     openPage(Self.new)
     XCTAssertTrue(eg1.appears(within: 10))
     XCTAssertFalse(eg1.isSelected)
+    let cost = "3 MB download, on Wi-Fi. Takes about 6 MB on this iPhone."
     XCTAssertTrue(
-      app.staticTexts.matching(
-        NSPredicate(format: "label BEGINSWITH %@", "3 MB on Wi-Fi. About 6 MB once it runs.")
-      ).firstMatch.appears(within: 10))
+      app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", cost))
+        .firstMatch.appears(within: 10))
     reach(app.buttons["Download"]).tap()
     XCTAssertTrue(isOn.appears(within: 30))
     XCTAssertTrue(eg1.isSelected)
+
+    // The first page says so.
+    app.navigationBars.buttons.firstMatch.tap()
+    let row = NSPredicate(
+      format: "identifier == %@ AND label ENDSWITH %@", "Cleanup and AI polish", "EG-1")
+    XCTAssertTrue(app.buttons.matching(row).firstMatch.appears(within: 10))
 
     // It is still on at the next launch.
     openPage(Self.offered)
@@ -117,7 +123,7 @@ import XCTest
     app.waitForPolishStatus("Add your Claude key")
     app.type("not-a-real-key", into: app.secureTextFields.firstMatch)
     reach(app.buttons["Save key"]).tap()
-    app.waitForPolishStatus("Choose a model to turn on")
+    app.waitForPolishStatus("Choose a model to use")
     app.chooseModel("Claude Haiku 5.5, Recommended")
     let question = app.alerts["Send your words to Claude?"]
     XCTAssertTrue(question.appears(within: 10))

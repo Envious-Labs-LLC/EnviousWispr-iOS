@@ -32,13 +32,13 @@ import XCTest
     waitForPolishStatus("Add your Claude key")
     type(key, into: secureTextFields.firstMatch)
     buttons["Save key"].tap()
-    waitForPolishStatus("Choose a model to turn on")
+    waitForPolishStatus("Choose a model to use")
     let question = alerts["Send your words to Claude?"]
     if refusingFirst {
       chooseModel("Claude Haiku 5.5, Recommended")
       XCTAssertTrue(question.appears(within: 10))
       question.buttons["Cancel"].tap()
-      waitForPolishStatus("Choose a model to turn on")
+      waitForPolishStatus("Choose a model to use")
       XCTAssertFalse(buttons["polish model"].label.contains("Haiku"))
     }
     chooseModel("Claude Haiku 5.5, Recommended")

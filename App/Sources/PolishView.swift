@@ -8,6 +8,9 @@ import SwiftUI
 /// made, and the keyboard uses it from the next dictation.
 struct PolishView: View {
   @State private var setup = PolishSetup()
+  @Environment(\.accessibilityReduceMotion) private var reducesMotion
+  @FocusState private var isTypingKey: Bool
+  private static let saveKeyRow = "save key"
   private let eg1 = OnDevicePolish.choice
 
   /// What AI polish sends, said the same way on the question, under the choice and in Help. A
@@ -33,6 +36,16 @@ struct PolishView: View {
         choices
         if picked != nil, setup.tapped == nil, setup.isOn { trial }
         CleanupSection()
+        if ModelOffer.isOn { license }
+      }
+      .contentMargins(.top, 10, for: .scrollContent)
+      // The keyboard would cover half of "Save key" on the smallest iPhone.
+      .onKeyboardGrowth {
+        if isTypingKey {
+          withAnimation(reducesMotion ? nil : .default) {
+            list.scrollTo(Self.saveKeyRow, anchor: .bottom)
+          }
+        }
       }
       .scrollContentBackground(.hidden)
       .background(Wall())
@@ -60,7 +73,9 @@ struct PolishView: View {
       // A company's key field and words open under its name, which can be at the foot of the screen,
       // and its mark does not move yet: bring them up, or the tap seems to have done nothing.
       .onChange(of: setup.tapped) { _, company in
-        if let company { withAnimation { list.scrollTo(company, anchor: .top) } }
+        if let company {
+          withAnimation(reducesMotion ? nil : .default) { list.scrollTo(company, anchor: .top) }
+        }
       }
     }
   }
@@ -94,16 +109,20 @@ struct PolishView: View {
         .listRowSeparator(
           isOffPicked && setup.tapped == nil ? .hidden : .automatic, edges: .bottom)
       if isOffPicked, setup.tapped == nil { note }
-    } footer: {
-      if ModelOffer.isOn {
-        NavigationLink {
-          AcknowledgementsView()
-        } label: {
-          Text("EG-1 license").frame(minHeight: 44).contentShape(.rect)
-        }
-      }
     }
     .listRowBackground(Color(Palette.surface))
+  }
+
+  /// Last on the page, and small.
+  private var license: some View {
+    Section {
+    } footer: {
+      NavigationLink {
+        AcknowledgementsView()
+      } label: {
+        Text("EG-1 license").font(.footnote).frame(minHeight: 44).contentShape(.rect)
+      }
+    }
   }
 
   private func row(_ name: Text, isChosen: Bool, pick: @escaping () -> Void) -> some View {
@@ -147,25 +166,15 @@ struct PolishView: View {
       return String(localized: "Looking for your \(provider.name) key.")
     }
     let goes = Self.whatGoes(to: provider.name)
-    // A company tapped and not yet taken leaves what was chosen in place.
-    guard setup.tapped == nil else {
-      return hasKey
-        ? String(
-          localized:
-            "Choose a model to turn on AI polish. Nothing changes until you turn it on. Then \(goes)"
-        )
-        : String(
-          localized:
-            "Add your \(provider.name) key to go on. Nothing changes until AI polish is on. Then \(goes)"
-        )
-    }
+    // What was chosen, EG-1 on included, stays until the company can polish.
     return hasKey
       ? String(
         localized:
-          "Choose a model to turn on AI polish. Then \(goes) Dictation works without AI polish.")
+          "Choose a model to use \(provider.name). Nothing changes until you turn it on. Then \(goes)"
+      )
       : String(
         localized:
-          "Add your \(provider.name) key to go on. Once AI polish is on, \(goes) Dictation works without AI polish."
+          "Add your \(provider.name) key to go on. Nothing changes until you turn it on. Then \(goes)"
       )
   }
 
@@ -178,16 +187,22 @@ struct PolishView: View {
           model(of: provider)
           savedKey
         } else {
-          SecureField("Paste your \(provider.name) API key", text: $setup.typedKey)
-            .textContentType(.password)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .onSubmit { Task { await setup.saveKey() } }
-            .padding(12)
-            .background(Color(Palette.field), in: .rect(cornerRadius: 14))
+          let hint: LocalizedStringKey = "Paste your \(provider.name) API key"
+          SecureField(
+            hint, text: $setup.typedKey,
+            prompt: Text(hint).foregroundStyle(Color(Palette.secondaryText))
+          )
+          .focused($isTypingKey)
+          .textContentType(.password)
+          .autocorrectionDisabled()
+          .textInputAutocapitalization(.never)
+          .onSubmit { Task { await setup.saveKey() } }
+          .padding(12)
+          .background(Color(Palette.field), in: .rect(cornerRadius: 14))
           Button("Save key") { Task { await setup.saveKey() } }
             .buttonStyle(.main)
             .disabled(setup.isChangingKey || setup.typedKey.allSatisfy(\.isWhitespace))
+            .id(Self.saveKeyRow)
           Link(destination: provider.keyPage) {
             Text("Get a key from \(provider.name)")
               .frame(maxWidth: .infinity, minHeight: 44)
@@ -203,7 +218,8 @@ struct PolishView: View {
         note
       }
     }
-    .listRowSeparator(.hidden)
+    // Above each row only: the line under the last one parts it from the next choice.
+    .listRowSeparator(.hidden, edges: .top)
   }
 
   private func model(of provider: CloudPolishProvider) -> some View {
@@ -434,11 +450,11 @@ private struct EG1Block: View {
         UIDevice.hasActionButton
           ? String(
             localized:
-              "Polishes what you dictate in the app, or with the Action button or Control Center. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
+              "It polishes what you dictate in the app, or with the Action button or Control Center. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
           )
           : String(
             localized:
-              "Polishes what you dictate in the app, or with Control Center. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
+              "It polishes what you dictate in the app, or with Control Center. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
           ))
     }
   }
@@ -449,11 +465,11 @@ private struct EG1Block: View {
     return UIDevice.hasActionButton
       ? String(
         localized:
-          "\(downloaded) on Wi-Fi. About \(installed) once it runs. Works in the app, the Action button and Control Center; the keyboard's own microphone types tidied text."
+          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Works in the app, the Action button and Control Center; the keyboard's own microphone types tidied text."
       )
       : String(
         localized:
-          "\(downloaded) on Wi-Fi. About \(installed) once it runs. Works in the app and Control Center; the keyboard's own microphone types tidied text."
+          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Works in the app and Control Center; the keyboard's own microphone types tidied text."
       )
   }
 

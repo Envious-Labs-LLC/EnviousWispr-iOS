@@ -12,6 +12,9 @@ struct HomeView: View {
   private let languages = LanguageList.app
   @State private var practice = ""
   @FocusState private var isPractising: Bool
+  /// Who polishes the next dictation, by name. Read as this page comes back and as EG-1 takes
+  /// over: nothing else tells of what another page saved.
+  @State private var polisher: String?
   @State private var position = ScrollPosition(idType: String.self)
 
   private struct Moment: Equatable {
@@ -139,7 +142,10 @@ struct HomeView: View {
         page("History", symbol: "clock.arrow.circlepath") { HistoryView() }
         CardLine()
       }
-      page("Cleanup and AI polish", symbol: "sparkles") { PolishView() }
+      page(
+        "Cleanup and AI polish", symbol: "sparkles",
+        value: polisher.map { Text(verbatim: $0) } ?? Text("Off")
+      ) { PolishView() }
       CardLine()
       page(
         "Speech language", symbol: "character.bubble",
@@ -152,6 +158,14 @@ struct HomeView: View {
       CardLine()
       page("Help and privacy", symbol: "questionmark.circle") { HelpView() }
     }
+    .onAppear(perform: readPolisher)
+    .onChange(of: OnDevicePolish.choice.choice) { readPolisher() }
+  }
+
+  /// EG-1 once it is on, else the company that has a key, a model and a yes.
+  private func readPolisher() {
+    let settings = PolishSettings(appGroup: appGroup)
+    polisher = settings?.onDevice == .on ? "EG-1" : settings?.chosenModel?.provider.name
   }
 
   private func page(

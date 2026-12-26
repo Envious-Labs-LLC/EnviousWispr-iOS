@@ -109,11 +109,11 @@ struct EG1SetupCard: View {
     return UIDevice.hasActionButton
       ? String(
         localized:
-          "\(downloaded) on Wi-Fi. About \(installed) once it runs. Polishes what you dictate here, or with the Action button and Control Center. The keyboard's own microphone types tidied text."
+          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Polishes what you dictate here, or with the Action button and Control Center. The keyboard's own microphone types tidied text."
       )
       : String(
         localized:
-          "\(downloaded) on Wi-Fi. About \(installed) once it runs. Polishes what you dictate here, or with Control Center. The keyboard's own microphone types tidied text."
+          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Polishes what you dictate here, or with Control Center. The keyboard's own microphone types tidied text."
       )
   }
 
@@ -166,11 +166,11 @@ enum EG1Words {
     UIDevice.hasActionButton
       ? String(
         localized:
-          "Polishes what you dictate in the app, or with the Action button, Control Center or Shortcuts. The keyboard's own microphone types tidied text."
+          "It polishes what you dictate in the app, or with the Action button, Control Center or Shortcuts. The keyboard's own microphone types tidied text."
       )
       : String(
         localized:
-          "Polishes what you dictate in the app, or with Control Center or Shortcuts. The keyboard's own microphone types tidied text."
+          "It polishes what you dictate in the app, or with Control Center or Shortcuts. The keyboard's own microphone types tidied text."
       )
   }
 }

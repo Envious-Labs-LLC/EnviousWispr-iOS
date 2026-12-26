@@ -16,7 +16,10 @@ import XCTest
   /// The tests that type call `showKeyboard()`. The others begin on another page of the app.
   override func setUp() async throws {
     continueAfterFailure = false
-    if !Self.isSetUp {
+    isInFirstRun = name.contains("TheFirstTime")
+    // The first run's own test starts a first run of its own, whatever ran before it, with the
+    // keyboard already on in Settings or not.
+    if isInFirstRun || !Self.isSetUp {
       // As on a new iPhone, up to the page after Settings.
       app.launchArguments = ["-simulatorFirstRun", "pending"]
       reopen(app, showingFirstRun: true)
@@ -26,16 +29,17 @@ import XCTest
       Self.isSetUp = true
     }
     // The first run's own test goes on from there. The others start past it.
-    isInFirstRun = name.contains("TheFirstTime")
     if !isInFirstRun { reopen(app) }
   }
 
-  /// Runs first, as XCTest goes by name. A new simulator is slow at what it does only once, the
-  /// walk through Settings in `setUp` and iOS opening our keyboard, and sometimes fails at it on a
-  /// busy Mac. Here that fails under its own name and not under a test about typing. With `setUp`
-  /// it is the whole first run: microphone, Settings, our keyboard, the first words.
+  /// With `setUp` it is the whole first run: microphone, Settings, our keyboard, the first words.
   func testAPersonTurnsTheKeyboardOnInSettingsAndOpensItTheFirstTime() {
-    XCTAssertTrue(app.staticTexts["Now open it here."].appears(within: 20))
+    // The page after Settings. Where iOS already brings up our keyboard there, it has gone on.
+    let after = app.staticTexts.matching(
+      NSPredicate(
+        format: "label IN %@", ["Now open it here.", "Tap the microphone and say something."])
+    ).firstMatch
+    XCTAssertTrue(after.appears(within: 20))
     showKeyboard()
     XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
     // With another keyboard up, the page no longer points at a microphone that is not there.
@@ -414,13 +418,25 @@ import XCTest
 
   private func turnOnKeyboard() {
     XCTAssertTrue(app.staticTexts["Turn on the keyboard."].appears(within: 20))
+    // As an earlier test left it, Settings may not go to our page.
+    settings.terminate()
     let row = settings.buttons["Keyboards"]
+    // A person whose keyboard is not there goes back like this.
+    let back = app.buttons["EnviousWispr is not in the list"]
+    let ours = app.buttons["Start dictation"]
+    let onAPage = app.buttons.matching(
+      NSPredicate(
+        format: "label IN %@",
+        ["Open Settings", "EnviousWispr is not in the list", "Start dictation"])
+    ).firstMatch
     // While Settings starts for the first time on a busy Mac, iOS can land on its main page
     // instead of the app's.
     for _ in 0..<3 {
       app.activate()
-      // Back in the app it has moved on. A person whose keyboard is not there goes back like this.
-      let back = app.buttons["EnviousWispr is not in the list"]
+      // Open Settings saved that it was asked for, so a later round finds the page after it. With
+      // the keyboard already on, ours can be up there, and has to go before the way back shows.
+      XCTAssertTrue(onAPage.appears(within: 20), app.debugDescription)
+      if ours.exists { app.buttons["Next keyboard"].firstMatch.tap() }
       if back.appears(within: 2) { back.tap() }
       app.buttons["Open Settings"].firstMatch.tap()
       if row.appears(within: 30) { break }

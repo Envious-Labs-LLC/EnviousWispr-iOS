@@ -79,6 +79,8 @@ extension TypingEngine {
   /// counts, so a quick second press types a period.
   private func swallowsSpace(now: TimeInterval) -> Bool {
     guard let before = suggestionSpaceBefore else { return false }
+    // After dictated text with nothing after the cursor, no space stands there yet: type it.
+    if hostTextSpacing != nil, !textAfterSeparates { return false }
     suggestionSpaceBefore = spacePending ? before : nil
     guard before == editableContext, before.last == " " || suggestionSpaceBefore != nil else {
       return false

@@ -52,9 +52,10 @@ import XCTest
     }
     app.launchArguments = ["-AppleLanguages", "(es-ES)", "-AppleLocale", "es_ES"]
     reopen(app)
-    // Not `appears`: the row is there before the app has noted the iPhone's language.
-    XCTAssertTrue(app.buttons["Speech language"].waitForExistence(timeout: 20))
-    XCTAssertTrue(app.buttons["Speech language"].label.contains("Spanish (Spain)"))
+    // The row is there before the app has noted the iPhone's language, so wait for what it says.
+    let spanish = app.buttons.matching(identifier: "Speech language").matching(
+      NSPredicate(format: "label CONTAINS 'Spanish (Spain)'"))
+    XCTAssertTrue(spanish.firstMatch.appears(within: 20))
     app.scrollViews.buttons["Dictate"].tap()
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     let allow = springboard.alerts.buttons["Allow"].firstMatch
@@ -82,9 +83,11 @@ import XCTest
     reopen(app)
     app.openLanguages()
     app.pickLanguage("German (Germany)")
-    // Not `appears`: the second lets the row show that it was picked.
-    XCTAssertTrue(app.navigationBars["Speech language"].waitForExistence(timeout: 20))
-    XCTAssertTrue(app.languageRow("German (Germany)").isSelected)
+    XCTAssertTrue(app.navigationBars["Speech language"].appears(within: 20))
+    // The row can be found a moment before it shows that it was picked.
+    let german = app.languageRow("German (Germany)")
+    // deadline-fallback: the signal is the row becoming selected
+    XCTAssertTrue(german.wait(for: \.isSelected, toEqual: true, timeout: 20))
     app.removeLanguage("German (Germany)")
   }
 

@@ -30,12 +30,18 @@ struct HistoryView: View {
         }
         .listRowBackground(Color(Palette.surface))
       }
+      // Said here too, because the empty page is gone after the first dictation.
+      if search.isEmpty, !found.isEmpty {
+        Section {
+        } footer: {
+          whereKept
+        }
+      }
     }
     .overlay {
       if past.all?.isEmpty == true {
         ContentUnavailableView(
-          "Nothing dictated yet", systemImage: "text.bubble",
-          description: Text("Your dictations are kept here, on this iPhone.").quiet())
+          "Nothing dictated yet", systemImage: "text.bubble", description: whereKept)
       } else if past.all != nil, found.isEmpty {
         ContentUnavailableView.search(text: search)
       }
@@ -66,6 +72,15 @@ struct HistoryView: View {
     } message: {
       Text("Your iPhone may be full. Free up some space, then try again.")
     }
+  }
+
+  /// What an iPhone backup takes. Only the recordings are marked to be left out (`BackupTests`), and
+  /// Apple calls that mark guidance, so the page promises no more than that the app asks.
+  private var whereKept: Text {
+    Text(
+      "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary. EnviousWispr asks iOS to leave your recordings out."
+    )
+    .quiet()
   }
 
   private static let day = {

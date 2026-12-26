@@ -435,7 +435,10 @@ final class TypingPolicyTests: XCTestCase {
       let s = try XCTUnwrap(keys.centres["s"])
       // Nudge 't' 30% toward 'r': without proper-noun penalty, 'lakers' clears autoMargin.
       let tNearR = CGPoint(x: t.x + 0.30 * (r.x - t.x), y: t.y)
-      return [l, a, k, tNearR, s]
+      // Up and down as in fast typing: typed with care, "lakts" stays whatever it is near.
+      let away = 0.34 * keys.pitch.height
+      return zip([l, a, k, tNearR, s], [away, -away, away, -away, away])
+        .map { CGPoint(x: $0.x, y: $0.y + $1) }
     }
 
     let taps = try nudgedLakts()

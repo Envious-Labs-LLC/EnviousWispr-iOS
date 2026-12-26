@@ -75,7 +75,7 @@ import notify
       "-simulatorNoFocusState", "YES",
     ]
     reopen(app, showingFirstRun: true)
-    app.launchArguments = []
+    // Kept until this part ends: `showKeyboard` may start the app again.
     showKeyboard()
     XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
     app.buttons["Next keyboard"].firstMatch.tap()

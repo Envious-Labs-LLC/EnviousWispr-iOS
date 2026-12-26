@@ -29,6 +29,7 @@ struct FirstRunView: View {
   /// by and raise a keyboard on the way.
   @State private var isOpeningSettings = false
   @State private var practice = ""
+  @State private var practiceChangedAt = Date.distantPast
   @FocusState private var isPractising: Bool
   #if targetEnvironment(simulator)
     @FocusState private var strayFocus: Bool
@@ -94,7 +95,10 @@ struct FirstRunView: View {
     .task {
       for await _ in Announcement.keyboardChanged.posts { look() }
     }
-    .onChange(of: practice) { look() }
+    .onChange(of: practice) {
+      practiceChangedAt = Date()
+      look()
+    }
     .task { await languages.refresh() }
     .onChange(of: languages.hasRead, initial: true) {
       if languages.hasRead, needsLanguage == nil { needsLanguage = languages.need != .nothing }
@@ -103,7 +107,7 @@ struct FirstRunView: View {
       guard phase == .active else { return }
       isOpeningSettings = false
       microphone = AVAudioApplication.shared.recordPermission
-      isKeyboardReady = KeyboardSetup.isDone
+      look()
       Task { await languages.refresh() }
     }
   }
@@ -505,7 +509,9 @@ struct FirstRunView: View {
   private func look() {
     isKeyboardReady = KeyboardSetup.isDone
     keyboard = KeyboardState.screen
-    if !practice.isEmpty, KeyboardState.hasJustTypedDictation { hasSpoken = true }
+    if !practice.isEmpty, KeyboardState.typedDictation(intoFieldChangedAt: practiceChangedAt) {
+      hasSpoken = true
+    }
   }
 
   private func finish() { firstRun = .finished }

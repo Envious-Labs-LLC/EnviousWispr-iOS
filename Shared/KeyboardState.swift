@@ -27,10 +27,11 @@ enum KeyboardState {
     Announcement.keyboardChanged.post()
   }
 
-  /// Whether our keyboard typed dictated words a moment ago. Words typed by hand do not count.
-  static var hasJustTypedDictation: Bool {
-    guard let at = settings?.object(forKey: typedKey) as? Date else { return false }
-    return abs(at.timeIntervalSinceNow) < 5
+  /// Whether a field that changed at `change` did so as our keyboard typed dictated words. Words
+  /// typed by hand do not count, nor words that went into another app.
+  static func typedDictation(intoFieldChangedAt change: Date) -> Bool {
+    guard let typed = settings?.object(forKey: typedKey) as? Date else { return false }
+    return (0..<5).contains(change.timeIntervalSince(typed))
   }
 
   /// Before the words go in, so that whoever sees them arrive finds this written.

@@ -15,7 +15,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/test-archive.sh [--archive <path>] [<path/to/EnviousWispr.xcarchive>]
 
-Runs baseline positive verification and 18 negative-case mutation tests (G1-G9)
+Runs baseline positive verification and 20 negative-case mutation tests (G1-G9)
 against disposable APFS clones (cp -c) of an existing EnviousWispr.xcarchive.
 
 Options:
@@ -505,6 +505,19 @@ mutate_g9b() {
   cp -c -R "$clone/dSYMs/EnviousWisprKeyboard.appex.dSYM" "$clone/dSYMs/EnviousWispr.app.dSYM"
 }
 
+mutate_g9c() {
+  local _dir="$1"
+  local clone="$2"
+  rm -rf "$clone/dSYMs/MNN.framework.dSYM"
+}
+
+mutate_g9d() {
+  local _dir="$1"
+  local clone="$2"
+  rm -rf "$clone/dSYMs/MNN.framework.dSYM"
+  cp -c -R "$clone/dSYMs/EnviousWispr.app.dSYM" "$clone/dSYMs/MNN.framework.dSYM"
+}
+
 run_negative_case "G1"  "FAIL [G1]" mutate_g1
 run_negative_case "G2a" "FAIL [G2]" mutate_g2a
 run_negative_case "G2b" "FAIL [G2]" mutate_g2b
@@ -523,6 +536,8 @@ run_negative_case "G8b" "FAIL [G8]" mutate_g8b
 run_negative_case "G8c" "FAIL [G8]" mutate_g8c "G8 NOT VERIFIED: unsigned archive"
 run_negative_case "G9a" "FAIL [G9]" mutate_g9a
 run_negative_case "G9b" "FAIL [G9]" mutate_g9b
+run_negative_case "G9c" "FAIL [G9]" mutate_g9c "MNN.framework.dSYM"
+run_negative_case "G9d" "FAIL [G9]" mutate_g9d "MNN.framework UUID"
 
 echo ""
 echo "Archive gate tests: $passed_cases/$total_cases passed, $failed_cases failed."

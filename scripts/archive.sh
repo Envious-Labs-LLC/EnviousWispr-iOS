@@ -974,6 +974,7 @@ required_dsyms = [
     ("EnviousWispr", app_bin, os.path.join(dsyms_dir, "EnviousWispr.app.dSYM")),
     ("EnviousWisprKeyboard", kb_bin, os.path.join(dsyms_dir, "EnviousWisprKeyboard.appex.dSYM")),
     ("EnviousWisprWidgets", widgets_bin, os.path.join(dsyms_dir, "EnviousWisprWidgets.appex.dSYM")),
+    ("MNN.framework", mnn_bin, os.path.join(dsyms_dir, "MNN.framework.dSYM")),
 ]
 for label, bin_path, dsym_path in required_dsyms:
     if not os.path.isdir(dsym_path):
@@ -991,22 +992,10 @@ for label, bin_path, dsym_path in required_dsyms:
     elif bin_uuids != dsym_uuids:
         g9_errors.append(f"{label} UUID {bin_uuids} does not match {os.path.basename(dsym_path)} UUID {dsym_uuids}")
 
-mnn_dsym_path = os.path.join(dsyms_dir, "MNN.framework.dSYM")
-if os.path.isdir(mnn_dsym_path):
-    if os.path.isfile(mnn_bin):
-        bin_uuids, b_err = get_arm64_uuids(mnn_bin)
-        dsym_uuids, d_err = get_arm64_uuids(mnn_dsym_path)
-        if bin_uuids is None or dsym_uuids is None or not bin_uuids or bin_uuids != dsym_uuids:
-            g9_errors.append(f"MNN.framework UUID {bin_uuids} does not match MNN.framework.dSYM UUID {dsym_uuids}")
-else:
-    warn_msg = "WARNING [G9]: no crash names inside EG-1's engine yet (MNN.framework.dSYM deferred)"
-    print(warn_msg, file=sys.stderr)
-    g9_warnings.append(warn_msg)
-
 if g9_errors:
     fail_gate("G9", "; ".join(g9_errors))
 else:
-    pass_gate("G9", "all 3 product dSYMs present with matching arm64 UUIDs")
+    pass_gate("G9", "all 4 dSYMs present with matching arm64 UUIDs")
 
 # --- R3: Size Report (single payload walk + single ZIP_DEFLATED compresslevel=6 pass) ---
 size_payload = None

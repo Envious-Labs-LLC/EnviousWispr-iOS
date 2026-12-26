@@ -126,7 +126,10 @@ struct FirstRunView: View {
     ) { _ in
       if scenePhase == .active { isKeyboardOpen = false }
     }
-    .task {
+    // Not while the app is away: iOS holds a message for a sleeping app until it wakes, and words
+    // typed into another app would then count as typed here.
+    .task(id: scenePhase == .background) {
+      guard scenePhase != .background else { return }
       for await _ in Announcement.wordsTyped.posts { dictations += 1 }
     }
     .onChange(of: dictations) {

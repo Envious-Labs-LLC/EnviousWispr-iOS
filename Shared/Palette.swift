@@ -8,6 +8,7 @@ enum Palette {
   static let onAccent = dynamic(light: 0xFFFFFF, dark: 0x1A1028)
   /// The app's filled buttons, always under white words.
   static let button = dynamic(light: 0x7C3AED, dark: 0x8B46F0)
+  static let onButton = colour(0xFFFFFF)
   /// The wall. By day the app lays a picture over it.
   static let background = dynamic(light: 0xDCD5F0, dark: 0x0D0B14)
   /// Cards and lists on the wall, which shows through a little.

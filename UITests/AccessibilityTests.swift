@@ -26,7 +26,7 @@ import XCTest
       }
       check(Palette.text, on: [Palette.surface, Palette.tint], "tint")
       check(Palette.accent, on: [Palette.surface, Palette.tint], "tint")
-      check(.white, on: [Palette.button], "button")
+      check(Palette.onButton, on: [Palette.button], "button")
       check(Palette.onAccent, on: [Palette.accent], "accent")
     }
   }

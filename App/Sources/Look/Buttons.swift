@@ -7,7 +7,7 @@ struct MainButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .wideButton()
-      .foregroundStyle(.white)
+      .foregroundStyle(Color(Palette.onButton))
       .background(Color(Palette.button), in: .capsule)
       .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.5)
       .scaleEffect(configuration.isPressed ? 0.97 : 1)

@@ -61,9 +61,8 @@ struct CardRow: View {
   var value: Text?
 
   var body: some View {
-    HStack(spacing: 12) {
-      // The largest text needs the room for the words.
-      if !textSize.isAccessibilitySize { CardSymbol(name: symbol) }
+    HStack(spacing: CardSymbol.gap) {
+      if CardSymbol.inset(in: textSize) > 0 { CardSymbol(name: symbol) }
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 12) {
           title
@@ -91,13 +90,20 @@ struct CardRow: View {
 
 /// A symbol on a tinted square, in front of a name.
 struct CardSymbol: View {
+  static let side: CGFloat = 34
+  static let gap: CGFloat = 12
   let name: String
+
+  /// How far the names stand in. The largest text needs that room for the words.
+  static func inset(in textSize: DynamicTypeSize) -> CGFloat {
+    textSize.isAccessibilitySize ? 0 : side + gap
+  }
 
   var body: some View {
     Image(systemName: name)
       .font(.system(size: 17, weight: .medium))
       .foregroundStyle(Color(Palette.accent))
-      .frame(width: 34, height: 34)
+      .frame(width: Self.side, height: Self.side)
       .background(Color(Palette.tint), in: .rect(cornerRadius: 9, style: .continuous))
       .accessibilityHidden(true)
   }
@@ -110,6 +116,6 @@ struct CardLine: View {
   var body: some View {
     Color(Palette.line)
       .frame(height: 1)
-      .padding(.leading, textSize.isAccessibilitySize ? 0 : 46)
+      .padding(.leading, CardSymbol.inset(in: textSize))
   }
 }

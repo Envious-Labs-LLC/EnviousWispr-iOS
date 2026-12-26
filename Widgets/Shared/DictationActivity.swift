@@ -6,10 +6,12 @@ import Foundation
 struct DictationActivity: ActivityAttributes {
   enum ContentState: Codable, Hashable {
     case starting
-    case listening(since: Date)
-    case writing
+    /// `warning` says that the end is near.
+    case listening(since: Date, warning: String?)
+    /// `limit` says that the limit stopped the recording.
+    case writing(limit: String?)
     /// `note` says what else the person should know.
-    case ready(isCopied: Bool, note: String?)
+    case ready(isCopied: Bool, note: String?, limit: String?)
     case failed(String)
   }
 

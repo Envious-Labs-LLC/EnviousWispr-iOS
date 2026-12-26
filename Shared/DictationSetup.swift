@@ -38,11 +38,11 @@ extension DictationSession {
   /// Only the app has a model to polish with on the iPhone.
   convenience init(
     microphone: any Microphone, owner: DictationActorKind,
-    onDevice: (any OnDevicePolishing)? = nil
+    onDevice: (any OnDevicePolishing)? = nil, limits: Limits = Limits()
   ) {
     self.init(
       microphone: microphone, speech: DictationSetup.speech, cleanup: DictationSetup.cleanup,
       polisher: DictationSetup.polisher, onDevice: onDevice,
-      journal: DictationJournal(appGroup: appGroup, owner: owner))
+      journal: DictationJournal(appGroup: appGroup, owner: owner), limits: limits)
   }
 }

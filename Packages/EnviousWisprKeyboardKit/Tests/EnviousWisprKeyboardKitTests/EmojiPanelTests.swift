@@ -126,10 +126,33 @@ final class EmojiPanelTests: XCTestCase {
       grid.contentOffset.x = x
       view.openEmoji(search: "dog")
       view.endEmojiSearch()
+      // iOS takes the search's room away a moment later.
+      view.layoutIfNeeded()
+      grid.layoutIfNeeded()
       view.frame.size.height = view.preferredHeight
       view.layoutIfNeeded()
       grid.layoutIfNeeded()
       XCTAssertEqual(grid.contentOffset.x, x, accuracy: 0.5)
+    }
+  }
+
+  /// Frequently used fills the landscape grid's three rows, the phone turned before the panel
+  /// opens or during a search.
+  func testFrequentlyUsedFillsTheRowsOfATurnedPhone() throws {
+    for turnsInSearch in [false, true] {
+      let view = TypingKeyboardView.upright(FixtureTextTarget())
+      view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+      view.layoutIfNeeded()
+      if turnsInSearch { view.openEmoji(search: "dog") }
+      view.traitOverrides.verticalSizeClass = .compact
+      view.updateTraitsIfNeeded()
+      view.frame = CGRect(x: 0, y: 0, width: 874, height: view.preferredHeight)
+      view.layoutIfNeeded()
+      if turnsInSearch { view.endEmojiSearch() } else { view.openEmoji() }
+      view.layoutIfNeeded()
+      let panel = try XCTUnwrap(view.emojiPanel)
+      XCTAssertEqual(panel.gridRows, 3)
+      XCTAssertEqual(panel.sections[0].entries.count, 24, "in a search: \(turnsInSearch)")
     }
   }
 }

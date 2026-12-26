@@ -12,8 +12,6 @@ final class KeyboardViewController: UIInputViewController {
   var currentDocumentIdentifier: UUID? { keys.currentDocumentIdentifier }
   /// Someone without Full Access tapped the microphone.
   private var explainsFullAccess = false
-  /// What was last said about our microphone. Nil when nothing has been said since we came up.
-  private var saidIsDictating: Bool?
   private lazy var height: NSLayoutConstraint = {
     let height = view.heightAnchor.constraint(equalToConstant: keys.preferredHeight)
     height.priority = .init(999)
@@ -115,8 +113,6 @@ final class KeyboardViewController: UIInputViewController {
     keys.ownWords = CustomDictionaryStore.words(in: appGroup).map(\.word)
     // After the keys are drawn: iOS goes back to the last keyboard when one is slow to show.
     dictation.appeared(in: self)
-    // Said again each time: what changed while we were away was never said.
-    saidIsDictating = nil
     setNeedsUpdateProperties()
   }
 
@@ -201,10 +197,11 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   func insert(_ text: String) {
+    KeyboardState.noteTypingDictation()
     let typed = keys.insert(
       { InsertionSpacing.text(text, after: $0) }, spacing: Self.spacesNextWord)
     UIAccessibility.announce(text)
-    Announcement.wordsTyped.post()
+    Announcement.keyboardChanged.post()
     if let typed { dictation.offerUndo(of: typed, in: self) }
   }
 
@@ -224,14 +221,12 @@ final class KeyboardViewController: UIInputViewController {
   /// For a page of the app that points at our microphone: busy when the key shows it is, with our
   /// dictation or with one of the app's that it can end.
   private func say(_ key: MicrophoneKeyState) {
-    let isDictating =
+    let isBusy =
       switch key {
       case .starting, .listening, .working: true
       case .ready, .unavailable: false
       }
-    guard isDictating != saidIsDictating else { return }
-    saidIsDictating = isDictating
-    (isDictating ? Announcement.keyboardIsDictating : .keyboardIsNotDictating).post()
+    dictation.microphoneShows(isBusy: isBusy, in: self)
   }
 
   private func microphoneState(in phase: DictationSession.Phase) -> MicrophoneKeyState {

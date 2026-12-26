@@ -109,11 +109,11 @@ struct EG1SetupCard: View {
     return UIDevice.hasActionButton
       ? String(
         localized:
-          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Polishes what you dictate here, or with the Action button and Control Center. The keyboard's own microphone types tidied text."
+          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Polishes what you dictate here, or with the Action button, Control Center or Shortcuts. The keyboard's own microphone types tidied text."
       )
       : String(
         localized:
-          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Polishes what you dictate here, or with Control Center. The keyboard's own microphone types tidied text."
+          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Polishes what you dictate here, or with Control Center or Shortcuts. The keyboard's own microphone types tidied text."
       )
   }
 
@@ -149,7 +149,7 @@ enum EG1Words {
 
   static var untilReady: String {
     keyInUse.map(keeps)
-      ?? String(localized: "Until EG-1 is ready your words are tidied, not polished.")
+      ?? String(localized: "Until EG-1 is ready, your words are tidied, not polished.")
   }
 
   static var couldNotStart: String {

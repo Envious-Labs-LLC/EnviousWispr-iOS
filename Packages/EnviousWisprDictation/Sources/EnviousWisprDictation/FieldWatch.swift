@@ -48,6 +48,12 @@ public enum FieldVerdict: Equatable, Sendable {
 public struct FieldWatch: Sendable {
   private var isOnScreen = false
   private var mark: (since: Date, reading: FieldReading)?
+  /// Set from asking iOS about the box until its answer is taken.
+  private var question: Question?
+
+  private struct Question {
+    var answer: FieldReading?
+  }
 
   public init() {}
 
@@ -60,12 +66,12 @@ public struct FieldWatch: Sendable {
   /// that is off screen marks nothing.
   public mutating func disappeared() {
     isOnScreen = false
-    mark = nil
+    forget()
   }
 
   /// The app being typed in went to the background: another app, Home or the lock.
   public mutating func leftForeground() {
-    mark = nil
+    forget()
   }
 
   /// A key, the trackpad, a button of ours, or words we typed.
@@ -73,8 +79,13 @@ public struct FieldWatch: Sendable {
     start(reading, at: now)
   }
 
-  /// The field reported a change. Our own typing coming back keeps the time of the mark.
+  /// The field reported a change. Our own typing coming back keeps the time of the mark. While iOS
+  /// is being asked about the box, a report is its answer and the last one counts.
   public mutating func changed(_ reading: FieldReading, isOwnEcho: Bool, at now: Date) {
+    if question != nil {
+      question?.answer = reading
+      return
+    }
     guard let marked = mark, marked.reading.field == reading.field, isOwnEcho else {
       if mark?.reading != reading { start(reading, at: now) }
       return
@@ -93,11 +104,24 @@ public struct FieldWatch: Sendable {
     return mark.reading.canAskAgain && !mark.reading.isPrivate
   }
 
-  /// After asking: `answer` is what iOS reported, nil when it reported nothing.
-  public func verdict(startedAt start: Date, answer: FieldReading?) -> FieldVerdict {
-    guard mayAsk(startedAt: start), let asked = mark?.reading, let answer else { return .hold }
+  /// Starts asking about the box; the keyboard then moves the cursor one on. False when asking is
+  /// not worth it, and the words wait.
+  public mutating func ask(startedAt start: Date) -> Bool {
+    guard question == nil, mayAsk(startedAt: start) else { return false }
+    question = Question()
+    return true
+  }
+
+  /// Ends the asking. No report, or a key touched, the keyboard closed or the app left meanwhile,
+  /// means hold. An answer from another box starts the time again there.
+  public mutating func answered(at now: Date) -> FieldVerdict {
+    let answer = question?.answer
+    question = nil
+    guard let answer, let asked = mark?.reading else { return .hold }
     if answer == asked { return .type }
-    return Self.isOneLineDown(asked: asked, answer: answer) ? .stepBackThenType : .hold
+    if Self.isOneLineDown(asked: asked, answer: answer) { return .stepBackThenType }
+    start(answer, at: now)
+    return .hold
   }
 
   /// The same box with the cursor one line break further on: everything before it is what was
@@ -111,6 +135,41 @@ public struct FieldWatch: Sendable {
   }
 
   private mutating func start(_ reading: FieldReading, at now: Date) {
-    mark = isOnScreen && reading.field != nil ? (now, reading) : nil
+    forget()
+    if isOnScreen && reading.field != nil { mark = (now, reading) }
+  }
+
+  private mutating func forget() {
+    mark = nil
+    question = nil
+  }
+}
+
+/// How long to wait for iOS to answer. Its first report can be the keyboard's own guess and a later
+/// one the truth, so go on once they have stopped, and never wait long: every outside dictation
+/// waits here.
+public struct AnswerWait: Sendable {
+  /// A real answer can come well after the guess, so never go on sooner.
+  private static let shortest = Duration.milliseconds(100)
+  private static let quiet = Duration.milliseconds(50)
+  private static let longest = Duration.milliseconds(500)
+
+  private let asked: ContinuousClock.Instant
+  private var lastReport: ContinuousClock.Instant?
+
+  public init(asked: ContinuousClock.Instant) {
+    self.asked = asked
+  }
+
+  public mutating func heard(at now: ContinuousClock.Instant) {
+    lastReport = now
+  }
+
+  /// When to stop waiting, as things stand.
+  public var ends: ContinuousClock.Instant {
+    let latest = asked.advanced(by: Self.longest)
+    guard let lastReport else { return latest }
+    return min(
+      max(asked.advanced(by: Self.shortest), lastReport.advanced(by: Self.quiet)), latest)
   }
 }

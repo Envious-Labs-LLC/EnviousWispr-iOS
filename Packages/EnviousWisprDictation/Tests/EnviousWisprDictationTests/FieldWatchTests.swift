@@ -26,20 +26,34 @@ struct FieldWatchTests {
     return watch
   }
 
+  /// What happens to the words of a dictation that began at second 5 when iOS answers `reports`.
+  private static func verdict(
+    of reports: [FieldReading], from watch: FieldWatch = watching()
+  ) -> FieldVerdict {
+    var watch = watch
+    guard watch.ask(startedAt: at(5)) else { return .hold }
+    for report in reports { watch.changed(report, isOwnEcho: false, at: at(8)) }
+    return watch.answered(at: at(9))
+  }
+
   @Test func typesWhenNothingChangedAndIOSAnswersWithTheSameBox() {
-    let watch = Self.watching()
-    #expect(watch.mayAsk(startedAt: Self.at(5)))
-    #expect(watch.verdict(startedAt: Self.at(5), answer: Self.reading()) == .type)
+    #expect(Self.verdict(of: [Self.reading()]) == .type)
   }
 
   @Test func holdsBackWhenTheDictationBeganBeforeTheKeyboardCameUp() {
     var watch = FieldWatch()
     watch.appeared(Self.reading(), at: Self.at(10))
-    #expect(!watch.mayAsk(startedAt: Self.at(5)))
+    let asked = watch.ask(startedAt: Self.at(5))
+    #expect(!asked)
   }
 
   @Test func holdsBackWithoutAnAnswer() {
-    #expect(Self.watching().verdict(startedAt: Self.at(5), answer: nil) == .hold)
+    #expect(Self.verdict(of: []) == .hold)
+  }
+
+  @Test func theLastReportIsTheAnswer() {
+    #expect(Self.verdict(of: [Self.reading(), Self.reading(field: UUID())]) == .hold)
+    #expect(Self.verdict(of: [Self.reading(before: "Hi"), Self.reading()]) == .type)
   }
 
   @Test(
@@ -52,18 +66,18 @@ struct FieldWatchTests {
       reading(hasSelection: true), reading(isPrivate: true),
     ])
   func holdsBackWhenTheAnswerDiffers(answer: FieldReading) {
-    #expect(Self.watching().verdict(startedAt: Self.at(5), answer: answer) == .hold)
+    #expect(Self.verdict(of: [answer]) == .hold)
   }
 
   @Test(arguments: ["Hi \n", "Hi \r\n", "Hi \u{2029}"])
   func stepsBackFromTheNextLine(before: String) {
     let answer = Self.reading(before: before, after: "next line")
-    #expect(Self.watching().verdict(startedAt: Self.at(5), answer: answer) == .stepBackThenType)
+    #expect(Self.verdict(of: [answer]) == .stepBackThenType)
   }
 
   @Test func holdsBackFromALineBreakAtTheStartOfABox() {
     let watch = Self.watching(Self.reading(before: ""))
-    #expect(watch.verdict(startedAt: Self.at(5), answer: Self.reading(before: "\n")) == .hold)
+    #expect(Self.verdict(of: [Self.reading(before: "\n")], from: watch) == .hold)
   }
 
   @Test(
@@ -72,7 +86,38 @@ struct FieldWatchTests {
       reading(isPrivate: true),
     ])
   func neverAsksFrom(marked: FieldReading) {
-    #expect(!Self.watching(marked).mayAsk(startedAt: Self.at(5)))
+    var watch = Self.watching(marked)
+    let asked = watch.ask(startedAt: Self.at(5))
+    #expect(!asked)
+  }
+
+  @Test func holdsBackWhenAKeyIsTouchedOrTheKeyboardGoesWhileAsking() {
+    let interruptions: [(inout FieldWatch) -> Void] = [
+      { $0.touched(Self.reading(), at: Self.at(7)) },
+      { $0.disappeared() },
+      { $0.leftForeground() },
+      { $0.appeared(Self.reading(), at: Self.at(7)) },
+    ]
+    for interrupt in interruptions {
+      var watch = Self.watching()
+      let asked = watch.ask(startedAt: Self.at(5))
+      #expect(asked)
+      interrupt(&watch)
+      watch.changed(Self.reading(), isOwnEcho: false, at: Self.at(8))
+      let verdict = watch.answered(at: Self.at(9))
+      #expect(verdict == .hold)
+    }
+  }
+
+  @Test func anAnswerFromAnotherBoxStartsTheTimeThere() {
+    var watch = Self.watching()
+    let asked = watch.ask(startedAt: Self.at(5))
+    #expect(asked)
+    watch.changed(Self.reading(field: UUID()), isOwnEcho: false, at: Self.at(8))
+    let verdict = watch.answered(at: Self.at(9))
+    #expect(verdict == .hold)
+    #expect(!watch.isWatching(since: Self.at(5)))
+    #expect(watch.isWatching(since: Self.at(10)))
   }
 
   @Test func aTouchedKeyMakesTheWordsNoLongerDue() {
@@ -99,7 +144,7 @@ struct FieldWatchTests {
   @Test func ourOwnEchoKeepsTheTimeAndTakesTheNewText() {
     var watch = Self.watching()
     watch.changed(Self.reading(before: "Hi a"), isOwnEcho: true, at: Self.at(6))
-    #expect(watch.verdict(startedAt: Self.at(5), answer: Self.reading(before: "Hi a")) == .type)
+    #expect(Self.verdict(of: [Self.reading(before: "Hi a")], from: watch) == .type)
   }
 
   @Test func anEchoFromAnotherBoxStartsAgain() {
@@ -130,6 +175,19 @@ struct FieldWatchTests {
 
   @Test func twoEmptyBoxesOfOneKindLookAlike() {
     let empty = Self.reading(before: "")
-    #expect(Self.watching(empty).verdict(startedAt: Self.at(5), answer: empty) == .type)
+    #expect(Self.verdict(of: [empty], from: Self.watching(empty)) == .type)
+  }
+
+  // How long the keyboard waits for the answer, in milliseconds after asking.
+
+  @Test(
+    arguments: [
+      ([], 500), ([3], 100), ([3, 80], 130), ([3, 160], 210), ([480], 500),
+    ] as [([Int], Int)])
+  func waitsUntilTheReportsStop(reports: [Int], ends: Int) {
+    let asked = ContinuousClock.now
+    var wait = AnswerWait(asked: asked)
+    for report in reports { wait.heard(at: asked.advanced(by: .milliseconds(report))) }
+    #expect(wait.ends == asked.advanced(by: .milliseconds(ends)))
   }
 }

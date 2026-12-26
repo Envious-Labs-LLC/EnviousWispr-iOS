@@ -231,9 +231,9 @@ import XCTest
     app.openAIPolish()
     app.waitForPolishStatus("AI polish is on")
     // Below the fold on the smallest iPhone.
-    let model = app.buttons["Claude Haiku 5.5, Recommended"]
+    let model = app.buttons["polish model"]
     if !model.exists { app.swipeUp() }
-    XCTAssertTrue(model.isSelected)
+    XCTAssertTrue(model.label.contains("Claude Haiku 5.5"), model.label)
     app.swipeDown()
 
     app.turnOffAIPolish()

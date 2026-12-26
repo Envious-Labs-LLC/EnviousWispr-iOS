@@ -8,6 +8,9 @@ struct HomeView: View {
   @AppStorage(FirstRun.key) private var firstRun = FirstRun.finished
   @State private var isKeyboardReady = KeyboardSetup.isDone
   private let languages = LanguageList.app
+  /// Who polishes the next dictation, by name. Read as this page comes back and as EG-1 takes
+  /// over: nothing else tells of what another page saved.
+  @State private var polisher: String?
 
   var body: some View {
     NavigationStack {
@@ -43,6 +46,7 @@ struct HomeView: View {
       VStack(alignment: .leading, spacing: 14) {
         top
         if !isKeyboardReady { keyboardCard }
+        EG1SetupCard()
         if languages.need != .nothing { LanguageStep() }
         // Until then the history is a row below.
         if PastDictations.app.all?.isEmpty == false { RecentCard() }
@@ -106,7 +110,10 @@ struct HomeView: View {
         page("History", symbol: "clock.arrow.circlepath") { HistoryView() }
         CardLine()
       }
-      page("Cleanup and AI polish", symbol: "sparkles") { PolishView() }
+      page(
+        "Cleanup and AI polish", symbol: "sparkles",
+        value: polisher.map { Text(verbatim: $0) } ?? Text("Off")
+      ) { PolishView() }
       CardLine()
       page(
         "Speech language", symbol: "character.bubble",
@@ -119,6 +126,14 @@ struct HomeView: View {
       CardLine()
       page("Help and privacy", symbol: "questionmark.circle") { HelpView() }
     }
+    .onAppear(perform: readPolisher)
+    .onChange(of: OnDevicePolish.choice.choice) { readPolisher() }
+  }
+
+  /// EG-1 once it is on, else the company that has a key, a model and a yes.
+  private func readPolisher() {
+    let settings = PolishSettings(appGroup: appGroup)
+    polisher = settings?.onDevice == .on ? "EG-1" : settings?.chosenModel?.provider.name
   }
 
   private func page(

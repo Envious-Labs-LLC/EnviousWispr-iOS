@@ -115,7 +115,7 @@ struct DictatingView: View {
       .padding(.vertical, isRunning && !isSideways ? (isLarge ? 16 : 40) : 0)
   }
 
-  private var mood: Lips.Mood {
+  private var mood: LipsView.Mood {
     switch page {
     case .failed: .closed
     case .words, .closed: .still

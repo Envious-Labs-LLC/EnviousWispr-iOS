@@ -98,6 +98,16 @@ public struct FieldWatch: Sendable {
     start(reading, at: now)
   }
 
+  /// Our own Undo is done. Its tap was the touch, so the mark keeps that time and takes the text as
+  /// it is now: a dictation that began while Undo deleted is not held back. Another box, or a mark
+  /// lost since the tap, starts from now.
+  public mutating func tookBack(_ reading: FieldReading, at now: Date) {
+    guard let marked = mark, marked.reading.field == reading.field else {
+      return start(reading, at: now)
+    }
+    mark = Mark(since: marked.since, reading: reading)
+  }
+
   /// The field reported a change. Our own typing coming back keeps the time of the mark. While iOS
   /// is being asked about the box, a report is its answer and the last one counts.
   public mutating func changed(_ reading: FieldReading, isOwnEcho: Bool, at now: Date) {

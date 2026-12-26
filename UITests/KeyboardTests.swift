@@ -11,6 +11,9 @@ import XCTest
 
   private var practice: XCUIElement { app.descendants(matching: .any)["practice"] }
   private var typed: String { practice.value as? String ?? "" }
+  /// A box in another app, so that ours can record behind it.
+  private var search: XCUIElement { settings.searchFields.firstMatch }
+  private var searched: String { search.value as? String ?? "" }
 
   /// The tests that type call `showKeyboard()`. The others begin on another page of the app.
   override func setUp() async throws {
@@ -36,10 +39,13 @@ import XCTest
     for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
     eventually("the misspelling was put right") { self.typed == "The " }
     startListening()
+    let lips = lipsPlace
+    eventually("the lips are beside Listening") { self.areLipsDrawn(in: lips) }
     app.buttons["Finish dictation"].tap()
     eventually("the recording's text follows the typed word") {
       self.typed.hasPrefix("The Simulator recording")
     }
+    eventually("the lips leave with the message") { !self.areLipsDrawn(in: lips) }
     // The keys show the capital that the space after a sentence brings.
     app.keys["A"].tap()
     eventually("the next letter starts a new word") { self.typed.hasSuffix("seconds. A") }
@@ -217,12 +223,18 @@ import XCTest
     app.turnOnAIPolish(key: "not-a-real-key")
     app.backToStart()
     showKeyboard()
+    let before = typed
     startListening()
     app.buttons["Finish dictation"].tap()
     eventually("the recording's text is in the field") {
-      self.typed.hasPrefix("Simulator recording")
+      self.typed.contains("Simulator recording")
     }
     XCTAssertTrue(app.polishStatus("Typed without AI polish.").appears(within: 5))
+    // The message covers Undo. Putting it away is not typing, so Undo is there after it.
+    app.buttons["Dismiss"].tap()
+    XCTAssertTrue(app.buttons["Undo dictation"].appears(within: 5))
+    app.buttons["Undo dictation"].tap()
+    eventually("the field is as before") { self.typed == before }
     reopen(app)
     app.openAIPolish()
     app.turnOffAIPolish()
@@ -352,6 +364,8 @@ import XCTest
     // Not `appears`: the second also gives wrong words time to show, before the check for none.
     XCTAssertTrue(insert.waitForExistence(timeout: 5))
     XCTAssertFalse(typed.contains("Simulator recording"))
+    let lips = lipsPlace
+    eventually("the lips are beside the words that wait") { self.areLipsDrawn(in: lips) }
     let before = typed
     insert.tap()
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
@@ -374,6 +388,57 @@ import XCTest
     XCTAssertTrue(insert.appears(within: 30))
     insert.tap()
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
+  }
+
+  /// The Action button can start a dictation while the keyboard is up. Its microphone key then
+  /// finishes that one, and its cross throws it away.
+  func testTheKeyboardEndsADictationTheAppRecords() {
+    showKeyboard()
+    openAnotherApp(recordingAfter: 25)
+    let finish = settings.buttons["Finish dictation"]
+    XCTAssertTrue(finish.appears(within: 40))
+    XCTAssertTrue(settings.buttons["Cancel dictation"].exists)
+    finish.tap()
+    eventually("the app's words are in the box") { self.searched.contains("Simulator recording") }
+
+    openAnotherApp(recordingAfter: 25)
+    let cancel = settings.buttons["Cancel dictation"]
+    XCTAssertTrue(cancel.appears(within: 40))
+    cancel.tap()
+    XCTAssertTrue(settings.buttons["Start dictation"].appears(within: 10))
+    // Not `appears`: the seconds also give wrong words time to show, before the check for none.
+    XCTAssertFalse(settings.buttons["Insert"].waitForExistence(timeout: 3))
+    XCTAssertFalse(searched.contains("Simulator recording"))
+  }
+
+  /// The Action button while the keyboard records finishes that recording, and starts none.
+  func testADictationStartedOutsideFinishesTheKeyboardsOwn() {
+    showKeyboard()
+    openAnotherApp(recordingAfter: 25)
+    settings.buttons["Start dictation"].tap()
+    XCTAssertTrue(settings.staticTexts["Listening"].waitForExistence(timeout: 15))
+    XCTAssertTrue(settings.buttons["Start dictation"].appears(within: 40))
+    eventually("the keyboard's words are in the box") {
+      self.searched.contains("Simulator recording")
+    }
+    // A recording of the app would show above the keys. The wait gives one time to begin.
+    XCTAssertFalse(settings.buttons["Finish dictation"].waitForExistence(timeout: 5))
+  }
+
+  /// Starts our app so that it records `delay` seconds later, as the Action button makes it, and
+  /// leaves it at once for a box in another app, with our keyboard up.
+  private func openAnotherApp(recordingAfter delay: Int) {
+    settings.terminate()
+    app.launchArguments = ["-simulatorDictateAfter", "\(delay)"]
+    reopen(app)
+    app.launchArguments = []
+    settings.launch()
+    XCTAssertTrue(search.appears(within: 30))
+    search.tap()
+    XCTAssertTrue(settings.buttons["Start dictation"].appears(within: 15), "the keyboard came late")
+    // Words that an earlier test left would cover what is checked.
+    let insert = settings.buttons["Insert"]
+    if insert.exists { settings.buttons["Dismiss"].tap() }
   }
 
   /// How many dictations in the history read like this. Two can be as long as each other.
@@ -517,19 +582,44 @@ import XCTest
     let height = screen.height * 42 / 100
     let edge = CGRect(
       x: screen.width - width, y: screen.height - height, width: width, height: height)
+    return count(of: [Palette.accent.resolvedColor(with: .current)], in: screen, at: edge) > 100
+  }
+
+  /// How many pixels of that part of the screen have one of these colours, or nearly.
+  private func count(of colours: [UIColor], in screen: CGImage, at place: CGRect) -> Int {
+    guard let part = screen.cropping(to: place) else { return 0 }
+    let (width, height) = (part.width, part.height)
     var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    guard let part = screen.cropping(to: edge),
+    guard
       let canvas = CGContext(
         data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
         space: CGColorSpace(name: CGColorSpace.sRGB)!,
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { return false }
+    else { return 0 }
     canvas.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
-    let accent = Palette.accent.resolvedColor(with: .current).cgColor.components!.map { $0 * 255 }
-    let count = stride(from: 0, to: pixels.count, by: 4).count { start in
-      (0..<3).allSatisfy { abs(CGFloat(pixels[start + $0]) - accent[$0]) < 12 }
+    let wanted = colours.map { $0.cgColor.components!.map { $0 * 255 } }
+    return stride(from: 0, to: pixels.count, by: 4).count { start in
+      wanted.contains { colour in
+        (0..<3).allSatisfy { abs(CGFloat(pixels[start + $0]) - colour[$0]) < 12 }
+      }
     }
-    return count > 100
+  }
+
+  /// The strip above the keys, left of its message, where the lips stand.
+  private var lipsPlace: CGRect {
+    let message = app.staticTexts["status"]
+    XCTAssertTrue(message.appears(within: 10))
+    return CGRect(x: 0, y: message.frame.midY - 16, width: message.frame.minX, height: 32)
+  }
+
+  /// Whether the lips' yellow and light blue, which nothing else there has, are on screen.
+  private func areLipsDrawn(in place: CGRect) -> Bool {
+    let shot = XCUIScreen.main.screenshot().image
+    guard let screen = shot.cgImage else { return false }
+    let scale = CGFloat(screen.width) / shot.size.width
+    return count(
+      of: [Palette.colour(0xFFD700), Palette.colour(0x00FFFF)], in: screen,
+      at: place.applying(CGAffineTransform(scaleX: scale, y: scale))) > 100
   }
 
   /// Returns as soon as the condition holds, and fails if it never does.

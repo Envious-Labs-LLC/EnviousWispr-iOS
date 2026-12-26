@@ -295,6 +295,41 @@ struct FieldWatchTests {
     #expect(Self.verdict(of: [empty], from: Self.watching(empty)) == .type)
   }
 
+  // Undo tapped at second 4 deletes until second 8. The keyboard asks nothing meanwhile.
+
+  @Test func wordsOfADictationThatBeganWhileUndoDeletedAreTyped() {
+    var watch = Self.onScreen(Self.reading(before: "Hi there"))
+    watch.touched(Self.reading(before: "Hi there"), at: Self.at(4))
+    watch.tookBack(Self.reading(), at: Self.at(8))
+    let asked = watch.askAtStart(of: Self.at(5))
+    #expect(asked)
+    watch.changed(Self.reading(), isOwnEcho: false, at: Self.at(8))
+    _ = watch.answeredAtStart(of: Self.at(5))
+    #expect(Self.verdict(of: [Self.reading()], from: watch) == .type)
+  }
+
+  @Test func wordsOfADictationThatBeganBeforeTheUndoTapWait() {
+    var watch = Self.watching(Self.reading(before: "Hi there"))
+    watch.touched(Self.reading(before: "Hi there"), at: Self.at(6))
+    watch.tookBack(Self.reading(), at: Self.at(8))
+    #expect(Self.verdict(of: [Self.reading()], from: watch) == .hold)
+  }
+
+  @Test func undoThatEndsInAnotherBoxStartsTheTimeThere() {
+    var watch = Self.onScreen()
+    watch.touched(Self.reading(), at: Self.at(4))
+    watch.tookBack(Self.reading(field: UUID()), at: Self.at(8))
+    #expect(!watch.isWatching(since: Self.at(5)))
+  }
+
+  @Test func leavingTheAppWhileUndoDeletesStillForgets() {
+    var watch = Self.onScreen()
+    watch.touched(Self.reading(), at: Self.at(4))
+    watch.leftForeground()
+    watch.tookBack(Self.reading(), at: Self.at(8))
+    #expect(!watch.isWatching(since: Self.at(5)))
+  }
+
   // How long the keyboard waits for the answer, in milliseconds after asking.
 
   @Test(

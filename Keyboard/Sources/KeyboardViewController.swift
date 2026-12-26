@@ -71,6 +71,7 @@ final class KeyboardViewController: UIInputViewController {
       dictation.takeBack(in: self)
     }
     keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
+    strip.level = { [dictation] in dictation.session?.level ?? 0 }
     strip.onClose = { [weak self] in self?.closeStrip() }
     strip.onLanguage = { [weak self] in
       guard let self else { return }
@@ -184,6 +185,10 @@ final class KeyboardViewController: UIInputViewController {
         polishProblem: dictation.session?.polishProblem, timeLimit: dictation.session?.timeLimit,
         outside: dictation.note)
     state?.language = dictation.languageSwitch
+    // The last word is still being recorded for a moment after Finish, and the lips still hear it.
+    if state?.lips == .writing, dictation.session?.isMicrophoneOn == true {
+      state?.lips = .listening
+    }
     strip.show(state)
     keys.stripContent = state == nil ? nil : strip
     keys.undoChip = dictation.undoChip
@@ -210,11 +215,14 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   private func microphoneState(in phase: DictationSession.Phase) -> MicrophoneKeyState {
-    guard hasFullAccess, dictation.session?.canRecord != false else { return .unavailable }
+    guard hasFullAccess else { return .unavailable }
+    // The app's dictation can be ended from here even where this keyboard cannot record.
+    if let outside = dictation.outside { return outside.isRecording ? .listening : .working }
+    guard dictation.session?.canRecord != false else { return .unavailable }
     switch phase {
     case .idle, .failed: return .ready
     case .starting: return .starting
-    case .listening: return .listening(level: dictation.session?.level ?? 0)
+    case .listening: return .listening
     case .transcribing, .polishing: return .working
     }
   }

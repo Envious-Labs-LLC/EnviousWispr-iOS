@@ -39,6 +39,13 @@ enum OutsideNote: Equatable {
   /// What the strip says about a dictation the app is working on.
   private(set) var note: OutsideNote?
 
+  /// The app's dictation that the microphone key is for. This keyboard's own comes first. The key
+  /// follows it as soon as its record is read; `note` waits for iOS to answer about the field.
+  var outside: LiveDictation? {
+    guard let session, !session.isRecording, !session.isWriting else { return nil }
+    return live
+  }
+
   @ObservationIgnored private var microphone: WebMicrophone?
   /// The keyboard on screen.
   @ObservationIgnored private weak var keyboard: KeyboardViewController?
@@ -53,7 +60,7 @@ enum OutsideNote: Equatable {
   /// The keyboard the watch is about. Control Center takes it from `keyboard`, not from here.
   @ObservationIgnored private weak var watched: KeyboardViewController?
   @ObservationIgnored private var appIsActive = true
-  @ObservationIgnored private var live: LiveDictation?
+  private var live: LiveDictation?
   @ObservationIgnored private var polling: Task<Void, Never>?
   /// Set while iOS is being asked which box the cursor is in.
   @ObservationIgnored private var answerWait: AnswerWait?
@@ -123,7 +130,8 @@ enum OutsideNote: Equatable {
 
   /// A key, the trackpad, a button of ours, or words we typed.
   func touched(_ keyboard: KeyboardViewController) {
-    guard watched === keyboard else { return }
+    // While Undo deletes, its tap already counted: the deletions are part of it.
+    guard watched === keyboard, !isTakingBack else { return }
     watch.touched(keyboard.fieldReading, at: Date())
     updateNote()
   }
@@ -133,7 +141,9 @@ enum OutsideNote: Equatable {
     guard watched === keyboard else { return }
     reports += 1
     let isOwnEcho = keyboard.isReportOfOwnTyping
-    watch.changed(keyboard.fieldReading, isOwnEcho: isOwnEcho, at: Date())
+    if !isTakingBack {
+      watch.changed(keyboard.fieldReading, isOwnEcho: isOwnEcho, at: Date())
+    }
     // The cursor moved, the text changed or another box is open.
     if !isAsking, !isOwnEcho, let offer, !offer.fits(keyboard.reportedReading) { forgetOffer() }
     answerWait?.heard(at: .now)
@@ -175,7 +185,8 @@ enum OutsideNote: Equatable {
   /// app is still the app's to try again.
   private func watchTheApp() async {
     guard let session else { return }
-    live = await session.dictationOfTheApp()
+    let found = await session.dictationOfTheApp()
+    if live != found { live = found }
     if live?.isRecording == true { forgetOffer() }
     await askAtStart()
     updateNote()
@@ -289,14 +300,17 @@ enum OutsideNote: Equatable {
   /// One tap on Undo. The keys stop taking touches until it is over.
   func takeBack(in keyboard: KeyboardViewController) {
     guard !isAsking, appIsActive, watched === keyboard, let job = offer else { return }
+    touched(keyboard)
     isAsking = true
     isTakingBack = true
     offer = nil
     keyboard.hold(true)
-    touched(keyboard)
     Task {
       // Said once the keys work again.
       if let outcome = await remove(job, from: keyboard) { UIAccessibility.announce(outcome) }
+      // A dictation that began, or words that came, while it deleted were turned away.
+      await typeWordsOfTheApp()
+      await watchTheApp()
     }
   }
 
@@ -340,7 +354,8 @@ enum OutsideNote: Equatable {
       keyboard.holdSpaceAgain()
       outcome = String(localized: "Could not undo. Nothing was removed.")
     }
-    touched(keyboard)
+    watch.tookBack(keyboard.fieldReading, at: Date())
+    updateNote()
     return outcome
   }
 
@@ -386,6 +401,12 @@ enum OutsideNote: Equatable {
   func microphoneTapped(in keyboard: KeyboardViewController) {
     if session == nil { appeared(in: keyboard) }
     forgetOffer()
+    if let outside {
+      // Not `touched`: its words still type themselves if they were due. While they are being
+      // written there is nothing for the key to do, and it never starts a second recording.
+      if outside.isRecording { ask(.finish, of: outside) }
+      return
+    }
     touched(keyboard)
     guard let session, !session.isWriting else { return }
     if session.isRecording {
@@ -402,6 +423,8 @@ enum OutsideNote: Equatable {
   /// Ends what the strip is showing: a dictation, a message about one, or words that wait.
   func dismiss() {
     guard let session else { return }
+    // The cross stands beside what the strip says, so it is for that.
+    if note != nil, let outside { return ask(.cancel, of: outside) }
     guard session.phase == .idle else { return session.cancel() }
     // The words that wait are what the strip shows first.
     if session.waitingText != nil {
@@ -410,6 +433,21 @@ enum OutsideNote: Equatable {
       session.forgetPolishProblem()
       session.forgetTimeLimit()
     }
+  }
+
+  /// The screen changes when the app's record does. Until then the message and the key stay, as
+  /// the app's microphone may still be on.
+  private func ask(_ action: OutsideRequests.Action, of dictation: LiveDictation) {
+    DictationSetup.requests(to: .app).send(action, to: dictation.id)
+    Announcement.appAsked.post()
+  }
+
+  /// The Action button or Control Center was pressed while this keyboard records.
+  private func finishWhenAsked() async {
+    guard let session, session.isRecording,
+      await session.takeRequest(from: DictationSetup.requests(to: .keyboard)) == .finish
+    else { return }
+    session.finish()
   }
 
   /// Puts a message away, unless it is about words that can still be saved.
@@ -439,6 +477,9 @@ enum OutsideNote: Equatable {
     // The person may dictate with the Action button while this keyboard is up.
     Announcement.wordsWaiting.whenPosted { [weak self] in Task { await self?.look() } }
     Announcement.dictationChanged.whenPosted { [weak self] in Task { await self?.watchTheApp() } }
+    Announcement.keyboardAsked.whenPosted { [weak self] in
+      Task { await self?.finishWhenAsked() }
+    }
     Task { [weak self, session] in
       for await words in Observations({ session.appWords }) where words != nil {
         await self?.typeWordsOfTheApp()

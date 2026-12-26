@@ -1,39 +1,19 @@
-import SwiftUI
 import UIKit
 
 /// The EnviousWispr lips. While EnviousWispr listens they move with the voice, and nothing else
 /// ever moves them: moving lips mean that it hears you.
 ///
 /// An open mouth reaches about two fifths of its height above and below its own frame.
-struct Lips: UIViewRepresentable {
-  enum Mood { case still, listening, writing, closed }
-
-  var mood = Mood.still
-  /// How loud the voice is, from 0 to 1. Read while listening only, never written.
-  var level: @MainActor () -> Float = { 0 }
-
-  func makeUIView(context: Context) -> LipsView { LipsView() }
-
-  func updateUIView(_ view: LipsView, context: Context) {
-    view.level = level
-    view.show(mood, reducingMotion: context.environment.accessibilityReduceMotion)
-  }
-
-  func sizeThatFits(_ proposal: ProposedViewSize, uiView: LipsView, context: Context) -> CGSize? {
-    let shape = LipsShape.size
-    let width = (proposal.width ?? .infinity) / shape.width
-    let height = (proposal.height ?? .infinity) / shape.height
-    let scale = min(width, height).isFinite ? min(width, height) : 1
-    return CGSize(width: shape.width * scale, height: shape.height * scale)
-  }
-}
-
+///
 /// Eighteen plain colour layers. iOS draws the way between two positions, so fifteen changes a
 /// second look smooth and cost next to nothing.
 final class LipsView: UIView {
+  enum Mood { case still, listening, writing, closed }
+
+  /// How loud the voice is, from 0 to 1. Read while listening only, never written.
   var level: @MainActor () -> Float = { 0 }
 
-  private var mood = Lips.Mood.still
+  private var mood = Mood.still
   private var reducesMotion = false
   private let bars = LipsShape.columns.map { _ in (upper: CALayer(), lower: CALayer()) }
   /// Runs only while the view is on screen.
@@ -70,7 +50,7 @@ final class LipsView: UIView {
 
   override var intrinsicContentSize: CGSize { LipsShape.size }
 
-  func show(_ mood: Lips.Mood, reducingMotion: Bool) {
+  func show(_ mood: Mood, reducingMotion: Bool) {
     guard mood != self.mood || reducingMotion != reducesMotion else { return }
     self.mood = mood
     reducesMotion = reducingMotion
@@ -158,22 +138,5 @@ final class LipsView: UIView {
       }
     }
     CATransaction.commit()
-  }
-}
-
-/// The lips on a page of the app. At night they light up the wall behind them.
-struct GlowingLips: View {
-  @Environment(\.colorScheme) private var look
-  @Environment(\.accessibilityReduceTransparency) private var isPlain
-  var mood = Lips.Mood.still
-  var level: @MainActor () -> Float = { 0 }
-
-  var body: some View {
-    Lips(mood: mood, level: level)
-      .background {
-        if look == .dark, !isPlain, mood != .closed {
-          Lips().blur(radius: 24).opacity(0.7)
-        }
-      }
   }
 }

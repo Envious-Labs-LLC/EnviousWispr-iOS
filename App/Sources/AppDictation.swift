@@ -195,7 +195,7 @@ import UniformTypeIdentifiers
     guard session.isRecording else { return nil }
     return LanguageSwitch(
       current: session.locale, languages: DictationSetup.choice.languages,
-      downloaded: LanguageList.app.downloaded)
+      downloaded: LanguageList.app.usable)
   }
 
   func switchLanguage() {

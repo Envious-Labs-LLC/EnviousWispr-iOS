@@ -129,6 +129,23 @@ let project = Project(
       sources: ["UITests/**", "Shared/Palette.swift"],
       dependencies: [.target(name: "EnviousWispr")]
     ),
+    .target(
+      name: "EnviousWisprAppStorePictures",
+      destinations: [.iPhone],
+      product: .uiTests,
+      bundleId: "\(appID).storepictures",
+      deploymentTargets: .iOS("26.0"),
+      sources: [
+        "Pictures/UITests/**",
+        "UITests/AIPolishSteps.swift",
+        "UITests/DictatingSteps.swift",
+        "UITests/DictionarySteps.swift",
+        "UITests/Reopening.swift",
+        "UITests/Waiting.swift",
+        "Shared/Palette.swift",
+      ],
+      dependencies: [.target(name: "EnviousWispr")]
+    ),
   ],
   schemes: [
     .scheme(
@@ -136,6 +153,12 @@ let project = Project(
       buildAction: .buildAction(targets: ["EnviousWispr"]),
       testAction: .targets(["EnviousWisprUITests"]),
       runAction: .runAction(executable: "EnviousWispr")
-    )
+    ),
+    .scheme(
+      name: "EnviousWisprAppStorePictures",
+      buildAction: .buildAction(targets: ["EnviousWispr"]),
+      testAction: .targets(["EnviousWisprAppStorePictures"]),
+      runAction: .runAction(executable: "EnviousWispr")
+    ),
   ]
 )

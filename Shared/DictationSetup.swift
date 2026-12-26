@@ -7,7 +7,9 @@ enum DictationSetup {
   private static let ownWords = { @Sendable in CustomDictionaryStore.words(in: appGroup) }
 
   static var speech: any SpeechTranscribing {
-    #if targetEnvironment(simulator)
+    #if targetEnvironment(simulator) && DEBUG
+      SimulatorSpeech(appGroup: appGroup)
+    #elseif targetEnvironment(simulator)
       SimulatorSpeech()
     #else
       AppleSpeech(ownWords: ownWords)

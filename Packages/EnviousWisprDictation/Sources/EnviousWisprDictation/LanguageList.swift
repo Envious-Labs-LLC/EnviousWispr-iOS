@@ -56,7 +56,7 @@ public enum DownloadProblem: Equatable, Sendable {
   public private(set) var current: Locale
   /// The iPhone's language as Apple hears it. Nil when it cannot.
   public private(set) var iPhone: Locale?
-  public private(set) var downloaded: Set<String> = []
+  private var downloaded: Set<String> = []
   /// Downloads going on, from 0 to 1.
   public private(set) var progress: [String: Double] = [:]
   public private(set) var problems: [String: DownloadProblem] = [:]
@@ -86,6 +86,9 @@ public enum DownloadProblem: Equatable, Sendable {
     // Apple can take seconds to answer after a start. What was picked is known already.
     yours = choice.languages
   }
+
+  /// What can be listened in now.
+  public var usable: Set<String> { choice.usable(downloaded, answered: hasRead) }
 
   /// For the main page, about the language in use.
   public var need: Need {
@@ -172,10 +175,7 @@ public enum DownloadProblem: Equatable, Sendable {
     let id = locale.bcp47
     taps[id] = choice.countChoice()
     removed.remove(id)
-    // Before Apple has answered, one that was picked earlier counts as there. If its files are gone,
-    // the main page says so.
-    let isPicked = !hasRead && choice.languages.contains { $0.bcp47 == id }
-    if !downloaded.contains(id), !isPicked {
+    if !usable.contains(id) {
       guard await download(locale) else { return false }
     }
     guard !removed.contains(id) else { return false }

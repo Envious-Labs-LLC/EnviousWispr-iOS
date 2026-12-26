@@ -1,52 +1,85 @@
+import EnviousWisprDictation
 import EnviousWisprEG1
+import EnviousWisprModels
+import Observation
 import UIKit
 
-/// The polish model on this iPhone. Only the app links it: the keyboard has no memory for it.
-/// Nothing of it runs at launch. Downloading it comes later: until then only a debug build has a
-/// model, from the folder that `EG1_MODEL_DIR` names.
+/// The download, as EG-1 asks for it. The engine's package and the download's know nothing of each
+/// other.
+@MainActor private final class EG1Download: EG1Files {
+  private let download = ModelDownload.eg1
+
+  func readyFolder() -> URL? { download.readyFolder() }
+
+  func fetch() async {
+    switch download.state {
+    case .paused: await download.resume()
+    case .notDownloaded, .notEnoughSpace, .damaged, .failed: await download.start()
+    case .downloading, .waiting, .checking, .ready: break
+    }
+  }
+
+  func remove(release: @escaping @Sendable () async -> Void) async {
+    await download.remove(release: release)
+  }
+}
+
+/// EG-1 in the app. Only the app links the model's engine and its download: the keyboard has no
+/// memory for it. Nothing of the engine runs at launch.
 @MainActor enum OnDevicePolish {
-  static let model: EG1Polish? = make()
+  static let choice = EG1Choice(
+    engine: engine(), files: EG1Download(), settings: PolishSettings(appGroup: appGroup),
+    isDictating: { isDictating },
+    holdAwake: {
+      // Going to another app must not cut a preparation off.
+      let time = BackgroundTime()
+      return { time.end() }
+    })
 
   /// Called as the app launches.
   static func start() {
-    guard let model else { return }
     let center = NotificationCenter.default
     let warned = center.notifications(named: UIApplication.didReceiveMemoryWarningNotification)
       .map { _ in }
     let shown = center.notifications(named: UIApplication.didBecomeActiveNotification)
       .map { _ in }
     Task {
-      for await _ in warned { model.stop() }
+      for await _ in warned { choice.memoryWarning() }
     }
     Task {
-      for await _ in shown { await prepare(model) }
+      for await _ in shown { await takeOver() }
+    }
+    // A download may end while the app is on screen.
+    Task {
+      for await state in Observations({ ModelDownload.eg1.state }) {
+        guard case .ready = state else { continue }
+        choice.filesChanged()
+        await takeOver()
+      }
+    }
+    // What could not happen beside a dictation happens after it.
+    Task {
+      for await busy in Observations({ isDictating }) {
+        if !busy { await takeOver() }
+      }
     }
   }
 
-  /// Only now, with the app on screen: making the model ready takes the most memory of all.
-  private static func prepare(_ model: EG1Polish) async {
-    guard !model.isReady else { return }
-    // It takes seconds, and going to another app must not cut it off.
-    let time = BackgroundTime()
-    await model.prepare()
-    time.end()
+  private static var isDictating: Bool {
+    let session = AppDictation.shared.session
+    return session.isRecording || session.isWriting
   }
 
-  private static func make() -> EG1Polish? {
-    #if DEBUG
-      // Remembered, so that the Action button, which launches the app with no environment, finds it.
-      let defaults = UserDefaults(suiteName: appGroup)
-      if let named = ProcessInfo.processInfo.environment["EG1_MODEL_DIR"] {
-        defaults?.set(named.isEmpty ? nil : named, forKey: "debugEG1ModelFolder")
-      }
-      guard let folder = defaults?.string(forKey: "debugEG1ModelFolder") else { return nil }
-      let model = EG1Polish(
-        cacheRoot: .applicationSupportDirectory.appending(
-          path: "Models/eg1-micro", directoryHint: .isDirectory))
-      model.use(modelAt: URL(filePath: folder, directoryHint: .isDirectory))
-      return model
-    #else
-      return nil
+  private static func takeOver() async {
+    guard UIApplication.shared.applicationState == .active else { return }
+    await choice.takeOver()
+  }
+
+  private static func engine() -> any EG1Running {
+    #if targetEnvironment(simulator)
+      if UserDefaults.standard.bool(forKey: "standInModel") { return SimulatorModel.engine() }
     #endif
+    // The engine keeps its copy of the model beside the download, so that removal takes both.
+    return EG1Polish(cacheRoot: ModelDownload.eg1.root)
   }
 }

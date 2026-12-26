@@ -2,8 +2,25 @@ import EnviousWisprCore
 import EnviousWisprDictation
 import Foundation
 
-/// EG-1 Micro on this iPhone: the app's on-device polish.
-public final class EG1Polish: OnDevicePolishing {
+/// What runs EG-1: `EG1Polish` on an iPhone, and a stand-in in the Simulator and in tests.
+public protocol EG1Running: Sendable {
+  var isReady: Bool { get }
+  var condition: EG1Condition { get }
+  /// Where the five model files are, or nil when there are none.
+  func use(modelAt folder: URL?)
+  /// Makes the model ready, once. Only while the app is on screen. It takes seconds.
+  @discardableResult func prepare() async -> Bool
+  /// A copy that failed is made again by the next `prepare`.
+  func forgetFailure()
+  /// For a memory warning: ends what is running and lets go of the model.
+  func stop()
+  /// Before the model is removed. Returns once no file of it is in use.
+  func release() async
+  func polish(_ text: String, locale: Locale) async -> CloudPolishResult
+}
+
+/// EG-1 Micro on this iPhone: the engine behind the app's on-device polish.
+public final class EG1Polish: EG1Running {
   /// All the parts of one dictation. The dictation itself gives up a second later, so that the
   /// parts done in time are not lost with the rest.
   private let budget: Duration
@@ -23,16 +40,16 @@ public final class EG1Polish: OnDevicePolishing {
 
   public var isReady: Bool { engine.isReady }
 
-  /// Where the five model files are, or nil when there are none.
+  public var condition: EG1Condition { engine.condition }
+
   public func use(modelAt folder: URL?) { engine.use(modelAt: folder) }
 
-  /// Makes the model ready, once. Only while the app is on screen. It takes seconds.
   @discardableResult public func prepare() async -> Bool { await engine.prepare() }
 
-  /// For a memory warning: ends what is running and lets go of the model.
+  public func forgetFailure() { engine.forgetFailure() }
+
   public func stop() { engine.stop() }
 
-  /// Before the model is removed. Returns once no file of it is in use.
   public func release() async { await engine.release() }
 
   public func polish(_ text: String, locale: Locale) async -> CloudPolishResult {

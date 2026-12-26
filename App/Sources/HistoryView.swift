@@ -8,7 +8,7 @@ struct HistoryView: View {
   @State private var past = PastDictations(
     history: DictationHistory(appGroup: appGroup), speech: DictationSetup.speech,
     cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher,
-    onDevice: OnDevicePolish.model)
+    onDevice: OnDevicePolish.choice)
   @State private var search = ""
   @State private var isDeletingAll = false
   @State private var couldNotDelete = false

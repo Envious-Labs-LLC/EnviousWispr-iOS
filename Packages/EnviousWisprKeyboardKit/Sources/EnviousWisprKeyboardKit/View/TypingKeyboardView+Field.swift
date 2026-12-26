@@ -16,7 +16,56 @@ public struct ReportedField: Equatable, Sendable {
   public let isPrivate: Bool
 }
 
+/// The text around the cursor, exactly as the field holds it. It carries what the person typed,
+/// so it is never written down.
+public struct CursorText: Equatable, Sendable {
+  public let before: String
+  public let after: String
+  public let hasSelection: Bool
+}
+
 extension TypingKeyboardView {
+  /// What iOS last reported around the cursor, never the keys' own copy of their typing.
+  public var reportedText: CursorText {
+    reported { cursorText(before: routedTarget.document.documentContextBeforeInput) }
+  }
+
+  /// What the keys read around the cursor now, with our own typing in it before iOS has reported
+  /// that.
+  public var typedText: CursorText {
+    cursorText(
+      before: routedTarget.isSearching
+        ? routedTarget.document.documentContextBeforeInput : engine.rawTypingContext)
+  }
+
+  /// Drops the keys' copy of their own typing, so that the next report is all there is to read.
+  public func forgetOwnTyping() {
+    engine.forgetTypingContext()
+  }
+
+  /// Takes `count` characters back from before the cursor, which the caller has just read there.
+  /// False, deleting nothing, while the keys type the emoji search instead of the field.
+  public func takeBack(_ count: Int) -> Bool {
+    guard !routedTarget.isSearching else { return false }
+    routedTarget.document.withCachedContext { engine.takeBack(count) }
+    return true
+  }
+
+  /// Holds the space after inserted text again. `spacing` is the one `insert` was given.
+  public func holdSpaceAgain(
+    spacing: @escaping (_ next: String, _ before: String?) -> Bool
+  ) {
+    guard !routedTarget.isSearching else { return }
+    routedTarget.document.withCachedContext { engine.holdSpaceAgain(by: spacing) }
+  }
+
+  private func cursorText(before: String?) -> CursorText {
+    CursorText(
+      before: before ?? "",
+      after: routedTarget.document.documentContextAfterInput ?? "",
+      hasSelection: !(routedTarget.document.selectedText ?? "").isEmpty)
+  }
+
   public var reportedField: ReportedField {
     reported {
       let target = routedTarget.document

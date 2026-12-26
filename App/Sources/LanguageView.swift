@@ -42,6 +42,8 @@ struct LanguageStep: View {
 /// The languages the person speaks, and which one dictation listens in.
 struct LanguageView: View {
   private let languages = LanguageList.app
+  @State private var isAdding = false
+  @Environment(\.dynamicTypeSize) private var textSize
 
   var body: some View {
     Form {
@@ -56,7 +58,9 @@ struct LanguageView: View {
         .deleteDisabled(!languages.canRemove)
         // Beside the others, or large text puts it far below the note.
         if languages.hasRoom {
-          NavigationLink("Add a language") { AddLanguageView() }
+          let add = Button("Add a language", systemImage: "plus") { isAdding = true }
+          // In the largest text the plus steps back, or the second line starts under it.
+          if textSize.isAccessibilitySize { add.labelStyle(.titleOnly) } else { add }
         }
       } header: {
         Text("You speak").quiet()
@@ -72,6 +76,7 @@ struct LanguageView: View {
     .background(Wall())
     .navigationTitle("Speech language")
     .navigationBarTitleDisplayMode(.inline)
+    .navigationDestination(isPresented: $isAdding) { AddLanguageView() }
     .task { await languages.refresh() }
   }
 
@@ -80,16 +85,13 @@ struct LanguageView: View {
     return Button {
       Task { await languages.use(locale) }
     } label: {
-      HStack {
+      HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 4) {
           Text(verbatim: locale.nameInApp).foregroundStyle(Color(Palette.text))
           if languages.hasRead { state(of: locale) }
         }
-        Spacer()
-        if isCurrent {
-          Image(systemName: "checkmark").foregroundStyle(Color(Palette.accent))
-            .accessibilityHidden(true)
-        }
+        Spacer(minLength: 0)
+        ChoiceMark(isChosen: isCurrent)
       }
     }
     .accessibilityAddTraits(isCurrent ? .isSelected : [])
@@ -102,7 +104,9 @@ struct LanguageView: View {
     case .download:
       Text("Download").font(.footnote).foregroundStyle(Color(Palette.accent))
     case .downloading(let progress):
-      ProgressView(value: progress) { Text("Downloading from Apple").font(.footnote) }
+      ProgressView(value: progress)
+      Text("Downloading from Apple").font(.footnote)
+        .foregroundStyle(Color(Palette.secondaryText))
     case .failed(let problem):
       Text(problem.explanation).font(.footnote).foregroundStyle(Color(Palette.problem))
       Text("Try again").font(.footnote).foregroundStyle(Color(Palette.accent))

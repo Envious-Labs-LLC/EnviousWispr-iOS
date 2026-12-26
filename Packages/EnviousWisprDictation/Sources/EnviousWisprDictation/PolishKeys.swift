@@ -7,20 +7,32 @@ public struct PolishKeys: Sendable {
   private static let line = DispatchQueue(
     label: "com.enviouswispr.ios.polish-keys", qos: .userInitiated)
 
+  private let appGroup: String
   private let store: KeychainAPIKeyStore
 
-  public init(appGroup: String) { store = KeychainAPIKeyStore(accessGroup: appGroup) }
+  public init(appGroup: String) {
+    self.appGroup = appGroup
+    store = KeychainAPIKeyStore(accessGroup: appGroup)
+  }
 
   public func isSaved(for provider: CloudPolishProvider) async -> Bool {
     await inLine { store.keyPresence(for: provider) == .present }
   }
 
+  /// A yes to sending words goes with the key it was given for. A new key asks again, also after a
+  /// backup brought the yes to another iPhone, where the key does not follow.
   public func save(_ key: String, for provider: CloudPolishProvider) async throws {
+    forgetYes(for: provider)
     try await inLine { Result { try store.saveKey(key, for: provider) } }.get()
   }
 
   public func remove(for provider: CloudPolishProvider) async throws {
+    forgetYes(for: provider)
     try await inLine { Result { try store.deleteKey(for: provider) } }.get()
+  }
+
+  private func forgetYes(for provider: CloudPolishProvider) {
+    PolishSettings(appGroup: appGroup)?.allow(false, for: provider)
   }
 
   private func inLine<Answer: Sendable>(

@@ -210,7 +210,7 @@ struct DictatingView: View {
             .accessibilityIdentifier("dictation remark")
         }
         Text(words)
-          .font(font(for: words))
+          .font(.dictation(words, in: textSize))
           .textSelection(.enabled)
           .accessibilityIdentifier("dictated words")
       }
@@ -220,14 +220,6 @@ struct DictatingView: View {
     }
     .scrollBounceBehavior(.basedOnSize)
     .transition(.opacity.animation(.easeOut(duration: 0.3).delay(reducesMotion ? 0 : 0.28)))
-  }
-
-  /// A sentence arrives large, a page of text at reading size. In the largest text every word has
-  /// to fit on a line.
-  private func font(for words: String) -> Font {
-    if textSize.isAccessibilitySize { return words.count > 240 ? .body : .body.bold() }
-    return words.count > 240
-      ? .body : words.count > 90 ? .headline(23, like: .title2) : .headline(31, like: .largeTitle)
   }
 
   private var remark: String? {

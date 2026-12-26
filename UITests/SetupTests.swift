@@ -12,12 +12,18 @@ import XCTest
     let app = XCUIApplication()
     reopen(app)
     app.openPage("Help and privacy")
-    XCTAssertTrue(app.staticTexts["The keyboard does not show up"].appears(within: 10))
+    let trouble = app.buttons["The keyboard does not show up"]
+    XCTAssertTrue(trouble.appears(within: 10))
     // What VoiceOver needs, as in `AccessibilityTests`, at the top of the page and at its end.
     func check() throws {
       Thread.sleep(forTimeInterval: 1)  // settle: no one element says that a page stopped moving
       try app.performAccessibilityAudit(
-        for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
+        for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
+      ) { issue in
+        // VoiceOver reads the address as it is written; the audit calls any address unreadable.
+        issue.auditType == .sufficientElementDescription
+          && issue.element?.label == "hello@enviouswispr.com"
+      }
     }
     func scroll(to name: String) -> XCUIElement {
       let element = app.descendants(matching: .any).matching(
@@ -28,7 +34,11 @@ import XCTest
       return element
     }
     try check()
-    for name in ["Email us", "hello@enviouswispr.com", "Privacy policy", "Source code"] {
+    trouble.tap()
+    XCTAssertTrue(app.buttons["Open Settings"].appears(within: 10))
+    try check()
+    app.buttons["BackButton"].tap()
+    for name in ["Privacy policy", "Email us", "hello@enviouswispr.com", "Source code"] {
       _ = scroll(to: name)
     }
     scroll(to: "Version ").tap()
@@ -156,7 +166,7 @@ import XCTest
     reopen(app)
     app.openAIPolish()
     app.waitForPolishStatus("AI polish is off")
-    app.turnOnAIPolish(key: "not-a-real-key")
+    app.turnOnAIPolish(key: "not-a-real-key", refusingFirst: true)
 
     reopen(app)
     app.openAIPolish()
@@ -169,5 +179,9 @@ import XCTest
 
     app.turnOffAIPolish()
     XCTAssertFalse(app.buttons["Remove key"].exists)
+
+    // Removing the key took the yes with it: the same company asks again.
+    app.turnOnAIPolish(key: "not-a-real-key")
+    app.turnOffAIPolish()
   }
 }

@@ -420,14 +420,13 @@ import XCTest
 
   private func showKeyboard() {
     let next = app.buttons["Next keyboard"]
-    // The first keyboard on a new simulator can close again while it loads; tap again, as a
-    // person would.
-    for _ in 0..<3 {
-      practice.tap()
-      if next.appears(within: 30) { break }
-    }
     // As the app's setup screen says: hold the globe key and choose EnviousWispr.
     let dictation = app.buttons["Start dictation"]
+    let either = app.buttons.matching(
+      NSPredicate(format: "label IN %@", ["Next keyboard", "Start dictation"])
+    ).firstMatch
+    let keyboard = KeyboardOpening(for: practice)
+    keyboard.open(until: either)
     let choice = app.tables.staticTexts["EnviousWispr"]
     // iOS's own tip about changing keyboards, shown once in place of the list.
     let tip = app.buttons["Continue"]
@@ -441,18 +440,21 @@ import XCTest
         break
       }
       mustStay = true
+      keyboard.restore(until: either)
       // On GitHub's Mac XCTest can lose sight of a keyboard that iOS shows, until the app starts
       // again. A person sees it, so that is no failure.
       if next.exists, isMicrophoneDrawn {
         print("== XCTest does not see the keyboard on screen\n\(app.debugDescription)")
         reopen(app)
-        practice.tap()
+        keyboard.open(until: either)
         continue
       }
+      if !next.appears(within: 10) { keyboard.restore(until: next) }
       // The message says whether iOS shows a keyboard that XCTest does not see, or none at all.
       XCTAssertTrue(
-        next.appears(within: 10),
-        "No keyboard to change. Microphone drawn: \(isMicrophoneDrawn)\n\(app.debugDescription)")
+        next.exists,
+        "No keyboard to change. Focus: \(keyboard.hasFocus), microphone drawn: \(isMicrophoneDrawn)\n\(app.debugDescription)"
+      )
       next.press(forDuration: 1.5)
       if choice.appears(within: 5) { choice.tap() } else if tip.exists { tip.tap() }
     }
@@ -465,7 +467,9 @@ import XCTest
   }
 
   /// Whether the keyboard on screen has our purple microphone above the keys, at the right edge.
+  /// Without the focus there is no keyboard, and what is purple there is a button of the page.
   private var isMicrophoneDrawn: Bool {
+    guard KeyboardOpening(for: practice).hasFocus else { return false }
     guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return false }
     let width = screen.width * 15 / 100
     let height = screen.height * 42 / 100

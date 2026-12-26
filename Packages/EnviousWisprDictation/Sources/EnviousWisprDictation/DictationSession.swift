@@ -39,6 +39,14 @@ import Observation
     public var isRecording: Bool { self == .starting || self == .listening }
   }
 
+  /// How a recording stands against the longest one may be.
+  public enum TimeLimit: Sendable {
+    /// Still listening, with no more than `Limits.warningSeconds` to go.
+    case near
+    /// The limit stopped the recording, and the microphone is off.
+    case reached
+  }
+
   public private(set) var phase: Phase = .idle {
     didSet {
       guard phase == .idle, mustLookAgain else { return }
@@ -49,6 +57,8 @@ import Observation
   public private(set) var level: Float = 0
   /// `nil` until the recorder has reported.
   public private(set) var canRecord: Bool?
+  /// `nil` while there is nothing to say about the time a dictation has.
+  public private(set) var timeLimit: TimeLimit?
 
   /// Why the words just typed were not polished.
   public private(set) var polishProblem: PolishProblem?
@@ -73,6 +83,8 @@ import Observation
   /// The language of the dictation going on, or of the last one. It belongs to the recording.
   public private(set) var locale = Locale(identifier: "en-US")
   @ObservationIgnored private var audio = Data()
+  /// The limit ended the recording whose last audio is still arriving.
+  @ObservationIgnored private var endedByLimit = false
   /// The audio came from an earlier keyboard or app, so nobody is waiting for its words here.
   @ObservationIgnored private var isLeftover = false
   /// Something an earlier keyboard or app left waits until this dictation is over.
@@ -103,6 +115,8 @@ import Observation
     /// The company's own 8 seconds, and a little more.
     public var polish: Duration = .seconds(10)
     public var longestSeconds = 300
+    /// How long before the longest the person learns that the end is near.
+    public var warningSeconds = 60
     public init() {}
   }
 
@@ -129,6 +143,8 @@ import Observation
 
   public func start(locale: Locale) {
     guard !isBusy else { return }
+    timeLimit = nil
+    endedByLimit = false
     guard canRecord != false else {
       phase = .failed(.cannotRecord)
       return
@@ -187,6 +203,8 @@ import Observation
     polishing?.cancel()
     polishProblem = nil
     ending = nil
+    timeLimit = nil
+    endedByLimit = false
     microphone.cancel()
     if unfinishedAudio == nil { journal?.discard() } else { journal?.setAside() }
     audio = Data()
@@ -204,6 +222,11 @@ import Observation
   }
 
   public func forgetPolishProblem() { polishProblem = nil }
+
+  /// Puts the limit message away. Not while recording or writing, when it is still news.
+  public func forgetTimeLimit() {
+    if !isBusy { timeLimit = nil }
+  }
 
   /// Words no field has taken.
   public var waitingText: String? {
@@ -269,6 +292,7 @@ import Observation
   private func takeUp(_ id: UUID, from journal: DictationJournal) async {
     run += 1
     let current = run
+    timeLimit = nil
     phase = .transcribing
     let recording = await journal.takeUp(id)
     guard current == run else { return }
@@ -307,9 +331,7 @@ import Observation
       audio.append(piece)
       journal?.add(piece)
       self.level = level
-      if phase == .listening, audio.count >= limits.longestSeconds * SpeechAudio.bytesPerSecond {
-        finish()
-      }
+      if phase == .listening { watchTheTime() }
     case .stopped, .interrupted:
       guard isRecording || ending != nil else { return }
       transcribe()
@@ -324,10 +346,26 @@ import Observation
     }
   }
 
+  /// The limit counts the audio itself, so the warning and the stop share one clock.
+  private func watchTheTime() {
+    let second = SpeechAudio.bytesPerSecond
+    if audio.count >= limits.longestSeconds * second {
+      endedByLimit = true
+      finish()
+    } else if timeLimit == nil,
+      audio.count >= (limits.longestSeconds - limits.warningSeconds) * second
+    {
+      timeLimit = .near
+    }
+  }
+
   private func transcribe() {
     stopTimers()
     ending = nil
     level = 0
+    // The microphone is off from here on.
+    if endedByLimit { timeLimit = .reached } else if timeLimit == .near { timeLimit = nil }
+    endedByLimit = false
     journal?.finishAudio()
     guard !audio.isEmpty else {
       fail(.nothingHeard)
@@ -408,6 +446,8 @@ import Observation
     stopTimers()
     ending = nil
     level = 0
+    if timeLimit == .near { timeLimit = nil }
+    endedByLimit = false
     audio = Data()
     phase = .failed(problem)
     if unfinishedAudio == nil { journal?.discard() } else { journal?.fail(problem.rawValue) }

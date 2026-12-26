@@ -20,6 +20,14 @@ import UniformTypeIdentifiers
   /// Words arrived that nobody has been told about.
   @ObservationIgnored private var hasNews = false
   @ObservationIgnored private var backgroundTime: BackgroundTime?
+  /// What was last told about the dictation.
+  @ObservationIgnored private var shown = Moment(phase: .idle, limit: nil)
+  @ObservationIgnored private var listeningSince = Date.now
+
+  private struct Moment: Equatable, Sendable {
+    var phase: DictationSession.Phase
+    var limit: DictationSession.TimeLimit?
+  }
 
   private init() {
     #if targetEnvironment(simulator)
@@ -27,7 +35,16 @@ import UniformTypeIdentifiers
     #else
       let microphone = EngineMicrophone()
     #endif
-    session = DictationSession(microphone: microphone, owner: .app)
+    var limits = DictationSession.Limits()
+    #if targetEnvironment(simulator)
+      // A UI test cannot wait five minutes: `-simulatorLongest 8` shortens the clock, not the
+      // words about it.
+      let longest = UserDefaults.standard.integer(forKey: "simulatorLongest")
+      if longest > 0 { limits.longestSeconds = longest }
+      let warning = UserDefaults.standard.integer(forKey: "simulatorWarning")
+      if warning > 0 { limits.warningSeconds = warning }
+    #endif
+    session = DictationSession(microphone: microphone, owner: .app, limits: limits)
     session.deliver = { [weak self] in
       self?.take($0)
       // They also wait for the keyboard.
@@ -50,15 +67,17 @@ import UniformTypeIdentifiers
         named: UIApplication.didEnterBackgroundNotification)
       for await _ in left.map({ _ in }) { self?.finishIfUnseen() }
     }
+    // Phase and limit together, so one place decides what the Live Activity says.
     Task { [weak self, session] in
-      for await phase in Observations({ session.phase }) { self?.show(phase) }
+      let moments = Observations { Moment(phase: session.phase, limit: session.timeLimit) }
+      for await moment in moments { self?.show(moment) }
     }
   }
 
   func toggle(openApp: DictationCommands.OpenApp = {}) async throws {
     guard !session.isRecording else { return finish() }
     guard !session.isWriting else { return }
-    indicator.show(session.unfinishedAudio == nil ? .starting : .writing)
+    indicator.show(session.unfinishedAudio == nil ? .starting : .writing(limit: nil))
     // iOS lets an app that is not on screen record only while a Live Activity says so.
     let canStayAway =
       indicator.isShowing && AVAudioApplication.shared.recordPermission == .granted
@@ -116,15 +135,31 @@ import UniformTypeIdentifiers
     isCopied = clipboard.changeCount != before
   }
 
-  private func show(_ phase: DictationSession.Phase) {
-    switch phase {
+  private func show(_ now: Moment) {
+    let before = shown
+    shown = now
+    // The last minute has begun, or the limit has turned the microphone off.
+    let isNews = now.limit != nil && now.limit != before.limit
+    // The limit message being put away changes nothing here.
+    if now.phase == before.phase, now.limit != before.limit, !isNews { return }
+    // The phone buzzes by itself for the app on screen. Off screen the Live Activity has to.
+    var alert: String?
+    if isNews {
+      if UIApplication.shared.applicationState == .active {
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+      } else {
+        alert = now.limit == .reached ? LimitWording.reached : LimitWording.near
+      }
+    }
+    let limit = now.limit == .reached ? LimitWording.reached : nil
+    switch now.phase {
     case .idle where hasNews:
       hasNews = false
       note = session.leaveWaitingTextToTheKeyboard().map {
         String(localized: "Written without AI polish. \($0.explanation)")
       }
       Announcement.wordsWaiting.post()
-      end(with: .ready(isCopied: isCopied, note: note))
+      end(with: .ready(isCopied: isCopied, note: note, limit: limit))
     case .idle:
       indicator.clear()
       stopRunning()
@@ -132,12 +167,14 @@ import UniformTypeIdentifiers
       words = nil
       note = nil
     case .listening:
-      indicator.show(.listening(since: .now))
+      if before.phase != .listening { listeningSince = .now }
+      let warning = now.limit == .near ? LimitWording.near : nil
+      indicator.show(.listening(since: listeningSince, warning: warning), alert: alert)
     case .transcribing, .polishing:
       keepRunning()
-      indicator.show(.writing)
+      indicator.show(.writing(limit: limit), alert: alert)
     case .failed(let problem):
-      end(with: .failed(problem.explanation))
+      end(with: .failed(LimitWording.before(problem.explanation, now.limit)))
     }
   }
 

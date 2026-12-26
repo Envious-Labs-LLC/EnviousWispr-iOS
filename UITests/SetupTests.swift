@@ -52,9 +52,10 @@ import XCTest
     }
     app.launchArguments = ["-AppleLanguages", "(es-ES)", "-AppleLocale", "es_ES"]
     reopen(app)
-    // Not `appears`: the row is there before the app has noted the iPhone's language.
-    XCTAssertTrue(app.buttons["Speech language"].waitForExistence(timeout: 20))
-    XCTAssertTrue(app.buttons["Speech language"].label.contains("Spanish (Spain)"))
+    // The row is there before the app has noted the iPhone's language, so wait for what it says.
+    let spanish = app.buttons.matching(identifier: "Speech language").matching(
+      NSPredicate(format: "label CONTAINS 'Spanish (Spain)'"))
+    XCTAssertTrue(spanish.firstMatch.appears(within: 20))
     app.scrollViews.buttons["Dictate"].tap()
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     let allow = springboard.alerts.buttons["Allow"].firstMatch
@@ -66,6 +67,23 @@ import XCTest
     let words = app.staticTexts.matching(
       NSPredicate(format: "label BEGINSWITH 'Simulator recording in Spanish'"))
     XCTAssertTrue(words.firstMatch.appears(within: 20))
+  }
+
+  /// The limit is five minutes. Here the Simulator's clock for it is shortened, so the warning and
+  /// the stop come within seconds. The sentences are the real ones.
+  func testTheEndIsAnnouncedAndTheLimitIsSaidWithTheWords() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-simulatorLongest", "25", "-simulatorWarning", "22"]
+    reopen(app)
+    app.scrollViews.buttons["Dictate"].tap()
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let allow = springboard.alerts.buttons["Allow"].firstMatch
+    // Not `appears`: a tap on a permission alert in its first moment does nothing.
+    if allow.waitForExistence(timeout: 5) { allow.tap() }
+    XCTAssertTrue(app.staticTexts["Less than a minute left"].appears(within: 20))
+    let reached = app.staticTexts["5-minute limit reached. Copied to the clipboard."]
+    XCTAssertTrue(reached.appears(within: 60))
+    XCTAssertTrue(app.staticTexts["dictated words"].label.hasPrefix("Simulator recording, "))
   }
 
   func testADownloadThatFailsSaysWhyAndWorksWhenTriedAgain() {
@@ -82,9 +100,11 @@ import XCTest
     reopen(app)
     app.openLanguages()
     app.pickLanguage("German (Germany)")
-    // Not `appears`: the second lets the row show that it was picked.
-    XCTAssertTrue(app.navigationBars["Speech language"].waitForExistence(timeout: 20))
-    XCTAssertTrue(app.languageRow("German (Germany)").isSelected)
+    XCTAssertTrue(app.navigationBars["Speech language"].appears(within: 20))
+    // The row can be found a moment before it shows that it was picked.
+    let german = app.languageRow("German (Germany)")
+    // deadline-fallback: the signal is the row becoming selected
+    XCTAssertTrue(german.wait(for: \.isSelected, toEqual: true, timeout: 20))
     app.removeLanguage("German (Germany)")
   }
 

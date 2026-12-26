@@ -14,12 +14,13 @@ import Foundation
   /// Changes reach the Lock Screen in the order they happened.
   private var changes: Task<Void, Never>?
 
-  func show(_ state: DictationActivity.ContentState) {
+  /// With `alert`, the person's attention is asked for.
+  func show(_ state: DictationActivity.ContentState, alert: String? = nil) {
     // Out of date once no dictation can still be going on: iOS closed the app.
     let content = ActivityContent(
       state: state, staleDate: .now + DictationActivity.longest + 60)
     if let id {
-      inOrder { await Self.update(id, with: content) }
+      inOrder { await Self.update(id, with: content, alert: alert) }
     } else {
       clear()
       id = try? Activity.request(attributes: DictationActivity(), content: content).id
@@ -66,10 +67,15 @@ import Foundation
   }
 
   private nonisolated static func update(
-    _ id: String, with content: ActivityContent<DictationActivity.ContentState>
+    _ id: String, with content: ActivityContent<DictationActivity.ContentState>,
+    alert: String? = nil
   ) async {
+    // Silent, so the alert only vibrates: a sound would go into the recording.
+    let configuration = alert.map {
+      AlertConfiguration(title: "\($0)", body: "", sound: .named("silence.caf"))
+    }
     for activity in Activity<DictationActivity>.activities where activity.id == id {
-      await activity.update(content)
+      await activity.update(content, alertConfiguration: configuration)
     }
   }
 

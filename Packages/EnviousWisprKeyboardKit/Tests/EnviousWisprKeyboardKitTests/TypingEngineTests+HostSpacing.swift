@@ -286,6 +286,23 @@ extension TypingEngineTests {
     }
   }
 
+  func testReturnAfterADictationKeepsItsSpaceOnTheFirstLine() {
+    for spaceBar in [false, true] {
+      cursorBefore("Fox")
+      dictate("Done.")
+      engine.textDidChange()
+      if spaceBar { tap(.space) }
+      tap(.returnKey)
+      XCTAssertEqual(target.text, "Done. \nFox", "\(spaceBar)")
+      XCTAssertEqual(target.cursorIndex, 7, "\(spaceBar)")
+    }
+    // A space the field already had is left where it is.
+    cursorBefore(" Fox")
+    dictate("Done.")
+    tap(.returnKey)
+    XCTAssertEqual(target.text, "Done.\n Fox")
+  }
+
   func testNoSpaceBeforeAnythingButAWordOrANumber() {
     for next in ["", " fox", "\nfox", ", fox", ".", ")", "\u{201D}", "(fox)"] {
       cursorBefore(next)

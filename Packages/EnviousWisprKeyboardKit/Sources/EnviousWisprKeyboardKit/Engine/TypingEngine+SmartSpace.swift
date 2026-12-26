@@ -86,6 +86,12 @@ extension TypingEngine {
     }
   }
 
+  /// Return right after dictated text that typed its own space to the next word: the cursor steps
+  /// over that space first, so it ends the line rather than starting the new one.
+  func stepOverSeparator() {
+    withOwnEdit { target.adjustTextPosition(byCharacterOffset: 1) }
+  }
+
   /// Whether a change the field reports is our own separator coming back. iOS gives the text after
   /// the cursor only up to the end of its sentence (measured on 27.2), so the space can return
   /// without the word after it.

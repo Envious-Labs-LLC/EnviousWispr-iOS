@@ -85,9 +85,7 @@ struct DictatingView: View {
     .tint(Color(Palette.accent))
     .animation(reducesMotion ? nil : .snappy(duration: 0.35), value: isRunning)
     .announcing(outcome)
-    .sheet(isPresented: $isChoosingLanguage) {
-      NavigationStack { LanguageView() }.tint(Color(Palette.accent))
-    }
+    .sheet(isPresented: $isChoosingLanguage) { ClosableSheet { LanguageView() } }
     // The Action button can start one while the languages are open.
     .onChange(of: session.phase) { isChoosingLanguage = false }
     .task(id: page) {

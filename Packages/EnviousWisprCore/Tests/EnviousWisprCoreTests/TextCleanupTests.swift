@@ -124,6 +124,30 @@ struct TextCleanupTests {
     #expect(cleanup.clean("visit example dot com slash blog") == "visit example.com/blog")
   }
 
+  @Test(
+    "A short form does not end a sentence, and a name keeps its small letter",
+    arguments: [
+      "We meet at 7:15 a.m. on Monday.", "They left at 5 p.m. and slept.",
+      "The U.S. economy grew.", "It is cold in the U.K. now.", "Pick one, e.g. chips.",
+      "It is apples vs. oranges.", "Acme Inc. is hiring.", "Sam Hill Jr. is here.",
+      "Walk down Fifth Ave. near the park.", "It takes approx. two hours.",
+      "We moved. eBay too.", "Is it out? iPad sales rose.",
+    ])
+  func shortFormsAndNamesKeepTheirSmallLetter(sentence: String) {
+    #expect(TextCleanup(options: TextCleanupOptions(language: "en")).clean(sentence) == sentence)
+  }
+
+  @Test(
+    "A sentence still begins with a capital",
+    arguments: [
+      ("we left. then it rained", "we left. Then it rained"),
+      ("is it far? yes. a mile", "is it far? Yes. A mile"),
+      ("wait! he said so.\nand left", "wait! He said so.\nAnd left"),
+    ])
+  func sentencesStillBeginWithACapital(heard: String, typed: String) {
+    #expect(TextCleanup(options: TextCleanupOptions(language: "en")).clean(heard) == typed)
+  }
+
   @Test("Sentence capitalization, whitespace normalization, and option toggles")
   func sentenceCapitalizationWhitespaceAndOptionToggles() {
     let defaultCleanup = TextCleanup(options: Self.englishDefault)
@@ -165,26 +189,22 @@ struct TextCleanupTests {
   }
 
   @Test(
-    "A short form does not end a sentence, and a name keeps its small letter",
+    "A time of day and a name are not turned into a range or an amount",
     arguments: [
-      "We meet at 7:15 a.m. on Monday.", "They left at 5 p.m. and slept.",
-      "The U.S. economy grew.", "It is cold in the U.K. now.", "Pick one, e.g. chips.",
-      "It is apples vs. oranges.", "Acme Inc. is hiring.", "Sam Hill Jr. is here.",
-      "Walk down Fifth Ave. near the park.", "It takes approx. two hours.",
-      "We moved. eBay too.", "Is it out? iPad sales rose.",
+      ("It is 10 to 4 now.", "It is 10 to 4 now."),
+      ("It's 5 to 8. We should go.", "It's 5 to 8. We should go."),
+      ("It was almost twenty to nine when he came.", "It was almost twenty to nine when he came."),
+      ("We left. it's 15 to 4 now.", "We left. It's 15 to 4 now."),
+      ("It is ten to four in the afternoon.", "It is ten to four in the afternoon."),
+      ("50 Cent is a rapper.", "50 Cent is a rapper."),
+      ("It is ten dollars and 50 Cent sings.", "It is $10 and 50 Cent sings."),
+      ("It is ten dollars and fifty cents.", "It is $10.50."),
+      ("It is 5 to 8 days.", "It is 5-8 days."),
+      ("We won five to three.", "We won 5-3."),
+      ("It cost fifty cents.", "It cost $0.50."),
+      ("It cost one cent.", "It cost $0.01."),
     ])
-  func shortFormsAndNamesKeepTheirSmallLetter(sentence: String) {
-    #expect(TextCleanup(options: TextCleanupOptions(language: "en")).clean(sentence) == sentence)
-  }
-
-  @Test(
-    "A sentence still begins with a capital",
-    arguments: [
-      ("we left. then it rained", "we left. Then it rained"),
-      ("is it far? yes. a mile", "is it far? Yes. A mile"),
-      ("wait! he said so.\nand left", "wait! He said so.\nAnd left"),
-    ])
-  func sentencesStillBeginWithACapital(heard: String, typed: String) {
+  func timesAndNamesStayAsHeard(heard: String, typed: String) {
     #expect(TextCleanup(options: TextCleanupOptions(language: "en")).clean(heard) == typed)
   }
 

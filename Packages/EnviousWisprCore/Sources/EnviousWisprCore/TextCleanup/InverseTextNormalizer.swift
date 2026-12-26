@@ -358,6 +358,15 @@ package struct InverseTextNormalizer: Sendable {
       return " \u{0}\(protected.count - 1)\u{0} "
     }
     t = reSub(#"\b(?:a |an )?(?:quarter|half)\s+(?:past|to)\s+\w+"#, t) { protect($0) }
+    // "It is 10 to 4 now" tells the time. A range there, "it is 5 to 8 days", has more to say.
+    t = reSub(
+      #"(?<=\bit(?:\s{1,3}is|\s{1,3}was|['’]s)\s{1,3}"#
+        + #"(?:(?:about|almost|nearly|only|already|just|now)\s{1,3})?)"#
+        + #"(?:five|ten|fifteen|twenty(?:[\s-]five)?|5|10|15|20|25)\s+to\s+"#
+        + #"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|1[0-2]|[1-9])"#
+        + #"(?=\s*(?:$|[.,;:!?…)"”](?!\d)|\b(?:now|already|when|and|but|so|here|there|at\s+night"#
+        + #"|in\s+the\s+(?:morning|afternoon|evening))\b|[ap]\.?\s?m\b))"#, t
+    ) { protect($0) }
     t = reSub(
       #"\beleventh hour\b|\bseventh heaven\b|\bthe fourth wall\b|\bthe fifth wheel\b"#
         + #"|\bthe fifth column\b|\bthe fourth estate\b|\bfirst among equals\b"#, t
@@ -1630,9 +1639,11 @@ package struct InverseTextNormalizer: Sendable {
     // space — otherwise a sentence-final "...dollars." / "...percent." never fires. "per cent"
     // (two words) is accepted alongside "percent".
     let endB = #"(?=[\s.,;:!?)\]”"']|$)"#
+    // 50 Cent is a name. The amount is "50 cents".
+    let notTheRapper = #"(?!(?:50|fifty)\s+cent\b)"#
     let curPat =
       #"\s((?<d>"# + Self.numberRun(Self.numtokNoAnd) + #")\s+dollars?"#
-      + #"(?:\s+and\s+(?<c>(?:"# + Self.numtok + #")(?:\s+(?:"# + Self.numtok
+      + #"(?:\s+and\s+"# + notTheRapper + #"(?<c>(?:"# + Self.numtok + #")(?:\s+(?:"# + Self.numtok
       + #"))*)\s+cents?)?)"# + endB
     // 'dollars'/'cents'/'percent' anchor numeric intent, so lowercasing the captured amount is
     // corruption-safe: a capitalized sentence-initial 'Twenty dollars'/'Twenty percent' is a number,
@@ -1647,7 +1658,7 @@ package struct InverseTextNormalizer: Sendable {
       return " $\(comma(d)) "
     }
     let centsPat =
-      #"\s((?<c>"# + Self.numberRun(Self.numtokNoAnd) + #")\s+cents?)"# + endB
+      #"\s("# + notTheRapper + #"(?<c>"# + Self.numberRun(Self.numtokNoAnd) + #")\s+cents?)"# + endB
     t = reSub(centsPat, t) { m in
       guard let c = Self.wordsToInt(Self.splitWords((m.g("c") ?? "").lowercased())) else {
         return nil

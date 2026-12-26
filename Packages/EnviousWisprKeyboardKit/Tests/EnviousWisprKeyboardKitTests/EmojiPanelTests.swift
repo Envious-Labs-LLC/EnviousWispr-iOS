@@ -23,6 +23,27 @@ final class EmojiPanelTests: XCTestCase {
     XCTAssertEqual(letters.frame.width, keyWidth, accuracy: 0.5)
   }
 
+  /// Moving on to a field that takes no emoji closes the panel and shows that field's keys, as iOS
+  /// leaves its own emoji keyboard there. In another text field the panel stays.
+  func testThePanelClosesWhenTheNextFieldTakesNoEmoji() {
+    for (keyboard, stays) in [
+      (UIKeyboardType.emailAddress, false), (.numberPad, false), (.default, true),
+    ] {
+      let target = FixtureTextTarget()
+      target.documentIdentifier = UUID()
+      let view = TypingKeyboardView.upright(target)
+      view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+      view.fieldChanged()
+      view.openEmoji()
+      XCTAssertNotNil(view.emojiPanel)
+      target.documentIdentifier = UUID()
+      target.keyboardType = keyboard
+      view.textChanged()
+      XCTAssertEqual(view.emojiPanel != nil, stays, "\(keyboard.rawValue)")
+      XCTAssertEqual(view.plane.isHidden, stays, "\(keyboard.rawValue)")
+    }
+  }
+
   /// iOS hands a keyboard extension only the touches that land on something its layers draw, so
   /// a touch between two emoji, between two rows or beside a category icon used to reach nothing:
   /// a swipe started there did nothing and a glide couldn't be caught.
@@ -111,5 +132,26 @@ final class EmojiPanelTests: XCTestCase {
     XCTAssertFalse(panel.isHidden)
     XCTAssertTrue(view.plane.isHidden)
     XCTAssertTrue(grid.visibleCells.contains { ($0 as? EmojiCell)?.emoji != nil })
+  }
+
+  /// The panel opened and closed after a dictation leaves the space before the next word.
+  func testClosingThePanelKeepsTheSpaceHeldAfterADictation() {
+    let target = FixtureTextTarget()
+    let view = TypingKeyboardView.upright(target)
+    view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+    view.fieldChanged()
+    view.layoutIfNeeded()
+    view.insert({ _ in "One." }, spacing: { _, _ in true })
+    // As the keyboard does once iOS has said which field the words went into.
+    view.forgetOwnTyping()
+    view.holdSpaceAgain(spacing: { _, _ in true })
+    XCTAssertTrue(view.engine.isUppercase)
+    view.openEmoji()
+    view.closeEmojiPanel()
+    XCTAssertTrue(view.engine.isUppercase)
+    let a = view.engine.layout.key(.character("a"))!.frame
+    view.engine.touchBegan(id: 1, at: CGPoint(x: a.midX, y: a.midY))
+    view.engine.touchEnded(id: 1, at: CGPoint(x: a.midX, y: a.midY))
+    XCTAssertEqual(target.text, "One. A")
   }
 }

@@ -50,6 +50,22 @@ import Testing
     #expect(words.text == heard)
   }
 
+  /// What cleanup keeps for the next words is gone after each dictation.
+  @Test func writesTheSameHoweverReadyItIs() async {
+    let cleanup = SpeechCleanup()
+    let locale = Locale(identifier: "en_US")
+    let heard = "Um, it costs twenty five dollars at three thirty pm."
+    let written = "It costs $25 at 3:30 PM."
+    #expect(await cleanup.clean(heard, locale: locale).text == written)
+    cleanup.rest()
+    #expect(await cleanup.clean(heard, locale: locale).text == written)
+    cleanup.rest()
+    async let preparing: Void = cleanup.prepare(for: locale)
+    #expect(await cleanup.clean(heard, locale: locale).text == written)
+    await preparing
+    #expect(await cleanup.clean(heard, locale: locale).text == written)
+  }
+
   @Test func leavesWordsOfOtherLanguagesAlone() async {
     #expect(await cleaned("Um dia de sol.", "pt_BR") == "Um dia de sol.")
     #expect(await cleaned("Er kommt um acht.", "de_DE") == "Er kommt um acht.")

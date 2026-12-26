@@ -77,6 +77,10 @@ public struct TextCleanup: Sendable {
     self.lookups = customWords.isEmpty ? nil : WordCorrector.buildLookups(words: customWords)
   }
 
+  /// Lets go of what cleaning keeps for the next text, over 1 MB. That text then takes longer,
+  /// unless something was cleaned before it.
+  public static func rest() { forgetPatterns() }
+
   public func clean(_ raw: String) -> String {
     if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return ""

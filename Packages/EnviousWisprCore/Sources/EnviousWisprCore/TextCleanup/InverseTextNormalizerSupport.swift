@@ -54,7 +54,14 @@ private final class RegexCache: @unchecked Sendable {
     store[key] = compiled
     return compiled
   }
+
+  func removeAll() {
+    lock.withLock { store = [:] }
+  }
 }
+
+/// Lets go of the compiled patterns, over 1 MB. The next text compiles again those it needs.
+func forgetPatterns() { RegexCache.shared.removeAll() }
 
 /// `re.sub(pattern, repl, s)` with a callback: `repl` receives each match and returns the
 /// replacement, or nil to leave the matched span unchanged (the Python `return m.group(0)`

@@ -24,6 +24,16 @@ struct HeardWordsTests {
         == ["so", "we should", "tuesday no wait"])
   }
 
+  @Test("A word that was kept is not struck in place of an earlier one like it")
+  func keptWhereItStands() {
+    let heard = "meet at ten no wait at noon then look at the rooms"
+    let written = "Meet at noon, then look at the rooms."
+    let stretches = HeardWords.dropped(from: heard, written: written)
+    let kept = heard.range(of: "look at the rooms")!
+    #expect(!stretches.isEmpty)
+    #expect(stretches.allSatisfy { !$0.overlaps(kept) })
+  }
+
   @Test("A word that the writing only moved is not struck")
   func moved() {
     #expect(dropped("yesterday i called um sam", "I called Sam yesterday.") == ["um"])

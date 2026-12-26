@@ -97,26 +97,47 @@ private struct Bench {
 }
 
 struct EngineTests {
-  @Test func preparingMakesTheModelReadyOnceAndItStaysReadable() async throws {
+  /// GitHub's Macs are virtual machines, whose disks refuse a protection class.
+  private static let diskProtectsFiles: Bool = {
+    let probe = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: probe) }
+    do {
+      try Data().write(to: probe)
+      try FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.complete], ofItemAtPath: probe.path)
+      return true
+    } catch {
+      return false
+    }
+  }()
+
+  @Test func preparingMakesTheModelReadyOnce() async throws {
     let bench = try Bench()
     defer { bench.remove() }
-    // A stricter folder around ours would be inherited by anything left to the default.
-    try FileManager.default.setAttributes(
-      [.protectionKey: FileProtectionType.complete], ofItemAtPath: bench.root.path)
     #expect(!bench.engine.isReady)
     #expect(await bench.engine.prepare())
     #expect(bench.engine.isReady)
     #expect(bench.loads.now == 2)
     #expect(await bench.engine.prepare())
     #expect(bench.loads.now == 2)
+    let backup = try bench.copy.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    #expect(backup.isExcludedFromBackup == true)
+  }
+
+  @Test(.enabled(if: diskProtectsFiles))
+  func theCopyStaysReadableWhileTheIPhoneIsLocked() async throws {
+    let bench = try Bench()
+    defer { bench.remove() }
+    // A stricter folder around ours would be inherited by anything left to the default.
+    try FileManager.default.setAttributes(
+      [.protectionKey: FileProtectionType.complete], ofItemAtPath: bench.root.path)
+    #expect(await bench.engine.prepare())
     for name in ["", "weights.static", "ready.json"] {
       let path = bench.copy.appending(path: name).path
       let protection = try FileManager.default.attributesOfItem(atPath: path)[.protectionKey]
       #expect(
         protection as? FileProtectionType == .completeUntilFirstUserAuthentication, "\(name)")
     }
-    let backup = try bench.copy.resourceValues(forKeys: [.isExcludedFromBackupKey])
-    #expect(backup.isExcludedFromBackup == true)
   }
 
   @Test func aCopyThatAnswersWronglyIsMadeOnceMoreAndThenGivenUp() async throws {

@@ -77,12 +77,8 @@ private struct Status {
       detail =
         more
         ?? (isCopied
-          ? String(
-            localized: """
-              If your words did not appear, paste them or tap Insert in the EnviousWispr keyboard.
-              """)
-          : String(
-            localized: "If your words did not appear, tap Insert in the EnviousWispr keyboard."))
+          ? String(localized: "Paste your words, or tap Insert in the EnviousWispr keyboard.")
+          : String(localized: "Tap Insert in the EnviousWispr keyboard."))
       icon = "checkmark"
     case .failed(let message):
       title = String(localized: "No text")

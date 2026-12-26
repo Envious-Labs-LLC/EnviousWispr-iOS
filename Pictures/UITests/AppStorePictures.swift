@@ -87,35 +87,18 @@ import XCTest
     if messages.buttons["Dismiss"].exists { messages.buttons["Dismiss"].tap() }
 
     dictateAndTrySendInMessages(holdSeconds: 1.0)
+    // The strip must offer "restaurant" with no wrong word highlighted as an auto-replace pill
+    // (`SuggestionButton` does not expose pill highlight state to XCUITest, so verify visually
+    // when changing this phrase).
     tapKeys(
       [
-        "A", "t", "Space", "t", "h", "e", "Space", "c", "o", "r", "n", "e", "r", "Space", "b", "y",
-        "Space", "t", "h", "e", "Space", "l", "i", "b", "r",
+        "S", "e", "e", "Space", "y", "o", "u", "Space", "a", "t", "Space", "t", "h", "e", "Space",
+        "r", "e", "s", "t", "a", "u",
       ], in: messages)
     Thread.sleep(forTimeInterval: 0.6)
-    if !messages.buttons["library"].firstMatch.exists {
-      let delCandidates = [
-        messages.keys["Delete"].firstMatch,
-        messages.keys["delete"].firstMatch,
-        messages.buttons["Delete"].firstMatch,
-        messages.buttons["delete"].firstMatch,
-      ]
-      let del = delCandidates.first(where: { $0.exists })
-      XCTAssertNotNil(del, "Delete key not found\n\(messages.debugDescription)")
-      if let del {
-        for _ in 0..<25 { del.tap() }
-      }
-      tapKeys(
-        [
-          "S", "e", "e", "Space", "y", "o", "u", "Space", "b", "o", "t", "h", "Space", "t", "o",
-          "m",
-        ], in: messages)
-      Thread.sleep(forTimeInterval: 0.6)
-      if !messages.buttons["tomorrow"].firstMatch.exists {
-        XCTFail(
-          "Neither 'library' nor 'tomorrow' offered for #03\n\(messages.debugDescription)")
-      }
-    }
+    XCTAssertTrue(
+      messages.buttons["restaurant"].firstMatch.exists,
+      "Expected 'restaurant' suggestion for #03\n\(messages.debugDescription)")
     saveScreenshot(named: "03-full-keyboard")
   }
 

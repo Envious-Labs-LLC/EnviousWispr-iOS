@@ -12,6 +12,8 @@ import Testing
 
   let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let suite = "outside-\(UUID().uuidString)"
+  /// Stands still, or a slow Mac would make a recording look abandoned.
+  let now = Date()
   let toApp: OutsideRequests
   let toKeyboard: OutsideRequests
 
@@ -28,7 +30,7 @@ import Testing
 
   /// `age` puts every sign of life that long in the past.
   private func store(staleAfter: TimeInterval = 60, age: TimeInterval = 0) -> DictationStore {
-    DictationStore(rootURL: folder, staleAfter: staleAfter, now: { Date() - age })
+    DictationStore(rootURL: folder, staleAfter: staleAfter, now: { [now] in now - age })
   }
 
   private func app(_ answers: Result<String, SpeechFailure>...) -> Process {

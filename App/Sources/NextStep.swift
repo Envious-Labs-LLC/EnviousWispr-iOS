@@ -49,7 +49,9 @@ struct NextStep: View {
       case .unsupported:
         Text("Speech to text is not available for \(name) yet. Choose the language you speak.")
           .stepNote()
-        NavigationLink("Choose a language") { LanguageView() }.fontWeight(.semibold)
+        NavigationLink("Choose a language", value: HomePlace.languages)
+          .buttonStyle(.borderless)
+          .fontWeight(.semibold)
       case .download:
         Text("Apple's speech files for \(name) need to download once. Best on Wi-Fi.").stepNote()
         action("Download")

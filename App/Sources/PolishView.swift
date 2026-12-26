@@ -465,18 +465,14 @@ private struct EG1Block: View {
     }
   }
 
+  /// What to know before a Download: what it fetches, what it takes up, and where it works.
   private var cost: String {
-    let works =
-      UIDevice.hasActionButton
-      ? String(
-        localized:
-          "Works in the app, the Action button, Control Center and Shortcuts; the keyboard's own microphone types tidied text."
-      )
-      : String(
-        localized:
-          "Works in the app, Control Center and Shortcuts; the keyboard's own microphone types tidied text."
-      )
-    return "\(EG1Words.sizes(download.model)) \(works)"
+    let downloaded = ModelDownload.size(download.model.downloadBytes)
+    let installed = ModelDownload.size(download.model.installedBytes)
+    return String(
+      localized:
+        "\(downloaded) on Wi-Fi, \(installed) on your iPhone. Works everywhere except the keyboard's microphone."
+    )
   }
 
   private func size(_ bytes: Int64) -> some View {
@@ -533,7 +529,7 @@ extension PolishSetup {
       couldNotSave: String(localized: "Your key could not be saved. Try again."),
       couldNotRemove: String(localized: "Your key could not be removed. Try again."),
       takeUp: { company in
-        // A choice made here: the first page stops offering EG-1.
+        // A choice made here: Home stops offering EG-1.
         EG1SetupCard.dismiss()
         OnDevicePolish.choice.choose(company)
       },

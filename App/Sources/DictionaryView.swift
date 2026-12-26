@@ -100,15 +100,25 @@ struct DictionaryView: View {
 
   /// Before the first word: what one does.
   private var example: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Text("For example").font(.subheadline.weight(.semibold))
-        .foregroundStyle(Color(Palette.secondaryText))
-      Text(verbatim: "Siobhan").font(.headline(22, like: .title2))
-      Text("Instead of \("Shivon")").font(.subheadline)
+    VStack(spacing: 10) {
+      if !textSize.isAccessibilitySize {
+        Image(systemName: "character.book.closed")
+          .font(.system(size: 28, weight: .semibold))
+          .foregroundStyle(Color(Palette.accent))
+          .frame(width: 68, height: 68)
+          .background(Color(Palette.tint), in: .circle)
+          .accessibilityHidden(true)
+          .padding(.bottom, 4)
+      }
+      Text("No words yet")
+        .font(.headline(22, like: .title2))
+        .accessibilityAddTraits(.isHeader)
+      Text("Add a name that comes out wrong, such as Siobhan written as Shivon.")
         .foregroundStyle(Color(Palette.secondaryText))
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .accessibilityElement(children: .combine)
+    .multilineTextAlignment(.center)
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, 12)
     .cardListRow()
   }
 

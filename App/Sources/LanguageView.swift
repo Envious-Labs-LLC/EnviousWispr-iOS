@@ -6,7 +6,7 @@ extension LanguageList {
   static let app = LanguageList(choice: DictationSetup.choice, source: DictationSetup.languages)
 }
 
-/// Shown on the first screen only while the language in use is not ready.
+/// A step of the first run, while the language in use is not ready.
 struct LanguageStep: View {
   private let languages = LanguageList.app
 

@@ -294,7 +294,7 @@ struct DictatingView: View {
         if session.unfinishedAudio == nil {
           Button("Close", action: dictation.close).buttonStyle(.second)
         } else {
-          Button("Keep in History", action: dictation.close).buttonStyle(.second)
+          Button("Keep for later", action: dictation.close).buttonStyle(.second)
         }
       } main: {
         remedy(for: problem)
@@ -381,7 +381,7 @@ extension DictationSession.Problem {
     case .transcriptionFailed:
       String(
         localized:
-          "Your recording is safe. Try the same words again, or keep it in History for later.")
+          "Your recording is safe. Try the same words again, or keep it for later.")
     }
   }
 }

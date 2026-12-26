@@ -2,6 +2,12 @@ import EnviousWisprCore
 import EnviousWisprDictation
 import SwiftUI
 
+/// A page that opens over the first one.
+enum HomePlace: Hashable {
+  case dictation(UUID)
+  case languages
+}
+
 /// The first page: what was dictated, day by day, the button that dictates, and at most one thing
 /// that is still to be done.
 struct HomeView: View {
@@ -10,7 +16,7 @@ struct HomeView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.dynamicTypeSize) private var textSize
   @State private var isKeyboardReady = KeyboardSetup.isDone
-  @State private var path: [UUID] = []
+  @State private var path: [HomePlace] = []
   @State private var search = ""
   @State private var isDeletingAll = false
   /// The one whose row asks whether it should go.
@@ -50,7 +56,12 @@ struct HomeView: View {
       .navigationTitle("EnviousWispr")
       .toolbarTitleDisplayMode(.inlineLarge)
       .toolbar { if past.all?.isEmpty == false { more } }
-      .navigationDestination(for: UUID.self) { PastDictationView(id: $0, past: past) }
+      .navigationDestination(for: HomePlace.self) { place in
+        switch place {
+        case .dictation(let id): PastDictationView(id: id, past: past)
+        case .languages: LanguageView()
+        }
+      }
     }
     .closesForDictation($isDeletingAll)
     .closesForDictation($couldNotDelete)
@@ -104,16 +115,6 @@ struct HomeView: View {
         }
         ForEach(day) { row($0) }
       }
-      // Said on the empty page too, so that it is read before the first one.
-      if search.isEmpty, past.all != nil {
-        Text(
-          "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary. EnviousWispr asks iOS to leave your recordings out."
-        )
-        .font(.footnote)
-        .foregroundStyle(Color(Palette.secondaryText))
-        .padding(.top, 8)
-        .bareListRow()
-      }
     }
     .listStyle(.plain)
     .environment(\.defaultMinListRowHeight, 1)
@@ -128,7 +129,7 @@ struct HomeView: View {
   private func row(_ item: DictationHistoryItem) -> some View {
     HStack(alignment: .top, spacing: 4) {
       Button {
-        path.append(item.id)
+        path.append(.dictation(item.id))
       } label: {
         VStack(alignment: .leading, spacing: 6) {
           if item.isWritten {
@@ -154,6 +155,7 @@ struct HomeView: View {
       }
       .buttonStyle(.borderless)
       .foregroundStyle(Color(Palette.text))
+      .accessibilityIdentifier("dictation")
       if item.isWritten {
         Button {
           UIPasteboard.general.string = item.displayText
@@ -194,7 +196,7 @@ struct HomeView: View {
     .buttonStyle(.main)
     // Or the microphone hears VoiceOver.
     .accessibilityAddTraits(.startsMediaSession)
-    .accessibilityIdentifier("Dictate")
+    .accessibilityIdentifier("dictate")
     .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     .padding(.horizontal, 16)
     .padding(.vertical, 8)

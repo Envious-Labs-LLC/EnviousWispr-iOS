@@ -3,12 +3,23 @@ import XCTest
 /// Walks through the app's AI polish screen, the way a person does.
 @MainActor extension XCUIApplication {
   func openAIPolish() {
-    openPage("Cleanup and AI polish")
-    XCTAssertTrue(navigationBars["Cleanup and AI polish"].appears(within: 10))
+    openTab("AI polish")
   }
 
-  /// One of the pages at the bottom of the app's first screen.
+  /// One of the app's four pages, at its top. A second tap leaves whatever was opened from it.
+  func openTab(_ name: String) {
+    let tab = tabBars.buttons[name]
+    XCTAssertTrue(tab.appears(within: 20))
+    tab.tap()
+    // Home is named for the app.
+    let top = navigationBars[name == "Home" ? "EnviousWispr" : name]
+    if !top.appears(within: 2) { tab.tap() }
+    XCTAssertTrue(top.appears(within: 10), name)
+  }
+
+  /// One of the pages that Settings opens.
   func openPage(_ name: String) {
+    openTab("Settings")
     let link = buttons[name]
     XCTAssertTrue(link.appears(within: 20))
     bringOnScreen(link, named: name)
@@ -32,17 +43,12 @@ import XCTest
     XCTAssertTrue(element.isHittable, "Could not bring \(name) on screen in 15 drags")
   }
 
-  /// Back to the top of the first screen, where a fresh start would be, without the ten seconds a
-  /// start takes. A test that has to show that something outlasts the app calls `reopen` instead.
+  /// Back to Home, where a fresh start would be, without the ten seconds a start takes. A test
+  /// that has to show that something outlasts the app calls `reopen` instead.
   func backToStart() {
-    let start = navigationBars["EnviousWispr"]
-    // Two pages deep at most.
-    for _ in 0..<2 where !start.exists { navigationBars.buttons.firstMatch.tap() }
-    XCTAssertTrue(start.appears(within: 10))
-    // The screen is still scrolled to the link that was opened.
-    let top = staticTexts["Speak anywhere you can type."]
-    for _ in 0..<5 where !top.isHittable { swipeDown() }
-    XCTAssertTrue(top.isHittable)
+    // A keyboard covers the tabs. Done on an empty field closes it.
+    if keyboards.firstMatch.exists { typeText("\n") }
+    openTab("Home")
   }
 
   func polishStatus(_ beginning: String) -> XCUIElement {

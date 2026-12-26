@@ -61,7 +61,7 @@ import XCTest
     XCTAssertTrue(app.staticTexts["That is all it takes."].appears(within: 20))
     XCTAssertTrue(typed.hasPrefix("Simulator recording"), typed)
     app.buttons["Done"].tap()
-    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 10))
+    XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
 
     // Someone in a meeting cannot talk, so the page with the keyboard open can be left too.
     app.launchArguments = ["-simulatorFirstRun", "practising"]
@@ -70,14 +70,14 @@ import XCTest
     showKeyboard()
     XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
     app.buttons["Not now"].tap()
-    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 10))
+    XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
   }
 
   func test2TypingAndDictating() {
     continueAfterFailure = true
     addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
     part("a typed word is put right, and dictation follows it") {
-      XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
+      XCTAssertTrue(app.buttons["dictate"].appears(within: 20))
       XCTAssertFalse(app.buttons["Turn on the keyboard"].exists, "that step is done")
       showKeyboard()
       for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
@@ -114,7 +114,7 @@ import XCTest
       app.startDictating()
       app.buttons["Cancel"].tap()
       XCTAssertTrue(app.buttons["Finish"].waitForNonExistence(timeout: 5))
-      XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 5))
+      XCTAssertTrue(app.buttons["dictate"].appears(within: 5))
       XCTAssertFalse(app.staticTexts["dictated words"].exists)
     }
     part("a turned iPhone keeps the words") {
@@ -133,7 +133,7 @@ import XCTest
       // In the app the words and what to tap stay on screen.
       turn(.portrait)
       reopen(app)
-      app.scrollViews.buttons["Dictate"].tap()
+      app.buttons["dictate"].tap()
       let status = app.staticTexts["dictation status"]
       eventually("the app is listening") { status.exists && status.label == "Listening" }
       let finish = app.buttons["Finish"]
@@ -248,9 +248,7 @@ import XCTest
       }
       XCTAssertTrue(words.hasPrefix("Simulator recording"))
       reopen(app)
-      app.openPage("History")
-      // The day above it is a cell too.
-      let newest = app.cells.buttons.firstMatch
+      let newest = app.buttons.matching(identifier: "dictation").firstMatch
       XCTAssertTrue(newest.appears(within: 10))
       var row = newest.label
       var count = rows(reading: row)
@@ -269,7 +267,7 @@ import XCTest
       XCTAssertTrue(question.appears(within: 5))
       question.buttons["Delete"].tap()
       eventually("it is gone from the list") {
-        self.app.navigationBars["History"].exists && self.rows(reading: row) == count - 1
+        self.app.navigationBars["EnviousWispr"].exists && self.rows(reading: row) == count - 1
       }
 
       // So does a swipe in the list.
@@ -282,6 +280,7 @@ import XCTest
       question.buttons["Delete"].tap()
       eventually("the swiped one is gone") { self.rows(reading: row) == count - 1 }
 
+      app.buttons["More"].tap()
       app.buttons["Delete all"].tap()
       let everything = app.sheets["Delete everything you dictated from this iPhone?"]
       XCTAssertTrue(everything.appears(within: 5))
@@ -295,14 +294,16 @@ import XCTest
       app.launchArguments = ["-simulatorDictateAfter", "20"]
       reopen(app)
       app.launchArguments = []
-      app.openPage("History")
+      app.buttons["More"].tap()
       app.buttons["Delete all"].tap()
       let question = app.sheets["Delete everything you dictated from this iPhone?"]
       XCTAssertTrue(question.appears(within: 5))
       XCTAssertTrue(app.buttons["Finish"].appears(within: 40))
       XCTAssertTrue(question.waitForNonExistence(timeout: 5))
       app.buttons["Cancel"].tap()
-      XCTAssertTrue(app.buttons["Delete all"].appears(within: 5), "the dictations are still there")
+      XCTAssertTrue(
+        app.buttons.matching(identifier: "dictation").firstMatch.appears(within: 5),
+        "the dictations are still there")
     }
   }
 
@@ -343,17 +344,17 @@ import XCTest
       try app.audit(
         for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
     }
-    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
+    XCTAssertTrue(app.buttons["dictate"].appears(within: 20))
     try check()
     app.startDictating()
     app.buttons["Finish"].tap()
     XCTAssertTrue(app.staticTexts["dictated words"].appears(within: 20))
     try check()
     app.buttons["Done"].tap()
-    app.openPage("History")
-    XCTAssertTrue(app.navigationBars["History"].appears(within: 10))
+    // Home again, now with a dictation on it.
     try check()
-    app.backToStart()
+    app.openTab("Settings")
+    try check()
     app.openDictionary()
     try check()
     app.backToStart()
@@ -411,7 +412,8 @@ import XCTest
 
   /// How many dictations in the history read like this. Two can be as long as each other.
   private func rows(reading label: String) -> Int {
-    app.cells.buttons.matching(NSPredicate(format: "label == %@", label)).count
+    app.buttons.matching(identifier: "dictation")
+      .matching(NSPredicate(format: "label == %@", label)).count
   }
 
   private func startListening() {

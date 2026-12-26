@@ -3,7 +3,7 @@ import EnviousWisprDictation
 import SwiftUI
 
 extension PastDictations {
-  /// One for the app, so the first page and the history show the same.
+  /// One for the app, so Home and each dictation's page show the same.
   static let app = PastDictations(
     history: DictationHistory(appGroup: appGroup), speech: DictationSetup.speech,
     cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher,
@@ -157,7 +157,7 @@ struct PastDictationView: View {
     case .notSaved: String(localized: "That could not be saved. Your iPhone may be full.")
     case .speech(.nothingHeard): String(localized: "Nothing was heard in this recording.")
     case .speech(.languageNotReady):
-      String(localized: "Download your speech language on the first page, then try again.")
+      String(localized: "Download your speech language on Home, then try again.")
     case .speech(.languageNotSupported): DictationSession.Problem.languageNotSupported.explanation
     case .speech: String(localized: "That did not work.")
     }

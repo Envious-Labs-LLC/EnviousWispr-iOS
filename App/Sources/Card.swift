@@ -61,42 +61,6 @@ extension View {
   func bareListRow() -> some View { modifier(BareListRow()) }
 }
 
-/// One of several rows in a card: a symbol, a name, and what is chosen. What does not fit beside
-/// the name goes under it, never cut off.
-struct CardRow: View {
-  @Environment(\.dynamicTypeSize) private var textSize
-  let symbol: String
-  let title: Text
-  var value: Text?
-
-  var body: some View {
-    HStack(spacing: CardSymbol.gap) {
-      if CardSymbol.inset(in: textSize) > 0 { CardSymbol(name: symbol) }
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 12) {
-          title
-          Spacer(minLength: 0)
-          value.foregroundStyle(Color(Palette.secondaryText))
-        }
-        .lineLimit(1)
-        VStack(alignment: .leading, spacing: 2) {
-          title
-          value.font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-        }
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-      }
-      .foregroundStyle(Color(Palette.text))
-      Image(systemName: "chevron.right")
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(Color(Palette.secondaryText))
-        .accessibilityHidden(true)
-    }
-    .frame(minHeight: 52)
-    .contentShape(.rect)
-  }
-}
-
 /// A symbol on a tinted square, in front of a name.
 struct CardSymbol: View {
   static let side: CGFloat = 34
@@ -127,17 +91,6 @@ struct ChoiceMark: View {
       .font(.title3)
       .foregroundStyle(Color(isChosen ? Palette.accent : Palette.secondaryText))
       .accessibilityHidden(true)
-  }
-}
-
-/// Between two rows, under their names.
-struct CardLine: View {
-  @Environment(\.dynamicTypeSize) private var textSize
-
-  var body: some View {
-    Color(Palette.line)
-      .frame(height: 1)
-      .padding(.leading, CardSymbol.inset(in: textSize))
   }
 }
 

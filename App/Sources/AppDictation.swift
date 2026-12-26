@@ -61,6 +61,8 @@ import UniformTypeIdentifiers
       // They also wait for the keyboard.
       return false
     }
+    // A soft tap, so a person can talk without looking. iOS plays it only for an app on screen.
+    session.startedListening = { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
   }
 
   /// Called as the app launches, for a person or for the Action button.

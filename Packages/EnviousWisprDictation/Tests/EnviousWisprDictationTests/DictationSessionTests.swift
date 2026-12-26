@@ -211,6 +211,67 @@ import Testing
     #expect(microphone.calls == [.start, .stop, .cancel])
   }
 
+  @Test func saysOnceForEachRecordingThatItListens() async {
+    let session = session(FakeSpeech(.success("Hello.")))
+    session.deliver = { _ in true }
+    var times = 0
+    session.startedListening = { times += 1 }
+
+    session.start(locale: english)
+    microphone.send(.available(true))
+    #expect(times == 0, "not on the tap, and not before any audio")
+    microphone.speak()
+    #expect(times == 1)
+    microphone.speak()
+    session.finish()
+    microphone.speak(seconds: 0.5)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(times == 1, "once for a recording, its last audio included")
+
+    session.start(locale: english)
+    microphone.speak()
+    #expect(times == 2)
+  }
+
+  @Test(arguments: [MicrophoneEvent.failed("NotAllowedError"), .failed("broken"), .interrupted])
+  func neverSaysItListensWhenTheMicrophoneFails(_ event: MicrophoneEvent) {
+    let session = session(FakeSpeech())
+    var times = 0
+    session.startedListening = { times += 1 }
+    session.start(locale: english)
+    microphone.send(event)
+    microphone.speak()
+    #expect(times == 0, "audio that comes late says nothing either")
+  }
+
+  @Test func neverSaysItListensWhenTheMicrophoneStaysSilent() async {
+    let session = session(FakeSpeech())
+    var times = 0
+    session.startedListening = { times += 1 }
+    session.start(locale: english)
+    pause.elapse(.seconds(8))
+    #expect(await eventually { session.phase == .failed(.microphoneSilent) })
+    microphone.speak()
+    #expect(times == 0)
+  }
+
+  @Test func neverSaysItListensOnceThePersonHasEndedTheRecording() async {
+    let speech = FakeSpeech(.failure(.unreadableAudio), .success("Kept."))
+    let session = session(speech)
+    session.deliver = { _ in true }
+    var times = 0
+    session.startedListening = { times += 1 }
+    session.start(locale: english)
+    session.finish()
+    microphone.speak()
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.transcriptionFailed) })
+    session.retry()
+    #expect(await eventually { session.phase == .idle })
+    #expect(times == 0, "the screen never said Listening, and a second try records nothing")
+  }
+
   @Test func aSilentMicrophoneIsReportedNotShownAsListening() async {
     let session = session(FakeSpeech())
     session.start(locale: english)

@@ -74,6 +74,9 @@ import Observation
 
   /// Puts the text where the person is writing. False when that place is gone: the words wait.
   @ObservationIgnored public var deliver: ((String) -> Bool)?
+  /// The first audio has arrived, so the microphone is truly on. Once for a recording, and never
+  /// when it did not start.
+  @ObservationIgnored public var startedListening: (() -> Void)?
   /// Asked before the microphone opens. False when iOS would soon end this process for its memory.
   @ObservationIgnored public var hasRoomToRecord: () -> Bool = { true }
   /// Audio kept after a transcription failed, so the same words can be tried again.
@@ -391,7 +394,8 @@ import Observation
       }
     case .audio(let piece):
       guard isRecording || ending != nil else { return }
-      if phase == .starting {
+      let isFirst = phase == .starting
+      if isFirst {
         phase = .listening
         meter = VoiceMeter()
       }
@@ -405,6 +409,8 @@ import Observation
         level = meter.hear(piece)
         watchTheTime()
       }
+      // Last, so that the first audio is kept before anyone is told.
+      if isFirst { startedListening?() }
     case .stopped, .interrupted:
       guard isRecording || ending != nil else { return }
       transcribe()

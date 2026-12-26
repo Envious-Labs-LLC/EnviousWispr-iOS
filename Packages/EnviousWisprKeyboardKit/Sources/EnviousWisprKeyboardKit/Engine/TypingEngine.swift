@@ -275,9 +275,12 @@ extension TypingEngine {
     autocorrect.hostDidChange(beforeInput: typingContext)
     // The app emptied the field, as Send does: the next text starts on the field's first page, as
     // on Apple's keyboard.
-    if hadText, !fieldHadText, case .keys(_, let initialLayer)? = activeRoute {
+    if hadText, !fieldHadText, case .keys(_, let initialLayer)? = activeRoute,
+      layerState.layer != initialLayer
+    {
       layerState.reset(to: initialLayer)
       rebuildLayoutIfNeeded()
+      onChange?()
     }
     refreshAutoCapitalization()
     refreshSuggestions()

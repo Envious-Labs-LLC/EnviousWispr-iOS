@@ -300,7 +300,11 @@ extension TypingEngineTests {
       now += 1
       engine.textDidChange()
       if page == .symbols { tap(.layerSwitch(.symbols)) }
+      // Read now: the keys are drawn again only when told.
+      var drawn: KeyboardLayer?
+      engine.onChange = { [unowned self] in drawn = engine.layout.layer }
       send()
+      XCTAssertEqual(drawn, .letters, "\(page)")
       XCTAssertEqual(engine.layout.layer, .letters, "\(page)")
     }
 

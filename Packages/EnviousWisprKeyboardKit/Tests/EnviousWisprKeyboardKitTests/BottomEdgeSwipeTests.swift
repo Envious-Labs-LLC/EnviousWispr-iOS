@@ -67,6 +67,21 @@ final class BottomEdgeSwipeTests: XCTestCase {
     XCTAssertNil(keyboard.emojiPanel)
   }
 
+  /// The row's punctuation and the number pad's 0 act on the lift too, and a finger that slid over
+  /// other keys on its way up types none of those either.
+  func testTheBottomRowsCharactersTypeNothingOnTheWayToControlCenter() throws {
+    for (field, character) in [(UIKeyboardType.URL, "."), (.emailAddress, "@"), (.numberPad, "0")] {
+      target.keyboardType = field
+      keyboard.engine.configureForField()
+      lay(width: 375)
+      let before = target.text
+      for up in [CGFloat(140), 300] { try finger(on: .character(character), up: up) }
+      XCTAssertEqual(target.text, before, character)
+      try finger(on: .character(character))
+      XCTAssertEqual(target.text, before + character)
+    }
+  }
+
   /// Turned, the keys are lower, and so is the limit: 60 points are then nearly two rows.
   func testOnItsSideTheLimitFollowsTheLowerKeys() throws {
     keyboard.traitOverrides.verticalSizeClass = .compact

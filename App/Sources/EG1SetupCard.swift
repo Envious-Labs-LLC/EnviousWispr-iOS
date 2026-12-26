@@ -108,17 +108,17 @@ struct EG1SetupCard: View {
   }
 
   private var footnote: String {
-    let downloaded = ModelDownload.size(download.model.downloadBytes)
-    let installed = ModelDownload.size(download.model.installedBytes)
-    return UIDevice.hasActionButton
+    let works =
+      UIDevice.hasActionButton
       ? String(
         localized:
-          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Polishes what you dictate here, or with the Action button, Control Center or Shortcuts. The keyboard's own microphone types tidied text."
+          "Polishes what you dictate here, or with the Action button, Control Center or Shortcuts. The keyboard's own microphone types tidied text."
       )
       : String(
         localized:
-          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Polishes what you dictate here, or with Control Center or Shortcuts. The keyboard's own microphone types tidied text."
+          "Polishes what you dictate here, or with Control Center or Shortcuts. The keyboard's own microphone types tidied text."
       )
+    return "\(EG1Words.sizes(download.model)) \(works)"
   }
 
   private static func noKeyIsSaved() async -> Bool {
@@ -150,6 +150,14 @@ enum EG1Words {
   }
 
   static var isOn: String { String(localized: "EG-1 is on and sends nothing.") }
+
+  /// The two numbers that stand by every Download button.
+  @MainActor static func sizes(_ model: Model) -> String {
+    let downloaded = ModelDownload.size(model.downloadBytes)
+    let installed = ModelDownload.size(model.installedBytes)
+    return String(
+      localized: "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone.")
+  }
 
   static var untilReady: String {
     keyInUse.map(keeps)

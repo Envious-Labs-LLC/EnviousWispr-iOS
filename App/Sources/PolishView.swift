@@ -429,7 +429,7 @@ private struct EG1Block: View {
       replacement
       Button("Download", action: pick).buttonStyle(.second)
       // With a key in use, the words above already say what the keyboard's microphone does.
-      footnote(keyInUse == nil ? cost : sizes)
+      footnote(keyInUse == nil ? cost : EG1Words.sizes(download.model))
     }
   }
 
@@ -460,14 +460,6 @@ private struct EG1Block: View {
     }
   }
 
-  /// The two numbers that stand by every Download button.
-  private var sizes: String {
-    let downloaded = ModelDownload.size(download.model.downloadBytes)
-    let installed = ModelDownload.size(download.model.installedBytes)
-    return String(
-      localized: "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone.")
-  }
-
   private var cost: String {
     let works =
       UIDevice.hasActionButton
@@ -479,7 +471,7 @@ private struct EG1Block: View {
         localized:
           "Works in the app, Control Center and Shortcuts; the keyboard's own microphone types tidied text."
       )
-    return "\(sizes) \(works)"
+    return "\(EG1Words.sizes(download.model)) \(works)"
   }
 
   private func size(_ bytes: Int64) -> some View {

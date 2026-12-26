@@ -19,7 +19,8 @@ extension TypingEngine {
     guard let key = key(at: point) else { return }
 
     var touch = ActiveTouch(
-      key: key, startPoint: point, downPoint: downPoint, point: point, committed: false)
+      key: key, downKey: key, startPoint: point, downPoint: downPoint, point: point,
+      committed: false)
     touch.claimed = !key.takes(point)
     switch key.kind {
     case .character, .delete, .space, .returnKey: noteTypedDuringHeldLayerSwitch()
@@ -142,9 +143,11 @@ extension TypingEngine {
       return
     }
 
+    // What acts on the lift asks this first.
+    let swipedAway = isSwipedAway(touch)
     switch touch.key.kind {
     case .character:
-      if !touch.committed { commitCharacter(touch.key, at: touch.startPoint) }
+      if !touch.committed, !swipedAway { commitCharacter(touch.key, at: touch.startPoint) }
     case .shift:
       // Hold shift, slide to a letter, let go: a capital.
       if let under = slideTarget(for: touch, at: point) { commitCharacter(under, at: point) }
@@ -152,27 +155,29 @@ extension TypingEngine {
     case .space:
       if touch.isTrackpad {
         liftTrackpad(&touch)
-      } else if !touch.committed, !isSwipedAway(touch) {
+      } else if !touch.committed, !swipedAway {
         typeSpace(at: unsplit(touch.startPoint))
       }
     case .returnKey:
-      if !isSwipedAway(touch) { typeReturn() }
+      if !swipedAway { typeReturn() }
     case .layerSwitch:
       layerSwitchEnded(touch, at: point)
     case .emoji:
-      if !isSwipedAway(touch) { onEmojiKey?() }
+      if !swipedAway { onEmojiKey?() }
     case .delete, .microphone, .globe:
       break
     }
     onChange?()
   }
 
-  /// A finger that lifts two key heights or more above where it went down was not pressing its
-  /// key. On an iPhone with a home button that is Control Center's swipe from the screen's bottom
-  /// edge, which iOS ends here as an ordinary lift, so space, return and emoji, which act on the
-  /// lift, must tell it from a tap. A shorter flick still counts, as on Apple's keyboard.
+  /// A finger that went down on the bottom row and lifts two key heights or more above there was
+  /// not pressing a key. On an iPhone with a home button that is Control Center's swipe from the
+  /// screen's bottom edge, which iOS ends here as an ordinary lift, so a key that acts on the lift
+  /// must tell it from a tap. The row is the one the finger went down on: on its way up it slides
+  /// onto other keys. A shorter flick still counts, as on Apple's keyboard.
   private func isSwipedAway(_ touch: ActiveTouch) -> Bool {
-    touch.downPoint.y - touch.point.y >= 2 * touch.key.frame.height
+    touch.downKey.row == 3
+      && touch.downPoint.y - touch.point.y >= 2 * touch.downKey.frame.height
   }
 
   func touchCancelled(id: Int) {

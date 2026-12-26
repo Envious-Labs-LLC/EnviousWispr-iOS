@@ -81,7 +81,10 @@ final class TypingEngine {
   var lastSpaceAt: TimeInterval?
   /// The text before the cursor just after a suggestion typed its word and a space (or held it,
   /// `spacePending`). A space typed next, while the text is still that, is swallowed.
-  var suggestionSpaceBefore: String?
+  var suggestionSpaceBefore: String? { didSet { hostTextSpacing = nil } }
+  /// Set while the held space follows dictated or inserted text (`holdSpaceAfterHostText`):
+  /// whether a space goes before the next text typed there.
+  var hostTextSpacing: HostTextSpacing?
   /// What our own latest edit should have left before the cursor (`TypingEngine+HostText`).
   var hostShadow: HostShadowText?
   /// How deep we are in our own edits, which the host may report while they run.
@@ -273,19 +276,25 @@ extension TypingEngine {
     retroactiveRepair.cursorMoved()
   }
 
+  /// Whether a space goes before `next`, typed after the text `before`.
+  typealias HostTextSpacing = (_ next: String, _ before: String?) -> Bool
+
   /// Types text that did not come from the keys, such as dictation. `text` makes it from the text
-  /// before the cursor, so the two can be joined with a space.
-  func insertFromHost(_ text: (_ before: String?) -> String) {
+  /// before the cursor, so the two can be joined with a space. With `spacing`, the next word gets
+  /// its space too, held until it starts.
+  func insertFromHost(_ text: (_ before: String?) -> String, spacing: HostTextSpacing? = nil) {
     forgetWords()
     swipeRetries.forget()
     autocorrect.forgetCorrection()
     edit(typing: text(rawTypingContext))
-    didEdit()
+    didEdit(holdingSpaceBy: spacing)
   }
 
   /// Call after the keys edited the text.
-  func didEdit() {
+  func didEdit(holdingSpaceBy spacing: HostTextSpacing? = nil) {
     suggestionSpaceBefore = nil
+    // Before the shift and the strip are read, so both show the held space as typed.
+    if let spacing { holdSpaceAfterHostText(spacing) }
     swipeRetries.edited()
     refreshAutoCapitalization()
     refreshSuggestions()
@@ -295,7 +304,8 @@ extension TypingEngine {
 
   func refreshAutoCapitalization() {
     let before = shift
-    shift.refreshAutoCapitalization(capitalizesNext(after: typingContext))
+    // With a space held, as after a typed one.
+    shift.refreshAutoCapitalization(capitalizesNext(after: stripBefore))
     if shift != before { onChange?() }
   }
 

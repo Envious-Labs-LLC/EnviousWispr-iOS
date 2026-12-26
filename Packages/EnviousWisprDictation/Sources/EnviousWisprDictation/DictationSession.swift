@@ -68,6 +68,9 @@ import Observation
 
   /// Oldest first.
   private var waiting: [WaitingText] = []
+  /// Records whose words have gone into a field or were turned down. A look at the folder that was
+  /// already on its way must not bring them back.
+  @ObservationIgnored private var used: Set<UUID> = []
 
   /// Puts the text where the person is writing. False when that place is gone: the words wait.
   @ObservationIgnored public var deliver: ((String) -> Bool)?
@@ -87,6 +90,8 @@ import Observation
   /// The language of the dictation going on, or of the last one. It belongs to the recording.
   public private(set) var locale = Locale(identifier: "en-US")
   @ObservationIgnored private var audio = Data()
+  /// When the person asked for the dictation going on.
+  @ObservationIgnored private var startedAt = Date.distantPast
   /// The limit ended the recording whose last audio is still arriving.
   @ObservationIgnored private var endedByLimit = false
   /// The audio came from an earlier keyboard or app, so nobody is waiting for its words here.
@@ -166,6 +171,7 @@ import Observation
     run += 1
     journal?.discard()
     self.locale = locale
+    startedAt = Date()
     audio = Data()
     isLeftover = false
     polishChoice = PolishChoice(onDevice, polisher)
@@ -253,9 +259,43 @@ import Observation
   /// Whether the words waiting include what the app put on the clipboard.
   public var offersWordsOfTheApp: Bool { waiting.contains { $0.claim?.owner.kind == .app } }
 
+  /// The words the app made of a dictation, waiting for a keyboard.
+  public struct AppWords: Equatable, Sendable {
+    public let id: UUID
+    public let startedAt: Date
+  }
+
+  /// The newest of them.
+  public var appWords: AppWords? {
+    guard let text = waiting.last(where: { $0.claim?.owner.kind == .app }),
+      let id = text.claim?.recordID, let startedAt = text.startedAt
+    else { return nil }
+    return AppWords(id: id, startedAt: startedAt)
+  }
+
+  /// Types the app's words, once. Only their record is settled: any other words still wait. False
+  /// when they are no longer waiting.
+  @discardableResult
+  public func insertAppWords(_ words: AppWords, _ type: (String) -> Void) -> Bool {
+    guard !isBusy, let index = waiting.firstIndex(where: { $0.claim?.recordID == words.id })
+    else { return false }
+    // Marked before they are typed, so that nothing offers them again meanwhile.
+    used.insert(words.id)
+    let text = waiting.remove(at: index)
+    type(text.words.text)
+    journal?.settle([text])
+    return true
+  }
+
+  /// A dictation the app is working on now, which this process is not.
+  public func dictationOfTheApp() async -> LiveDictation? {
+    await journal?.dictationOfTheApp()
+  }
+
   /// They stop being offered only after `type` has put them in a field.
   public func insertWaitingText(_ type: (String) -> Void) {
     guard let waitingText else { return }
+    used.formUnion(waiting.compactMap(\.claim?.recordID))
     type(waitingText)
     let problem = waiting.compactMap(\.polishProblem).last
     forgetWaitingText()
@@ -263,6 +303,7 @@ import Observation
   }
 
   public func forgetWaitingText() {
+    used.formUnion(waiting.compactMap(\.claim?.recordID))
     journal?.settle(waiting)
     waiting = []
   }
@@ -294,9 +335,12 @@ import Observation
     repeat {
       before = waiting
       let unsaved = before.filter { !$0.isSaved }
-      found = await journal.leftovers(besides: Set(unsaved.compactMap(\.claim?.recordID)))
+      found = await journal.leftovers(
+        besides: used.union(unsaved.compactMap(\.claim?.recordID)))
       found.texts += unsaved
     } while before != waiting
+    // Two looks can overlap, and the words of the earlier one may have been used since.
+    found.texts.removeAll { text in text.claim.map { used.contains($0.recordID) } ?? false }
     // The saved copies do not say why they were not polished.
     for index in found.texts.indices where found.texts[index].isSaved {
       let id = found.texts[index].claim?.recordID
@@ -352,7 +396,9 @@ import Observation
         meter = VoiceMeter()
       }
       signsSinceAudio = 0
-      if audio.isEmpty, !piece.isEmpty { journal?.begin(language: locale.identifier) }
+      if audio.isEmpty, !piece.isEmpty {
+        journal?.begin(language: locale.identifier, startedAt: startedAt)
+      }
       audio.append(piece)
       journal?.add(piece)
       if phase == .listening {

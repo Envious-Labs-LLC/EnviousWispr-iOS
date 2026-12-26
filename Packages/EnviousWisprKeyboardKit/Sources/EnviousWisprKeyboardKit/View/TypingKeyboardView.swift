@@ -39,6 +39,10 @@ public final class TypingKeyboardView: UIView {
   /// The keys changed the field's text. iOS does not reliably tell a keyboard about its own edits.
   public var onEdit: (() -> Void)?
 
+  /// A finger used a key, a suggestion, the globe or the emoji panel, whether or not the field's
+  /// text changed.
+  public var onTouch: (() -> Void)?
+
   /// Takes the suggestions' place in the strip while set; the microphone key stays. The strip sizes
   /// it.
   public var stripContent: UIView? {
@@ -75,7 +79,7 @@ public final class TypingKeyboardView: UIView {
   var showsEmojiSuggestions = false
 
   private weak var host: UIInputViewController?
-  private let documentTarget: DocumentProxyTextTarget?
+  let documentTarget: DocumentProxyTextTarget?
   private let awaitsInitialState: Bool
   private var cachedNeedsInputModeSwitchKey: Bool?
   private var initialStateFallback: DispatchWorkItem?
@@ -169,7 +173,10 @@ public final class TypingKeyboardView: UIView {
       guard let self else { return false }
       return engine.takesStripTouch(at: microphone.convert(point, to: plane))
     }
-    plane.onKeyDown = { [weak self] _ in self?.feedback.keyDown() }
+    plane.onKeyDown = { [weak self] _ in
+      self?.feedback.keyDown()
+      self?.onTouch?()
+    }
     plane.onAccentMenuOpened = { [weak self] in self?.feedback.selectionChanged() }
     engine.onSelectionStep = { [weak self] in self?.feedback.selectionChanged() }
     engine.onTrackpadHaptic = { [weak self] in self?.feedback.trackpad.handle($0) }
@@ -205,6 +212,7 @@ public final class TypingKeyboardView: UIView {
 
   @objc private func globeTouched(_ sender: UIButton, with event: UIEvent) {
     guard let host else { return }
+    onTouch?()
     inputModeList.forward(sender, with: event, to: host)
   }
 }
@@ -356,6 +364,7 @@ extension TypingKeyboardView {
     onMicrophoneTap = nil
     onMicrophoneHoldEnd = nil
     onEdit = nil
+    onTouch = nil
     onPreferredHeightChange = nil
     strip.hostContent = nil
     strip.onSelect = nil
@@ -515,6 +524,7 @@ extension TypingKeyboardView {
   private func pick(_ suggestion: KeyboardSuggestion) {
     routedTarget.document.withCachedContext {
       feedback.keyDown()
+      onTouch?()
       if suggestion.kind == .emoji { recordEmojiUse(suggestion.replacement) }
       engine.acceptSuggestion(suggestion)
     }

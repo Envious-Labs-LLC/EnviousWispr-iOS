@@ -11,6 +11,8 @@ import Foundation
 
   /// The one on screen.
   private var id: String?
+  /// The one left saying how the last dictation ended.
+  private var finished: String?
   /// Changes reach the Lock Screen in the order they happened.
   private var changes: Task<Void, Never>?
 
@@ -41,12 +43,21 @@ import Foundation
   func finish(with state: DictationActivity.ContentState) async {
     guard let id else { return }
     self.id = nil
+    finished = id
     let content = ActivityContent(state: state, staleDate: nil)
     inOrder { await Self.update(id, with: content) }
     await changes?.value
     // The Dynamic Island shows nothing of an activity that has ended.
     try? await Task.sleep(for: .seconds(4))
     await Self.end(id, with: content, dismissal: .after(.now + 10))
+  }
+
+  /// The keyboard has typed the words. A card that still says how to get them would have them
+  /// pasted twice.
+  func wordsAreIn() {
+    guard let id = finished else { return }
+    finished = nil
+    inOrder { await Self.end(id) }
   }
 
   func clear() {

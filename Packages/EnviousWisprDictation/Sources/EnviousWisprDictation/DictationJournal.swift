@@ -9,6 +9,16 @@ struct WaitingText: Sendable, Equatable {
   var isSaved = false
   /// Why they were not polished, to say once they are typed.
   var polishProblem: PolishProblem?
+  /// When their dictation began. Only the saved copy knows.
+  var startedAt: Date?
+}
+
+/// A dictation the app is working on now.
+public struct LiveDictation: Equatable, Sendable {
+  public let id: UUID
+  public let startedAt: Date
+  /// Still listening. Once false, its words are being written.
+  public let isRecording: Bool
 }
 
 /// Saves a dictation while it happens, in the folder the app and the keyboard share, because iOS
@@ -48,32 +58,43 @@ public actor DictationJournal {
 
   private let store: DictationStore
   private let owner: DictationOwner
+  /// Tells whoever watches the folder that a dictation in it has changed.
+  private let onChange: (@Sendable () -> Void)?
   /// The dictation going on, or the one that failed and can be tried again.
   private var current: DictationClaim?
   private var unsavedAudio = Data()
   private var hasPurged = false
 
-  public init(store: DictationStore, owner: DictationActorKind) {
+  public init(
+    store: DictationStore, owner: DictationActorKind, onChange: (@Sendable () -> Void)? = nil
+  ) {
     self.store = store
     self.owner = DictationOwner(kind: owner)
+    self.onChange = onChange
     staleAfter = store.staleAfter
   }
 
   /// Nil when this process may not use the folder the app and the keyboard share.
-  public init?(appGroup: String, owner: DictationActorKind) {
+  public init?(
+    appGroup: String, owner: DictationActorKind, onChange: (@Sendable () -> Void)? = nil
+  ) {
     guard
       let folder = FileManager.default.containerURL(
         forSecurityApplicationGroupIdentifier: appGroup)
     else { return nil }
-    self.init(store: DictationStore(rootURL: folder.appending(path: "Dictations")), owner: owner)
+    self.init(
+      store: DictationStore(rootURL: folder.appending(path: "Dictations")), owner: owner,
+      onChange: onChange)
   }
 
   // MARK: - The dictation going on
 
-  nonisolated func begin(language: String) {
+  nonisolated func begin(language: String, startedAt: Date) {
     inOrder { journal in
-      journal.current = try? journal.store.begin(owner: journal.owner, language: language)
+      journal.current = try? journal.store.begin(
+        owner: journal.owner, language: language, startedAt: startedAt)
       journal.unsavedAudio = Data()
+      journal.onChange?()
     }
   }
 
@@ -100,8 +121,30 @@ public actor DictationJournal {
     inOrder { journal in
       journal.saveAudio()
       journal.unsavedAudio = Data()
-      if let current = journal.current { try? journal.store.finishCapture(claim: current) }
+      if let current = journal.current {
+        try? journal.store.finishCapture(claim: current)
+        journal.onChange?()
+        journal.keepAlive(current)
+      }
     }
+  }
+
+  /// Writing and polishing can outlast `staleAfter`, after which a keyboard would take the app's
+  /// recording for one that was left.
+  private func keepAlive(_ claim: DictationClaim) {
+    guard owner.kind == .app else { return }
+    let wait = max(staleAfter / 3, 1)
+    Task { [weak self] in
+      repeat {
+        do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+      } while await self?.beat(claim) == true
+    }
+  }
+
+  /// False once the dictation is no longer being written.
+  private func beat(_ claim: DictationClaim) -> Bool {
+    guard current == claim else { return false }
+    return (try? store.heartbeat(claim: claim)) != nil
   }
 
   /// The words as they are before AI polish, which can take seconds. The app keeps its recording
@@ -119,7 +162,10 @@ public actor DictationJournal {
 
   /// Nil when another keyboard took the recording over, and offers its words.
   func keep(_ words: Transcript) -> WaitingText? {
-    defer { current = nil }
+    defer {
+      current = nil
+      onChange?()
+    }
     guard let current else { return WaitingText(words: words) }
     do {
       try store.saveText(raw: words.heard, final: words.text, claim: current)
@@ -144,6 +190,7 @@ public actor DictationJournal {
   nonisolated func fail(_ reason: String) {
     inOrder { journal in
       if let current = journal.current { try? journal.store.fail(reason: reason, claim: current) }
+      journal.onChange?()
     }
   }
 
@@ -161,15 +208,31 @@ public actor DictationJournal {
         try? journal.store.fail(reason: Self.setAside, claim: current)
       }
       journal.current = nil
+      journal.onChange?()
     }
   }
 
   /// Nothing worth keeping, or the person threw it away.
   nonisolated func discard() {
     inOrder { journal in
-      if let current = journal.current { try? journal.store.cancel(claim: current) }
+      let had = journal.current
+      if let had { try? journal.store.cancel(claim: had) }
       journal.current = nil
       journal.unsavedAudio = Data()
+      if had != nil { journal.onChange?() }
+    }
+  }
+
+  /// The newest dictation of the app that is still being made. One that has stopped giving signs
+  /// of life is left behind, not being made.
+  func dictationOfTheApp() -> LiveDictation? {
+    let records = (try? store.records()) ?? []
+    let live = records.first {
+      $0.owner.kind == .app && ($0.state == .recording || $0.state == .captured)
+        && Date().timeIntervalSince($0.heartbeatAt) < staleAfter
+    }
+    return live.map {
+      LiveDictation(id: $0.id, startedAt: $0.createdAt, isRecording: $0.state == .recording)
     }
   }
 
@@ -188,7 +251,8 @@ public actor DictationJournal {
     let texts = records.compactMap { record -> WaitingText? in
       guard record.state == .ready else { return nil }
       return WaitingText(
-        words: Transcript(record), claim: DictationClaim(record), isSaved: true)
+        words: Transcript(record), claim: DictationClaim(record), isSaved: true,
+        startedAt: record.createdAt)
     }
 
     let unfinished = records.filter { $0.state == .recording || $0.state == .captured }

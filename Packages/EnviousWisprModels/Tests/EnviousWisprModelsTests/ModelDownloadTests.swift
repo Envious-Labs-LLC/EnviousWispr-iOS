@@ -35,7 +35,7 @@ import Testing
     let phone = try await Phone()
     await phone.download.start()
     try await phone.download.reaches("ready") { $0.isReady }
-    phone.end()
+    try await phone.end()
     let asked = phone.server.requests.count
 
     let again = phone.launchedAgain()
@@ -90,7 +90,7 @@ import Testing
     await phone.download.start()
     try await phone.download.reaches("part of the big file") { $0.received >= Phone.someOfBig }
     await phone.download.pause()
-    phone.end()
+    try await phone.end()
 
     let later = phone.launchedAgain()
     await later.open()
@@ -319,6 +319,7 @@ import Testing
   private let model: Model
   private let freeSpace: Int64
   private(set) var download: ModelDownload!
+  private let life = Life()
 
   init(on path: NetworkPath = NetworkPath(), freeSpace: Int64 = 1 << 40) async throws {
     let sizes = Self.others.merging([Self.big: 3 << 20]) { $1 }
@@ -338,7 +339,7 @@ import Testing
           sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
       }.sorted { $0.name < $1.name },
       workingCopyBytes: 1000, spareBytes: 1000)
-    download = launchedAgain()
+    download = launchedAgain(holding: life.hold())
   }
 
   deinit { try? FileManager.default.removeItem(at: home) }
@@ -350,17 +351,21 @@ import Testing
     if let marker { store.set(marker) }
   }
 
-  /// The app is ended: nothing of this download runs on beside the next one.
-  func end() { download = nil }
+  /// The app is ended: nothing of this download runs on beside the next one. It may be in the middle
+  /// of checking a file, so this waits until it has let go of everything.
+  func end() async throws {
+    download = nil
+    try await life.isOver()
+  }
 
   /// A new app process over the same folder.
-  func launchedAgain() -> ModelDownload {
+  func launchedAgain(holding hold: Life.Hold? = nil) -> ModelDownload {
     ModelDownload(
       model: model, root: home.appending(path: "eg1-micro", directoryHint: .isDirectory),
       environment: ModelDownload.Environment(
         sessionName: "test",
         configuration: { [configurations] in configurations.make($0) },
-        freeSpace: { [freeSpace] in freeSpace },
+        freeSpace: { [freeSpace] in withExtendedLifetime(hold) { freeSpace } },
         network: { [network] in network.changes() },
         retryDelays: [.zero, .zero, .zero]))
   }
@@ -380,6 +385,26 @@ import Testing
     try FileManager.default.contentsOfDirectory(
       atPath: download.root.appending(path: "\(Self.revision).part").path
     ).sorted()
+  }
+}
+
+/// Tells when a download is gone: it alone keeps what `hold` returned.
+private struct Life {
+  final class Hold: Sendable {
+    private let end: AsyncStream<Void>.Continuation
+    init(_ end: AsyncStream<Void>.Continuation) { self.end = end }
+    deinit { end.finish() }
+  }
+
+  private let life: AsyncStream<Void>
+  private let end: AsyncStream<Void>.Continuation
+
+  init() { (life, end) = AsyncStream.makeStream() }
+
+  func hold() -> Hold { Hold(end) }
+
+  func isOver() async throws {
+    try await withDeadline("the end of the download") { [life] in for await _ in life {} }
   }
 }
 
@@ -446,20 +471,26 @@ private struct TooLong: Error, CustomStringConvertible {
   let description: String
 }
 
+private func withDeadline(
+  _ name: String, _ wait: @escaping @Sendable () async -> Void
+) async throws {
+  try await withThrowingTaskGroup(of: Void.self) { group in
+    group.addTask { await wait() }
+    group.addTask {
+      try await Task.sleep(for: .seconds(30))  // deadline-fallback: a stuck test says where
+      throw TooLong(description: "Never reached \(name)")
+    }
+    try await group.next()
+    group.cancelAll()
+  }
+}
+
 extension ModelDownload {
   /// Waits for the state itself, not for a time.
   @MainActor fileprivate func reaches(
     _ name: String, _ isThere: @escaping @Sendable (State) -> Bool
   ) async throws {
     let states = Observations { self.state }
-    try await withThrowingTaskGroup(of: Void.self) { group in
-      group.addTask { for await state in states where isThere(state) { return } }
-      group.addTask {
-        try await Task.sleep(for: .seconds(30))  // deadline-fallback: a stuck test says where
-        throw TooLong(description: "Never reached \(name)")
-      }
-      try await group.next()
-      group.cancelAll()
-    }
+    try await withDeadline(name) { for await state in states where isThere(state) { return } }
   }
 }

@@ -405,6 +405,7 @@ extension TypingEngine {
   func noteOwnEditCompleted() {
     if target.hasText {
       hostShadow?.sawHasText = true
+      fieldHadText = true
     }
     hostShadow?.after = target.documentContextAfterInput
     if let current = target.documentIdentifier {

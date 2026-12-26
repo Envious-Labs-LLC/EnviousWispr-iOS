@@ -76,6 +76,27 @@ func tone(in audio: Data) -> (frequency: Double, amplitude: Double) {
   return (Double(rises) / SpeechAudio.duration(ofBytes: audio.count), (2 * power).squareRoot())
 }
 
+/// Never answers until it is told to stop, and then only `late`.
+final class HangingSpeech: SpeechTranscribing {
+  private let late: String
+  private let tries = Mutex(0)
+  private let silence = AsyncStream.makeStream(of: Void.self)
+
+  init(late: String) { self.late = late }
+
+  /// Only the first try hangs.
+  func transcribe(_ audio: Data, locale: Locale) async throws -> String {
+    let isFirst = tries.withLock { tries in
+      tries += 1
+      return tries == 1
+    }
+    guard isFirst else { return "Second time lucky." }
+    // Ends only when this try is cancelled.
+    for await _ in silence.stream {}
+    return late
+  }
+}
+
 extension DictationJournal {
   /// Returns once everything asked of the journal before is done.
   func settled() {}

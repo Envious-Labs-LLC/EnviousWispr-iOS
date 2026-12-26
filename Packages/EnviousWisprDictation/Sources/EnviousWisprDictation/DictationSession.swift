@@ -133,6 +133,9 @@ import Observation
     /// How long the microphone stays on after the person ends the recording.
     public var lastWord: Duration = .milliseconds(300)
     public var stop: Duration = .seconds(2)
+    /// Writing may take as long as the recording lasted, which is slower than any iPhone we know
+    /// of, and this much longer while the engine starts. Then it hangs.
+    public var writingSeconds = 30
     /// The company's own 8 seconds, and a little more.
     public var polish: Duration = .seconds(10)
     public var longestSeconds = 300
@@ -199,6 +202,13 @@ import Observation
     phase = .starting
     microphone.start()
     startTimers()
+  }
+
+  /// Returns once the microphone is on, or did not start. iOS lets an app that is not on screen go
+  /// on only while it records, so whoever started it from outside must not say before that it is
+  /// done.
+  public func hasStarted() async {
+    for await phase in Observations({ self.phase }) where phase != .starting { return }
   }
 
   /// Hears the recording going on as `locale`, from its beginning: the engine gets all of it.
@@ -532,7 +542,7 @@ import Observation
     let recording = audio
     let locale = locale
     audio = Data()
-    Task {
+    let writing = Task {
       let result: Result<Transcript, any Error>
       do {
         let heard = try await speech.transcribe(recording, locale: locale)
@@ -543,6 +553,7 @@ import Observation
       // Unless the person cancelled and already speaks again.
       if !isRecording { cleanup.rest() }
       guard current == run else { return }
+      stopTimers()
       switch result {
       case .success(let cleaned) where cleaned.text.isEmpty:
         if isLeftover { cancel() } else { fail(.nothingHeard) }
@@ -566,6 +577,22 @@ import Observation
         fail(problem)
       }
     }
+    // Counted in seconds that this process runs: iOS may stop it while it writes, and it goes on
+    // once it is back.
+    let most = limits.writingSeconds + Int(SpeechAudio.duration(ofBytes: recording.count))
+    timers = [
+      Task { [weak self, pause] in
+        for _ in 0..<most {
+          do { try await pause(.seconds(1)) } catch { return }
+        }
+        guard !Task.isCancelled, let self, run == current else { return }
+        writing.cancel()
+        // Words that still come belong to nobody: the recording is there to be tried again.
+        run += 1
+        unfinishedAudio = recording
+        fail(.transcriptionFailed)
+      }
+    ]
   }
 
   /// The text as it was whenever polish is off or goes wrong.

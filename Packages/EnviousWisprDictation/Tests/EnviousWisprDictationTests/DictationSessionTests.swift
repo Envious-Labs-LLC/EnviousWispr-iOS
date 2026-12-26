@@ -339,6 +339,49 @@ import Testing
     #expect(speech.heardByteCounts == [32_000, 32_000])
   }
 
+  @Test func writingThatHangsEndsAndKeepsTheRecording() async {
+    var limits = DictationSession.Limits()
+    limits.writingSeconds = 1
+    let session = DictationSession(
+      microphone: microphone, speech: HangingSpeech(late: "Too late."), limits: limits,
+      pause: { [pause] in try await pause($0) })
+    var texts: [String] = []
+    session.deliver = {
+      texts.append($0)
+      return true
+    }
+    session.start(locale: english)
+    microphone.speak(seconds: 2)
+    session.finish()
+    microphone.send(.stopped)
+    #expect(session.phase == .transcribing)
+    // As long as the recording, and the second for the engine.
+    for _ in 1...3 { pause.elapse(.seconds(1)) }
+    #expect(await eventually { session.phase == .failed(.transcriptionFailed) })
+    #expect(session.unfinishedAudio?.count == 64_000)
+
+    session.retry()
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["Second time lucky."])
+  }
+
+  @Test(arguments: [MicrophoneEvent.audio(Data(count: 3_200)), .failed("broken")])
+  func whoeverStartedItWaitsUntilTheMicrophoneIsOnOrFailed(_ event: MicrophoneEvent) async {
+    let session = session(FakeSpeech())
+    session.start(locale: english)
+    var isTold = false
+    let caller = Task {
+      await session.hasStarted()
+      isTold = true
+      #expect(session.phase != .starting)
+    }
+    #expect(await eventually { microphone.signs == 1 })
+    #expect(!isTold)
+    microphone.send(event)
+    await caller.value
+    #expect(isTold)
+  }
+
   @Test func cancellingAFailureLetsTheNextRecordingStart() async {
     let session = session(FakeSpeech(.failure(.unreadableAudio)))
     session.start(locale: english)

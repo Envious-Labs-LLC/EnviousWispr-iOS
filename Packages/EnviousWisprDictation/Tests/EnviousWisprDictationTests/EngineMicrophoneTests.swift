@@ -63,6 +63,38 @@ import Testing
     #expect(session.isOpen == false)
   }
 
+  /// As when AirPods come or go. The first engine has stopped, and knows only the old sound.
+  @Test func aNewMicrophoneGoesOnWithTheRecording() async throws {
+    let next = try FedEngine(rate: 24_000)
+    let engines = Mutex([engine, next])
+    let microphone = EngineMicrophone(
+      EngineRecorder(session: session, patience: .seconds(20)) {
+        engines.withLock { $0.removeFirst() }.engine
+      })
+    microphone.onEvent = { [weak self] in self?.events.append($0) }
+    microphone.start()
+    let before = engine.play()
+    try await until { self.seconds > 0.5 }
+    before.cancel()
+    await before.value
+    let played = engine.seconds
+    engine.engine.stop()
+    NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine.engine)
+
+    let after = next.play()
+    defer { after.cancel() }
+    try await until { self.seconds > played + 0.5 }
+    let all = played + next.seconds
+    microphone.stop()
+    try await until { self.ending != nil }
+    #expect(ending == .stopped)
+    // A block that the first engine was still filling is lost with it.
+    #expect(seconds >= all - 0.15 && seconds < all + 0.5, "\(seconds) of \(all)")
+    let pieces = events.compactMap { if case .audio(let audio) = $0 { audio } else { nil } }
+    #expect(abs(tone(in: pieces[1]).frequency - 1_000) < 30)
+    #expect(abs(tone(in: pieces[pieces.count - 2]).frequency - 500) < 30)
+  }
+
   @Test func withoutPermissionItSaysSo() async throws {
     session.refuse()
     microphone.start()
@@ -88,10 +120,12 @@ import Testing
 
 final class FedEngine: @unchecked Sendable {
   let engine = AVAudioEngine()
-  private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+  private let format: AVAudioFormat
   private let tone: AVAudioPCMBuffer
 
-  init() throws {
+  /// The tone swings 1,000 times a second at the usual rate, and half as often at half of it.
+  init(rate: Double = 48_000) throws {
+    format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
     tone = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480)!
     for frame in 0..<480 {
       tone.floatChannelData![0][frame] = 0.5 * sin(Float(frame) * 2 * .pi / 48)

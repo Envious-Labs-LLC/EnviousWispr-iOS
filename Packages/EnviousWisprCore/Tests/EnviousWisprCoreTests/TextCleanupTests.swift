@@ -81,6 +81,11 @@ struct TextCleanupTests {
     #expect(english.clean("We left. Um, then it rained.") == "We left. Then it rained.")
     #expect(english.clean("We left. Um, iPhone sales rose.") == "We left. iPhone sales rose.")
     #expect(english.clean("We left at 5 p.m. um and slept.") == "We left at 5 p.m. and slept.")
+
+    let withNumbers = TextCleanup(options: TextCleanupOptions(language: "en"))
+    #expect(
+      withNumbers.clean("We need more. Um, a hundred should do.") == "We need more. 100 should do.")
+    #expect(withNumbers.clean("We left. Um, then it rained.") == "We left. Then it rained.")
   }
 
   @Test("Protects custom dictionary tokens from filler removal")

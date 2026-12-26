@@ -46,10 +46,12 @@ package enum FillerRemoval {
     return languageProtectedTokens[base] ?? []
   }
 
+  /// `handsOnCapital`: a filler that began a sentence gives its capital to the next word.
   package static func removingFillers(
     from text: String,
     language: String?,
-    englishVetoed: Bool = false
+    englishVetoed: Bool = false,
+    handsOnCapital: Bool = true
   ) -> String {
     guard let pattern = fillerPattern else { return text }
     let protected = protectedTokens(forLanguage: language, englishVetoed: englishVetoed)
@@ -79,8 +81,7 @@ package enum FillerRemoval {
           result.removeSubrange(fullRange.lowerBound..<spaceEnd)
         }
       }
-      if word.first?.isUppercase == true, followsOpeningMark || endsSentence {
-        // The filler held the capital of its sentence, so the next word takes it.
+      if handsOnCapital, word.first?.isUppercase == true, followsOpeningMark || endsSentence {
         result =
           String(result[..<fullRange.lowerBound])
           + TextCleanup.capitalizingFirstWord(in: String(result[fullRange.lowerBound...]))

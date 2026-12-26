@@ -132,7 +132,9 @@ public struct TextCleanup: Sendable {
       text = FillerRemoval.removingFillers(
         from: text,
         language: baseLanguage ?? options.language,
-        englishVetoed: baseLanguage == nil
+        englishVetoed: baseLanguage == nil,
+        // The number rules read capitals, and give sentences theirs once they are done.
+        handsOnCapital: !(isEnglishRoute && options.normalizeText)
       )
     }
 

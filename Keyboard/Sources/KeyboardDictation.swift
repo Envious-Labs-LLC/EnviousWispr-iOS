@@ -124,10 +124,10 @@ enum OutsideNote: Equatable {
   func appBecameActive(_ keyboard: KeyboardViewController) {
     guard watched === keyboard else { return }
     appIsActive = true
-    // Words that came while the app was covered first: looking can wait for another's recording.
+    // Words may have come, or the app may have started, while it was covered.
     Task {
       await typeWordsOfTheApp()
-      await look()
+      await watchTheApp()
     }
   }
 
@@ -139,16 +139,19 @@ enum OutsideNote: Equatable {
     updateNote()
   }
 
-  /// What the app is doing, for the strip; and once it is doing nothing, the words it left.
+  /// The keyboard came up, or the app left words: brings in what is waiting.
   private func look() async {
+    await watchTheApp()
+    await session?.recover()
+  }
+
+  /// What the app is doing, for the strip. It takes nothing over: a recording that failed in the
+  /// app is still the app's to try again.
+  private func watchTheApp() async {
     guard let session else { return }
     live = await session.dictationOfTheApp()
     updateNote()
-    if live == nil {
-      await session.recover()
-    } else {
-      keepLooking()
-    }
+    if live != nil { keepLooking() }
   }
 
   /// An app that iOS closed says nothing more, and its record then stops counting as live.
@@ -157,7 +160,7 @@ enum OutsideNote: Equatable {
     polling = Task { [weak self] in
       while let self, live != nil {
         do { try await Task.sleep(for: .seconds(3)) } catch { return }
-        await look()
+        await watchTheApp()
       }
       self?.polling = nil
     }
@@ -275,7 +278,7 @@ enum OutsideNote: Equatable {
     self.session = session
     // The person may dictate with the Action button while this keyboard is up.
     Announcement.wordsWaiting.whenPosted { [weak self] in Task { await self?.look() } }
-    Announcement.dictationChanged.whenPosted { [weak self] in Task { await self?.look() } }
+    Announcement.dictationChanged.whenPosted { [weak self] in Task { await self?.watchTheApp() } }
     Task { [weak self, session] in
       for await words in Observations({ session.appWords }) where words != nil {
         await self?.typeWordsOfTheApp()

@@ -164,6 +164,26 @@ struct TextCleanupTests {
     #expect(bothOff.clean("um twenty three comma") == "um twenty three comma")
   }
 
+  @Test(
+    "A time of day and a name are not turned into a range or an amount",
+    arguments: [
+      ("It is 10 to 4 now.", "It is 10 to 4 now."),
+      ("It's 5 to 8. We should go.", "It's 5 to 8. We should go."),
+      ("It was almost twenty to nine when he came.", "It was almost twenty to nine when he came."),
+      ("We left. it's 15 to 4 now.", "We left. It's 15 to 4 now."),
+      ("It is ten to four in the afternoon.", "It is ten to four in the afternoon."),
+      ("50 Cent is a rapper.", "50 Cent is a rapper."),
+      ("It is ten dollars and 50 Cent sings.", "It is $10 and 50 Cent sings."),
+      ("It is ten dollars and fifty cents.", "It is $10.50."),
+      ("It is 5 to 8 days.", "It is 5-8 days."),
+      ("We won five to three.", "We won 5-3."),
+      ("It cost fifty cents.", "It cost $0.50."),
+      ("It cost one cent.", "It cost $0.01."),
+    ])
+  func timesAndNamesStayAsHeard(heard: String, typed: String) {
+    #expect(TextCleanup(options: TextCleanupOptions(language: "en")).clean(heard) == typed)
+  }
+
   // MARK: - 3. Custom Dictionary Word Matching (WordCorrector)
 
   @Test(

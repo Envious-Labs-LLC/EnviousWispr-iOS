@@ -20,8 +20,9 @@ enum OutsideNote: Equatable {
   /// Words from a recording the person left, until they tap Insert. Held back while Undo is
   /// offered, which is about what was typed just now.
   var waitingText: String? { undoChip == .hidden ? session?.waitingText : nil }
-  /// Languages whose files are on the iPhone. The keyboard never downloads one.
-  private var downloaded: Set<String> = []
+  /// Languages whose files are on the iPhone, nil until Apple has answered. The keyboard never
+  /// downloads one.
+  private var downloaded: Set<String>?
   @ObservationIgnored private let choice = DictationSetup.choice
 
   /// Beside "Listening", for someone who speaks more than one language.
@@ -29,7 +30,7 @@ enum OutsideNote: Equatable {
     guard let session, session.isRecording else { return nil }
     return LanguageSwitch(
       current: session.locale, languages: choice.languages,
-      downloaded: downloaded)
+      downloaded: choice.usable(downloaded ?? [], answered: downloaded != nil))
   }
 
   func switchLanguage() {

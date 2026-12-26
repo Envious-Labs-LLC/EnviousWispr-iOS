@@ -46,6 +46,13 @@ public struct SpeechChoice {
     (defaults.stringArray(forKey: Self.languagesKey) ?? []).map(Locale.init(identifier:))
   }
 
+  /// What can be listened in, as far as is known: what Apple says is on the iPhone and, until it
+  /// has answered, each language the person picked, so that nothing waits for it. If such files
+  /// are gone, the recording is kept and says so.
+  public func usable(_ downloaded: Set<String>, answered: Bool) -> Set<String> {
+    answered ? downloaded : downloaded.union(languages.map(\.bcp47))
+  }
+
   /// What the next recording is heard as.
   public var current: Locale {
     let languages = languages

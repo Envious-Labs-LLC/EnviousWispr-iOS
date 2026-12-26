@@ -1,0 +1,80 @@
+import EnviousWisprCore
+import EnviousWisprDictation
+import Foundation
+
+/// EG-1 Micro on this iPhone: the app's on-device polish.
+public final class EG1Polish: OnDevicePolishing {
+  /// All the parts of one dictation. The dictation itself gives up a second later, so that the
+  /// parts done in time are not lost with the rest.
+  private let budget: Duration
+  private let engine: EG1Engine
+
+  /// `cacheRoot` holds the copy MNN makes of the model. The model itself lies wherever
+  /// `use(modelAt:)` says.
+  public convenience init(cacheRoot: URL) {
+    let folders = EG1Folders(cacheRoot: cacheRoot, key: MNNModel.key)
+    self.init(engine: EG1Engine(folders: folders) { MNNModel(config: $0, prepared: $1) })
+  }
+
+  init(engine: EG1Engine, budget: Duration = .seconds(9)) {
+    self.engine = engine
+    self.budget = budget
+  }
+
+  public var isReady: Bool { engine.isReady }
+
+  /// Where the five model files are, or nil when there are none.
+  public func use(modelAt folder: URL?) { engine.use(modelAt: folder) }
+
+  /// Makes the model ready, once. Only while the app is on screen. It takes seconds.
+  @discardableResult public func prepare() async -> Bool { await engine.prepare() }
+
+  /// For a memory warning: ends what is running and lets go of the model.
+  public func stop() { engine.stop() }
+
+  /// Before the model is removed. Returns once no file of it is in use.
+  public func release() async { await engine.release() }
+
+  public func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
+    func unpolished(_ reason: CloudPolishFallbackReason) -> CloudPolishResult {
+      CloudPolishResult(text: text, didPolish: false, fallbackReason: reason)
+    }
+    let stamp = engine.stamp
+    let clock = ContinuousClock()
+    let deadline = clock.now + budget
+    guard await engine.load(since: stamp) else { return unpolished(.modelUnavailable) }
+
+    let parts = EG1Parts.split(text)
+    var answers = [String?](repeating: nil, count: parts.count)
+    let started = clock.now
+    var charactersRun = 0
+    parts: for (index, part) in parts.enumerated() {
+      // A short leftover part is held to the same rule as a short dictation.
+      if parts.count > 1, !AIPolish.isLongEnough(part.text, locale: locale) { continue }
+      // A later part runs only when this dictation's own speed says that it fits.
+      if charactersRun > 0 {
+        let needed = (clock.now - started) * (Double(part.text.utf16.count) * 1.25)
+        if needed / Double(charactersRun) > deadline - clock.now { break }
+      }
+      let answer = await engine.answer(
+        system: EG1Prompt.system(for: locale), user: EG1Prompt.user(part.text),
+        maxTokens: EG1Prompt.maxTokens(for: part.text), until: deadline, since: stamp)
+      switch answer {
+      case .finished(let raw):
+        let checked = EG1Checks.checked(raw, of: part.text)
+        if let checked, parts.count == 1 || !EG1Parts.addsLoneListItem(part.text, checked) {
+          answers[index] = checked
+        }
+      case .refused: break
+      case .timedOut:
+        if answers.contains(where: { $0 != nil }) { break parts }
+        return unpolished(.timedOut)
+      case .stopped: return unpolished(.cancelled)
+      case .failed: return unpolished(.modelUnavailable)
+      }
+      charactersRun += part.text.utf16.count
+    }
+    guard answers.contains(where: { $0 != nil }) else { return unpolished(.outputRejected) }
+    return CloudPolishResult(text: EG1Parts.join(parts, answers: answers), didPolish: true)
+  }
+}

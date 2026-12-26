@@ -46,7 +46,8 @@ import UniformTypeIdentifiers
       let warning = UserDefaults.standard.integer(forKey: "simulatorWarning")
       if warning > 0 { limits.warningSeconds = warning }
     #endif
-    session = DictationSession(microphone: microphone, owner: .app, limits: limits)
+    session = DictationSession(
+      microphone: microphone, owner: .app, onDevice: OnDevicePolish.model, limits: limits)
     session.deliver = { [weak self] in
       self?.take($0)
       // They also wait for the keyboard.
@@ -193,7 +194,10 @@ import UniformTypeIdentifiers
 
   /// iOS stops an app soon after its microphone is off, which is when the words are written.
   private func keepRunning() {
-    if backgroundTime == nil { backgroundTime = BackgroundTime() }
+    // A polish that outlasts the time is given up, so that it is not taken up again later.
+    if backgroundTime == nil {
+      backgroundTime = BackgroundTime { [session] in session.stopPolishing() }
+    }
   }
 
   private func stopRunning() {
@@ -222,11 +226,16 @@ extension DictationSession.Problem {
 }
 
 /// A little more time to run once the app is off screen.
-@MainActor private final class BackgroundTime {
+@MainActor final class BackgroundTime {
   private var id = UIBackgroundTaskIdentifier.invalid
 
-  init() {
-    id = UIApplication.shared.beginBackgroundTask { [weak self] in self?.end() }
+  /// `whenOut` runs as the time runs out. It must be quick: iOS wants the time given back before
+  /// it returns, or it may close the app.
+  init(whenOut: (@MainActor () -> Void)? = nil) {
+    id = UIApplication.shared.beginBackgroundTask { [weak self] in
+      whenOut?()
+      self?.end()
+    }
   }
 
   func end() {

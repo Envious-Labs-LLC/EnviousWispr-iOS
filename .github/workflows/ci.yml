@@ -71,6 +71,24 @@ jobs:
         run: >-
           xcrun swift-format lint --recursive --strict
           App Keyboard Shared Widgets UITests Packages Project.swift Tuist.swift
+      # The polish engine takes minutes to build, so it is built once for each version of the
+      # script and of Xcode, and saved at once: a later step that fails keeps it.
+      - name: Look for the built polish engine
+        id: engine
+        if: needs.changes.outputs.shared != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/enviouswispr-ios/mnn/build
+          key: mnn-macos-${{ hashFiles('scripts/build-mnn.sh', 'scripts/mnn-patches/*.patch', 'scripts/xcode-env.sh') }}
+      - name: Build the polish engine
+        if: needs.changes.outputs.shared != 'false'
+        run: scripts/build-mnn.sh --fetch macos
+      - name: Save the built polish engine
+        if: needs.changes.outputs.shared != 'false' && steps.engine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/enviouswispr-ios/mnn/build
+          key: ${{ steps.engine.outputs.cache-primary-key }}
       - name: Test the shared packages
         if: needs.changes.outputs.shared != 'false'
         run: scripts/test-packages.sh
@@ -128,6 +146,29 @@ jobs:
       - name: Install Tuist
         if: needs.changes.outputs.app != 'false'
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+      # The polish engine takes minutes to build, so it is built once for each version of the
+      # script and of Xcode, and saved at once: a later step that fails keeps it.
+      - name: Look for the built polish engine
+        id: engine
+        if: needs.changes.outputs.app != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/enviouswispr-ios/mnn/build
+          key: mnn-simulator-${{ hashFiles('scripts/build-mnn.sh', 'scripts/mnn-patches/*.patch', 'scripts/xcode-env.sh') }}
+      # The simulator needs room on this Mac's small disk, and the engine's source is not read
+      # again. The free space is printed to judge a later failure by.
+      - name: Build the polish engine
+        if: needs.changes.outputs.app != 'false'
+        run: |
+          scripts/build-mnn.sh --fetch simulator
+          rm -rf ~/Library/Caches/enviouswispr-ios/mnn/source
+          df -h /
+      - name: Save the built polish engine
+        if: needs.changes.outputs.app != 'false' && steps.engine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/enviouswispr-ios/mnn/build
+          key: ${{ steps.engine.outputs.cache-primary-key }}
       - name: Test the app and keyboard in the Simulator
         if: needs.changes.outputs.app != 'false'
         run: scripts/test-app.sh

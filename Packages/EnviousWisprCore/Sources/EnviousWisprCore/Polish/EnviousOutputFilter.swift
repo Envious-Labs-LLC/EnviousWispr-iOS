@@ -4,7 +4,7 @@ extension String {
   /// Remove recognized model chatter only when its opening was not dictated.
   /// Skips `strippingTranscriptTags()` because the no-sandwich cloud prompt
   /// has no `<transcript>` wrapper, so dictated tags survive unchanged.
-  package func strippingLLMPreamble(dictation: String) -> String {
+  public func strippingLLMPreamble(dictation: String) -> String {
     var result = self.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let sourceWords = Self.cleanupOpeningWords(dictation) else { return result }
     func wasDictated(_ candidate: String) -> Bool {

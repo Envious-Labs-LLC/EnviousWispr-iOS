@@ -746,82 +746,88 @@ final class KeyboardKeyPlaneView: UIView {
   // One finger's samples, from UIKit or a test.
 
   func began(id: Int, sample: TouchSample) {
-    // A second finger on the trackpad types nothing.
-    if engine.isTrackpadActive { return }
-    // A swipe still under way types its word before this key's letter.
-    swipe?.touchWillBegin()
-    // The key's tick and click go first, on touch-down as Apple's do: the press's own work
-    // (a rollover's commit, autocorrect, suggestions) used to run before them and could
-    // delay them by tens of milliseconds while typing fast.
-    if let kind = engine.keyKind(at: sample.point) {
-      onKeyDown?(kind)
-    }
-    engine.touchBegan(id: id, at: sample.point)
-    if var active = engine.touches[id] {
-      active.downTime = sample.timestamp
-      engine.touches[id] = active
-      let kind = active.key.kind
-      if kind == .delete { beginDelete(id, x: sample.point.x) }
-      if engine.isLentByDelete(id) {
-        armDeleteHold(for: id)
-        return
+    engine.target.withCachedContext {
+      // A second finger on the trackpad types nothing.
+      if engine.isTrackpadActive { return }
+      // A swipe still under way types its word before this key's letter.
+      swipe?.touchWillBegin()
+      // The key's tick and click go first, on touch-down as Apple's do: the press's own work
+      // (a rollover's commit, autocorrect, suggestions) used to run before them and could
+      // delay them by tens of milliseconds while typing fast.
+      if let kind = engine.keyKind(at: sample.point) {
+        onKeyDown?(kind)
       }
-      if case .character = kind { armAccentTimer(for: id) }
-      if kind == .space { armTrackpadHold(for: id) }
+      engine.touchBegan(id: id, at: sample.point)
+      if var active = engine.touches[id] {
+        active.downTime = sample.timestamp
+        engine.touches[id] = active
+        let kind = active.key.kind
+        if kind == .delete { beginDelete(id, x: sample.point.x) }
+        if engine.isLentByDelete(id) {
+          armDeleteHold(for: id)
+          return
+        }
+        if case .character = kind { armAccentTimer(for: id) }
+        if kind == .space { armTrackpadHold(for: id) }
+      }
+      swipe?.began(id: id, at: sample.point, time: sample.timestamp)
     }
-    swipe?.began(id: id, at: sample.point, time: sample.timestamp)
   }
 
   func moved(id: Int, sample: TouchSample) {
-    // Check row-2-to-space downward retargeting BEFORE swipe promotion so a low row-2
-    // thumb slide onto Space never flashes the swipe trail.
-    if swipe?.owns(id) != true,
-      let touch = engine.touches[id],
-      let space = engine.rowTwoSlideToSpace(touch, at: sample.point)
-    {
-      swipe?.forget(id)
-      cancelAccentTimer(for: id)
-      engine.touches[id] = space
-      engine.onChange?()
-      armTrackpadHold(for: id)
-      return
-    }
-    // A letter on delete's edge stays that letter until the finger slides left to delete words.
-    if engine.isLentByDelete(id), let touch = engine.touches[id] {
-      guard touch.downPoint.x - sample.point.x >= engine.layout.letterWidth / 3 else { return }
-      returnToDelete(id)
-    }
-    // A letter touch that went past the swipe threshold moves the trail, not the keys.
-    if let swipe, swipe.moved(id: id, to: sample.point, time: sample.timestamp) {
-      cancelAccentTimer(for: id)
-      return
-    }
-    let previousKey = engine.touches[id]?.key.kind
-    engine.touchMoved(id: id, to: sample.point, time: sample.timestamp)
-    let current = engine.touches[id]?.key
-    if current?.kind != previousKey {
-      cancelAccentTimer(for: id)
-      if case .character = current?.kind {
-        armAccentTimer(for: id)
+    engine.target.withCachedContext {
+      // Check row-2-to-space downward retargeting BEFORE swipe promotion so a low row-2
+      // thumb slide onto Space never flashes the swipe trail.
+      if swipe?.owns(id) != true,
+        let touch = engine.touches[id],
+        let space = engine.rowTwoSlideToSpace(touch, at: sample.point)
+      {
+        swipe?.forget(id)
+        cancelAccentTimer(for: id)
+        engine.touches[id] = space
+        engine.onChange?()
+        armTrackpadHold(for: id)
+        return
       }
-    }
-    if let swipe = deleteSwipe, swipe.touchID == id, swipe.move(to: sample.point.x) {
-      stopDeleteRepeat()
+      // A letter on delete's edge stays that letter until the finger slides left to delete words.
+      if engine.isLentByDelete(id), let touch = engine.touches[id] {
+        guard touch.downPoint.x - sample.point.x >= engine.layout.letterWidth / 3 else { return }
+        returnToDelete(id)
+      }
+      // A letter touch that went past the swipe threshold moves the trail, not the keys.
+      if let swipe, swipe.moved(id: id, to: sample.point, time: sample.timestamp) {
+        cancelAccentTimer(for: id)
+        return
+      }
+      let previousKey = engine.touches[id]?.key.kind
+      engine.touchMoved(id: id, to: sample.point, time: sample.timestamp)
+      let current = engine.touches[id]?.key
+      if current?.kind != previousKey {
+        cancelAccentTimer(for: id)
+        if case .character = current?.kind {
+          armAccentTimer(for: id)
+        }
+      }
+      if let swipe = deleteSwipe, swipe.touchID == id, swipe.move(to: sample.point.x) {
+        stopDeleteRepeat()
+      }
     }
   }
 
   func ended(id: Int, sample: TouchSample) {
-    cancelAccentTimer(for: id)
-    if let swipe, swipe.owns(id) {
-      swipe.ended(id: id, at: sample.point, time: sample.timestamp)
-      return
+    engine.target.withCachedContext {
+      cancelAccentTimer(for: id)
+      if let swipe, swipe.owns(id) {
+        swipe.ended(id: id, at: sample.point, time: sample.timestamp)
+        return
+      }
+      swipe?.forget(id)
+      let lingering = lingerKind(forEnding: id)
+      if engine.touches[id]?.key.kind == .delete { stopDeleteRepeat() }
+      finishDeleteSwipe(for: id)
+      engine.touchEnded(id: id, at: sample.point)
+      if let lingering { linger(lingering) }
     }
-    swipe?.forget(id)
-    let lingering = lingerKind(forEnding: id)
-    if engine.touches[id]?.key.kind == .delete { stopDeleteRepeat() }
-    finishDeleteSwipe(for: id)
-    engine.touchEnded(id: id, at: sample.point)
-    if let lingering { linger(lingering) }
   }
 
   /// The function key a lifting touch leaves shaded a moment, if any.
@@ -955,15 +961,17 @@ final class KeyboardKeyPlaneView: UIView {
   }
 
   func cancelled(id: Int, sample: TouchSample) {
-    cancelAccentTimer(for: id)
-    if let swipe, swipe.owns(id) {
-      swipe.cancelled(id: id)
-      return
+    engine.target.withCachedContext {
+      cancelAccentTimer(for: id)
+      if let swipe, swipe.owns(id) {
+        swipe.cancelled(id: id)
+        return
+      }
+      swipe?.forget(id)
+      if engine.touches[id]?.key.kind == .delete { stopDeleteRepeat() }
+      finishDeleteSwipe(for: id)
+      engine.touchCancelled(id: id)
     }
-    swipe?.forget(id)
-    if engine.touches[id]?.key.kind == .delete { stopDeleteRepeat() }
-    finishDeleteSwipe(for: id)
-    engine.touchCancelled(id: id)
   }
 
   func cancelAllTouches() {
@@ -992,8 +1000,10 @@ final class KeyboardKeyPlaneView: UIView {
       MainActor.assumeIsolated {
         guard let self else { return }
         self.accentHoldWork.removeValue(forKey: id)
-        if self.engine.openAccentMenuIfEligible(forTouch: id) {
-          self.onAccentMenuOpened?()
+        self.engine.target.withCachedContext {
+          if self.engine.openAccentMenuIfEligible(forTouch: id) {
+            self.onAccentMenuOpened?()
+          }
         }
       }
     }
@@ -1007,7 +1017,9 @@ final class KeyboardKeyPlaneView: UIView {
       MainActor.assumeIsolated {
         guard let self else { return }
         self.accentHoldWork.removeValue(forKey: id)
-        self.engine.holdSpace(forTouch: id)
+        self.engine.target.withCachedContext {
+          self.engine.holdSpace(forTouch: id)
+        }
       }
     }
     accentHoldWork[id] = work
@@ -1038,10 +1050,12 @@ final class KeyboardKeyPlaneView: UIView {
       MainActor.assumeIsolated {
         guard let self else { return }
         self.accentHoldWork.removeValue(forKey: id)
-        guard self.engine.isLentByDelete(id) else { return }
-        self.returnToDelete(id)
-        self.deleteStartedAt -= TypingEngine.repeatDelay
-        self.onKeyDown?(.delete)
+        self.engine.target.withCachedContext {
+          guard self.engine.isLentByDelete(id) else { return }
+          self.returnToDelete(id)
+          self.deleteStartedAt -= TypingEngine.repeatDelay
+          self.onKeyDown?(.delete)
+        }
       }
     }
     accentHoldWork[id] = work
@@ -1056,8 +1070,10 @@ final class KeyboardKeyPlaneView: UIView {
         guard let self else { return }
         let held = CACurrentMediaTime() - self.deleteStartedAt
         guard held >= TypingEngine.repeatDelay else { return }
-        self.engine.repeatDelete(heldFor: held)
-        self.onKeyDown?(.delete)
+        self.engine.target.withCachedContext {
+          self.engine.repeatDelete(heldFor: held)
+          self.onKeyDown?(.delete)
+        }
       }
     }
     RunLoop.main.add(timer, forMode: .common)

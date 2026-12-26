@@ -37,6 +37,17 @@ extension KeyboardTextTarget {
   func withCachedContext<T>(_ body: () -> T) -> T { body() }
 }
 
+/// What was typed into the field for text that did not come from the keys, and what stood around
+/// the cursor before it. It carries what the person said, so it is never written down.
+public struct HostInsertion: Equatable, Sendable {
+  /// As typed, with the space that came before them.
+  public let words: String
+  /// A space typed after the words, ahead of text that followed them.
+  public let separator: Bool
+  public let before: String
+  public let after: String
+}
+
 @MainActor
 final class DocumentProxyTextTarget: KeyboardTextTarget {
   /// Traits, identifier, and context captured inside `textDidChange(_:)` while UIKit's XPC thread

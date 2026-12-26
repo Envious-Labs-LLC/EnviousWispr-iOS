@@ -20,6 +20,8 @@ import Testing
     var typed: [String] = []
     /// Whether the field the recording began in is still there.
     var hasField = true
+    /// Whether the app could put its words on the clipboard.
+    var copies = true
 
     init(
       _ store: DictationStore, _ answers: [Result<String, SpeechFailure>],
@@ -35,6 +37,7 @@ import Testing
         typed.append(text)
         return true
       }
+      if owner == .app { session.isOnClipboard = { [weak self] in self?.copies == true } }
     }
 
     func say(seconds: Int = 3) {
@@ -61,6 +64,39 @@ import Testing
   func keyboard(
     _ answers: Result<String, SpeechFailure>..., staleAfter: TimeInterval = 0
   ) -> Keyboard { Keyboard(store(staleAfter: staleAfter), answers) }
+
+  /// The same folder, looked at `seconds` from now.
+  func store(later seconds: TimeInterval) -> DictationStore {
+    DictationStore(rootURL: folder, staleAfter: 0, now: { Date().addingTimeInterval(seconds) })
+  }
+
+  /// A dictation whose field was gone, so its words wait.
+  func leaveInKeyboard(_ text: String) async {
+    let left = keyboard(.success(text))
+    left.hasField = false
+    left.say()
+    left.finish()
+    #expect(await eventually { left.session.waitingText == text })
+    await left.saved()
+  }
+
+  /// Said in the app, which leaves its words for a keyboard.
+  func sayInApp(_ text: String, copies: Bool = true) async {
+    let app = Keyboard(store(), [.success(text)], owner: .app)
+    app.hasField = false
+    app.copies = copies
+    app.say()
+    app.finish()
+    #expect(await eventually { app.session.waitingText == text })
+    _ = app.session.leaveWaitingTextToTheKeyboard()
+    await app.saved()
+  }
+
+  /// What a keyboard that comes up now would offer, oldest first.
+  func offered(in store: DictationStore? = nil) async -> [String] {
+    let journal = DictationJournal(store: store ?? self.store(), owner: .keyboard)
+    return await journal.leftovers(besides: [], clipboardWordsWait: 600).texts.map(\.words.text)
+  }
 
   /// What the app's history shows, in the order it was said.
   func history() throws -> [String] {
@@ -138,7 +174,7 @@ import Testing
   @Test func wordsNobodyTookWaitInTheNextKeyboardUntilTaken() async throws {
     let first = keyboard(.success("One."), .success("Two."))
     first.hasField = false
-    for text in ["One.", "One. Two."] {
+    for text in ["One.", "Two."] {
       first.say()
       first.finish()
       #expect(await eventually { first.session.waitingText == text })
@@ -147,10 +183,10 @@ import Testing
 
     let second = keyboard()
     await second.session.recover()
-    #expect(await eventually { second.session.waitingText == "One. Two." })
+    #expect(await eventually { second.session.waitingText == "Two." })
     #expect(second.session.phase == .idle)
     second.insert()
-    #expect(second.typed == ["One. Two."])
+    #expect(second.typed == ["Two."])
     #expect(second.session.waitingText == nil)
     await second.saved()
     #expect(try history() == ["One.", "Two."])
@@ -182,11 +218,14 @@ import Testing
 
     let second = keyboard()
     await second.session.recover()
-    #expect(await eventually { second.session.waitingText == "Kept. Two." })
+    #expect(await eventually { second.session.waitingText == "Two." })
     #expect(second.session.offersWordsOfTheApp)
     second.insert()
+    // The keyboard's own words are nowhere else, so they are still offered.
+    #expect(second.session.waitingText == "Kept.")
+    #expect(!second.session.offersWordsOfTheApp)
     await second.saved()
-    #expect(try history() == ["Kept.", "One.", "Two."])
+    #expect(try history() == ["One.", "Two."])
   }
 
   @Test func wordsAreOfferedUntilTheyAreTyped() async throws {
@@ -320,7 +359,170 @@ import Testing
     }
     let last = keyboard(.success("One."), .success("Two."), .success("Three."))
     await last.session.recover()
-    #expect(await eventually { last.session.waitingText == "One. Two. Three." })
+    #expect(
+      await eventually {
+        last.session.phase == .idle && last.session.waitingText == "Three."
+      })
+    await last.saved()
+    #expect(try history() == ["One.", "Two."])
+  }
+
+  // MARK: - Insert types one dictation (#124)
+
+  /// Said in the app, then said with the keyboard: Insert used to type the first one again, in
+  /// front of whatever waited next.
+  @Test func wordsFromTheAppMakeWayForADictationThatWasTyped() async throws {
+    await sayInApp("Said in the app.")
+    let board = keyboard(.success("Typed by the keyboard."), .success("Left waiting."))
+    await board.session.recover()
+    #expect(board.session.waitingText == "Said in the app.")
+    board.say()
+    board.finish()
+    #expect(await eventually { board.session.phase == .idle })
+    #expect(board.typed == ["Typed by the keyboard."])
+    #expect(board.session.waitingText == nil)
+    board.hasField = false
+    board.say()
+    board.finish()
+    #expect(await eventually { board.session.waitingText != nil })
+    board.insert()
+    #expect(board.typed.last == "Left waiting.")
+    #expect(board.session.waitingText == nil)
+    await board.saved()
+    #expect(try history() == ["Said in the app.", "Typed by the keyboard.", "Left waiting."])
+  }
+
+  /// Words a keyboard could not type are nowhere else, so typing does not take them off the strip.
+  @Test func aKeyboardsWordsStayAfterADictationThatWasTyped() async throws {
+    await leaveInKeyboard("A long paragraph.")
+    let board = keyboard(.success("One short sentence."))
+    await board.session.recover()
+    board.say()
+    board.finish()
+    #expect(await eventually { board.session.phase == .idle })
+    #expect(board.typed == ["One short sentence."])
+    #expect(board.session.waitingText == "A long paragraph.")
+    await board.saved()
+    #expect(await offered() == ["A long paragraph."])
+  }
+
+  @Test func newerWordsThatAreNowhereElsePutEveryOlderOneAway() async throws {
+    await leaveInKeyboard("First.")
+    await sayInApp("Second.")
+    await leaveInKeyboard("Third.")
+    #expect(await offered() == ["Third."])
+    #expect(try history() == ["First.", "Second."])
+  }
+
+  @Test func turningDownTheWordsShownLeavesTheOthers() async throws {
+    await leaveInKeyboard("From the keyboard.")
+    await sayInApp("From the app.")
+    let board = keyboard()
+    await board.session.recover()
+    board.session.forgetWaitingText()
+    #expect(board.session.waitingText == "From the keyboard.")
+    await board.saved()
+    #expect(await offered() == ["From the keyboard."])
+  }
+
+  @Test(arguments: [(599.0, ["Copied."]), (601.0, [String]())])
+  func copiedWordsStopWaitingAfterTenMinutes(after: TimeInterval, still: [String]) async throws {
+    await leaveInKeyboard("Only here.")
+    await sayInApp("Copied.")
+    #expect(await offered(in: store(later: after)) == ["Only here."] + still)
+  }
+
+  /// iOS can refuse the app's copy. Then the Live Activity sends the person to the keyboard.
+  @Test func wordsTheAppCouldNotCopyWaitLikeAKeyboards() async throws {
+    await sayInApp("Not copied.", copies: false)
+    let board = keyboard(.success("Typed."))
+    await board.session.recover()
+    board.say()
+    board.finish()
+    #expect(await eventually { board.session.phase == .idle })
+    #expect(board.session.waitingText == "Not copied.")
+    await board.saved()
+    #expect(await offered(in: store(later: 3600)) == ["Not copied."])
+  }
+
+  /// The keyboard may not have looked yet, as while it is busy.
+  @Test func typingPutsAwayWordsThatWereNeverLoaded() async throws {
+    await sayInApp("Said in the app.")
+    let board = keyboard(.success("Typed."))
+    board.say()
+    board.finish()
+    #expect(await eventually { board.session.phase == .idle })
+    await board.saved()
+    #expect(await offered().isEmpty)
+    #expect(try history() == ["Said in the app.", "Typed."])
+  }
+
+  /// The app put them away while this keyboard still had them on screen.
+  @Test func typingWordsAlreadyInTheHistoryKeepsThemThere() async throws {
+    await sayInApp("One.")
+    let board = keyboard()
+    await board.session.recover()
+    await sayInApp("Two.")
+    board.insert()
+    #expect(board.typed == ["One."])
+    await board.saved()
+    #expect(try history() == ["One."])
+  }
+
+  /// As a keyboard closed during polish leaves its words: saved, and never said to be waiting.
+  @Test func wordsNobodyAnnouncedPutOlderOnesAwayAtTheNextLook() async throws {
+    await leaveInKeyboard("Older.")
+    let store = store()
+    let claim = try store.begin(
+      owner: DictationOwner(kind: .keyboard), language: "en-GB", startedAt: Date())
+    try store.finishCapture(claim: claim)
+    try store.saveText(raw: "Newer.", final: "Newer.", claim: claim)
+    #expect(await offered() == ["Newer."])
+  }
+
+  @Test func aRecordingTakenUpNeverComesBeforeNewerWords() async throws {
+    let closed = keyboard()
+    closed.say()
+    await closed.saved()
+    await sayInApp("From the app.")
+    let board = keyboard(.success("Cut off."))
+    await board.session.recover()
+    #expect(
+      await eventually {
+        board.session.phase == .idle && board.speech.heardByteCounts.count == 1
+      })
+    #expect(board.session.waitingText == "From the app.")
+    board.insert()
+    #expect(board.session.waitingText == "Cut off.")
+  }
+
+  /// The cross on a full iPhone: nobody typed the words, so they are not deleted.
+  @Test func wordsTurnedDownThatTheHistoryRefusesStaySaved() async throws {
+    await leaveInKeyboard("Older.")
+    let older = try #require(try store().records().first?.id)
+    let board = keyboard()
+    await board.session.recover()
+    let history = folder.appending(path: "delivered").path
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: history)
+    defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: history) }
+    board.session.forgetWaitingText()
+    await board.saved()
+    #expect(board.session.waitingText == nil, "off this keyboard's strip")
+    #expect(try !store().audio(id: older).isEmpty, "with its recording")
+    #expect(await offered() == ["Older."])
+  }
+
+  /// A full iPhone takes nothing more into the history. Nobody typed these words, so they stay.
+  @Test func wordsTheHistoryRefusesGoOnWaiting() async throws {
+    await leaveInKeyboard("Older.")
+    let older = try #require(try store().records().first?.id)
+    // Nothing can be written where the history keeps its records.
+    let history = folder.appending(path: "delivered").path
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: history)
+    defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: history) }
+    await leaveInKeyboard("Newer.")
+    #expect(await offered() == ["Older.", "Newer."])
+    #expect(try !store().audio(id: older).isEmpty, "with its recording")
   }
 
   @Test func aRecordingCutOffBecomesWordsThatWait() async throws {

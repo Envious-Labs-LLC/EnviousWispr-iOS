@@ -9,7 +9,8 @@ public final class DictationStore: Sendable {
   private let expiringActivityRunner: ExpiringActivityRunner
   private let now: @Sendable () -> Date
 
-  package var currentDate: Date {
+  /// The clock the records are dated by.
+  public var currentDate: Date {
     now()
   }
 
@@ -224,7 +225,9 @@ public final class DictationStore: Sendable {
     }
   }
 
-  public func saveText(raw: String, final: String, claim: DictationClaim) throws {
+  public func saveText(
+    raw: String, final: String, claim: DictationClaim, isOnClipboard: Bool = false
+  ) throws {
     try mutateRecord(claim: claim) { [self] record in
       switch record.state {
       case .captured, .failed, .ready:
@@ -235,6 +238,7 @@ public final class DictationStore: Sendable {
         record.failureReason = nil
         record.heartbeatAt = currentNow
         record.updatedAt = currentNow
+        record.isOnClipboard = isOnClipboard ? true : nil
       case .recording, .delivering, .delivered:
         throw DictationStoreError.invalidStateTransition(
           recordID: record.id,

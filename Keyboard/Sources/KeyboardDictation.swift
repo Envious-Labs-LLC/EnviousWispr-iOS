@@ -17,8 +17,9 @@ enum OutsideNote: Equatable {
   static let shared = KeyboardDictation()
 
   private(set) var session: DictationSession?
-  /// Words from a recording the person left, until they tap Insert.
-  var waitingText: String? { session?.waitingText }
+  /// Words from a recording the person left, until they tap Insert. Held back while Undo is
+  /// offered, which is about what was typed just now.
+  var waitingText: String? { undoChip == .hidden ? session?.waitingText : nil }
   /// Languages whose files are on the iPhone. The keyboard never downloads one.
   private var downloaded: Set<String> = []
   @ObservationIgnored private let choice = DictationSetup.choice
@@ -464,7 +465,7 @@ enum OutsideNote: Equatable {
     if note != nil, let outside { return ask(.cancel, of: outside) }
     guard session.phase == .idle else { return session.cancel() }
     // The words that wait are what the strip shows first.
-    if session.waitingText != nil {
+    if waitingText != nil {
       session.forgetWaitingText()
     } else {
       session.forgetPolishProblem()

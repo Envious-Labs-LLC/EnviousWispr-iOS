@@ -57,6 +57,8 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
   public var finalText: String?
   public var failureReason: String?
   public var audioByteCount: Int
+  /// The app copied these words to the clipboard, so they are somewhere else as well.
+  public var isOnClipboard: Bool?
 
   public init(
     schemaVersion: Int = DictationRecord.currentSchemaVersion,
@@ -71,7 +73,8 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
     rawText: String? = nil,
     finalText: String? = nil,
     failureReason: String? = nil,
-    audioByteCount: Int = 0
+    audioByteCount: Int = 0,
+    isOnClipboard: Bool? = nil
   ) {
     self.schemaVersion = schemaVersion
     self.id = id
@@ -86,6 +89,7 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
     self.finalText = finalText
     self.failureReason = failureReason
     self.audioByteCount = audioByteCount
+    self.isOnClipboard = isOnClipboard
   }
 }
 

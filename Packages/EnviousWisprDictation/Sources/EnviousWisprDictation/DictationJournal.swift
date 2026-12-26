@@ -9,8 +9,10 @@ struct WaitingText: Sendable, Equatable {
   var isSaved = false
   /// Why they were not polished, to say once they are typed.
   var polishProblem: PolishProblem?
-  /// When their dictation began. Only the saved copy knows.
+  /// When their dictation began.
   var startedAt: Date?
+  /// The app put them on the clipboard, so they are not only here.
+  var isOnClipboard = false
 }
 
 /// A dictation the app or a keyboard is working on now.
@@ -161,30 +163,48 @@ public actor DictationJournal {
   }
 
   /// Nil when another keyboard took the recording over, and offers its words.
-  func keep(_ words: Transcript) -> WaitingText? {
+  func keep(_ words: Transcript, onClipboard: Bool) -> WaitingText? {
     defer {
       current = nil
       onChange?()
     }
-    guard let current else { return WaitingText(words: words) }
+    var kept = WaitingText(words: words, isOnClipboard: onClipboard)
+    guard let current else { return kept }
+    kept.claim = current
     do {
-      try store.saveText(raw: words.heard, final: words.text, claim: current)
-      if owner.kind == .app { stopOfferingWordsOfTheApp(before: current.recordID) }
-      return WaitingText(words: words, claim: current, isSaved: true)
+      try store.saveText(
+        raw: words.heard, final: words.text, claim: current, isOnClipboard: onClipboard)
+      makeWay(for: current.recordID, nowhereElseToo: !onClipboard)
+      kept.isSaved = true
+      kept.startedAt = (try? store.record(id: current.recordID))?.createdAt
+      return kept
     } catch DictationStoreError.staleClaim, DictationStoreError.recordNotFound {
       return nil
     } catch {
-      return WaitingText(words: words, claim: current)
+      return kept
     }
   }
 
-  /// The app puts what was said on the clipboard, and that holds only the last thing. The keyboard
-  /// must not offer more, or it would type again what the person has pasted.
-  private func stopOfferingWordsOfTheApp(before newest: UUID) {
+  /// Newer words were typed, or now wait: older waiting words stop being offered. Words that are
+  /// nowhere else go only for newer ones that are nowhere else either.
+  private func makeWay(for newest: UUID, nowhereElseToo: Bool) {
+    guard let newer = (try? store.record(id: newest))?.createdAt else { return }
     for record in (try? store.records()) ?? []
-    where record.id != newest && record.state == .ready && record.owner.kind == .app {
-      file(Transcript(record), claim: DictationClaim(record))
+    where record.state == .ready && record.createdAt < newer
+      && (nowhereElseToo || record.isOnClipboard == true)
+    {
+      putAway(record)
     }
+  }
+
+  /// Into the history, without the recording. One the history refuses stays as it is: nobody has
+  /// typed these words, so they are never deleted.
+  @discardableResult
+  private func putAway(_ record: DictationRecord) -> Bool {
+    let words = Transcript(record)
+    return
+      (try? store.finishDelivery(
+        claim: DictationClaim(record), raw: words.heard, final: words.text)) != nil
   }
 
   nonisolated func fail(_ reason: String) {
@@ -196,7 +216,10 @@ public actor DictationJournal {
 
   nonisolated func delivered(_ words: Transcript) {
     inOrder { journal in
-      if let current = journal.current { journal.file(words, claim: current) }
+      if let current = journal.current {
+        journal.makeWay(for: current.recordID, nowhereElseToo: false)
+        journal.file(words, claim: current)
+      }
       journal.current = nil
     }
   }
@@ -246,8 +269,11 @@ public actor DictationJournal {
 
   // MARK: - What others left
 
-  /// `mine`: recordings whose words this process still has.
-  func leftovers(besides mine: Set<UUID>) -> Leftovers {
+  /// `mine`: recordings whose words this process still has. Words on the clipboard wait
+  /// `clipboardWordsWait` seconds, and then only the history has them.
+  func leftovers(
+    besides mine: Set<UUID>, clipboardWordsWait: TimeInterval = .infinity
+  ) -> Leftovers {
     if !hasPurged {
       hasPurged = true
       _ = try? store.purgeExpired()
@@ -256,11 +282,22 @@ public actor DictationJournal {
     let records = ((try? store.records()) ?? []).reversed().filter {
       $0.id != current?.recordID && !mine.contains($0.id)
     }
-    let texts = records.compactMap { record -> WaitingText? in
-      guard record.state == .ready else { return nil }
+    // Also for words that no process said were waiting, as a keyboard closed during polish
+    // leaves them.
+    let ready = records.filter { $0.state == .ready }
+    let newestCopied = ready.last { $0.isOnClipboard == true }?.createdAt
+    let newestNowhereElse = ready.last { $0.isOnClipboard != true }?.createdAt
+    func hasWaitedEnough(_ record: DictationRecord) -> Bool {
+      if let newer = newestNowhereElse, record.createdAt < newer { return true }
+      guard record.isOnClipboard == true else { return false }
+      if let newer = newestCopied, record.createdAt < newer { return true }
+      return store.currentDate.timeIntervalSince(record.updatedAt) >= clipboardWordsWait
+    }
+    let texts = ready.compactMap { record -> WaitingText? in
+      if hasWaitedEnough(record), putAway(record) { return nil }
       return WaitingText(
         words: Transcript(record), claim: DictationClaim(record), isSaved: true,
-        startedAt: record.createdAt)
+        startedAt: record.createdAt, isOnClipboard: record.isOnClipboard == true)
     }
 
     let unfinished = records.filter { $0.state == .recording || $0.state == .captured }
@@ -301,12 +338,30 @@ public actor DictationJournal {
     }
   }
 
-  /// These words are in a field now, or were turned down. Either way nobody offers them again.
-  nonisolated func settle(_ waiting: [WaitingText]) {
+  /// These words are in a field now. Nobody offers them again.
+  nonisolated func settle(_ text: WaitingText) {
     inOrder { journal in
-      for text in waiting {
-        if let claim = text.claim { journal.file(text.words, claim: claim) }
-      }
+      if let claim = text.claim { journal.file(text.words, claim: claim) }
+    }
+  }
+
+  /// The person turned these words down: into the history. Nobody typed them, so ones the history
+  /// refuses stay saved.
+  nonisolated func turnDown(_ text: WaitingText) {
+    inOrder { journal in
+      guard let claim = text.claim else { return }
+      _ = try? journal.store.finishDelivery(
+        claim: claim, raw: text.words.heard, final: text.words.text)
+    }
+  }
+
+  /// The app's words typed themselves. Like any dictation just typed, they take older words on the
+  /// clipboard off the strip.
+  nonisolated func typedByThemselves(_ text: WaitingText) {
+    inOrder { journal in
+      guard let claim = text.claim else { return }
+      journal.makeWay(for: claim.recordID, nowhereElseToo: false)
+      journal.file(text.words, claim: claim)
     }
   }
 
@@ -317,6 +372,8 @@ public actor DictationJournal {
   private func file(_ words: Transcript, claim: DictationClaim) {
     do {
       try store.finishDelivery(claim: claim, raw: words.heard, final: words.text)
+    } catch DictationStoreError.invalidStateTransition(_, .delivered, _) {
+      // Another process has put them away meanwhile: the history has them.
     } catch {
       try? store.cancel(claim: claim)
     }

@@ -1,0 +1,111 @@
+#if targetEnvironment(simulator)
+  import CryptoKit
+  import EnviousWisprModels
+  import Foundation
+
+  /// EG-1 for tests and pictures in the Simulator, as the launch arguments say:
+  /// - `-modelServer <url>` fetches the real files from a server on this Mac.
+  /// - `-standInModel YES` is a tiny model made here, with no network. `-standInReset YES` removes
+  ///   what an earlier run downloaded of it.
+  /// - `-modelPath cellular|hotspot|lowData|offline` says which network the iPhone is on, which the
+  ///   Simulator cannot.
+  /// - `-modelFreeSpace <bytes>` says how much room there is.
+  /// - `-modelHoldCheck YES` stays on "Checking the download".
+  @MainActor enum SimulatorModel {
+    static func download() -> ModelDownload {
+      let asked = UserDefaults.standard
+      var model = Model.eg1Micro
+      var environment = ModelDownload.Environment()
+      if asked.bool(forKey: "standInModel") {
+        model = StandIn.model
+        environment.sessionName += ".standIn"
+        environment.configuration = StandIn.configuration
+        if asked.bool(forKey: "standInReset") {
+          try? FileManager.default.removeItem(at: model.root)
+        }
+      } else if let server = server(asked) {
+        model = Model(
+          folder: model.folder, revision: model.revision, server: server, files: model.files,
+          workingCopyBytes: model.workingCopyBytes, spareBytes: model.spareBytes)
+      }
+      if let name = asked.string(forKey: "modelPath") {
+        let path = path(named: name)
+        environment.network = {
+          AsyncStream { $0.yield(path) }
+        }
+      }
+      if let free = asked.string(forKey: "modelFreeSpace").flatMap(Int64.init) {
+        environment.freeSpace = { free }
+      }
+      if asked.bool(forKey: "modelHoldCheck") {
+        environment.beforeCheck = { try? await Task.sleep(for: .seconds(600)) }
+      }
+      return ModelDownload(model: model, environment: environment)
+    }
+
+    /// Kept, so that a launch iOS makes by itself asks the same server.
+    private static func server(_ asked: UserDefaults) -> URL? {
+      if let server = asked.string(forKey: "modelServer") {
+        asked.set(server, forKey: "modelServerKept")
+      }
+      return asked.string(forKey: "modelServerKept").flatMap(URL.init(string:))
+    }
+
+    private static func path(named name: String) -> NetworkPath {
+      switch name {
+      case "cellular": NetworkPath(usesWiFi: false, usesCellular: true, isExpensive: true)
+      case "hotspot": NetworkPath(isExpensive: true)
+      case "lowData": NetworkPath(isConstrained: true)
+      default: NetworkPath(isOnline: false, usesWiFi: false)
+      }
+    }
+  }
+
+  /// A model of a few megabytes, served from inside the app.
+  private enum StandIn {
+    static let sizes = [
+      "config.json": 254, "llm_config.json": 4138, "llm.mnn": 60_000,
+      "llm.mnn.weight": 2_800_000, "tokenizer.mtok": 140_000,
+    ]
+
+    static func contents(of name: String) -> Data {
+      Data(repeating: UInt8(name.count), count: sizes[name] ?? 0)
+    }
+
+    static var model: Model {
+      Model(
+        folder: "eg1-micro-stand-in", revision: "stand-in-1",
+        server: URL(string: "https://stand-in.invalid/eg1")!,
+        files: sizes.keys.sorted().map { name in
+          let data = contents(of: name)
+          return Model.File(
+            name: name, bytes: Int64(data.count),
+            sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+        },
+        workingCopyBytes: 3_000_000, spareBytes: 1_000_000)
+    }
+
+    @Sendable static func configuration(_ name: String) -> URLSessionConfiguration {
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.protocolClasses = [Server.self]
+      return configuration
+    }
+
+    final class Server: URLProtocol {
+      override class func canInit(with request: URLRequest) -> Bool { true }
+      override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+      override func stopLoading() {}
+
+      override func startLoading() {
+        guard let url = request.url else { return }
+        let data = StandIn.contents(of: url.lastPathComponent)
+        let response = HTTPURLResponse(
+          url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+          headerFields: ["Content-Length": String(data.count)])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+      }
+    }
+  }
+#endif

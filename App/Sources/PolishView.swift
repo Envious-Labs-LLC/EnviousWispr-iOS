@@ -11,6 +11,7 @@ struct PolishView: View {
   var body: some View {
     Form {
       CleanupSection()
+      if ModelOffer.isOn { ModelSection() }
       Text(
         "AI polish turns what you said into clean writing before it is typed, using your own account with one of these companies. It rewrites your words even when cleanup is off."
       )

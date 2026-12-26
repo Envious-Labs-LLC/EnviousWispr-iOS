@@ -8,6 +8,15 @@ import SwiftUI
 struct PolishView: View {
   @State private var setup = PolishSetup()
 
+  /// What AI polish sends, said the same way on the question, under the choice and in Help. A
+  /// matched entry also takes the spellings saved under "Heard as", whether they were said or not.
+  static func whatGoes(to receiver: String) -> String {
+    String(
+      localized:
+        "the text of each dictation goes to \(receiver), with the matching dictionary entries and the spellings saved under “Heard as”. Your audio is never sent anywhere."
+    )
+  }
+
   var body: some View {
     Form {
       CleanupSection()
@@ -41,6 +50,15 @@ struct PolishView: View {
     .navigationTitle("Cleanup and AI polish")
     .navigationBarTitleDisplayMode(.inline)
     .announcing(setup.provider != nil && setup.hasKey == nil ? nil : status)
+    .alert(
+      "Send your words to \(setup.provider?.name ?? "")?", isPresented: $setup.isAsking,
+      presenting: setup.asking
+    ) { model in
+      Button("Turn on") { setup.allowSending(with: model) }
+      Button("Cancel", role: .cancel) {}
+    } message: { model in
+      Text("If you turn this on, \(Self.whatGoes(to: model.provider.recipient))")
+    }
   }
 
   private var status: String {
@@ -50,7 +68,7 @@ struct PolishView: View {
     if setup.isOn {
       return String(
         localized:
-          "AI polish is on. The text of each dictation goes straight to \(provider.name), with the words from your dictionary that look or sound like something in it. Your audio never does. Nothing goes to Envious Labs."
+          "AI polish is on: \(Self.whatGoes(to: provider.name)) Nothing goes to Envious Labs."
       )
     }
     guard let hasKey = setup.hasKey else {
@@ -59,11 +77,11 @@ struct PolishView: View {
     return hasKey
       ? String(
         localized:
-          "Choose a model to turn on AI polish. The text of each dictation then goes straight to \(provider.name), with the words from your dictionary that look or sound like something in it. Your audio never does. Dictation works without AI polish."
+          "Choose a model to turn on AI polish. Then \(Self.whatGoes(to: provider.name)) Dictation works without AI polish."
       )
       : String(
         localized:
-          "Add your \(provider.name) key to go on. Once AI polish is on, the text of each dictation goes straight to \(provider.name), with the words from your dictionary that look or sound like something in it. Your audio never does. Dictation works without AI polish."
+          "Add your \(provider.name) key to go on. Once AI polish is on, \(Self.whatGoes(to: provider.name)) Dictation works without AI polish."
       )
   }
 
@@ -97,7 +115,7 @@ struct PolishView: View {
     Section {
       ForEach(setup.models) { model in
         Button {
-          setup.model = model
+          setup.choose(model)
         } label: {
           HStack {
             Text(verbatim: model.displayName).foregroundStyle(Color(Palette.text))
@@ -133,6 +151,15 @@ struct PolishView: View {
 }
 
 extension CloudPolishProvider {
+  /// Who receives the words, for the question that asks before any are sent.
+  fileprivate var recipient: String {
+    switch self {
+    case .openAI: "OpenAI"
+    case .gemini: "Google (Gemini)"
+    case .claude: "Anthropic (Claude)"
+    }
+  }
+
   fileprivate var keyPage: URL {
     switch self {
     case .openAI: URL(string: "https://platform.openai.com/api-keys")!
@@ -164,6 +191,13 @@ extension CloudPolishProvider {
       answer = nil
     }
   }
+  /// The model waiting for a yes, while the question is on screen.
+  private(set) var asking: CloudPolishModel?
+  var isAsking: Bool {
+    get { asking != nil }
+    set { if !newValue { asking = nil } }
+  }
+  private var isAllowed = false
   var typedKey = ""
   /// Nil until the Keychain has answered.
   private(set) var hasKey: Bool?
@@ -182,7 +216,18 @@ extension CloudPolishProvider {
     refresh()
   }
 
-  var isOn: Bool { hasKey == true && model != nil }
+  var isOn: Bool { hasKey == true && model != nil && isAllowed }
+
+  /// Before the first words can go to a company, the person is asked.
+  func choose(_ picked: CloudPolishModel) {
+    if isAllowed { model = picked } else { asking = picked }
+  }
+
+  func allowSending(with picked: CloudPolishModel) {
+    settings?.allow(true, for: picked.provider)
+    isAllowed = true
+    model = picked
+  }
 
   /// A model chosen in an older version stays on offer.
   var models: [CloudPolishModel] {
@@ -259,7 +304,9 @@ extension CloudPolishProvider {
     typedKey = ""
     keyProblem = nil
     answer = nil
+    asking = nil
     self.hasKey = hasKey
+    isAllowed = provider.map { settings?.isAllowed($0) == true } ?? false
     model = provider.flatMap { settings?.model(for: $0) }
   }
 }

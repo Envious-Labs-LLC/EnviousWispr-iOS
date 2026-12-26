@@ -173,6 +173,7 @@ final class KeyboardViewController: UIInputViewController {
       { InsertionSpacing.text(text, after: $0) },
       spacing: { InsertionSpacing.text($0, after: $1) != $0 })
     UIAccessibility.announce(text)
+    Announcement.wordsTyped.post()
   }
 
   /// The app's Typing page, read once each time the keyboard comes up.

@@ -10,6 +10,8 @@ enum Announcement: String {
   case dictationChanged = "dictation-changed"
   /// The keyboard has typed words that the app made.
   case wordsInserted = "words-inserted"
+  /// The keyboard has typed dictated words into a field, whoever made them.
+  case wordsTyped = "words-typed"
   case keyboardIsReady = "keyboard-ready"
   /// The button beside "Listening" chose another language.
   case languageChosen = "language-chosen"

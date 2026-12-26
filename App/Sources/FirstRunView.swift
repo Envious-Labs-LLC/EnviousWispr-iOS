@@ -33,9 +33,10 @@ struct FirstRunView: View {
   /// How often our keyboard has said that it is on screen.
   @State private var sightings = 0
   @State private var isKeyboardOpen = false
-  /// Words dictated since these pages came up are in the field.
+  /// How often our keyboard has typed dictated words. Words typed by hand, and words still waiting
+  /// behind Insert or turned down, are not among them.
+  @State private var dictations = 0
   @State private var hasSpoken = false
-  @State private var began = Date.now
 
   @State private var isAskingForHelp = false
   @State private var isChoosingLanguage = false
@@ -125,7 +126,13 @@ struct FirstRunView: View {
     ) { _ in
       if scenePhase == .active { isKeyboardOpen = false }
     }
-    .task(id: practice) { await lookForSpokenWords() }
+    .task {
+      for await _ in Announcement.wordsTyped.posts { dictations += 1 }
+    }
+    .onChange(of: dictations) {
+      // Into this field, then, and not into one on a sheet over it.
+      if isPractising, scenePhase != .background { hasSpoken = true }
+    }
     .onChange(of: scenePhase) { _, phase in
       guard phase == .active else { return }
       isOpeningSettings = false
@@ -483,25 +490,6 @@ struct FirstRunView: View {
 
   private func openSettings() {
     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-  }
-
-  /// A dictation that was typed into a field, and is in this one. One still waiting to be inserted
-  /// does not count. The keyboard types first and saves just after, so it is looked for a few times.
-  private func lookForSpokenWords() async {
-    guard !practice.isEmpty, !hasSpoken else { return }
-    for _ in 0..<3 {
-      try? await Task.sleep(for: .seconds(1))
-      if Task.isCancelled { return }
-      await PastDictations.app.refresh()
-      let isSpoken = PastDictations.app.all?.contains {
-        $0.record.createdAt >= began && $0.record.state == .delivered && !$0.displayText.isEmpty
-          && practice.localizedCaseInsensitiveContains($0.displayText)
-      }
-      if isSpoken == true {
-        hasSpoken = true
-        return
-      }
-    }
   }
 }
 

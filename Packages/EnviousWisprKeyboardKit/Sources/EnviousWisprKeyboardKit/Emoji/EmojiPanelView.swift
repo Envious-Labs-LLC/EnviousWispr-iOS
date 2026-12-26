@@ -660,15 +660,24 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
     deleteTimer = nil
   }
 
+  func releaseRenderedImages() {
+    for case let cell as EmojiCell in grid.visibleCells { cell.clear() }
+    suggestionRow.clearBitmaps()
+    glyphs.purge()
+  }
+
   func tearDown() {
     deleteUp()
     tonePicker.show(nil)
     callout.show(nil, label: "")
-    glyphs.purge()
+    releaseRenderedImages()
+    suggestionRow.setItems([])
     sections.removeAll()
     suggestions.removeAll()
     sectionStarts.removeAll()
     layoutKey = nil
+    grid.dataSource = nil
+    grid.delegate = nil
     grid.reloadData()
   }
 }

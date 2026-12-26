@@ -38,6 +38,8 @@ import UniformTypeIdentifiers
   /// What was last told about the dictation.
   @ObservationIgnored private var shown = Moment(phase: .idle, limit: nil)
   private(set) var listeningSince = Date.now
+  /// Waiting for a keyboard to say that it finishes its own dictation.
+  @ObservationIgnored private var isAskingKeyboard = false
 
   private struct Moment: Equatable, Sendable {
     var phase: DictationSession.Phase
@@ -79,6 +81,7 @@ import UniformTypeIdentifiers
       // With a note the card says nothing of pasting, and the note is worth keeping.
       if note == nil { indicator.wordsAreIn() }
     }
+    Announcement.appAsked.whenPosted { [weak self] in Task { await self?.obeyKeyboard() } }
     DictationCommands.toggle = { [weak self] in
       try await self?.toggle(openApp: $0, isFromOutside: true)
     }
@@ -129,7 +132,15 @@ import UniformTypeIdentifiers
   /// `isFromOutside` when the press came from outside the app's own buttons.
   func toggle(openApp: DictationCommands.OpenApp = {}, isFromOutside: Bool = false) async throws {
     guard !session.isRecording else { return finish() }
-    guard !session.isWriting else { return }
+    guard !session.isWriting, !isAskingKeyboard else { return }
+    // One dictation at a time: while a keyboard records, this finishes that one.
+    isAskingKeyboard = true
+    let isFinishingThere = await session.finishDictationOfTheKeyboard(
+      DictationSetup.requests(to: .keyboard)
+    ) { Announcement.keyboardAsked.post() }
+    isAskingKeyboard = false
+    // Also not when another press began one meanwhile.
+    guard !isFinishingThere, !session.isRecording, !session.isWriting else { return }
     indicator.show(session.unfinishedAudio == nil ? .starting : .writing(limit: nil))
     // iOS lets an app that is not on screen record only while a Live Activity says so.
     let canStayAway =
@@ -150,6 +161,15 @@ import UniformTypeIdentifiers
     } else {
       self.isFromOutside = isFromOutside
       session.start(locale: DictationSetup.choice.current)
+    }
+  }
+
+  /// The keyboard's microphone key and cross, for the dictation going on here.
+  private func obeyKeyboard() async {
+    switch await session.takeRequest(from: DictationSetup.requests(to: .app)) {
+    case .finish: finish()
+    case .cancel: close()
+    case nil: break
     }
   }
 

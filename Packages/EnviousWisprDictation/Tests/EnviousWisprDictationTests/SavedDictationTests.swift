@@ -639,6 +639,51 @@ import Testing
     #expect(try store().records().count == 1)
   }
 
+  @Test func wordsOfASecondTryAreSavedAlthoughAKeyboardCameUpMeanwhile() async throws {
+    let app = Keyboard(store(), [.failure(.unreadableAudio), .success("Once.")], owner: .app)
+    app.hasField = false
+    app.say()
+    app.finish()
+    #expect(await eventually { app.session.phase == .failed(.transcriptionFailed) })
+    await app.saved()
+    let other = keyboard(.success("Once."))
+    await other.session.recover()
+    #expect(other.session.phase == .failed(.transcriptionFailed))
+
+    app.session.retry()
+    #expect(await eventually { app.session.phase == .idle })
+    #expect(app.session.waitingText == "Once.")
+    #expect(try store().records().map(\.state) == [.ready])
+
+    await other.session.recover()
+    #expect(other.session.phase == .idle, "it no longer offers to try again")
+    #expect(other.session.waitingText == "Once.")
+    other.insert()
+    #expect(other.typed == ["Once."])
+    #expect(other.session.waitingText == nil)
+    await other.saved()
+    #expect(try history() == ["Once."])
+  }
+
+  /// The keyboard saw the failed recording, and the app saved its words before it was taken up.
+  @Test func aRecordingThatGotItsWordsMeanwhileIsNotTakenUp() async throws {
+    let app = Keyboard(store(), [.failure(.unreadableAudio), .success("Once.")], owner: .app)
+    app.hasField = false
+    app.say()
+    app.finish()
+    #expect(await eventually { app.session.phase == .failed(.transcriptionFailed) })
+    await app.saved()
+    let other = keyboard()
+    let id = try #require(await other.journal.leftovers(besides: []).recording)
+
+    app.session.retry()
+    #expect(await eventually { app.session.waitingText == "Once." })
+    #expect(await other.journal.takeUp(id) == nil)
+    app.insert()
+    await app.saved()
+    #expect(try history() == ["Once."])
+  }
+
   @Test(arguments: [DictationActorKind.keyboard, .app])
   func settingTheClockBackHidesNoRecordingCutOff(owner: DictationActorKind) async throws {
     let now = Date()

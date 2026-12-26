@@ -385,10 +385,12 @@ public final class DictationStore: Sendable {
     }
   }
 
+  /// `onlyWithoutWords` is for who transcribes it: not once another process has its words.
   public func claim(
     id: UUID,
     owner: DictationOwner,
-    forceUserDeliveryRecovery: Bool = false
+    forceUserDeliveryRecovery: Bool = false,
+    onlyWithoutWords: Bool = false
   ) throws -> DictationClaim {
     guard recordExists(id: id) else {
       throw DictationStoreError.recordNotFound(id)
@@ -408,6 +410,14 @@ public final class DictationStore: Sendable {
           recordID: record.id,
           from: record.state,
           operation: "claim(forceUserDeliveryRecovery: true)"
+        )
+      }
+
+      if onlyWithoutWords, [.ready, .delivering, .delivered].contains(record.state) {
+        throw DictationStoreError.invalidStateTransition(
+          recordID: record.id,
+          from: record.state,
+          operation: "claim(onlyWithoutWords: true)"
         )
       }
 

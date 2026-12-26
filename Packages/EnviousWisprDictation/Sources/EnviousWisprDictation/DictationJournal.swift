@@ -169,7 +169,8 @@ public actor DictationJournal {
       onChange?()
     }
     var kept = WaitingText(words: words, isOnClipboard: onClipboard)
-    guard let current else { return kept }
+    guard var current else { return kept }
+    if let taken = takeBack(current) { current = taken }
     kept.claim = current
     do {
       try store.saveText(
@@ -183,6 +184,15 @@ public actor DictationJournal {
     } catch {
       return kept
     }
+  }
+
+  /// A recording that failed here and that a keyboard, by coming up, only offers to try again.
+  /// This process has its words now, so it is its own once more.
+  private func takeBack(_ lost: DictationClaim) -> DictationClaim? {
+    guard let record = try? store.record(id: lost.recordID), record.state == .failed,
+      DictationClaim(record) != lost
+    else { return nil }
+    return try? store.claim(id: lost.recordID, owner: owner, onlyWithoutWords: true)
   }
 
   /// Newer words were typed, or now wait: older waiting words stop being offered. Words that are
@@ -244,6 +254,15 @@ public actor DictationJournal {
       journal.unsavedAudio = Data()
       if had != nil { journal.onChange?() }
     }
+  }
+
+  /// Lets go of a failed recording that another process has the words of by now. True when it did.
+  func letGoOfWrittenRecording() -> Bool {
+    guard let mine = current, let record = try? store.record(id: mine.recordID),
+      record.state == .ready || record.state == .delivered, DictationClaim(record) != mine
+    else { return false }
+    current = nil
+    return true
   }
 
   /// The dictation this process is making now.
@@ -308,10 +327,11 @@ public actor DictationJournal {
       mayFindMoreLater: !unfinished.allSatisfy { store.isAbandoned($0) })
   }
 
-  /// Makes a recording someone left this process's own. Nil when it is gone, empty, or still
-  /// somebody else's.
+  /// Makes a recording someone left this process's own. Nil when it is gone, empty, still
+  /// somebody else's, or has its words by now.
   func takeUp(_ id: UUID) -> Recording? {
-    guard let found = try? store.record(id: id), let claim = try? store.claim(id: id, owner: owner),
+    guard let found = try? store.record(id: id),
+      let claim = try? store.claim(id: id, owner: owner, onlyWithoutWords: true),
       let audio = try? store.audio(id: id)
     else { return nil }
     current = claim

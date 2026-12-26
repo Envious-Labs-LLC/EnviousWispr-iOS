@@ -126,7 +126,7 @@ struct DictationHistoryTests {
       #expect(readyItem.hasSavedAudio == true)
       #expect(readyItem.audioExpiresAt == nil)
       #expect(readyItem.displayText == "Meeting at Café.")
-      #expect(readyItem.canRetryTranscription == true)
+      #expect(readyItem.canRetryTranscription == false)
       #expect(readyItem.canReprocessText == true)
 
       let failedWithAudio = try #require(items.first { $0.id == failedWithAudioClaim.recordID })
@@ -196,6 +196,16 @@ struct DictationHistoryTests {
       expectHistoryError(.invalidState(recordID: deliveredClaim.recordID, state: .delivered)) {
         _ = try history.beginAudioRetry(id: deliveredClaim.recordID)
       }
+
+      // A record with words throws .invalidState, and stays with whoever offers them.
+      let readyClaim = try store.begin(owner: kbOwner, language: "en")
+      try store.appendAudio(makeEvenPCM(byte: 0x4A, byteCount: 16), claim: readyClaim)
+      try store.finishCapture(claim: readyClaim)
+      try store.saveText(raw: "r", final: "f", claim: readyClaim)
+      expectHistoryError(.invalidState(recordID: readyClaim.recordID, state: .ready)) {
+        _ = try history.beginAudioRetry(id: readyClaim.recordID)
+      }
+      try store.finishDelivery(claim: readyClaim)
 
       // Fresh active recording throws .activeRecordLockedByAnotherOwner.
       let activeClaim = try store.begin(owner: kbOwner, language: "en")

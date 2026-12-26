@@ -322,6 +322,28 @@ struct DictationStoreLifecycleTests {
     }
   }
 
+  @Test("A recording to transcribe is handed over only while it has no words")
+  func claimOnlyWithoutWords() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let store = DictationStore(rootURL: rootURL)
+      let app = DictationOwner(kind: .app, instanceID: "app-1")
+      let keyboard = DictationOwner(kind: .keyboard, instanceID: "keyboard-1")
+      let first = try store.begin(owner: app, language: "en")
+      try store.finishCapture(claim: first)
+      try store.fail(reason: "no words", claim: first)
+
+      let second = try store.claim(id: first.recordID, owner: keyboard, onlyWithoutWords: true)
+      try store.saveText(raw: "r", final: "f", claim: second)
+      expectStoreError(
+        .invalidStateTransition(
+          recordID: first.recordID, from: .ready, operation: "claim(onlyWithoutWords: true)")
+      ) {
+        _ = try store.claim(id: first.recordID, owner: app, onlyWithoutWords: true)
+      }
+      try store.finishDelivery(claim: second)
+    }
+  }
+
   @Test("Invalid state transitions and unknown record IDs fail cleanly")
   func invalidStateTransitionsAndMissingRecords() throws {
     try withTemporaryStoreDirectory { rootURL in

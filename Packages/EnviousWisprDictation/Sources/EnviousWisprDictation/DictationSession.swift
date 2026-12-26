@@ -386,6 +386,13 @@ import Observation
       mustLookAgain = true
       return false
     }
+    if case .failed = phase, unfinishedAudio != nil {
+      let current = run
+      if await journal.letGoOfWrittenRecording(), current == run {
+        unfinishedAudio = nil
+        phase = .idle
+      }
+    }
     var found: DictationJournal.Leftovers
     var before: [WaitingText]
     repeat {

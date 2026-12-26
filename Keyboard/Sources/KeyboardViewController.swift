@@ -66,6 +66,7 @@ final class KeyboardViewController: UIInputViewController {
       dictation.touched(self)
     }
     keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
+    strip.level = { [dictation] in dictation.session?.level ?? 0 }
     strip.onClose = { [weak self] in self?.closeStrip() }
     strip.onLanguage = { [weak self] in
       guard let self else { return }

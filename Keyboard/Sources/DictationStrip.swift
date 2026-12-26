@@ -14,13 +14,21 @@ final class DictationStrip: UIView {
     var language: LanguageSwitch?
     /// False for what VoiceOver has been told already.
     var isSpoken = true
+    /// The lips beside the message: only for this keyboard's own recording and its words.
+    var lips: LipsView.Mood?
   }
 
   var onClose: (() -> Void)?
   var onInsert: (() -> Void)?
   var onLanguage: (() -> Void)?
+  /// What the lips move with while it listens.
+  var level: @MainActor () -> Float {
+    get { middle.lips.level }
+    set { middle.lips.level = newValue }
+  }
 
-  private let status = UILabel()
+  private let middle = Middle()
+  private var status: UILabel { middle.words }
   private let language = UIButton(configuration: .gray())
   private let close = UIButton(configuration: .plain())
   private let insert = UIButton(configuration: .filled())
@@ -29,7 +37,6 @@ final class DictationStrip: UIView {
     super.init(frame: .zero)
     // As high as the suggestions it stands in for, so its text cannot grow, like the letters below.
     maximumContentSizeCategory = .large
-    status.font = .systemFont(ofSize: 15, weight: .medium)
     status.textColor = .label
     status.textAlignment = .center
     status.numberOfLines = 2
@@ -64,19 +71,18 @@ final class DictationStrip: UIView {
     language.isHidden = true
     language.addAction(UIAction { [weak self] _ in self?.onLanguage?() }, for: .touchUpInside)
 
-    let row = UIStackView(arrangedSubviews: [close, status, language, insert])
+    let row = UIStackView(arrangedSubviews: [close, middle, language, insert])
     row.alignment = .center
     row.spacing = 4
     row.frame = bounds
     row.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(row)
-    // The message gets all the width the buttons leave.
-    status.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
     // The strip has no width until the keyboard is laid out.
     let width = close.widthAnchor.constraint(equalToConstant: 44)
     width.priority = .required - 1
     width.isActive = true
     for size in [
+      middle.heightAnchor.constraint(equalTo: row.heightAnchor),
       language.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
       language.heightAnchor.constraint(equalTo: row.heightAnchor),
     ] {
@@ -89,12 +95,16 @@ final class DictationStrip: UIView {
 
   /// Nil while the strip is away, so that a message which comes back is read again.
   func show(_ state: State?) {
+    let reducingMotion = UIAccessibility.isReduceMotionEnabled
+    middle.mood = state?.lips
+    middle.lips.show(state?.lips ?? .still, reducingMotion: reducingMotion)
     guard let state else {
       status.text = nil
       return
     }
     if status.text != state.message {
       status.text = state.message
+      middle.setNeedsLayout()
       // Nobody using VoiceOver would otherwise know. Never while recording: it would be heard.
       if !state.isBusy, state.isSpoken { UIAccessibility.announce(state.message) }
     }
@@ -108,6 +118,63 @@ final class DictationStrip: UIView {
       language.configuration?.title = choice.title
       language.accessibilityLabel = choice.spokenName
     }
+  }
+}
+
+/// The lips and the message, side by side in the middle of what the buttons leave.
+private final class Middle: UIView {
+  let lips = LipsView()
+  let words = UILabel()
+  var mood: LipsView.Mood? { didSet { if mood != oldValue { setNeedsLayout() } } }
+
+  private static let plain = UIFont.systemFont(ofSize: 15, weight: .medium)
+  private static let small = UIFont.systemFont(ofSize: 12, weight: .medium)
+  private static let gap: CGFloat = 8
+
+  init() {
+    super.init(frame: .zero)
+    words.font = Self.plain
+    addSubview(lips)
+    addSubview(words)
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let text = (words.text ?? "") as NSString
+    let oneLine = text.size(withAttributes: [.font: Self.plain]).width.rounded(.up)
+    var lipsSize = CGSize.zero
+    var font = Self.plain
+    switch mood {
+    case .listening, .writing:
+      // They narrow before the words wrap, and never leave. Lower than usual: an open mouth
+      // reaches well above and below its frame.
+      lipsSize = CGSize(
+        width: min(max(bounds.width - Self.gap - oneLine, 44), 76),
+        height: min(22, bounds.height / 1.9))
+      if oneLine > bounds.width - Self.gap - lipsSize.width { font = Self.small }
+    case .still where oneLine <= bounds.width - Self.gap - 35:
+      // Beside words that wait they give way first.
+      lipsSize = CGSize(width: 35, height: min(24, bounds.height))
+    case .still, .closed, nil:
+      break
+    }
+    words.font = font
+    lips.isHidden = lipsSize == .zero
+    let taken = lips.isHidden ? 0 : lipsSize.width + Self.gap
+    let room = max(bounds.width - taken, 0)
+    let fitted = words.sizeThatFits(CGSize(width: room, height: bounds.height))
+    let size = CGSize(
+      width: min(fitted.width.rounded(.up), room),
+      height: min(fitted.height.rounded(.up), bounds.height))
+    let left = (bounds.width - taken - size.width) / 2
+    lips.frame = CGRect(
+      x: left, y: (bounds.height - lipsSize.height) / 2, width: lipsSize.width,
+      height: lipsSize.height)
+    words.frame = CGRect(
+      x: left + taken, y: (bounds.height - size.height) / 2, width: size.width,
+      height: size.height)
   }
 }
 
@@ -137,7 +204,8 @@ extension DictationStrip.State {
     switch phase {
     case .idle where hasWaitingText:
       self.init(
-        message: limited(String(localized: "Your words are ready")), offersInsert: true)
+        message: limited(String(localized: "Your words are ready")), offersInsert: true,
+        lips: .still)
     case .idle:
       if let polishProblem {
         // Both do not fit, so the limit takes the place of why polish failed.
@@ -155,11 +223,11 @@ extension DictationStrip.State {
     case .listening:
       self.init(
         message: timeLimit == .near ? LimitWording.near : String(localized: "Listening"),
-        isBusy: true)
+        isBusy: true, lips: .listening)
     case .transcribing:
-      self.init(message: limited(String(localized: "Writing")), isBusy: true)
+      self.init(message: limited(String(localized: "Writing")), isBusy: true, lips: .writing)
     case .polishing:
-      self.init(message: limited(String(localized: "Polishing")), isBusy: true)
+      self.init(message: limited(String(localized: "Polishing")), isBusy: true, lips: .writing)
     case .failed(let problem):
       self.init(message: limited(Self.message(for: problem)), offersInsert: hasWaitingText)
     }

@@ -20,10 +20,31 @@ struct FieldWatchTests {
   }
 
   /// On screen in `reading` from second 0.
-  private static func watching(_ reading: FieldReading = reading()) -> FieldWatch {
+  private static func onScreen(_ reading: FieldReading = reading()) -> FieldWatch {
     var watch = FieldWatch()
     watch.appeared(reading, at: at(0))
     return watch
+  }
+
+  /// The same, once iOS has answered `answer` as a dictation began at second 5.
+  private static func watching(
+    _ reading: FieldReading = reading(), answer: FieldReading? = nil
+  ) -> FieldWatch {
+    var watch = onScreen(reading)
+    _ = watch.askAtStart(of: at(5))
+    watch.changed(answer ?? reading, isOwnEcho: false, at: at(5))
+    _ = watch.answeredAtStart(of: at(5))
+    return watch
+  }
+
+  /// What iOS's `answer` at the start of a dictation asks of the keyboard.
+  private static func start(
+    of reading: FieldReading = reading(), answer: FieldReading
+  ) -> StartVerdict {
+    var watch = onScreen(reading)
+    _ = watch.askAtStart(of: at(5))
+    watch.changed(answer, isOwnEcho: false, at: at(5))
+    return watch.answeredAtStart(of: at(5))
   }
 
   /// What happens to the words of a dictation that began at second 5 when iOS answers `reports`.
@@ -43,8 +64,98 @@ struct FieldWatchTests {
   @Test func holdsBackWhenTheDictationBeganBeforeTheKeyboardCameUp() {
     var watch = FieldWatch()
     watch.appeared(Self.reading(), at: Self.at(10))
-    let asked = watch.ask(startedAt: Self.at(5))
+    let asked = watch.askAtStart(of: Self.at(5))
     #expect(!asked)
+    #expect(!watch.mayAsk(startedAt: Self.at(5)))
+  }
+
+  @Test func holdsBackWithoutAnAnswerAtTheStart() {
+    var watch = Self.onScreen()
+    let asked = watch.askAtStart(of: Self.at(5))
+    #expect(asked)
+    let verdict = watch.answeredAtStart(of: Self.at(5))
+    #expect(verdict == .done)
+    #expect(!watch.mayAsk(startedAt: Self.at(5)))
+  }
+
+  @Test func holdsBackWhenTheWordsComeBeforeTheAnswerAtTheStart() {
+    var watch = Self.onScreen()
+    let asked = watch.askAtStart(of: Self.at(5))
+    #expect(asked)
+    let again = watch.ask(startedAt: Self.at(5))
+    #expect(!again)
+  }
+
+  // What was typed since iOS last reported, or a box touched on a web page, is not heard of until
+  // iOS is asked, so its answer at the start replaces what the keyboard believed.
+  @Test(
+    arguments: [
+      reading(before: "Hi there "), reading(before: ""), reading(field: UUID()),
+      reading(keyboardType: 7),
+    ])
+  func takesTheAnswerAtTheStartForTheBox(answer: FieldReading) {
+    let watch = Self.watching(Self.reading(), answer: answer)
+    #expect(Self.verdict(of: [answer], from: watch) == .type)
+    #expect(Self.verdict(of: [Self.reading()], from: watch) == .hold)
+  }
+
+  @Test(
+    arguments: [
+      reading(hasSelection: true), reading(isPrivate: true), reading(field: nil),
+    ])
+  func holdsBackFromWhatIOSAnswersAtTheStart(answer: FieldReading) {
+    let watch = Self.watching(Self.reading(), answer: answer)
+    #expect(Self.verdict(of: [answer], from: watch) == .hold)
+  }
+
+  @Test func movesBackWhenAskingAtTheStartWentIntoTheText() {
+    let answer = Self.reading(before: "Hi t", after: "here")
+    #expect(Self.start(answer: answer) == .stepBack)
+    let watch = Self.watching(answer: answer)
+    #expect(!watch.mayAsk(startedAt: Self.at(5)))
+  }
+
+  @Test func stepsBackFromTheNextLineAtTheStartAndAsksAgain() {
+    var watch = Self.onScreen()
+    let asked = watch.askAtStart(of: Self.at(5))
+    #expect(asked)
+    watch.changed(
+      Self.reading(before: "Hi \n", after: "next line"), isOwnEcho: false, at: Self.at(5))
+    let verdict = watch.answeredAtStart(of: Self.at(5))
+    #expect(verdict == .stepBackAndAsk)
+    let again = watch.askAtStart(of: Self.at(5))
+    #expect(again)
+    watch.changed(Self.reading(), isOwnEcho: false, at: Self.at(5))
+    let second = watch.answeredAtStart(of: Self.at(5))
+    #expect(second == .done)
+    #expect(watch.mayAsk(startedAt: Self.at(5)))
+  }
+
+  @Test func asksOnceAtTheStartOfADictation() {
+    var watch = Self.watching()
+    let again = watch.askAtStart(of: Self.at(5))
+    #expect(!again)
+  }
+
+  @Test func theNextDictationIsAskedAboutAfresh() {
+    var watch = Self.watching()
+    #expect(!watch.mayAsk(startedAt: Self.at(20)))
+    let asked = watch.askAtStart(of: Self.at(20))
+    #expect(asked)
+  }
+
+  @Test func aKeyTouchedAfterTheStartHoldsTheWords() {
+    var watch = Self.watching()
+    watch.touched(Self.reading(), at: Self.at(6))
+    #expect(!watch.mayAsk(startedAt: Self.at(5)))
+    let asked = watch.askAtStart(of: Self.at(5))
+    #expect(!asked)
+  }
+
+  @Test func newTextEchoedBackAfterTheStartHoldsTheWords() {
+    var watch = Self.watching()
+    watch.changed(Self.reading(before: "Hi a"), isOwnEcho: true, at: Self.at(6))
+    #expect(!watch.mayAsk(startedAt: Self.at(5)))
   }
 
   @Test func holdsBackWithoutAnAnswer() {
@@ -86,8 +197,8 @@ struct FieldWatchTests {
       reading(isPrivate: true),
     ])
   func neverAsksFrom(marked: FieldReading) {
-    var watch = Self.watching(marked)
-    let asked = watch.ask(startedAt: Self.at(5))
+    var watch = Self.onScreen(marked)
+    let asked = watch.askAtStart(of: Self.at(5))
     #expect(!asked)
   }
 
@@ -121,16 +232,17 @@ struct FieldWatchTests {
   }
 
   @Test func aTouchedKeyMakesTheWordsNoLongerDue() {
-    var watch = Self.watching()
+    var watch = Self.onScreen()
     watch.touched(Self.reading(), at: Self.at(6))
     #expect(!watch.isWatching(since: Self.at(5)))
     #expect(watch.isWatching(since: Self.at(7)))
   }
 
-  @Test func aReportWithNothingNewKeepsTheTime() {
+  @Test func aReportWithNothingNewKeepsTheTimeAndTheAnswer() {
     var watch = Self.watching()
     watch.changed(Self.reading(), isOwnEcho: false, at: Self.at(6))
     #expect(watch.isWatching(since: Self.at(5)))
+    #expect(watch.mayAsk(startedAt: Self.at(5)))
   }
 
   @Test(arguments: [reading(before: "Hi"), reading(before: "Hello "), reading(field: UUID())])
@@ -142,9 +254,14 @@ struct FieldWatchTests {
   }
 
   @Test func ourOwnEchoKeepsTheTimeAndTakesTheNewText() {
-    var watch = Self.watching()
-    watch.changed(Self.reading(before: "Hi a"), isOwnEcho: true, at: Self.at(6))
-    #expect(Self.verdict(of: [Self.reading(before: "Hi a")], from: watch) == .type)
+    var watch = Self.onScreen()
+    watch.changed(Self.reading(before: "Hi a"), isOwnEcho: true, at: Self.at(1))
+    #expect(watch.isWatching(since: Self.at(1)))
+    _ = watch.askAtStart(of: Self.at(5))
+    watch.changed(Self.reading(before: "Hi a"), isOwnEcho: false, at: Self.at(5))
+    let verdict = watch.answeredAtStart(of: Self.at(5))
+    #expect(verdict == .done)
+    #expect(watch.mayAsk(startedAt: Self.at(5)))
   }
 
   @Test func anEchoFromAnotherBoxStartsAgain() {

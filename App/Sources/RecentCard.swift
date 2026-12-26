@@ -47,11 +47,11 @@ struct RecentCard: View {
         VStack(alignment: .leading, spacing: 3) {
           Text(verbatim: item.displayText)
             .lineLimit(textSize.isAccessibilitySize ? 4 : 2)
-            .multilineTextAlignment(.leading)
           Text(item.moment)
             .font(.footnote)
             .foregroundStyle(Color(Palette.secondaryText))
         }
+        .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
       }

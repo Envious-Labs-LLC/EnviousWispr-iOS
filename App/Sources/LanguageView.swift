@@ -23,7 +23,7 @@ struct LanguageStep: View {
           .buttonStyle(.borderedProminent)
           .foregroundStyle(Color(Palette.onAccent))
       case .download:
-        Text("Apple's speech files for \(name) need to download once.")
+        Text("Apple's speech files for \(name) need to download once. Best on Wi-Fi.")
         button("Download")
       case .downloading(let progress):
         ProgressView(value: progress) { Text("Downloading from Apple") }
@@ -64,7 +64,7 @@ struct LanguageView: View {
         Text("You speak").quiet()
       } footer: {
         Text(
-          "Tap a language to dictate in it. Up to 3. Swipe to remove one. Apple's speech files download once for each language. Typing and autocorrect stay in English."
+          "Tap a language to dictate in it. Up to 3. Swipe to remove one. Apple's speech files download once for each language, best on Wi-Fi. Typing and autocorrect stay in English."
         )
         .quiet()
       }
@@ -120,13 +120,20 @@ private struct AddLanguageView: View {
   @State private var isShown = false
 
   var body: some View {
-    List(found, id: \.bcp47) { locale in
-      Button {
-        add(locale)
-      } label: {
-        row(locale)
+    List {
+      Section {
+        ForEach(found, id: \.bcp47) { locale in
+          Button {
+            add(locale)
+          } label: {
+            row(locale)
+          }
+        }
+        .listRowBackground(Color(Palette.surface))
+      } header: {
+        // A tap on a language here downloads it at once.
+        Text("Downloads are best on Wi-Fi.").quiet()
       }
-      .listRowBackground(Color(Palette.surface))
     }
     .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always))
     .autocorrectionDisabled()

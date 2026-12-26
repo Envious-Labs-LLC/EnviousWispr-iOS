@@ -10,7 +10,7 @@ public nonisolated struct TypingOptions: Equatable, Sendable {
 
   public init(
     autocorrects: Bool = true, capitalizes: Bool = true, typesPeriodOnDoubleSpace: Bool = true,
-    vibrates: Bool = true
+    vibrates: Bool = false
   ) {
     self.autocorrects = autocorrects
     self.capitalizes = capitalizes

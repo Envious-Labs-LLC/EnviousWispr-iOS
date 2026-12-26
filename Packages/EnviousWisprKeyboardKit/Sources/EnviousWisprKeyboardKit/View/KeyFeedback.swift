@@ -1,12 +1,13 @@
 import UIKit
 
 /// The keys' clicks and haptics. iOS plays a keyboard's haptics only with Full Access, so none are
-/// asked for without it, nor with the person's key vibration off. Clicks follow iOS Settings.
+/// asked for without it, nor with the person's key vibration off, as it starts. Clicks follow iOS
+/// Settings.
 @MainActor
 final class KeyFeedback {
   private let isAllowed: () -> Bool
   /// The person's choice on the app's Typing page.
-  var vibrates = true {
+  var vibrates = false {
     didSet { if !vibrates { tearDown() } }
   }
   private var playsHaptics: Bool { vibrates && isAllowed() }

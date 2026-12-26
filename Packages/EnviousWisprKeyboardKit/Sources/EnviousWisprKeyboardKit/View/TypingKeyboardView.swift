@@ -24,8 +24,8 @@ public final class TypingKeyboardView: UIView {
     }
   }
 
-  /// The microphone key was tapped, in any state. In the `ready` state this comes as the finger
-  /// goes down.
+  /// The microphone key was tapped, in any state but `working`, where it is off. In the `ready`
+  /// state this comes as the finger goes down.
   public var onMicrophoneTap: (() -> Void)?
 
   /// The finger that started dictation was held down and is gone now.
@@ -33,7 +33,10 @@ public final class TypingKeyboardView: UIView {
 
   public var microphoneState: MicrophoneKeyState {
     get { microphone.dictation }
-    set { microphone.dictation = newValue }
+    set {
+      microphone.dictation = newValue
+      plane.emojiIsEnabled = !microphone.isRecording
+    }
   }
 
   /// The keys changed the field's text. iOS does not reliably tell a keyboard about its own edits.

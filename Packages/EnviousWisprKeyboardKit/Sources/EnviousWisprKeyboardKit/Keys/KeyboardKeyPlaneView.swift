@@ -17,6 +17,15 @@ final class KeyboardKeyPlaneView: UIView {
     didSet { if returnStyle != oldValue { setNeedsDisplay() } }
   }
   var returnIsEnabled = true { didSet { if returnIsEnabled != oldValue { setNeedsDisplay() } } }
+  /// Off while the emoji panel cannot open: it would cover the only key that stops a recording.
+  var emojiIsEnabled = true {
+    didSet {
+      guard emojiIsEnabled != oldValue else { return }
+      setNeedsDisplay()
+      // VoiceOver may hold the key's element already.
+      if !keyElements.isEmpty { keyElements = refreshedKeyElements(keyElements) }
+    }
+  }
   /// A key just let go whose pop-up is still up: drawn held a moment longer, with it.
   var lingeringKind: KeyKind? { didSet { if lingeringKind != oldValue { invalidateChanges() } } }
   /// Called on every key going down, for clicks and haptics.
@@ -249,11 +258,17 @@ final class KeyboardKeyPlaneView: UIView {
           "globe", in: frame, color: palette.keyText, pointSize: isLandscape ? 16 : 19,
           yOffset: isLandscape ? 0 : -1)
       case .emoji:
-        let lit = pressed.contains(.emoji)
+        let lit = pressed.contains(.emoji) && emojiIsEnabled
         let fill = lit ? palette.functionHeldFill : palette.keyFill
         context.fillKeycap(frame, fill: fill, radius: radius)
         guard showGlyphs() else { continue }
+        // As one picture, so that its parts do not show through each other.
+        if !emojiIsEnabled {
+          context.setAlpha(glyphAlpha * Self.offFaceAlpha)
+          context.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
         drawEmojiFace(in: frame, diameter: isLandscape ? 18 : 19, context: context, keyFill: fill)
+        if !emojiIsEnabled { context.endTransparencyLayer() }
       }
     }
   }
@@ -446,6 +461,7 @@ final class KeyboardKeyPlaneView: UIView {
   }
 
   private static let emojiFace = EmojiFacePaths()
+  private static let offFaceAlpha: CGFloat = 0.3
 
   private func drawEmojiFace(
     in frame: CGRect, diameter: CGFloat, context: CGContext, keyFill: UIColor
@@ -756,6 +772,13 @@ final class KeyboardKeyPlaneView: UIView {
       // (a rollover's commit, autocorrect, suggestions) used to run before them and could
       // delay them by tens of milliseconds while typing fast.
       if let kind = engine.keyKind(at: sample.point) {
+        if isOff(kind) {
+          // What another finger still holds goes in as this one lands, which can bring the
+          // return key back.
+          engine.commitHeldRolloverTouches()
+          // A key that is off does nothing: no light, click or vibration.
+          if isOff(kind) { return }
+        }
         onKeyDown?(kind)
       }
       engine.touchBegan(id: id, at: sample.point)
@@ -772,6 +795,15 @@ final class KeyboardKeyPlaneView: UIView {
         if kind == .space { armTrackpadHold(for: id) }
       }
       swipe?.began(id: id, at: sample.point, time: sample.timestamp)
+    }
+  }
+
+  /// Drawn dimmed, and a press on it does nothing.
+  private func isOff(_ kind: KeyKind) -> Bool {
+    switch kind {
+    case .emoji: !emojiIsEnabled
+    case .returnKey: !returnIsEnabled
+    default: false
     }
   }
 

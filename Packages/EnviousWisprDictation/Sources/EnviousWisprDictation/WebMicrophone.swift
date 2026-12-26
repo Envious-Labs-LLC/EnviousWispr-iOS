@@ -130,14 +130,12 @@ import WebKit
           onEvent?(.failed("audio format"))
           return
         }
-        if !audio.isEmpty {
-          onEvent?(.audio(audio, level: Float(message["level"] as? Double ?? 0)))
-        }
+        if !audio.isEmpty { onEvent?(.audio(audio)) }
       case "stopped", "interrupted":
         isRecording = false
         isStopping = false
         if let rest = try? converter?.converter.convert(nil) {
-          onEvent?(.audio(SpeechAudio.data(from: rest), level: 0))
+          onEvent?(.audio(SpeechAudio.data(from: rest)))
         }
         onEvent?(kind == "stopped" ? .stopped : .interrupted)
       case "failed":

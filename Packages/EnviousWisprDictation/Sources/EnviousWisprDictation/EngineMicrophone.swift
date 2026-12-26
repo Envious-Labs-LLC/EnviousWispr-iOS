@@ -92,8 +92,8 @@ actor EngineRecorder {
     let block = AVAudioFrameCount(format.sampleRate / 10)
     engine.inputNode.installTap(onBus: 0, bufferSize: block, format: format) {
       [weak self, take] buffer, _ in
-      let (audio, level) = ear.hear(buffer)
-      self?.inOrder { if $0.take == take { $0.heard(audio, level: level) } }
+      let audio = ear.hear(buffer)
+      self?.inOrder { if $0.take == take { $0.heard(audio) } }
     }
     changes = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
@@ -104,8 +104,8 @@ actor EngineRecorder {
     try engine.start()
   }
 
-  private func heard(_ audio: Data, level: Float) {
-    if !audio.isEmpty { sink?.yield(.audio(audio, level: level)) }
+  private func heard(_ audio: Data) {
+    if !audio.isEmpty { sink?.yield(.audio(audio)) }
     if isStopping { close(with: .stopped) }
   }
 
@@ -156,7 +156,7 @@ actor EngineRecorder {
 
   private func handOverRest() {
     guard let rest = ear?.rest(), !rest.isEmpty else { return }
-    sink?.yield(.audio(rest, level: 0))
+    sink?.yield(.audio(rest))
   }
 
   private nonisolated func inOrder(_ work: @escaping @Sendable (isolated EngineRecorder) -> Void) {
@@ -178,13 +178,7 @@ final class Ear: @unchecked Sendable {
     self.converter = converter
   }
 
-  func hear(_ buffer: AVAudioPCMBuffer) -> (audio: Data, level: Float) {
-    let audio = convert(buffer)
-    let level = audio.withUnsafeBytes { bytes in
-      bytes.bindMemory(to: Int16.self).reduce(0) { max($0, abs(Float($1))) } / 32_768
-    }
-    return (audio, level)
-  }
+  func hear(_ buffer: AVAudioPCMBuffer) -> Data { convert(buffer) }
 
   /// What the converter still holds, once at the end.
   func rest() -> Data { convert(nil) }

@@ -36,6 +36,9 @@ final class HalfTypedWordTests: XCTestCase {
       let engine = try typing(word.typed, after: word.before).engine
       XCTAssertTrue(offered(engine).contains(word.wanted), "\(word.typed): \(offered(engine))")
     }
+    // Past six letters too.
+    let long = try typing("informat", after: "I need more ").engine
+    XCTAssertTrue(offered(long).contains("information"), "\(offered(long))")
     // A word of your own that starts the same keeps its place in front of the dictionary's.
     let own = try typing("tomor", after: "See you both ", ownWords: ["Tomorrowland"]).engine
     XCTAssertEqual(offered(own).last, "Tomorrowland", "\(offered(own))")

@@ -291,14 +291,12 @@ final class TypingKeyboardViewTests: XCTestCase {
 
   // MARK: The name on the space bar
 
-  /// As the keyboard comes up, as Apple's names its language there. A window without a scene, as
-  /// there is no app here; its own initializers are deprecated.
-  private func comingUp(_ view: TypingKeyboardView) -> UIWindow {
-    let window = (UIWindow.self as NSObject.Type).init() as! UIWindow
-    window.addSubview(view)
+  /// As the keyboard comes up, as Apple's names its language there. No window: GitHub runs these
+  /// on a Mac without an app, where none can be made. `appeared()` names the bar as joining a
+  /// window does.
+  private func comingUp(_ view: TypingKeyboardView) {
     view.layoutIfNeeded()
     view.appeared()
-    return window
   }
 
   private func shownName(in view: TypingKeyboardView) -> SpaceBarName? {
@@ -307,7 +305,7 @@ final class TypingKeyboardViewTests: XCTestCase {
 
   func testTheSpaceBarSaysWhichKeyboardThisIsUntilAKeyIsPressed() throws {
     let view = makeKeyboard(FixtureTextTarget())
-    let window = comingUp(view)
+    comingUp(view)
     let name = try XCTUnwrap(shownName(in: view))
     XCTAssertEqual(name.text, "EnviousWispr")
     XCTAssertEqual(name.frame, try XCTUnwrap(view.engine.layout.key(.space)).frame)
@@ -322,7 +320,6 @@ final class TypingKeyboardViewTests: XCTestCase {
     view.disappeared()
     view.appeared()
     XCTAssertNotNil(shownName(in: view))
-    withExtendedLifetime(window) {}
   }
 
   /// iPhone SE and the minis are 375 pt wide; with the globe and the emoji key beside it the bar is
@@ -335,7 +332,7 @@ final class TypingKeyboardViewTests: XCTestCase {
         target.keyboardType = type
         let view = makeKeyboard(target)
         view.frame.size.width = width
-        let window = comingUp(view)
+        comingUp(view)
         view.engine.showsGlobe = true
         view.plane.invalidateChanges()
         XCTAssertNotNil(view.engine.layout.key(.globe))
@@ -345,7 +342,6 @@ final class TypingKeyboardViewTests: XCTestCase {
           XCTAssertLessThanOrEqual(needed, space.width, "never cut off: \(width) \(type.rawValue)")
           XCTAssertGreaterThanOrEqual(name.font.pointSize, 12, "\(width) \(type.rawValue)")
         }
-        withExtendedLifetime(window) {}
       }
     }
     // A bar too narrow even for the smaller letters, and a page with no space bar.
@@ -355,9 +351,8 @@ final class TypingKeyboardViewTests: XCTestCase {
     let number = FixtureTextTarget()
     number.keyboardType = .numberPad
     let pad = makeKeyboard(number)
-    let window = comingUp(pad)
+    comingUp(pad)
     XCTAssertNil(shownName(in: pad))
-    withExtendedLifetime(window) {}
   }
 
   // MARK: Strip

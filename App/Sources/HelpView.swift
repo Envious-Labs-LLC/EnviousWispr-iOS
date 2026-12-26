@@ -132,7 +132,15 @@ struct HelpView: View {
   private var about: some View {
     Section {
       link("Source code", to: "https://github.com/Envious-Labs-LLC/EnviousWispr-iOS")
-      NavigationLink("Acknowledgements") { AcknowledgementsView() }
+      NavigationLink {
+        AcknowledgementsView()
+      } label: {
+        // One long word: it shrinks to stay whole.
+        Text("Acknowledgements")
+          .lineLimit(1)
+          .minimumScaleFactor(0.4)
+          .dynamicTypeSize(...DynamicTypeSize.accessibility4)
+      }
       Button {
         UIPasteboard.general.string = "EnviousWispr \(Self.version)"
         isCopied = true
@@ -158,7 +166,8 @@ struct HelpView: View {
           Spacer()
           Image(systemName: "chevron.right")
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(Color(Palette.secondaryText))
+            // As iOS draws the arrows of the rows above.
+            .foregroundStyle(Color(uiColor: .tertiaryLabel))
             .accessibilityHidden(true)
         }
       }
@@ -189,7 +198,10 @@ private struct HelpRow: View {
   var body: some View {
     HStack(spacing: CardSymbol.gap) {
       if CardSymbol.inset(in: textSize) > 0 { CardSymbol(name: symbol) }
-      Text(title).foregroundStyle(Color(Palette.text))
+      Text(title)
+        .foregroundStyle(Color(Palette.text))
+        // One size short of the largest, where a small iPhone would break "microphone".
+        .dynamicTypeSize(...DynamicTypeSize.accessibility4)
     }
     .frame(minHeight: 44)
   }

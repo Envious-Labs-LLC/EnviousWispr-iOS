@@ -58,11 +58,12 @@ import Observation
     await engine.polish(text, locale: locale)
   }
 
-  /// The person chose EG-1. A company chosen before goes on polishing until EG-1 is ready.
+  /// The person chose EG-1. A company chosen before goes on polishing until EG-1 is ready. Chosen
+  /// again while it is on, as to fetch a model that is gone, it stays on.
   public func choose() async {
     guard let settings else { return }
     filesChanged()
-    save(settings.provider, engine.isReady ? .on : .waiting)
+    if settings.onDevice != .on { save(settings.provider, engine.isReady ? .on : .waiting) }
     if files.readyFolder() == nil { await files.fetch() }
     await takeOver()
   }

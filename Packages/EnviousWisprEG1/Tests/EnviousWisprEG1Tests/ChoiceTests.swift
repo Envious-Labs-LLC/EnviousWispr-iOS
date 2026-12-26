@@ -160,6 +160,18 @@ private final class FakeEngine: EG1Running {
     #expect(phone.engine.preparations == 0)
   }
 
+  /// After a restore or an update the files are gone, and choosing EG-1 again fetches them. It was
+  /// on, so no company may have the words while they come.
+  @Test func choosingItAgainWhileOnNeverHandsTheCompanyTheWords() async throws {
+    let phone = try Phone()
+    phone.settings.save(provider: .claude, onDevice: .on)
+    let choice = phone.choice()
+    await choice.choose()
+    #expect(choice.choice == .on)
+    #expect(phone.settings.chosenModel == nil)
+    #expect(phone.files.fetches == 1)
+  }
+
   @Test func whenTheDownloadIsThereItIsPreparedAndTakesOver() async throws {
     let phone = try Phone()
     let choice = phone.choice()

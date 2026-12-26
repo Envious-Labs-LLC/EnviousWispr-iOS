@@ -33,6 +33,7 @@ let project = Project(
     // Run scripts/build-mnn.sh first: it builds the engine this package links.
     .local(path: "Packages/EnviousWisprEG1"),
     .local(path: "Packages/EnviousWisprKeyboardKit"),
+    .local(path: "Packages/EnviousWisprModels"),
   ],
   settings: .settings(base: settings),
   targets: [
@@ -65,6 +66,7 @@ let project = Project(
         .package(product: "EnviousWisprCore"),
         .package(product: "EnviousWisprDictation"),
         .package(product: "EnviousWisprEG1"),
+        .package(product: "EnviousWisprModels"),
       ],
       // The model's engine starts up when first used: none of it runs as the app launches. It is
       // built for Apple Silicon only, so the app has no Intel Simulator build.

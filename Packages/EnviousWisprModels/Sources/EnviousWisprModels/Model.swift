@@ -1,0 +1,78 @@
+import Foundation
+
+/// A model the app can download: its files, where they are, and what they need on the iPhone.
+public struct Model: Sendable, Equatable {
+  public struct File: Sendable, Equatable {
+    public let name: String
+    public let bytes: Int64
+    /// SHA-256 of the whole file, in lowercase hex.
+    public let sha256: String
+
+    public init(name: String, bytes: Int64, sha256: String) {
+      self.name = name
+      self.bytes = bytes
+      self.sha256 = sha256
+    }
+  }
+
+  /// The model's own folder under Application Support.
+  public let folder: String
+  /// Names the folder on the server and the finished folder on the iPhone. New files, new name.
+  public let revision: String
+  public let server: URL
+  public let files: [File]
+  /// What the engine writes beside the model when it first loads it.
+  public let workingCopyBytes: Int64
+  /// Left over, so that a download never fills the iPhone to the brim.
+  public let spareBytes: Int64
+
+  public init(
+    folder: String, revision: String, server: URL, files: [File], workingCopyBytes: Int64,
+    spareBytes: Int64
+  ) {
+    self.folder = folder
+    self.revision = revision
+    self.server = server
+    self.files = files
+    self.workingCopyBytes = workingCopyBytes
+    self.spareBytes = spareBytes
+  }
+
+  public var downloadBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
+  /// About what the model takes once it has run.
+  public var installedBytes: Int64 { downloadBytes + workingCopyBytes }
+
+  public func url(of file: File) -> URL {
+    server.appending(path: revision).appending(path: file.name)
+  }
+
+  /// Everything about this model lies here: the engine keeps its working copy in it too.
+  public var root: URL {
+    URL.applicationSupportDirectory.appending(path: "Models/\(folder)", directoryHint: .isDirectory)
+  }
+
+  /// EG-1 Micro, the same files the Android app downloads.
+  public static let eg1Micro = Model(
+    folder: "eg1-micro",
+    revision: "eg1-micro-1.0-g3d-mnn-b32",
+    server: URL(string: "https://models.enviouslabs.co/eg1")!,
+    files: [
+      File(
+        name: "config.json", bytes: 254,
+        sha256: "062163f9685988f05c5c56c7a5e5883b15027fff74cd3020614d06addca54e74"),
+      File(
+        name: "llm_config.json", bytes: 4138,
+        sha256: "849428542b980b4b031fd8861ecdb1c5af749e6fc74173a3bdc19f584a700340"),
+      File(
+        name: "llm.mnn", bytes: 2_603_920,
+        sha256: "1f11f3f9e8ff0cfd6f70b01a4eaa26cff3d243a24937a26652834a8fa5e588ab"),
+      File(
+        name: "llm.mnn.weight", bytes: 597_498_250,
+        sha256: "ac5614feae191a289706930c62775087954dff30f91b0e87b6f812b74251e6af"),
+      File(
+        name: "tokenizer.mtok", bytes: 7_337_120,
+        sha256: "bdf181ec543983404765394d682a25ecb95360172fa7e91b1a2573e0b632c34b"),
+    ],
+    workingCopyBytes: 700_000_000,
+    spareBytes: 100_000_000)
+}

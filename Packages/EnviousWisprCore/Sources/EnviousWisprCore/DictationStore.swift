@@ -14,6 +14,12 @@ public final class DictationStore: Sendable {
     now()
   }
 
+  /// Whether whoever wrote `record` has given no sign of life for too long. A sign from the future
+  /// means the clock was set back since, and says nothing of anyone being at work now.
+  public func isAbandoned(_ record: DictationRecord, at date: Date? = nil) -> Bool {
+    abs((date ?? now()).timeIntervalSince(record.heartbeatAt)) >= staleAfter
+  }
+
   public init(
     rootURL: URL,
     staleAfter: TimeInterval = 10,
@@ -409,14 +415,14 @@ public final class DictationStore: Sendable {
       case .ready, .failed, .delivered:
         break
       case .recording, .captured:
-        guard currentNow.timeIntervalSince(record.heartbeatAt) >= staleAfter else {
+        guard isAbandoned(record, at: currentNow) else {
           throw DictationStoreError.activeRecordLockedByAnotherOwner(
             recordID: record.id,
             currentState: record.state
           )
         }
       case .delivering:
-        guard currentNow.timeIntervalSince(record.heartbeatAt) >= staleAfter else {
+        guard isAbandoned(record, at: currentNow) else {
           throw DictationStoreError.activeRecordLockedByAnotherOwner(
             recordID: record.id,
             currentState: record.state
@@ -644,14 +650,14 @@ public final class DictationStore: Sendable {
       case .ready, .failed, .delivered:
         break
       case .recording, .captured:
-        guard currentNow.timeIntervalSince(record.heartbeatAt) >= staleAfter else {
+        guard isAbandoned(record, at: currentNow) else {
           throw DictationStoreError.activeRecordLockedByAnotherOwner(
             recordID: record.id,
             currentState: record.state
           )
         }
       case .delivering:
-        guard currentNow.timeIntervalSince(record.heartbeatAt) >= staleAfter else {
+        guard isAbandoned(record, at: currentNow) else {
           throw DictationStoreError.activeRecordLockedByAnotherOwner(
             recordID: record.id,
             currentState: record.state
@@ -720,9 +726,7 @@ public final class DictationStore: Sendable {
 
             switch record.state {
             case .recording, .captured, .delivering:
-              if currentNow.timeIntervalSince(record.heartbeatAt) < staleAfter {
-                return false
-              }
+              if !isAbandoned(record, at: currentNow) { return false }
             case .ready, .failed, .delivered:
               break
             }

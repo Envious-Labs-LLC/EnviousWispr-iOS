@@ -260,7 +260,7 @@ public actor DictationJournal {
     let records = (try? store.records()) ?? []
     let live = records.first {
       $0.owner.kind == kind && ($0.state == .recording || $0.state == .captured)
-        && !isAbandoned($0)
+        && !store.isAbandoned($0)
     }
     return live.map {
       LiveDictation(id: $0.id, startedAt: $0.createdAt, isRecording: $0.state == .recording)
@@ -302,15 +302,10 @@ public actor DictationJournal {
 
     let unfinished = records.filter { $0.state == .recording || $0.state == .captured }
     let failed = records.last { $0.state == .failed && $0.failureReason != Self.setAside }
-    let recording = unfinished.first(where: isAbandoned) ?? failed
+    let recording = unfinished.first { store.isAbandoned($0) } ?? failed
     return Leftovers(
       texts: texts, recording: recording?.id,
-      mayFindMoreLater: !unfinished.allSatisfy(isAbandoned))
-  }
-
-  /// Whoever was making it has given no sign of life for too long.
-  private func isAbandoned(_ record: DictationRecord) -> Bool {
-    Date().timeIntervalSince(record.heartbeatAt) >= staleAfter
+      mayFindMoreLater: !unfinished.allSatisfy { store.isAbandoned($0) })
   }
 
   /// Makes a recording someone left this process's own. Nil when it is gone, empty, or still

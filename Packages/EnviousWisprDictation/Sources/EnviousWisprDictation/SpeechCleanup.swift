@@ -28,6 +28,10 @@ public struct SpeechCleanup: Sendable {
   }
 
   @concurrent func clean(_ heard: String, locale: Locale) async -> Transcript {
+    // Apple's engine writes speech in a language it was not asked for as ", , , ,": no words.
+    guard heard.contains(where: { $0.isLetter || $0.isNumber }) else {
+      return Transcript(heard: heard, text: "")
+    }
     let words = ownWords()
     // The engine punctuates by itself. Turning the word "period" into a mark would also change
     // "the grace period".

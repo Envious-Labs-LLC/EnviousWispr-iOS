@@ -1103,13 +1103,12 @@ final class KeyCalloutView: UIView {
   var palette = KeyboardPalette(isDark: false)
   private var balloon: KeyBalloon?
   private var label = ""
+  private lazy var canvas = PopUpCanvas { [weak self] in self?.drawBubble() }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    isOpaque = false
-    backgroundColor = .clear
     isUserInteractionEnabled = false
-    contentMode = .redraw
+    addSubview(canvas)
   }
 
   @available(*, unavailable)
@@ -1124,7 +1123,12 @@ final class KeyCalloutView: UIView {
     self.balloon = balloon
     self.label = label
     labelStyle = style
-    setNeedsDisplay()
+    canvas.show(balloon?.bubble)
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    canvas.show(balloon?.bubble)
   }
 
   /// How long the pop-up stays after the finger lifts, as Apple's does.
@@ -1149,7 +1153,7 @@ final class KeyCalloutView: UIView {
   /// own font scaled the same way.
   private(set) var labelStyle = KeyCalloutView.letterStyle
 
-  override func draw(_ rect: CGRect) {
+  private func drawBubble() {
     guard let balloon, let context = UIGraphicsGetCurrentContext() else { return }
     let path = Self.path(for: balloon)
     context.saveGState()

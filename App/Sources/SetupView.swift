@@ -62,7 +62,7 @@ struct SetupView: View {
           .font(.title2.weight(.semibold))
         step(
           "Microphone", isDone: microphone == .granted,
-          detail: "Your audio is turned into text on this iPhone and never leaves it.",
+          detail: "Your audio is turned into text on this iPhone and is never sent anywhere.",
           action: microphone == .denied ? "Open Settings" : "Allow",
           perform: allowMicrophone)
         step(
@@ -94,9 +94,10 @@ struct SetupView: View {
             "Choose how your words are written, with or without your own OpenAI, Gemini or Claude key."
           )
         ) { PolishView() }
-        NavigationLink("Acknowledgements") { AcknowledgementsView() }
-          .font(.footnote)
-          .foregroundStyle(Color(Palette.accent))
+        page(
+          "Help and privacy",
+          detail: Text("What to do when something goes wrong, and what happens to your words.")
+        ) { HelpView() }
       }
       .scrollTargetLayout()
       .padding(20)

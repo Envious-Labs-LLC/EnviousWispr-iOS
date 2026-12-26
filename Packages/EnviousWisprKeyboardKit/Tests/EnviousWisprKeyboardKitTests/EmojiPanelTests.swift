@@ -64,6 +64,54 @@ final class EmojiPanelTests: XCTestCase {
       file: file, line: line)
   }
 
+  /// The search leaves the grid where it was: its first column stood a few points past the edge.
+  func testTheGridStandsWhereItWasAfterASearch() throws {
+    let view = TypingKeyboardView.upright(FixtureTextTarget())
+    view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+    view.openEmoji()
+    let grid = try XCTUnwrap(
+      view.emojiPanel?.subviews.compactMap { $0 as? UICollectionView }.first)
+    let maxX = grid.contentSize.width - grid.bounds.width
+    XCTAssertGreaterThan(maxX, 700)
+    for x in [0, 700] as [CGFloat] {
+      grid.contentOffset.x = x
+      view.openEmoji(search: "dog")
+      view.endEmojiSearch()
+      // iOS takes the search's room away a moment later.
+      view.layoutIfNeeded()
+      grid.layoutIfNeeded()
+      view.frame.size.height = view.preferredHeight
+      view.layoutIfNeeded()
+      grid.layoutIfNeeded()
+      XCTAssertEqual(grid.contentOffset.x, x, accuracy: 0.5)
+      let headers = grid.visibleSupplementaryViews(
+        ofKind: UICollectionView.elementKindSectionHeader
+      ).compactMap { $0 as? EmojiSectionHeader }
+      let first = try XCTUnwrap(headers.min { $0.frame.minX < $1.frame.minX })
+      XCTAssertGreaterThanOrEqual(first.frame.minX + first.shift, x, "its name is in view")
+    }
+  }
+
+  /// Frequently used fills the landscape grid's three rows, the phone turned before the panel
+  /// opens or during a search.
+  func testFrequentlyUsedFillsTheRowsOfATurnedPhone() throws {
+    for turnsInSearch in [false, true] {
+      let view = TypingKeyboardView.upright(FixtureTextTarget())
+      view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+      view.layoutIfNeeded()
+      if turnsInSearch { view.openEmoji(search: "dog") }
+      view.traitOverrides.verticalSizeClass = .compact
+      view.updateTraitsIfNeeded()
+      view.frame = CGRect(x: 0, y: 0, width: 874, height: view.preferredHeight)
+      view.layoutIfNeeded()
+      if turnsInSearch { view.endEmojiSearch() } else { view.openEmoji() }
+      view.layoutIfNeeded()
+      let panel = try XCTUnwrap(view.emojiPanel)
+      XCTAssertEqual(panel.gridRows, 3)
+      XCTAssertEqual(panel.sections[0].entries.count, 24, "in a search: \(turnsInSearch)")
+    }
+  }
+
   func testDefaultGlyphRendererBoundsAndPurge() throws {
     let library = try XCTUnwrap(EmojiLibrary.bundled())
     let renderer = EmojiGlyphRenderer()
@@ -111,53 +159,5 @@ final class EmojiPanelTests: XCTestCase {
     XCTAssertFalse(panel.isHidden)
     XCTAssertTrue(view.plane.isHidden)
     XCTAssertTrue(grid.visibleCells.contains { ($0 as? EmojiCell)?.emoji != nil })
-  }
-
-  /// The search leaves the grid where it was: its first column stood a few points past the edge.
-  func testTheGridStandsWhereItWasAfterASearch() throws {
-    let view = TypingKeyboardView.upright(FixtureTextTarget())
-    view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
-    view.openEmoji()
-    let grid = try XCTUnwrap(
-      view.emojiPanel?.subviews.compactMap { $0 as? UICollectionView }.first)
-    let maxX = grid.contentSize.width - grid.bounds.width
-    XCTAssertGreaterThan(maxX, 700)
-    for x in [0, 700] as [CGFloat] {
-      grid.contentOffset.x = x
-      view.openEmoji(search: "dog")
-      view.endEmojiSearch()
-      // iOS takes the search's room away a moment later.
-      view.layoutIfNeeded()
-      grid.layoutIfNeeded()
-      view.frame.size.height = view.preferredHeight
-      view.layoutIfNeeded()
-      grid.layoutIfNeeded()
-      XCTAssertEqual(grid.contentOffset.x, x, accuracy: 0.5)
-      let headers = grid.visibleSupplementaryViews(
-        ofKind: UICollectionView.elementKindSectionHeader
-      ).compactMap { $0 as? EmojiSectionHeader }
-      let first = try XCTUnwrap(headers.min { $0.frame.minX < $1.frame.minX })
-      XCTAssertGreaterThanOrEqual(first.frame.minX + first.shift, x, "its name is in view")
-    }
-  }
-
-  /// Frequently used fills the landscape grid's three rows, the phone turned before the panel
-  /// opens or during a search.
-  func testFrequentlyUsedFillsTheRowsOfATurnedPhone() throws {
-    for turnsInSearch in [false, true] {
-      let view = TypingKeyboardView.upright(FixtureTextTarget())
-      view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
-      view.layoutIfNeeded()
-      if turnsInSearch { view.openEmoji(search: "dog") }
-      view.traitOverrides.verticalSizeClass = .compact
-      view.updateTraitsIfNeeded()
-      view.frame = CGRect(x: 0, y: 0, width: 874, height: view.preferredHeight)
-      view.layoutIfNeeded()
-      if turnsInSearch { view.endEmojiSearch() } else { view.openEmoji() }
-      view.layoutIfNeeded()
-      let panel = try XCTUnwrap(view.emojiPanel)
-      XCTAssertEqual(panel.gridRows, 3)
-      XCTAssertEqual(panel.sections[0].entries.count, 24, "in a search: \(turnsInSearch)")
-    }
   }
 }

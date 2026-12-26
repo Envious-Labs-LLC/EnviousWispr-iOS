@@ -20,6 +20,7 @@ package enum FillerRemoval {
     "no": ["er"],
     "pt": ["um"],
     "sv": ["er"],
+    "tr": ["er"],
     "sl": ["um"],
     "hr": ["um"],
     "is": ["er", "um"],

@@ -164,6 +164,17 @@ struct TextCleanupTests {
     #expect(bothOff.clean("um twenty three comma") == "um twenty three comma")
   }
 
+  @Test(
+    "A word that is a hesitation only in other languages stays, in the names Apple gives them",
+    arguments: [
+      ("tr_TR", "Er ya da geç gelecek."), ("nb_NO", "Dette er en god idé."),
+      ("nl_NL", "Er is een probleem."), ("pt_BR", "Eu tenho um livro."),
+    ])
+  func wordsOfOtherLanguagesStay(language: String, sentence: String) {
+    let cleanup = TextCleanup(options: TextCleanupOptions(language: language))
+    #expect(cleanup.clean(sentence) == sentence)
+  }
+
   // MARK: - 3. Custom Dictionary Word Matching (WordCorrector)
 
   @Test(

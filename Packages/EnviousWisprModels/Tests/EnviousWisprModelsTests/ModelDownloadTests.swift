@@ -74,7 +74,10 @@ import Testing
     let phone = try await Phone()
     phone.server.hold(Phone.big, after: Phone.part)
     await phone.download.start()
-    try await phone.download.reaches("part of the big file") { $0.received >= Phone.part }
+    // Every other file too, so that nothing is left for this downloader when the next one opens.
+    let others = phone.files.filter { $0.key != Phone.big }.reduce(0) { $0 + $1.value.count }
+    let all = Int64(Phone.part + others)
+    try await phone.download.reaches("all but the rest of the big file") { $0.received >= all }
     await phone.download.pause()
 
     let later = phone.launchedAgain()
@@ -157,7 +160,9 @@ import Testing
     try store.makePartFolder()
     let handedBack = store.root.appending(path: "download.tmp")
     try Data("x".utf8).write(to: handedBack)
-    try FileManager.default.setAttributes(
+    // Start it off shut. A virtual Mac, such as GitHub's, cannot change a file's protection, so
+    // there the file starts as it is and only where it ends up is checked.
+    try? FileManager.default.setAttributes(
       [.protectionKey: FileProtectionType.complete], ofItemAtPath: handedBack.path)
 
     try store.takeIn(handedBack, as: file)
@@ -169,49 +174,35 @@ import Testing
 
   /// A tap that finds no room leaves a pause in place, so that nothing starts by itself later.
   @Test func noRoomLeavesAPausedDownloadPaused() async throws {
-    let phone = try await Phone()
-    phone.server.hold(Phone.big, after: Phone.part)
-    await phone.download.start()
-    try await phone.download.reaches("part of the big file") { $0.received >= Phone.part }
-    await phone.download.pause()
-    let asked = phone.server.requests.count
+    let phone = try await Phone(freeSpace: 1000)
+    try phone.leftMidway(.paused)
 
-    phone.freeSpace = 1000
-    let full = phone.launchedAgain()
-    await full.resume()
-    await full.start()
-    guard case .notEnoughSpace = full.state else {
-      Issue.record("Not told about the room: \(full.state)")
+    await phone.download.resume()
+    await phone.download.start()
+    guard case .notEnoughSpace = phone.download.state else {
+      Issue.record("Not told about the room: \(phone.download.state)")
       return
     }
-    await full.open()
-    guard case .paused = full.state else {
-      Issue.record("Went on without room: \(full.state)")
+    await phone.download.open()
+    guard case .paused = phone.download.state else {
+      Issue.record("Went on without room: \(phone.download.state)")
       return
     }
-    #expect(phone.server.requests.count == asked)
+    #expect(phone.server.requests.isEmpty)
   }
 
   /// A download that was going on when the room ran out does not ask for more.
   @Test func aNewLaunchWithoutRoomSaysSoAndAsksForNothing() async throws {
-    let phone = try await Phone()
-    phone.server.lose(Phone.big)
-    await phone.download.start()
-    try await phone.download.reaches("failed") { $0 == .failed }
-    // As if the app had been ended mid-way: nothing says to stop.
-    try FileManager.default.removeItem(
-      at: phone.download.root.appending(path: "\(Phone.revision).part/failed"))
-    let asked = phone.server.requests.count
+    let phone = try await Phone(freeSpace: 1000)
+    try phone.leftMidway()
 
-    phone.freeSpace = 1000
-    let later = phone.launchedAgain()
-    await later.open()
+    await phone.download.open()
 
-    guard case .notEnoughSpace = later.state else {
-      Issue.record("Not told about the room: \(later.state)")
+    guard case .notEnoughSpace = phone.download.state else {
+      Issue.record("Not told about the room: \(phone.download.state)")
       return
     }
-    #expect(phone.server.requests.count == asked)
+    #expect(phone.server.requests.isEmpty)
   }
 
   /// A server that cuts off and will not go on from there is given up on.
@@ -306,8 +297,7 @@ import Testing
   let configurations = Configurations()
   let home: URL
   private let model: Model
-  /// What a launch after this is told.
-  var freeSpace: Int64
+  private let freeSpace: Int64
   private(set) var download: ModelDownload!
 
   init(on path: NetworkPath = NetworkPath(), freeSpace: Int64 = 1 << 40) async throws {
@@ -335,6 +325,13 @@ import Testing
   }
 
   deinit { try? FileManager.default.removeItem(at: home) }
+
+  /// The folder a download leaves when the app is ended before it is done.
+  func leftMidway(_ marker: ModelStore.Marker? = nil) throws {
+    let store = ModelStore(model: download.model, root: download.root)
+    try store.makePartFolder()
+    if let marker { store.set(marker) }
+  }
 
   /// A new app process over the same folder.
   func launchedAgain() -> ModelDownload {

@@ -81,10 +81,18 @@ final class TypingEngine {
   var lastSpaceAt: TimeInterval?
   /// The text before the cursor just after a suggestion typed its word and a space (or held it,
   /// `spacePending`). A space typed next, while the text is still that, is swallowed.
-  var suggestionSpaceBefore: String? { didSet { hostTextSpacing = nil } }
+  var suggestionSpaceBefore: String? {
+    didSet {
+      hostTextSpacing = nil
+      separatorSent = nil
+    }
+  }
   /// Set while the held space follows dictated or inserted text (`holdSpaceAfterHostText`):
   /// whether a space goes before the next text typed there.
   var hostTextSpacing: HostTextSpacing?
+  /// Set while the held space follows a dictation that also typed the space to the word after the
+  /// cursor (`typeBeforeSeparator`): the text after the cursor as it left it.
+  var separatorSent: String?
   /// What our own latest edit should have left before the cursor (`TypingEngine+HostText`).
   var hostShadow: HostShadowText?
   /// How deep we are in our own edits, which the host may report while they run.
@@ -246,7 +254,7 @@ extension TypingEngine {
   /// Call after the text or the cursor changed (including UIKit's echo of each keystroke).
   func textDidChange() {
     if activeDocumentIdentifier == nil { activeDocumentIdentifier = target.documentIdentifier }
-    if isOwnEditEcho {
+    if isOwnEditEcho || isSeparatorEcho {
       let alreadyRefreshed = hostShadow?.refreshedSuggestions == true
       settleTypingContext()
       autocorrect.hostDidChange(beforeInput: typingContext)
@@ -280,14 +288,25 @@ extension TypingEngine {
   typealias HostTextSpacing = (_ next: String, _ before: String?) -> Bool
 
   /// Types text that did not come from the keys, such as dictation. `text` makes it from the text
-  /// before the cursor, so the two can be joined with a space. With `spacing`, the next word gets
-  /// its space too, held until it starts.
+  /// before the cursor, so the two can be joined with a space. With `spacing`, a word or number
+  /// right after the cursor gets its space at once, and the next word typed gets its own, held
+  /// until it starts.
   func insertFromHost(_ text: (_ before: String?) -> String, spacing: HostTextSpacing? = nil) {
     forgetWords()
     swipeRetries.forget()
     autocorrect.forgetCorrection()
-    edit(typing: text(rawTypingContext))
+    // Read once, before anything is typed: a read at another moment can end the keyboard (#66).
+    let after = target.documentContextAfterInput
+    let words = text(rawTypingContext)
+    let separates = needsSeparator(between: words, and: after, by: spacing)
+    if separates {
+      typeBeforeSeparator(words)
+    } else {
+      edit(typing: words)
+    }
     didEdit(holdingSpaceBy: spacing)
+    // Set after `didEdit`, which holds the space afresh.
+    if separates, let after { separatorSent = " " + after }
   }
 
   /// Call after the keys edited the text.

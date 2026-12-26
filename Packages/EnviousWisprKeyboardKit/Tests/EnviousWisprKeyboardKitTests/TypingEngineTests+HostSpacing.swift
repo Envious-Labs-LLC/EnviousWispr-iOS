@@ -3,6 +3,22 @@ import XCTest
 
 @testable import EnviousWisprKeyboardKit
 
+/// A field that reports what the test says, whatever it holds: behind our edits, or with the text
+/// after the cursor cut where its sentence ends.
+@MainActor
+private final class ReportingField: FixtureTextTarget {
+  var reportedBefore: String?
+  var reportedAfter: String?
+
+  override var documentContextBeforeInput: String? {
+    reportedBefore ?? super.documentContextBeforeInput
+  }
+
+  override var documentContextAfterInput: String? {
+    reportedAfter ?? super.documentContextAfterInput
+  }
+}
+
 /// Dictated and inserted words, then the keys: the next word gets one space, held until it starts.
 extension TypingEngineTests {
   /// Puts `words` in as dictation does. `space` is the keyboard's rule for whether a space goes
@@ -15,9 +31,9 @@ extension TypingEngineTests {
 
   private func emptyField(
     _ text: String = "", capitals: UITextAutocapitalizationType = .none,
-    keyboard: UIKeyboardType = .default
+    keyboard: UIKeyboardType = .default, field: FixtureTextTarget? = nil
   ) {
-    target = FixtureTextTarget(text: text)
+    target = field ?? FixtureTextTarget(text: text)
     target.autocapitalizationType = capitals
     target.keyboardType = keyboard
     engine = TypingEngine(
@@ -221,5 +237,137 @@ extension TypingEngineTests {
     emptyField(capitals: .sentences)
     dictate("one")
     XCTAssertFalse(engine.isUppercase)
+  }
+
+  /// The cursor in front of `text`, which the field already holds.
+  private func cursorBefore(
+    _ text: String, capitals: UITextAutocapitalizationType = .none,
+    keyboard: UIKeyboardType = .default, field: FixtureTextTarget? = nil
+  ) {
+    emptyField(text, capitals: capitals, keyboard: keyboard, field: field)
+    target.adjustTextPosition(byCharacterOffset: -text.count)
+    engine.textDidChange()
+  }
+
+  func testASpaceGoesBetweenADictationAndAWordOrNumberAfterIt() {
+    for next in ["fox", "7"] {
+      cursorBefore(next)
+      dictate("one.")
+      XCTAssertEqual(target.text, "one. " + next, next)
+      XCTAssertEqual(target.cursorIndex, 4, "the cursor stays after the dictation")
+    }
+  }
+
+  func testTwoDictationsInARowBeforeAWordHaveOneSpaceAtEachPlace() {
+    let field = ReportingField(text: "Fox")
+    cursorBefore("Fox", field: field)
+    dictate("First.")
+    field.reportedAfter = " "
+    engine.textDidChange()
+    // The keyboard's own rule puts a space before a dictation that follows a sentence.
+    engine.insertFromHost(
+      { $0?.last?.isWhitespace == false ? " Second." : "Second." }, spacing: { _, _ in true })
+    XCTAssertEqual(target.text, "First. Second. Fox")
+    XCTAssertEqual(target.cursorIndex, 14)
+    engine.textDidChange()
+    type("a")
+    XCTAssertEqual(target.text, "First. Second. a Fox")
+  }
+
+  func testTypingOnBeforeThatWordMakesNoSecondSpace() {
+    for spaceBar in [false, true] {
+      cursorBefore("fox")
+      dictate("one")
+      engine.textDidChange()
+      if spaceBar { tap(.space) }
+      XCTAssertEqual(target.text, "one fox", "\(spaceBar)")
+      type("a")
+      XCTAssertEqual(target.text, "one a fox", "\(spaceBar)")
+    }
+  }
+
+  func testReturnAfterADictationKeepsItsSpaceOnTheFirstLine() {
+    for spaceBar in [false, true] {
+      cursorBefore("Fox")
+      dictate("Done.")
+      engine.textDidChange()
+      if spaceBar { tap(.space) }
+      tap(.returnKey)
+      XCTAssertEqual(target.text, "Done. \nFox", "\(spaceBar)")
+      XCTAssertEqual(target.cursorIndex, 7, "\(spaceBar)")
+    }
+    // A space the field already had is left where it is.
+    cursorBefore(" Fox")
+    dictate("Done.")
+    tap(.returnKey)
+    XCTAssertEqual(target.text, "Done.\n Fox")
+  }
+
+  func testNoSpaceBeforeAnythingButAWordOrANumber() {
+    for next in ["", " fox", "\nfox", ", fox", ".", ")", "\u{201D}", "(fox)"] {
+      cursorBefore(next)
+      dictate("one")
+      XCTAssertEqual(target.text, "one" + next, next)
+    }
+    // A writing system that puts no space there.
+    cursorBefore("\u{6B21}")
+    dictate("\u{5B8C}", space: { _, _ in false })
+    XCTAssertEqual(target.text, "\u{5B8C}\u{6B21}")
+  }
+
+  func testNoSpaceInAFieldThatTakesNoWords() {
+    for keyboard: UIKeyboardType in [.emailAddress, .URL, .numberPad, .decimalPad] {
+      cursorBefore("fox", keyboard: keyboard)
+      dictate("one")
+      XCTAssertEqual(target.text, "onefox", "\(keyboard.rawValue)")
+    }
+    let password = FixtureTextTarget(text: "fox")
+    password.isSecureTextEntry = true
+    cursorBefore("fox", field: password)
+    dictate("one")
+    XCTAssertEqual(target.text, "onefox")
+  }
+
+  /// iOS reports the text after the cursor only as far as its sentence ends (measured on 27.2),
+  /// so the field gives our own space back without the word after it.
+  func testTheHeldSpaceOutlivesAReportCutAtTheSentence() {
+    let field = ReportingField(text: "Fox")
+    cursorBefore("Fox", capitals: .sentences, field: field)
+    dictate("One.")
+    field.reportedAfter = " "
+    engine.textDidChange()
+    engine.textDidChange()
+    XCTAssertTrue(engine.isUppercase)
+    type("a")
+    XCTAssertEqual(target.text, "One. A Fox")
+  }
+
+  func testAnotherChangeAfterTheCursorStillDropsTheHeldSpace() {
+    let field = ReportingField(text: "fox")
+    cursorBefore("fox", field: field)
+    dictate("one")
+    field.reportedAfter = " cat"
+    engine.textDidChange()
+    type("a")
+    XCTAssertEqual(target.text, "onea fox", "after a dictation that typed the space")
+
+    // A dictation that typed none is judged as before.
+    let end = ReportingField(text: "")
+    emptyField(field: end)
+    dictate("one")
+    end.reportedAfter = " "
+    engine.textDidChange()
+    type("a")
+    XCTAssertEqual(target.text, "onea")
+  }
+
+  func testALaggingFieldIsStillReadAsHavingTheCursorBeforeTheSpace() {
+    let field = ReportingField(text: "fox")
+    cursorBefore("fox", field: field)
+    field.reportedBefore = ""
+    field.reportedAfter = "fox"
+    dictate("one")
+    type("a")
+    XCTAssertEqual(target.text, "one a fox")
   }
 }

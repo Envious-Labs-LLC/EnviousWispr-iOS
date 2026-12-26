@@ -20,7 +20,7 @@ struct LanguageStep: View {
       case .unsupported:
         Text("Speech to text is not available for \(name) yet. Choose the language you speak.")
         NavigationLink("Choose a language") { LanguageView() }
-          .buttonStyle(.main)
+          .buttonStyle(.second)
       case .download:
         Text("Apple's speech files for \(name) need to download once. Best on Wi-Fi.")
         button("Download")
@@ -35,7 +35,7 @@ struct LanguageStep: View {
 
   private func button(_ title: LocalizedStringKey) -> some View {
     Button(title) { Task { await languages.download(languages.current) } }
-      .buttonStyle(.main)
+      .buttonStyle(.second)
   }
 }
 
@@ -210,7 +210,7 @@ private struct AddLanguageView: View {
 }
 
 extension DownloadProblem {
-  fileprivate var explanation: String {
+  var explanation: String {
     switch self {
     case .offline: String(localized: "No internet connection. Connect and try again.")
     case .noSpace:

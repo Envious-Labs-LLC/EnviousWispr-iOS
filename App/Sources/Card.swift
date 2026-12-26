@@ -19,39 +19,6 @@ struct Card<Content: View>: View {
   private var shape: RoundedRectangle { .rect(cornerRadius: 26, style: .continuous) }
 }
 
-/// The first line of a panel. In large text the note goes under the title.
-struct CardTitle<Icon: View>: View {
-  let title: Text
-  let note: LocalizedStringKey?
-  @ViewBuilder let icon: Icon
-
-  var body: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack {
-        name
-        Spacer()
-        remark
-        icon.accessibilityHidden(true)
-      }
-      HStack {
-        VStack(alignment: .leading) {
-          name
-          remark
-        }
-        Spacer()
-        icon.accessibilityHidden(true)
-      }
-    }
-    .accessibilityElement(children: .combine)
-  }
-
-  private var name: some View { title.font(.headline) }
-
-  private var remark: some View {
-    note.map { Text($0).foregroundStyle(Color(Palette.secondaryText)) }
-  }
-}
-
 /// One of several rows in a card: a symbol, a name, and what is chosen. What does not fit beside
 /// the name goes under it, never cut off.
 struct CardRow: View {

@@ -49,7 +49,7 @@ struct HelpView: View {
           "If it asks for Full Access, turn on Allow Full Access in Settings. If it asks for the microphone or your language, open EnviousWispr and finish that step on its first page."
         )
         Text(
-          "If it still cannot record, use “Dictate without the keyboard” on that page. Your words are copied, ready to paste."
+          "If it still cannot record, tap Dictate on that page. Your words are copied, ready to paste."
         )
       }
       Button("Open Settings") {

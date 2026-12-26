@@ -142,6 +142,7 @@ struct ModelSection: View {
   private func removeButton(_ title: LocalizedStringKey) -> some View {
     Button(title, role: .destructive) { isAskingToRemove = true }
       .foregroundStyle(Color(Palette.problem))
+      .closesForDictation($isAskingToRemove)
       .confirmationDialog(
         "Remove EG-1 from this iPhone?", isPresented: $isAskingToRemove, titleVisibility: .visible
       ) {

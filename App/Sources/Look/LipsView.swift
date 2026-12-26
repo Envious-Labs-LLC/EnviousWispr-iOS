@@ -160,3 +160,20 @@ final class LipsView: UIView {
     CATransaction.commit()
   }
 }
+
+/// The lips on a page of the app. At night they light up the wall behind them.
+struct GlowingLips: View {
+  @Environment(\.colorScheme) private var look
+  @Environment(\.accessibilityReduceTransparency) private var isPlain
+  var mood = Lips.Mood.still
+  var level: @MainActor () -> Float = { 0 }
+
+  var body: some View {
+    Lips(mood: mood, level: level)
+      .background {
+        if look == .dark, !isPlain, mood != .closed {
+          Lips().blur(radius: 24).opacity(0.7)
+        }
+      }
+  }
+}

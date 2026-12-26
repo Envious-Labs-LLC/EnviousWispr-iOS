@@ -2,8 +2,8 @@ import AVFAudio
 import EnviousWisprDictation
 import SwiftUI
 
-/// Everything a person needs before their first dictation, and a place to try it.
-struct SetupView: View {
+/// The first page: how to talk in any app, what was said last, and how it works.
+struct HomeView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openURL) private var openURL
   @Environment(\.dynamicTypeSize) private var textSize
@@ -14,27 +14,18 @@ struct SetupView: View {
   @FocusState private var isPractising: Bool
   @State private var position = ScrollPosition(idType: String.self)
 
+  private struct Moment: Equatable {
+    var phase: ScenePhase
+    var practice: String
+  }
+
   var body: some View {
     NavigationStack {
-      scrollingSteps
+      content
         .onKeyboardGrowth(perform: showPractice)
         // The steps above come, go and get shorter while the person is in the field below them.
         .onChange(of: languages.need) { showPractice() }
         .onChange(of: isKeyboardReady) { showPractice() }
-        // Also when the Action button started it and iOS had to open the app.
-        .onChange(of: AppDictation.shared.session.isRecording, initial: true) { _, isRecording in
-          if isRecording { showDictation() }
-        }
-        // The words make the card taller.
-        .onChange(of: AppDictation.shared.words) { _, words in
-          if words != nil, !position.isPositionedByUser { keepDictationInView() }
-        }
-        // Turning the iPhone keeps how far the page is scrolled, which leaves the card behind.
-        .onScrollGeometryChange(for: CGFloat.self) {
-          $0.containerSize.width
-        } action: { _, _ in
-          keepDictationInView()
-        }
         .background(Wall())
         .foregroundStyle(Color(Palette.text))
         .navigationTitle("EnviousWispr")
@@ -45,6 +36,15 @@ struct SetupView: View {
       Announcement.keyboardIsReady.whenPosted { refresh() }
       await languages.refresh()
     }
+    // The keyboard adds to the history: while the app is away, and in the practice field.
+    .task(id: Moment(phase: scenePhase, practice: practice)) {
+      // While someone types, only the last key counts.
+      if !practice.isEmpty { try? await Task.sleep(for: .seconds(1)) }
+      if scenePhase == .active, !Task.isCancelled { await PastDictations.app.refresh() }
+    }
+    .onChange(of: AppDictation.shared.session.isWriting) { _, isWriting in
+      if !isWriting { Task { await PastDictations.app.refresh() } }
+    }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
         refresh()
@@ -54,31 +54,28 @@ struct SetupView: View {
     }
   }
 
-  private var scrollingSteps: some View {
+  private var content: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
-        VStack(spacing: 24) {
-          Lips().frame(width: textSize.isAccessibilitySize ? 130 : 190)
-          Text("Speak anywhere you can type.")
-            .font(.headline(23, like: .title2))
-            .multilineTextAlignment(.center)
-            .accessibilityAddTraits(.isHeader)
+        top
+        if microphone != .granted {
+          step(
+            "Microphone",
+            detail: "Your audio is turned into text on this iPhone and is never sent anywhere.",
+            action: microphone == .denied ? "Open Settings" : "Continue",
+            perform: allowMicrophone)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        step(
-          "Microphone", isDone: microphone == .granted,
-          detail: "Your audio is turned into text on this iPhone and is never sent anywhere.",
-          action: microphone == .denied ? "Open Settings" : "Continue",
-          perform: allowMicrophone)
-        step(
-          "Keyboard", isDone: isKeyboardReady,
-          detail:
-            "In Settings, tap Keyboards, turn on EnviousWispr, then turn on Allow Full Access. iOS needs Full Access before a keyboard can use the microphone. If you land on the main Settings page, tap Apps, then EnviousWispr.",
-          action: "Open Settings", perform: openSettings)
+        if !isKeyboardReady {
+          step(
+            "Keyboard",
+            detail:
+              "In Settings, tap Keyboards, turn on EnviousWispr, then turn on Allow Full Access. iOS needs Full Access before a keyboard can use the microphone. If you land on the main Settings page, tap Apps, then EnviousWispr.",
+            action: "Open Settings", perform: openSettings)
+        }
         if languages.need != .nothing { LanguageStep() }
         practiceField.id("practice")
-        DictateCard().id("dictate")
+        // Until then the history is a row below.
+        if PastDictations.app.all?.isEmpty == false { RecentCard() }
         pages
       }
       .scrollTargetLayout()
@@ -88,28 +85,53 @@ struct SetupView: View {
     .scrollDismissesKeyboard(.interactively)
   }
 
+  private var top: some View {
+    VStack(spacing: 0) {
+      GlowingLips().frame(width: textSize.isAccessibilitySize ? 130 : 200)
+      Text("Speak anywhere you can type.")
+        .font(.headline(23, like: .title2))
+        .accessibilityAddTraits(.isHeader)
+        .padding(.top, 22)
+      if isKeyboardReady {
+        Text("In any app, hold the globe key, choose EnviousWispr and tap the microphone.")
+          .foregroundStyle(Color(Palette.secondaryText))
+          .padding(.top, 8)
+      }
+      Button("Dictate", systemImage: "mic.fill") {
+        Task { try? await AppDictation.shared.toggle() }
+      }
+      .buttonStyle(.main)
+      // Or the microphone hears VoiceOver.
+      .accessibilityAddTraits(.startsMediaSession)
+      .padding(.top, 18)
+      Text("Or talk here, then paste your words anywhere.")
+        .font(.footnote)
+        .foregroundStyle(Color(Palette.secondaryText))
+        .padding(.top, 10)
+    }
+    .multilineTextAlignment(.center)
+    .frame(maxWidth: .infinity)
+    .padding(.horizontal, 8)
+    .padding(.vertical, 10)
+  }
+
   private func step(
-    _ title: LocalizedStringKey, isDone: Bool, detail: LocalizedStringKey,
-    action: LocalizedStringKey, perform: @escaping () -> Void
+    _ title: LocalizedStringKey, detail: LocalizedStringKey, action: LocalizedStringKey,
+    perform: @escaping () -> Void
   ) -> some View {
     Card {
-      CardTitle(title: Text(title), note: isDone ? "Done" : nil) {
-        if isDone {
-          Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(Palette.accent))
-        }
-      }
-      .accessibilityAddTraits(.isHeader)
-      if !isDone {
-        Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-        Button(action, action: perform).buttonStyle(.main)
-      }
+      Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+      Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
+      Button(action, action: perform).buttonStyle(.second)
     }
   }
 
   private var pages: some View {
     Card(spacing: 0) {
-      page("History", symbol: "clock.arrow.circlepath") { HistoryView() }
-      CardLine()
+      if PastDictations.app.all?.isEmpty != false {
+        page("History", symbol: "clock.arrow.circlepath") { HistoryView() }
+        CardLine()
+      }
       page("Cleanup and AI polish", symbol: "sparkles") { PolishView() }
       CardLine()
       page(
@@ -153,22 +175,6 @@ struct SetupView: View {
     if isPractising { withAnimation { position.scrollTo(id: "practice", anchor: .bottom) } }
   }
 
-  private func showDictation() {
-    // In the largest text the card is taller than the screen, and what to tap and read is at its end.
-    let anchor: UnitPoint = textSize.isAccessibilitySize ? .bottom : .center
-    withAnimation { position.scrollTo(id: "dictate", anchor: anchor) }
-  }
-
-  /// While a dictation runs the card comes back after any turn. What it shows afterwards comes back
-  /// only if the person has not scrolled on.
-  private func keepDictationInView() {
-    let dictation = AppDictation.shared
-    let session = dictation.session
-    let isRunning = session.isRecording || session.isWriting
-    let isShown = session.phase != .idle || dictation.words != nil
-    if !isPractising, isRunning || (isShown && !position.isPositionedByUser) { showDictation() }
-  }
-
   private func refresh() {
     microphone = AVAudioApplication.shared.recordPermission
     isKeyboardReady = KeyboardSetup.isDone
@@ -187,4 +193,4 @@ struct SetupView: View {
   }
 }
 
-#Preview { SetupView() }
+#Preview { HomeView() }

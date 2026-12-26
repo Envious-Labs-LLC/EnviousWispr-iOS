@@ -96,7 +96,7 @@ import Observation
   /// Signs of life given since the last audio.
   @ObservationIgnored private var signsSinceAudio = 0
   /// What a finished recording still waits for. Audio that arrives until then is kept.
-  @ObservationIgnored private var ending: Ending?
+  private var ending: Ending?
   @ObservationIgnored private var timers: [Task<Void, Never>] = []
 
   public typealias Pause = @Sendable (Duration) async throws -> Void
@@ -138,6 +138,8 @@ import Observation
   }
 
   public var isRecording: Bool { phase.isRecording }
+  /// Also in the moment after the person finished, while it still hears the last word.
+  public var isMicrophoneOn: Bool { isRecording || ending != nil }
   public var isWriting: Bool { phase == .transcribing || phase == .polishing }
   private var isBusy: Bool { isRecording || isWriting }
 

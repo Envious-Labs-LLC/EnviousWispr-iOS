@@ -2,12 +2,17 @@ import EnviousWisprCore
 import EnviousWisprDictation
 import SwiftUI
 
+extension PastDictations {
+  /// One for the app, so the first page and the history show the same.
+  static let app = PastDictations(
+    history: DictationHistory(appGroup: appGroup), speech: DictationSetup.speech,
+    cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher)
+}
+
 /// Everything dictated on this iPhone, until the person deletes it.
 struct HistoryView: View {
   @Environment(\.scenePhase) private var scenePhase
-  @State private var past = PastDictations(
-    history: DictationHistory(appGroup: appGroup), speech: DictationSetup.speech,
-    cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher)
+  private let past = PastDictations.app
   @State private var search = ""
   @State private var isDeletingAll = false
   /// The one whose row in the list asks whether it should go.
@@ -76,6 +81,8 @@ struct HistoryView: View {
     .onChange(of: AppDictation.shared.session.isWriting) { _, isWriting in
       if !isWriting { Task { await past.refresh() } }
     }
+    .closesForDictation($isDeletingAll)
+    .closesForDictation($couldNotDelete)
     .alert("Not everything could be deleted", isPresented: $couldNotDelete) {
     } message: {
       Text("Your iPhone may be full. Free up some space, then try again.")
@@ -139,7 +146,7 @@ private struct PastDictationRow: View {
 }
 
 /// One dictation, and what can still be done with it.
-private struct PastDictationView: View {
+struct PastDictationView: View {
   let id: UUID
   let past: PastDictations
 
@@ -271,11 +278,12 @@ extension View {
     ) {
       Button("Delete", role: .destructive, action: delete)
     }
+    .closesForDictation(isAsking)
   }
 }
 
 extension DictationHistoryItem {
-  fileprivate var isWritten: Bool { !displayText.isEmpty }
+  var isWritten: Bool { !displayText.isEmpty }
   fileprivate var time: String { record.createdAt.formatted(date: .omitted, time: .shortened) }
 }
 

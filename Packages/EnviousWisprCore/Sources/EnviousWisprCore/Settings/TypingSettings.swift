@@ -1,21 +1,22 @@
 import Foundation
 
-/// The switches on the app's Typing page. Each one is on until the person turns it off.
+/// The switches on the app's Typing page. Each one is on until the person turns it off, but key
+/// vibration starts off, as on Apple's keyboard.
 public struct TypingSettings: Codable, Equatable, Sendable {
   public var autocorrect = true
   public var automaticCapitals = true
   public var doubleSpacePeriod = true
-  public var keyVibration = true
+  public var keyVibration = false
 
   public init() {}
 
-  /// A choice the file does not name is still on.
+  /// A choice the file does not name is as it starts.
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     autocorrect = try values.decodeIfPresent(Bool.self, forKey: .autocorrect) ?? true
     automaticCapitals = try values.decodeIfPresent(Bool.self, forKey: .automaticCapitals) ?? true
     doubleSpacePeriod = try values.decodeIfPresent(Bool.self, forKey: .doubleSpacePeriod) ?? true
-    keyVibration = try values.decodeIfPresent(Bool.self, forKey: .keyVibration) ?? true
+    keyVibration = try values.decodeIfPresent(Bool.self, forKey: .keyVibration) ?? false
   }
 }
 
@@ -36,7 +37,7 @@ public struct TypingSettingsStore: Sendable {
     self.init(rootURL: container)
   }
 
-  /// Everything on when nothing was chosen yet or the file can't be read.
+  /// As the switches start when nothing was chosen yet or the file can't be read.
   public func read() -> TypingSettings {
     guard let data = try? Data(contentsOf: fileURL),
       let settings = try? JSONDecoder().decode(TypingSettings.self, from: data)

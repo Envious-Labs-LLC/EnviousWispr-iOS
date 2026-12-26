@@ -10,6 +10,7 @@ final class KeyboardKeyPlaneView: UIView {
     didSet {
       guard palette != oldValue else { return }
       swipe?.trail.palette = palette
+      spaceName?.textColor = palette.keyText
       setNeedsDisplay()
     }
   }
@@ -17,8 +18,19 @@ final class KeyboardKeyPlaneView: UIView {
     didSet { if returnStyle != oldValue { setNeedsDisplay() } }
   }
   var returnIsEnabled = true { didSet { if returnIsEnabled != oldValue { setNeedsDisplay() } } }
+  /// Off while the emoji panel cannot open: it would cover the only key that stops a recording.
+  var emojiIsEnabled = true {
+    didSet {
+      guard emojiIsEnabled != oldValue else { return }
+      setNeedsDisplay()
+      // VoiceOver may hold the key's element already.
+      if !keyElements.isEmpty { keyElements = refreshedKeyElements(keyElements) }
+    }
+  }
   /// A key just let go whose pop-up is still up: drawn held a moment longer, with it.
   var lingeringKind: KeyKind? { didSet { if lingeringKind != oldValue { invalidateChanges() } } }
+  /// The keyboard's name, on the space bar for a moment as it comes up.
+  private(set) var spaceName: SpaceBarName?
   /// Called on every key going down, for clicks and haptics.
   var onKeyDown: ((KeyKind) -> Void)?
   /// Called when long-press accents open.
@@ -249,11 +261,17 @@ final class KeyboardKeyPlaneView: UIView {
           "globe", in: frame, color: palette.keyText, pointSize: isLandscape ? 16 : 19,
           yOffset: isLandscape ? 0 : -1)
       case .emoji:
-        let lit = pressed.contains(.emoji)
+        let lit = pressed.contains(.emoji) && emojiIsEnabled
         let fill = lit ? palette.functionHeldFill : palette.keyFill
         context.fillKeycap(frame, fill: fill, radius: radius)
         guard showGlyphs() else { continue }
+        // As one picture, so that its parts do not show through each other.
+        if !emojiIsEnabled {
+          context.setAlpha(glyphAlpha * Self.offFaceAlpha)
+          context.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
         drawEmojiFace(in: frame, diameter: isLandscape ? 18 : 19, context: context, keyFill: fill)
+        if !emojiIsEnabled { context.endTransparencyLayer() }
       }
     }
   }
@@ -446,6 +464,7 @@ final class KeyboardKeyPlaneView: UIView {
   }
 
   private static let emojiFace = EmojiFacePaths()
+  private static let offFaceAlpha: CGFloat = 0.3
 
   private func drawEmojiFace(
     in frame: CGRect, diameter: CGFloat, context: CGContext, keyFill: UIColor
@@ -747,6 +766,7 @@ final class KeyboardKeyPlaneView: UIView {
   // One finger's samples, from UIKit or a test.
 
   func began(id: Int, sample: TouchSample) {
+    dropSpaceName()
     engine.target.withCachedContext {
       // A second finger on the trackpad types nothing.
       if engine.isTrackpadActive { return }
@@ -756,7 +776,16 @@ final class KeyboardKeyPlaneView: UIView {
       // (a rollover's commit, autocorrect, suggestions) used to run before them and could
       // delay them by tens of milliseconds while typing fast.
       if let kind = engine.keyKind(at: sample.point) {
-        onKeyDown?(kind)
+        if isOff(kind) {
+          // What another finger still holds goes in as this one lands, which can bring the
+          // return key back.
+          engine.commitHeldRolloverTouches()
+          // The emoji key that is off takes no press at all.
+          if kind == .emoji { return }
+        }
+        // A key that is off gives no light, click or vibration. A return key still takes the
+        // finger: what the field holds when it lifts decides, as a field may report late.
+        if !isOff(kind) { onKeyDown?(kind) }
       }
       engine.touchBegan(id: id, at: sample.point)
       if var active = engine.touches[id] {
@@ -772,6 +801,15 @@ final class KeyboardKeyPlaneView: UIView {
         if kind == .space { armTrackpadHold(for: id) }
       }
       swipe?.began(id: id, at: sample.point, time: sample.timestamp)
+    }
+  }
+
+  /// Drawn dimmed, and a press on it does nothing.
+  private func isOff(_ kind: KeyKind) -> Bool {
+    switch kind {
+    case .emoji: !emojiIsEnabled
+    case .returnKey: !returnIsEnabled
+    default: false
     }
   }
 
@@ -848,6 +886,7 @@ final class KeyboardKeyPlaneView: UIView {
   /// Invalidates only the keys whose visual state changed when layout, layer, casing, shift
   /// and trackpad state are unchanged, avoiding 35-key full-plane CoreGraphics redraws on taps.
   func invalidateChanges() {
+    placeSpaceName()
     let layout = engine.layout
     let hideGlyphs = engine.isTrackpadActive
     guard layer.contents != nil,
@@ -885,6 +924,43 @@ final class KeyboardKeyPlaneView: UIView {
       endGlyphFade(at: engine.isTrackpadActive ? 0 : 1)
       keyElements.removeAll()
     }
+  }
+
+  func showSpaceName() {
+    dropSpaceName()
+    let name = SpaceBarName()
+    name.textColor = palette.keyText
+    addSubview(name)
+    spaceName = name
+    placeSpaceName()
+  }
+
+  /// Once the keyboard is up. With Reduce Motion it goes without a fade.
+  func fadeSpaceName() {
+    guard let name = spaceName else { return }
+    if UIAccessibility.isReduceMotionEnabled {
+      DispatchQueue.main.asyncAfter(deadline: .now() + SpaceBarName.hold) { [weak self] in
+        if self?.spaceName === name { self?.dropSpaceName() }
+      }
+      return
+    }
+    // Core Animation's own: nothing runs on the main thread while it waits or fades.
+    UIView.animate(
+      withDuration: SpaceBarName.fade, delay: SpaceBarName.hold, options: [.allowUserInteraction]
+    ) {
+      name.alpha = 0
+    } completion: { [weak self] isDone in
+      if isDone, self?.spaceName === name { self?.dropSpaceName() }
+    }
+  }
+
+  func dropSpaceName() {
+    spaceName?.removeFromSuperview()
+    spaceName = nil
+  }
+
+  private func placeSpaceName() {
+    spaceName?.place(on: engine.layout.key(.space)?.frame)
   }
 
   func releaseBacking() {

@@ -56,14 +56,22 @@ final class MicrophoneKey: UIControl {
   /// Dictation starts under the finger, so a hold misses no words. Everything else waits for the
   /// finger to lift, and can be slid away from.
   func press(at time: TimeInterval) {
+    wasOffAtPress = isOff
     guard dictation == .ready else { return }
     holdBegan = time
     onTap?()
   }
 
+  /// While the words are being written there is nothing for the key to do, so it is off: no
+  /// light, click or vibration.
+  private var isOff: Bool { dictation == .working }
+  /// A finger that came down on the key while it was off starts nothing when it lifts, though the
+  /// key has come back meanwhile.
+  private var wasOffAtPress = false
+
   func lift(at time: TimeInterval) {
     guard let began = holdBegan else {
-      onTap?()
+      if !isOff, !wasOffAtPress { onTap?() }
       return
     }
     holdBegan = nil
@@ -82,6 +90,7 @@ final class MicrophoneKey: UIControl {
   override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { refresh() } } }
 
   override func accessibilityActivate() -> Bool {
+    guard !isOff else { return false }
     onTap?()
     return true
   }
@@ -103,12 +112,14 @@ final class MicrophoneKey: UIControl {
     symbol.alpha = dictation == .unavailable ? 0.4 : 1
     symbol.isHidden = dictation == .working
     capsule.backgroundColor =
-      isRecording ? palette.accent : isHighlighted ? palette.pressedFill : palette.chipFill
+      isRecording
+      ? palette.accent : isHighlighted && !isOff ? palette.pressedFill : palette.chipFill
     capsule.alpha = isRecording && isHighlighted ? 0.75 : 1
     spinner.color = palette.textBase
     if dictation == .working { spinner.startAnimating() } else { spinner.stopAnimating() }
     // The tap that starts it quiets VoiceOver, or the microphone would hear it.
     accessibilityTraits = dictation == .ready ? [.button, .startsMediaSession] : .button
+    if isOff { accessibilityTraits.insert(.notEnabled) }
     accessibilityLabel =
       isRecording ? String(localized: "Finish dictation") : String(localized: "Start dictation")
     accessibilityValue =

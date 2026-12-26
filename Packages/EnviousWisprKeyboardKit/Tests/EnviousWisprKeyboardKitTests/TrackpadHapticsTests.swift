@@ -129,6 +129,7 @@ final class TrackpadHapticsTests: XCTestCase {
     let field = FixtureTextTarget(text: text)
     field.autocapitalizationType = UITextAutocapitalizationType.none
     let view = TypingKeyboardView.upright(field, hasFullAccess: hasFullAccess)
+    view.options = TypingOptions(vibrates: true)
     view.frame = CGRect(x: 0, y: 0, width: 393, height: 262)
     view.layoutIfNeeded()
     view.engine.clock = { [unowned self] in self.now }
@@ -536,6 +537,7 @@ final class TrackpadHapticsTests: XCTestCase {
     // exit paths.
     let realField = FixtureTextTarget(text: "hello world")
     let realView = TypingKeyboardView.upright(realField, hasFullAccess: true)
+    realView.options = TypingOptions(vibrates: true)
     realView.frame = CGRect(x: 0, y: 0, width: 393, height: 262)
     realView.layoutIfNeeded()
     let realStart = spacePoint(in: realView)

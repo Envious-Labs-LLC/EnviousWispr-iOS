@@ -142,8 +142,6 @@ private final class Middle: UIView {
   private static let plain = UIFont.systemFont(ofSize: 15, weight: .medium)
   private static let small = UIFont.systemFont(ofSize: 12, weight: .medium)
   private static let gap: CGFloat = 8
-  /// The loudest open mouth of lips this high still ends above the keys.
-  private static let mostLipsHeight: CGFloat = 26
   /// More than one line of the widest iPhone holds.
   private static let mostShown = 80
 
@@ -200,9 +198,12 @@ private final class Middle: UIView {
     // With the row's own spacing, at least 8 pt stay between the words and what stands to their
     // right. Words that never have lips keep the whole middle, as before there were lips.
     let width = mood == nil ? bounds.width : bounds.width - 4
-    // The same lips in every state, in their own proportions. Lower than the strip, because an
-    // open mouth reaches well above and below them.
-    let lipsHeight = min(Self.mostLipsHeight, (bounds.height * 0.68).rounded())
+    // The same lips in every state, in their own proportions: as high as a full voice still
+    // fits inside the strip.
+    let lipsHeight = max(
+      0,
+      ((bounds.height - 1) * LipsShape.size.height / LipsShape.heightWithFullVoice).rounded(.down)
+    )
     let shaped = CGSize(
       width: lipsHeight * LipsShape.size.width / LipsShape.size.height, height: lipsHeight)
     switch mood {

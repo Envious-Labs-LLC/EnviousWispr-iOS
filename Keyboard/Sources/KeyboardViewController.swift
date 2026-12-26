@@ -9,6 +9,7 @@ final class KeyboardViewController: UIInputViewController {
     host: self, style: KeyboardStyle(accent: Palette.accent, onAccent: Palette.onAccent))
   private let strip = DictationStrip()
   private let dictation = KeyboardDictation.shared
+  var currentDocumentIdentifier: UUID? { keys.currentDocumentIdentifier }
   /// Someone without Full Access tapped the microphone.
   private var explainsFullAccess = false
   private lazy var height: NSLayoutConstraint = {
@@ -106,6 +107,11 @@ final class KeyboardViewController: UIInputViewController {
   override func viewWillLayoutSubviews() {
     super.viewWillLayoutSubviews()
     updateHeight()
+  }
+
+  override func textWillChange(_ textInput: (any UITextInput)?) {
+    super.textWillChange(textInput)
+    keys.textWillChange()
   }
 
   override func textDidChange(_ textInput: (any UITextInput)?) {

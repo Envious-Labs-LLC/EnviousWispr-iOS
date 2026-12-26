@@ -23,6 +23,7 @@ protocol KeyboardTextTarget: AnyObject {
   func insertText(_ text: String)
   func deleteBackward()
   func adjustTextPosition(byCharacterOffset offset: Int)
+  func withCachedContext<T>(_ body: () -> T) -> T
 }
 
 extension KeyboardTextTarget {
@@ -33,40 +34,201 @@ extension KeyboardTextTarget {
   var selectedText: String? { nil }
   var documentIdentifier: UUID? { nil }
   func adjustTextPosition(byCharacterOffset offset: Int) {}
+  func withCachedContext<T>(_ body: () -> T) -> T { body() }
 }
 
 @MainActor
 final class DocumentProxyTextTarget: KeyboardTextTarget {
+  /// Traits, identifier, and context captured inside `textDidChange(_:)` while UIKit's XPC thread
+  /// is parked on `_didResetDocumentState`.
+  struct Snapshot {
+    let keyboardType: UIKeyboardType?
+    let keyboardAppearance: UIKeyboardAppearance?
+    let returnKeyType: UIReturnKeyType?
+    let enablesReturnKeyAutomatically: Bool?
+    let autocapitalizationType: UITextAutocapitalizationType?
+    let autocorrectionType: UITextAutocorrectionType?
+    let isSecureTextEntry: Bool?
+    let textContentType: UITextContentType?
+    let smartQuotesType: UITextSmartQuotesType?
+    let smartDashesType: UITextSmartDashesType?
+    let documentIdentifier: UUID?
+    let documentContextBeforeInput: String?
+    let documentContextAfterInput: String?
+    let hasText: Bool
+    let selectedText: String?
+  }
+
+  private struct LiveContextCache {
+    var before: String??
+    var after: String??
+    var hasText: Bool?
+    var selectedText: String??
+  }
+
   let proxy: () -> UITextDocumentProxy?
+  private(set) var isHostUpdating = false
+  private(set) var snapshot: Snapshot?
+  var hasSnapshot: Bool { snapshot != nil }
+  private var snapshotContextDepth = 0
+  private var liveCacheDepth = 0
+  private var liveContextCache: LiveContextCache?
 
   init(_ proxy: @escaping () -> UITextDocumentProxy?) {
     self.proxy = proxy
   }
 
-  var documentContextBeforeInput: String? { proxy()?.documentContextBeforeInput }
-  var hasText: Bool { proxy()?.hasText ?? false }
-  var autocapitalizationType: UITextAutocapitalizationType? { proxy()?.autocapitalizationType }
-  var autocorrectionType: UITextAutocorrectionType? { proxy()?.autocorrectionType }
-  var keyboardType: UIKeyboardType? { proxy()?.keyboardType }
-  var returnKeyType: UIReturnKeyType? { proxy()?.returnKeyType }
-  var enablesReturnKeyAutomatically: Bool? { proxy()?.enablesReturnKeyAutomatically }
-  var keyboardAppearance: UIKeyboardAppearance? { proxy()?.keyboardAppearance }
-  var textContentType: UITextContentType? { proxy()?.textContentType ?? nil }
-  var isSecureTextEntry: Bool? { proxy()?.isSecureTextEntry }
-  var selectedText: String? { proxy()?.selectedText }
+  /// Marks the start of UIKit's `[textWillChange, textDidChange]` state swap window.
+  func beginHostUpdate() {
+    isHostUpdating = true
+    liveContextCache = nil
+  }
+
+  /// Captures a consistent snapshot from the proxy and closes any active host-update window.
+  func captureSnapshot() {
+    isHostUpdating = false
+    liveContextCache = nil
+    guard let p = proxy() else {
+      snapshot = nil
+      return
+    }
+    let contentType: UITextContentType? = p.textContentType
+    snapshot = Snapshot(
+      keyboardType: p.keyboardType,
+      keyboardAppearance: p.keyboardAppearance,
+      returnKeyType: p.returnKeyType,
+      enablesReturnKeyAutomatically: p.enablesReturnKeyAutomatically,
+      autocapitalizationType: p.autocapitalizationType,
+      autocorrectionType: p.autocorrectionType,
+      isSecureTextEntry: p.isSecureTextEntry,
+      textContentType: contentType,
+      smartQuotesType: p.smartQuotesType,
+      smartDashesType: p.smartDashesType,
+      documentIdentifier: Self.readDocumentIdentifier(from: p),
+      documentContextBeforeInput: p.documentContextBeforeInput,
+      documentContextAfterInput: p.documentContextAfterInput,
+      hasText: p.hasText,
+      selectedText: p.selectedText
+    )
+  }
+
+  @discardableResult
+  func withSnapshotContext<T>(_ body: () -> T) -> T {
+    snapshotContextDepth += 1
+    defer { snapshotContextDepth -= 1 }
+    return body()
+  }
+
+  @discardableResult
+  func withLiveContextCache<T>(_ body: () -> T) -> T {
+    liveCacheDepth += 1
+    defer {
+      liveCacheDepth -= 1
+      if liveCacheDepth == 0 { liveContextCache = nil }
+    }
+    return body()
+  }
+
+  func withCachedContext<T>(_ body: () -> T) -> T {
+    withLiveContextCache(body)
+  }
+
+  private var usesSnapshotContext: Bool {
+    snapshot == nil || isHostUpdating || snapshotContextDepth > 0
+  }
+
+  var documentContextBeforeInput: String? {
+    if usesSnapshotContext { return snapshot?.documentContextBeforeInput }
+    if liveCacheDepth > 0 {
+      if let cached = liveContextCache?.before { return cached }
+      let value = proxy()?.documentContextBeforeInput
+      var cache = liveContextCache ?? LiveContextCache()
+      cache.before = .some(value)
+      liveContextCache = cache
+      return value
+    }
+    return proxy()?.documentContextBeforeInput
+  }
+
+  func readDocumentContextAfterInput() -> String? {
+    if usesSnapshotContext { return snapshot?.documentContextAfterInput }
+    if liveCacheDepth > 0 {
+      if let cached = liveContextCache?.after { return cached }
+      let value = proxy()?.documentContextAfterInput
+      var cache = liveContextCache ?? LiveContextCache()
+      cache.after = .some(value)
+      liveContextCache = cache
+      return value
+    }
+    return proxy()?.documentContextAfterInput
+  }
+
+  var hasText: Bool {
+    if usesSnapshotContext { return snapshot?.hasText ?? false }
+    if liveCacheDepth > 0 {
+      if let cached = liveContextCache?.hasText { return cached }
+      let value = proxy()?.hasText ?? false
+      var cache = liveContextCache ?? LiveContextCache()
+      cache.hasText = value
+      liveContextCache = cache
+      return value
+    }
+    return proxy()?.hasText ?? false
+  }
+
+  var autocapitalizationType: UITextAutocapitalizationType? { snapshot?.autocapitalizationType }
+  var autocorrectionType: UITextAutocorrectionType? { snapshot?.autocorrectionType }
+  var keyboardType: UIKeyboardType? { snapshot?.keyboardType }
+  var returnKeyType: UIReturnKeyType? { snapshot?.returnKeyType }
+  var enablesReturnKeyAutomatically: Bool? { snapshot?.enablesReturnKeyAutomatically }
+  var keyboardAppearance: UIKeyboardAppearance? { snapshot?.keyboardAppearance }
+  var textContentType: UITextContentType? { snapshot?.textContentType }
+  var isSecureTextEntry: Bool? { snapshot?.isSecureTextEntry }
+
+  var selectedText: String? {
+    if usesSnapshotContext { return snapshot?.selectedText }
+    if liveCacheDepth > 0 {
+      if let cached = liveContextCache?.selectedText { return cached }
+      let value = proxy()?.selectedText
+      var cache = liveContextCache ?? LiveContextCache()
+      cache.selectedText = .some(value)
+      liveContextCache = cache
+      return value
+    }
+    return proxy()?.selectedText
+  }
+
   var documentIdentifier: UUID? {
+    guard !isHostUpdating else { return nil }
+    return snapshot?.documentIdentifier
+  }
+
+  private static func readDocumentIdentifier(from proxy: UITextDocumentProxy) -> UUID? {
     // UIKit declares it non-optional, but the keyboard's proxy returns nil early on (in
     // `viewDidLoad`, and at times later), and reading that nil as Swift's `UUID` traps. Read
     // through key-value coding instead.
-    guard let object = proxy() as? NSObject,
+    guard let object = proxy as? NSObject,
       object.responds(to: NSSelectorFromString("documentIdentifier"))
     else { return nil }
     return object.value(forKey: "documentIdentifier") as? UUID
   }
-  func insertText(_ text: String) { proxy()?.insertText(text) }
-  func deleteBackward() { proxy()?.deleteBackward() }
+
+  func insertText(_ text: String) {
+    liveContextCache = nil
+    proxy()?.insertText(text)
+    liveContextCache = nil
+  }
+
+  func deleteBackward() {
+    liveContextCache = nil
+    proxy()?.deleteBackward()
+    liveContextCache = nil
+  }
+
   func adjustTextPosition(byCharacterOffset offset: Int) {
+    liveContextCache = nil
     proxy()?.adjustTextPosition(byCharacterOffset: offset)
+    liveContextCache = nil
   }
 }
 

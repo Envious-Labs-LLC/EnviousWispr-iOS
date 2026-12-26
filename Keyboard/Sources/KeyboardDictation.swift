@@ -76,7 +76,7 @@ import os
       session.retry()
     } else {
       self.keyboard = keyboard
-      field = keyboard.textDocumentProxy.documentIdentifier
+      field = keyboard.currentDocumentIdentifier
       session.start(locale: choice.current)
     }
   }
@@ -132,7 +132,7 @@ import os
 
   /// False when the field the recording began in is gone.
   private func typeIntoField(_ text: String) -> Bool {
-    guard let keyboard, let field, keyboard.textDocumentProxy.documentIdentifier == field else {
+    guard let keyboard, let field, keyboard.currentDocumentIdentifier == field else {
       return false
     }
     keyboard.insert(text)

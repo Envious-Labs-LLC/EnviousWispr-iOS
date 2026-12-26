@@ -80,13 +80,17 @@ final class TypingEngine {
 
   var lastSpaceAt: TimeInterval?
   /// The text before the cursor just after a suggestion typed its word and a space (or held it,
-  /// `spacePending`). A space typed next, while the text is still that, is swallowed.
+  /// `spacePending`). A space typed next, while the text is still that, is swallowed, unless the
+  /// held one is the space bar's own (`spaceBarHeld`).
   var suggestionSpaceBefore: String? {
     didSet {
       hostTextSpacing = nil
       separatorSent = nil
+      spaceBarHeld = false
     }
   }
+  /// Set while the held space was asked for with the space bar: its next press types one.
+  var spaceBarHeld = false
   /// Set while the held space follows dictated or inserted text (`holdSpaceAfterHostText`):
   /// whether a space goes before the next text typed there.
   var hostTextSpacing: HostTextSpacing?

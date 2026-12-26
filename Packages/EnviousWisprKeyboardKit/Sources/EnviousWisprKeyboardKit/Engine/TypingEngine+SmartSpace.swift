@@ -6,7 +6,8 @@ import Foundation
 /// another word, as a swiped word's does (`spaceAfterSwipedWord`). "brown" in "brown fox" selected,
 /// "black" and space typed, reads "black fox"; "cat" next reads "black cat fox". A mark goes
 /// against the word ("black, fox"), delete takes the held space back (so an autocorrection's
-/// revert follows as after a typed space, `offeringRevert`), and moving the cursor drops it.
+/// revert follows as after a typed space, `offeringRevert`), and moving the cursor drops it. A
+/// second press of the space bar types a space in the held one's place, as does every later one.
 ///
 /// Apple's keyboard (iOS 27.2, a UITextField) types the second space after a typed word ("black
 /// fox" with two spaces), and after a picked suggestion a word typed next joins the one after it
@@ -113,6 +114,7 @@ extension TypingEngine {
   func holdSpaceAfterWord(spaceBar: Bool = false) {
     suggestionSpaceBefore = typingContext
     if spaceBar {
+      spaceBarHeld = true
       layerState.didInsert(" ", field: field)
       rebuildLayoutIfNeeded()
     }

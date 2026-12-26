@@ -78,17 +78,26 @@ extension TypingEngine {
     lastSpaceAt = now
   }
 
-  /// A space right after a picked suggestion, whose own space is typed or held already. It
-  /// counts, so a quick second press types a period.
+  /// A space right after a picked suggestion, whose own space is typed or held already: it types
+  /// none. It counts, so a quick second press after a typed one makes a period. Where the space
+  /// bar's own space is held it types one, which never makes a period mid-sentence.
   private func swallowsSpace(now: TimeInterval) -> Bool {
     guard let before = suggestionSpaceBefore else { return false }
+    if spaceBarHeld, spacePending {
+      suggestionSpaceBefore = nil
+      insert(" ")
+      return true
+    }
     // After dictated text with nothing after the cursor, no space stands there yet: type it.
     if hostTextSpacing != nil, !textAfterSeparates { return false }
     // The space is yours now: assigning it again drops the dictation's rule, and delete takes it
     // back as a typed one. A space the dictation typed still stands after the cursor.
     let separator = separatorSent
     suggestionSpaceBefore = spacePending ? before : nil
-    if suggestionSpaceBefore != nil { separatorSent = separator }
+    if suggestionSpaceBefore != nil {
+      separatorSent = separator
+      spaceBarHeld = true
+    }
     guard before == editableContext, before.last == " " || suggestionSpaceBefore != nil else {
       return false
     }

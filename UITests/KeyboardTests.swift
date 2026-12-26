@@ -348,6 +348,8 @@ import XCTest
     showKeyboard()
     turnDownWaitingWords(in: app)
     let status = app.staticTexts["dictation status"]
+    // As in the test above: the button is on the first page.
+    app.backToStart()
     app.scrollViews.buttons["Dictate"].tap()
     eventually("the app is listening") { status.exists && status.label == "Listening" }
     app.buttons["Finish"].tap()

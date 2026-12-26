@@ -139,7 +139,9 @@ private struct AddLanguageView: View {
       }
     }
     .overlay {
-      if !search.isEmpty, found.isEmpty { ContentUnavailableView.search(text: search) }
+      if languages.hasRead, !search.isEmpty, found.isEmpty {
+        ContentUnavailableView.search(text: search)
+      }
     }
     .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always))
     .autocorrectionDisabled()

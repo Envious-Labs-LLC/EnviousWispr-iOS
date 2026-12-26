@@ -20,8 +20,8 @@ jobs:
   changes:
     name: What changed
     runs-on: ubuntu-latest
-    # Long enough for the wait that the run of `main` makes below.
-    timeout-minutes: 70
+    # On `main` long enough for the wait below.
+    timeout-minutes: ${{ github.event_name == 'push' && 70 || 5 }}
     permissions:
       contents: read
       actions: read

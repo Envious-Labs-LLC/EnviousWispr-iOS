@@ -104,10 +104,16 @@ struct HomeView: View {
       // Or the microphone hears VoiceOver.
       .accessibilityAddTraits(.startsMediaSession)
       .padding(.top, 18)
-      Text("Or talk here, then paste your words anywhere.")
-        .font(.footnote)
-        .foregroundStyle(Color(Palette.secondaryText))
-        .padding(.top, 10)
+      Group {
+        if isKeyboardReady {
+          Text("Or talk here, then paste your words anywhere.")
+        } else {
+          Text("Talk here, then paste your words anywhere.")
+        }
+      }
+      .font(.footnote)
+      .foregroundStyle(Color(Palette.secondaryText))
+      .padding(.top, 10)
     }
     .multilineTextAlignment(.center)
     .frame(maxWidth: .infinity)
@@ -122,7 +128,7 @@ struct HomeView: View {
     Card {
       Text(title).font(.headline).accessibilityAddTraits(.isHeader)
       Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-      Button(action, action: perform).buttonStyle(.second)
+      Button(action, action: perform).buttonStyle(.second).padding(.top, 6)
     }
   }
 

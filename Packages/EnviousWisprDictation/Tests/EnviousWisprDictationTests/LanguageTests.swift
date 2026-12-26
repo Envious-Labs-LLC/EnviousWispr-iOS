@@ -147,13 +147,16 @@ private final class FakeLanguages: SpeechLanguageSource {
   }
   private let state: Mutex<State>
   private let pause: ManualPause?
+  /// Holds back Apple's answer about which files are there.
+  private let answer: ManualPause?
   private let all = [english, british, spanish, german]
 
   var downloads: [String] { state.withLock { $0.downloads } }
 
-  init(downloaded: [Locale] = [english], pause: ManualPause? = nil) {
+  init(downloaded: [Locale] = [english], pause: ManualPause? = nil, answer: ManualPause? = nil) {
     state = Mutex(State(downloaded: Set(downloaded.map(\.bcp47))))
     self.pause = pause
+    self.answer = answer
   }
 
   func fail(with error: NSError?) { state.withLock { $0.failure = error } }
@@ -167,7 +170,10 @@ private final class FakeLanguages: SpeechLanguageSource {
       ?? all.first { $0.language.languageCode == locale.language.languageCode }
   }
 
-  func downloaded() async -> Set<String> { state.withLock { $0.downloaded } }
+  func downloaded() async -> Set<String> {
+    try? await answer?(.seconds(1))
+    return state.withLock { $0.downloaded }
+  }
 
   func readiness(of locale: Locale) async -> SpeechLanguage.Readiness {
     state.withLock { state in
@@ -225,6 +231,26 @@ private final class FakeLanguages: SpeechLanguageSource {
     #expect(await list.use(english))
     #expect(saved.choice().current.bcp47 == "en-US")
     #expect(source.downloads.isEmpty)
+  }
+
+  /// Apple can take seconds to answer after a start, and the button to switch was missing.
+  @Test func offersTheOtherPickedLanguageUntilAppleSaysItIsGone() async {
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(english)
+    let answer = ManualPause()
+    // Apple threw the Spanish files away.
+    let list = list(FakeLanguages(answer: answer))
+    func button() -> LanguageSwitch? {
+      LanguageSwitch(current: choice.current, languages: choice.languages, downloaded: list.usable)
+    }
+    let reading = Task { await list.refresh() }
+    #expect(button()?.next.bcp47 == "es-ES")
+    #expect(list.usable == ["en-US", "es-ES"], "nothing that was never picked")
+    answer.elapse(.seconds(1))
+    await reading.value
+    #expect(button() == nil)
+    #expect(list.need(of: spanish) == .download)
   }
 
   /// Apple hears Canadian English as another English here.

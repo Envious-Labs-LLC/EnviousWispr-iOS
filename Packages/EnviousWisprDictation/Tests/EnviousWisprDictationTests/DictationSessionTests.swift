@@ -292,6 +292,33 @@ import Testing
     #expect(speech.heardLanguages == ["en_US"])
   }
 
+  /// The button can offer a language before Apple has said that its files are gone.
+  @Test func switchingToALanguageThatIsGoneLosesNothingSaid() async {
+    let speech = FakeSpeech(.failure(.languageNotInstalled), .success("All of it."))
+    let session = session(speech)
+    var texts: [String] = []
+    session.deliver = {
+      texts.append($0)
+      return true
+    }
+    session.start(locale: english)
+    microphone.speak()
+    session.use(Locale(identifier: "es_ES"))
+    #expect(session.phase == .listening)
+    microphone.speak()
+    session.finish()
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.languageNotReady) })
+    #expect(session.unfinishedAudio?.count == 64_000, "before the switch and after it")
+
+    // Once the files have come.
+    session.retry()
+    #expect(await eventually { session.phase == .idle })
+    #expect(speech.heardLanguages == ["es_ES", "es_ES"])
+    #expect(speech.heardByteCounts == [64_000, 64_000])
+    #expect(texts == ["All of it."])
+  }
+
   @Test func failedTranscriptionKeepsTheAudioForRetry() async {
     let speech = FakeSpeech(.failure(.unreadableAudio), .success("Second time lucky."))
     let session = session(speech)

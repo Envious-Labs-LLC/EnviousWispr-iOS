@@ -9,8 +9,6 @@ final class DictationStrip: UIView {
     /// What the cross does: end the dictation, or put the message away.
     var isBusy = false
     var offersInsert = false
-    /// False for a note about the app's dictation, which the cross cannot end.
-    var hasClose = true
     var language: LanguageSwitch?
     /// False for what VoiceOver has been told already.
     var isSpoken = true
@@ -110,7 +108,6 @@ final class DictationStrip: UIView {
     }
     close.accessibilityLabel =
       state.isBusy ? String(localized: "Cancel dictation") : String(localized: "Dismiss")
-    close.isHidden = !state.hasClose
     insert.isHidden = !state.offersInsert
     language.isHidden = state.language == nil
     // Set only when it changes, or the button would redraw itself every time.
@@ -201,7 +198,7 @@ extension DictationStrip.State {
         case .writing: String(localized: "Writing")
         }
       // Not spoken: the app's microphone would hear it.
-      self.init(message: message, isBusy: true, hasClose: false)
+      self.init(message: message, isBusy: true)
       return
     default: break
     }

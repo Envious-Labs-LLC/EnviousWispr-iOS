@@ -13,7 +13,7 @@ struct WaitingText: Sendable, Equatable {
   var startedAt: Date?
 }
 
-/// A dictation the app is working on now.
+/// A dictation the app or a keyboard is working on now.
 public struct LiveDictation: Equatable, Sendable {
   public let id: UUID
   public let startedAt: Date
@@ -223,12 +223,20 @@ public actor DictationJournal {
     }
   }
 
-  /// The newest dictation of the app that is still being made. One that has stopped giving signs
-  /// of life is left behind, not being made.
-  func dictationOfTheApp() -> LiveDictation? {
+  /// The dictation this process is making now.
+  func currentID() -> UUID? { current?.recordID }
+
+  /// Still `recording` on disk, whether or not anyone is alive to end it.
+  func isStillRecording(_ id: UUID) -> Bool {
+    (try? store.record(id: id))?.state == .recording
+  }
+
+  /// The newest dictation of the app, or of a keyboard, that is still being made. One that has
+  /// stopped giving signs of life is left behind, not being made.
+  func liveDictation(of kind: DictationActorKind) -> LiveDictation? {
     let records = (try? store.records()) ?? []
     let live = records.first {
-      $0.owner.kind == .app && ($0.state == .recording || $0.state == .captured)
+      $0.owner.kind == kind && ($0.state == .recording || $0.state == .captured)
         && Date().timeIntervalSince($0.heartbeatAt) < staleAfter
     }
     return live.map {

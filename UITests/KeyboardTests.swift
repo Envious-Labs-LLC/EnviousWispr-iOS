@@ -11,6 +11,9 @@ import XCTest
 
   private var practice: XCUIElement { app.descendants(matching: .any)["practice"] }
   private var typed: String { practice.value as? String ?? "" }
+  /// A box in another app, so that ours can record behind it.
+  private var search: XCUIElement { settings.searchFields.firstMatch }
+  private var searched: String { search.value as? String ?? "" }
 
   /// The tests that type call `showKeyboard()`. The others begin on another page of the app.
   override func setUp() async throws {
@@ -332,6 +335,57 @@ import XCTest
     XCTAssertTrue(insert.appears(within: 30))
     insert.tap()
     eventually("the kept words are in the field") { self.typed.contains("Simulator recording") }
+  }
+
+  /// The Action button can start a dictation while the keyboard is up. Its microphone key then
+  /// finishes that one, and its cross throws it away.
+  func testTheKeyboardEndsADictationTheAppRecords() {
+    showKeyboard()
+    openAnotherApp(recordingAfter: 25)
+    let finish = settings.buttons["Finish dictation"]
+    XCTAssertTrue(finish.appears(within: 40))
+    XCTAssertTrue(settings.buttons["Cancel dictation"].exists)
+    finish.tap()
+    eventually("the app's words are in the box") { self.searched.contains("Simulator recording") }
+
+    openAnotherApp(recordingAfter: 25)
+    let cancel = settings.buttons["Cancel dictation"]
+    XCTAssertTrue(cancel.appears(within: 40))
+    cancel.tap()
+    XCTAssertTrue(settings.buttons["Start dictation"].appears(within: 10))
+    // Not `appears`: the seconds also give wrong words time to show, before the check for none.
+    XCTAssertFalse(settings.buttons["Insert"].waitForExistence(timeout: 3))
+    XCTAssertFalse(searched.contains("Simulator recording"))
+  }
+
+  /// The Action button while the keyboard records finishes that recording, and starts none.
+  func testADictationStartedOutsideFinishesTheKeyboardsOwn() {
+    showKeyboard()
+    openAnotherApp(recordingAfter: 25)
+    settings.buttons["Start dictation"].tap()
+    XCTAssertTrue(settings.staticTexts["Listening"].waitForExistence(timeout: 15))
+    XCTAssertTrue(settings.buttons["Start dictation"].appears(within: 40))
+    eventually("the keyboard's words are in the box") {
+      self.searched.contains("Simulator recording")
+    }
+    // A recording of the app would show above the keys. The wait gives one time to begin.
+    XCTAssertFalse(settings.buttons["Finish dictation"].waitForExistence(timeout: 5))
+  }
+
+  /// Starts our app so that it records `delay` seconds later, as the Action button makes it, and
+  /// leaves it at once for a box in another app, with our keyboard up.
+  private func openAnotherApp(recordingAfter delay: Int) {
+    settings.terminate()
+    app.launchArguments = ["-simulatorDictateAfter", "\(delay)"]
+    reopen(app)
+    app.launchArguments = []
+    settings.launch()
+    XCTAssertTrue(search.appears(within: 30))
+    search.tap()
+    XCTAssertTrue(settings.buttons["Start dictation"].appears(within: 15), "the keyboard came late")
+    // Words that an earlier test left would cover what is checked.
+    let insert = settings.buttons["Insert"]
+    if insert.exists { settings.buttons["Dismiss"].tap() }
   }
 
   /// How many dictations in the history read like this. Two can be as long as each other.

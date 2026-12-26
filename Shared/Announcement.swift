@@ -13,6 +13,10 @@ enum Announcement: String {
   case keyboardIsReady = "keyboard-ready"
   /// The button beside "Listening" chose another language.
   case languageChosen = "language-chosen"
+  /// The keyboard asked something of the app's dictation.
+  case appAsked = "app-asked"
+  /// The app asked the keyboard to finish the dictation it records.
+  case keyboardAsked = "keyboard-asked"
 
   private var name: String { "com.enviouswispr.ios.\(rawValue)" }
 

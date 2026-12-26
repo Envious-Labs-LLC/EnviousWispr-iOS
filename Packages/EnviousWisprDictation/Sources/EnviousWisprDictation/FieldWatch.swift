@@ -41,15 +41,34 @@ public enum FieldVerdict: Equatable, Sendable {
   case hold
 }
 
+/// What to do with the cursor once iOS has answered as a dictation begins.
+public enum StartVerdict: Equatable, Sendable {
+  /// Nothing: the answer is kept for the words, or there is none to keep.
+  case done
+  /// Asking moved the cursor onto the next line. Move it one back, which asks once more.
+  case stepBackAndAsk
+  /// Asking moved the cursor into the text. Move it one back; the words will wait.
+  case stepBack
+}
+
 /// Whether the words of a dictation started outside the keyboard may type themselves: the keyboard
-/// has been on screen in one field, with nothing touched, since before the dictation began, and
-/// iOS still answers with that field. Anything unknown counts as no. Not for the keyboard's own
+/// has been on screen in one field, with nothing touched, since before the dictation began, iOS
+/// answered about that field as it began, and answers the same when the words come. Both readings
+/// are iOS's own: what the keyboard last heard may be old, as a web page reports neither our typing
+/// nor another of its boxes being touched. Anything unknown counts as no. Not for the keyboard's own
 /// dictation: asking would drop a web page selection, which the keyboard cannot see.
 public struct FieldWatch: Sendable {
   private var isOnScreen = false
-  private var mark: (since: Date, reading: FieldReading)?
+  private var mark: Mark?
   /// Set from asking iOS about the box until its answer is taken.
   private var question: Question?
+
+  private struct Mark {
+    let since: Date
+    var reading: FieldReading
+    /// The dictation iOS answered about as it began: `reading` is that answer.
+    var confirmed: Date?
+  }
 
   private struct Question {
     var answer: FieldReading?
@@ -90,7 +109,10 @@ public struct FieldWatch: Sendable {
       if mark?.reading != reading { start(reading, at: now) }
       return
     }
-    mark = (marked.since, reading)
+    // New text is not what iOS answered about.
+    mark = Mark(
+      since: marked.since, reading: reading,
+      confirmed: reading == marked.reading ? marked.confirmed : nil)
   }
 
   /// Whether this keyboard has watched one field, untouched, since before `start`.
@@ -98,10 +120,35 @@ public struct FieldWatch: Sendable {
     mark.map { $0.since <= start } ?? false
   }
 
-  /// Whether it is worth asking iOS about the box, for words of a dictation that began at `start`.
+  /// Starts asking about the box as the dictation that began at `start` does; the keyboard then
+  /// moves the cursor one on. False when this keyboard has not watched one field since before it,
+  /// when asking there is not harmless, or when iOS has already answered.
+  public mutating func askAtStart(of start: Date) -> Bool {
+    guard question == nil, isWatching(since: start), let mark, mark.confirmed != start,
+      mark.reading.canAskAgain, !mark.reading.isPrivate
+    else { return false }
+    question = Question()
+    return true
+  }
+
+  /// Ends the asking at the start. The answer is what the words are later held against, wherever it
+  /// leaves the cursor at the end of the text it was asked about.
+  public mutating func answeredAtStart(of start: Date) -> StartVerdict {
+    let answer = question?.answer
+    question = nil
+    guard let answer, let marked = mark else { return .done }
+    if Self.isOneLineDown(asked: marked.reading, answer: answer) { return .stepBackAndAsk }
+    if !answer.after.isEmpty { return .stepBack }
+    mark = Mark(
+      since: marked.since, reading: answer,
+      confirmed: answer.canAskAgain && !answer.isPrivate ? start : nil)
+    return .done
+  }
+
+  /// Whether it is worth asking iOS about the box, for words of a dictation that began at `start`:
+  /// it answered as the dictation began, and nothing has happened since.
   public func mayAsk(startedAt start: Date) -> Bool {
-    guard let mark, mark.since <= start else { return false }
-    return mark.reading.canAskAgain && !mark.reading.isPrivate
+    mark?.confirmed == start
   }
 
   /// Starts asking about the box; the keyboard then moves the cursor one on. False when asking is
@@ -136,7 +183,7 @@ public struct FieldWatch: Sendable {
 
   private mutating func start(_ reading: FieldReading, at now: Date) {
     forget()
-    if isOnScreen && reading.field != nil { mark = (now, reading) }
+    if isOnScreen && reading.field != nil { mark = Mark(since: now, reading: reading) }
   }
 
   private mutating func forget() {

@@ -46,7 +46,8 @@ enum OutsideNote: Equatable {
   @ObservationIgnored private var field: UUID?
 
   // Words of a dictation started outside the keyboard type themselves only into a field that this
-  // keyboard has watched, untouched, since before the dictation began.
+  // keyboard has watched, untouched, since before the dictation began, and that iOS answers about
+  // in the same way as it began and as the words come.
   @ObservationIgnored private var watch = FieldWatch()
   /// The keyboard the watch is about. Control Center takes it from `keyboard`, not from here.
   @ObservationIgnored private weak var watched: KeyboardViewController?
@@ -58,6 +59,10 @@ enum OutsideNote: Equatable {
   @ObservationIgnored private var isAsking = false
   /// Words iOS has been asked about, so that the cursor is not moved for them twice.
   @ObservationIgnored private var askedFor: UUID?
+  /// The same for the start of a dictation, by when it began.
+  @ObservationIgnored private var askedAtStart: Date?
+  /// The strip keeps what it says until the answer at the start is in.
+  @ObservationIgnored private var isAskingAtStart = false
 
   func appeared(in keyboard: KeyboardViewController) {
     // A recording never carries over from another keyboard, however that one went away.
@@ -150,6 +155,7 @@ enum OutsideNote: Equatable {
   private func watchTheApp() async {
     guard let session else { return }
     live = await session.dictationOfTheApp()
+    await askAtStart()
     updateNote()
     if live != nil { keepLooking() }
   }
@@ -167,6 +173,7 @@ enum OutsideNote: Equatable {
   }
 
   private func updateNote() {
+    guard watched == nil || !isAskingAtStart else { return }
     let new: OutsideNote? =
       watched == nil
       ? nil
@@ -176,8 +183,40 @@ enum OutsideNote: Equatable {
     if note != new { note = new }
   }
 
-  /// Types the words the app made into the field, when this keyboard has watched it since before
-  /// the dictation. Otherwise they wait behind Insert.
+  /// As a dictation begins outside the keyboard, iOS is asked once which box is open, and the words
+  /// are later held against that answer. Not while Control Center or a call covers the box.
+  private func askAtStart() async {
+    guard !isAsking, appIsActive, let live, live.isRecording, live.startedAt != askedAtStart,
+      let keyboard = watched, keyboard.hasFullAccess, watch.askAtStart(of: live.startedAt)
+    else { return }
+    isAsking = true
+    isAskingAtStart = true
+    defer {
+      isAsking = false
+      isAskingAtStart = false
+    }
+    askedAtStart = live.startedAt
+    keyboard.moveCursor(by: 1)
+    await waitForAnswer()
+    switch watch.answeredAtStart(of: live.startedAt) {
+    case .stepBackAndAsk:
+      // Moving back is the second question.
+      let asked = watch.askAtStart(of: live.startedAt)
+      keyboard.moveCursor(by: -1)
+      guard asked else { break }
+      await waitForAnswer()
+      _ = watch.answeredAtStart(of: live.startedAt)
+    case .stepBack:
+      keyboard.moveCursor(by: -1)
+    case .done:
+      break
+    }
+    // Control Center came up meanwhile: if iOS gave no answer, ask again once it has gone.
+    if !appIsActive { askedAtStart = nil }
+  }
+
+  /// Types the words the app made into the field, when iOS answers about it as it did when the
+  /// dictation began. Otherwise they wait behind Insert.
   private func typeWordsOfTheApp() async {
     guard !isAsking, appIsActive, let session, let keyboard = watched, keyboard.hasFullAccess,
       let words = session.appWords, words.id != askedFor,

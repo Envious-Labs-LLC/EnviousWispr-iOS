@@ -1,0 +1,150 @@
+diff --git a/source/core/MNNMemoryUtils.cpp b/source/core/MNNMemoryUtils.cpp
+index f0cba78..fb8521b 100644
+--- a/source/core/MNNMemoryUtils.cpp
++++ b/source/core/MNNMemoryUtils.cpp
+@@ -5,17 +5,90 @@
+ //  Created by MNN on 2018/07/14.
+ //  Copyright © 2018, Alibaba Group Holding Limited
+ //
++//  Modified by Envious Labs LLC (2026) for EnviousWispr-iOS:
++//  Route large aligned allocations on Apple platforms through anonymous mmap/munmap.
++//
+ 
+ #include "core/MNNMemoryUtils.h"
+ #include <stdint.h>
+ #include <stdlib.h>
+ #include "core/Macro.h"
+ //#define MNN_DEBUG_MEMORY
++#if defined(__APPLE__) && !defined(MNN_DEBUG_MEMORY)
++#include <algorithm>
++#include <limits>
++#include <mutex>
++#include <sys/mman.h>
++#include <unistd.h>
++#include <unordered_map>
++#endif
++
+ static inline void **alignPointer(void **ptr, size_t alignment) {
+-    return (void **)((intptr_t)((unsigned char *)ptr + alignment - 1) & -alignment);
++    return (void **)((uintptr_t)((unsigned char *)ptr + alignment - 1) & ~(uintptr_t)(alignment - 1));
++}
++
++#if defined(__APPLE__) && !defined(MNN_DEBUG_MEMORY)
++namespace {
++constexpr size_t kMmapThreshold = 1024 * 1024;
++
++size_t applePageSize() {
++    long p = sysconf(_SC_PAGESIZE);
++    return p > 0 ? static_cast<size_t>(p) : size_t(4096);
++}
++
++struct MmapRegistry {
++    std::mutex mutex;
++    std::unordered_map<void *, size_t> sizes;
++};
++
++MmapRegistry &mmapRegistry() {
++    static auto *reg = new MmapRegistry();
++    return *reg;
++}
++
++void *appleHeapAllocAligned(size_t size, size_t alignment, bool zeroInit) {
++    const size_t effectiveAlignment = std::max(alignment, alignof(void *));
++    if (effectiveAlignment > std::numeric_limits<size_t>::max() - sizeof(void *) ||
++        size > std::numeric_limits<size_t>::max() - sizeof(void *) - effectiveAlignment) {
++        return NULL;
++    }
++    const size_t allocSize = size + sizeof(void *) + effectiveAlignment;
++    void **origin = (void **)(zeroInit ? calloc(allocSize, 1) : malloc(allocSize));
++    MNN_ASSERT(origin != NULL);
++    if (!origin) {
++        return NULL;
++    }
++    void **aligned = alignPointer(origin + 1, effectiveAlignment);
++    aligned[-1]    = origin;
++    return aligned;
+ }
+ 
++void *appleMmapOrHeapAllocAligned(size_t size, size_t alignment, bool zeroInit) {
++    if (size == 0 || alignment == 0 || (alignment & (alignment - 1)) != 0) {
++        return NULL;
++    }
++    static const size_t kPageSize = applePageSize();
++    if (size >= kMmapThreshold && alignment <= kPageSize &&
++        (kPageSize & (kPageSize - 1)) == 0 &&
++        size <= std::numeric_limits<size_t>::max() - (kPageSize - 1)) {
++        const size_t mapSize = (size + kPageSize - 1) & ~(kPageSize - 1);
++        void *ptr = mmap(nullptr, mapSize, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
++        if (ptr != MAP_FAILED) {
++            auto &reg = mmapRegistry();
++            std::lock_guard<std::mutex> lock(reg.mutex);
++            reg.sizes.emplace(ptr, mapSize);
++            return ptr;
++        }
++    }
++    return appleHeapAllocAligned(size, alignment, zeroInit);
++}
++} // namespace
++#endif
++
+ extern "C" void *MNNMemoryAllocAlign(size_t size, size_t alignment) {
++#if defined(__APPLE__) && !defined(MNN_DEBUG_MEMORY)
++    return appleMmapOrHeapAllocAligned(size, alignment, false);
++#else
+     MNN_ASSERT(size > 0);
+ 
+ #ifdef MNN_DEBUG_MEMORY
+@@ -31,9 +104,13 @@ extern "C" void *MNNMemoryAllocAlign(size_t size, size_t alignment) {
+     aligned[-1]    = origin;
+     return aligned;
+ #endif
++#endif
+ }
+ 
+ extern "C" void *MNNMemoryCallocAlign(size_t size, size_t alignment) {
++#if defined(__APPLE__) && !defined(MNN_DEBUG_MEMORY)
++    return appleMmapOrHeapAllocAligned(size, alignment, true);
++#else
+     MNN_ASSERT(size > 0);
+ 
+ #ifdef MNN_DEBUG_MEMORY
+@@ -48,9 +125,33 @@ extern "C" void *MNNMemoryCallocAlign(size_t size, size_t alignment) {
+     aligned[-1]    = origin;
+     return aligned;
+ #endif
++#endif
+ }
+ 
+ extern "C" void MNNMemoryFreeAlign(void *aligned) {
++#if defined(__APPLE__) && !defined(MNN_DEBUG_MEMORY)
++    if (!aligned) {
++        return;
++    }
++    size_t mapSize = 0;
++    bool found = false;
++    {
++        auto &reg = mmapRegistry();
++        std::lock_guard<std::mutex> lock(reg.mutex);
++        auto it = reg.sizes.find(aligned);
++        if (it != reg.sizes.end()) {
++            mapSize = it->second;
++            reg.sizes.erase(it);
++            found = true;
++        }
++    }
++    if (found) {
++        munmap(aligned, mapSize);
++        return;
++    }
++    void *origin = ((void **)aligned)[-1];
++    free(origin);
++#else
+ #ifdef MNN_DEBUG_MEMORY
+     free(aligned);
+ #else
+@@ -59,4 +160,5 @@ extern "C" void MNNMemoryFreeAlign(void *aligned) {
+         free(origin);
+     }
+ #endif
++#endif
+ }

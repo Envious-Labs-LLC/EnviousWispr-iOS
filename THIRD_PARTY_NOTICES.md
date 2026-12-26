@@ -576,9 +576,16 @@ those shared by every language kept.
 ## MNN
 
 The app runs the on-device polish model with [MNN](https://github.com/alibaba/MNN) by Alibaba
-Group, commit `b6a32165e2855106b76852fba80793d58a829663`, built from that source unchanged by
-`scripts/build-mnn.sh`. Copyright 2018 Alibaba Group, under the Apache License 2.0. It includes
-FlatBuffers (Copyright Google Inc., Apache License 2.0), RapidJSON and half, named below.
+Group, commit `b6a32165e2855106b76852fba80793d58a829663`, built by `scripts/build-mnn.sh` with
+local modifications in `scripts/mnn-patches/`. Copyright 2018 Alibaba Group, under the Apache
+License 2.0. It includes FlatBuffers (Copyright Google Inc., Apache License 2.0), RapidJSON and
+half, named below.
+
+MNN was modified in `MNNMemoryUtils.cpp`, `diskembedding.hpp`, `diskembedding.cpp`, `llm.cpp`,
+`tokenizer.hpp`, and `tokenizer.cpp` for lower memory usage on Apple platforms: anonymous memory
+mapping for large temporary buffers, partial executor garbage collection after prefill, on-demand
+quantized embedding scale reads, memory-mapped tokenizer lookup with a bounded cache, and stricter
+bounds checks.
 
 ```text
 Apache License

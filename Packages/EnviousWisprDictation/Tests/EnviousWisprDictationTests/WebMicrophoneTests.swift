@@ -17,7 +17,7 @@
     /// How much has been heard.
     private var seconds: Double {
       events.reduce(0) {
-        if case .audio(let audio, _) = $1 {
+        if case .audio(let audio) = $1 {
           $0 + SpeechAudio.duration(ofBytes: audio.count)
         } else {
           $0
@@ -37,8 +37,11 @@
       microphone.stop()
       try await until { self.told == [.available(true), .stopped] }
       try await until { try await self.page("isOff()") }
-      let levels = events.compactMap { if case .audio(_, let level) = $0 { level } else { nil } }
-      #expect(levels.contains { $0 > 0.9 }, "the tone is as loud as it can be")
+      let pieces = events.compactMap { if case .audio(let audio) = $0 { audio } else { nil } }
+      // Past the first blocks, in which the tone is still starting.
+      let heard = tone(in: pieces.dropFirst(2).prefix(4).reduce(Data(), +))
+      #expect(abs(heard.frequency - 440) < 15, "\(heard.frequency) Hz")
+      #expect(heard.amplitude > 0.9, "the tone is as loud as it can be: \(heard.amplitude)")
     }
 
     @Test func aTapBeforeThePageIsReadyRecordsOnceItIs() async throws {

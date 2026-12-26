@@ -1,11 +1,10 @@
 import XCTest
 
 @MainActor final class SetupTests: XCTestCase {
-  func testSetupOffersTheStepsAndAPlaceToPractise() {
+  func testTheFirstPageOffersToDictateAndAPlaceToPractise() {
     let app = XCUIApplication()
     reopen(app)
-    XCTAssertTrue(app.staticTexts["Microphone"].appears(within: 20))
-    XCTAssertTrue(app.staticTexts["Keyboard"].appears(within: 5))
+    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
     XCTAssertTrue(app.descendants(matching: .any)["practice"].appears(within: 5))
   }
 
@@ -56,13 +55,7 @@ import XCTest
     let spanish = app.buttons.matching(identifier: "Speech language").matching(
       NSPredicate(format: "label CONTAINS 'Spanish (Spain)'"))
     XCTAssertTrue(spanish.firstMatch.appears(within: 20))
-    app.scrollViews.buttons["Dictate"].tap()
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    let allow = springboard.alerts.buttons["Allow"].firstMatch
-    // Not `appears`: a tap on a permission alert in its first moment does nothing.
-    if allow.waitForExistence(timeout: 5) { allow.tap() }
-    let listening = app.staticTexts.matching(NSPredicate(format: "label == 'Listening'"))
-    XCTAssertTrue(listening.firstMatch.appears(within: 20))
+    app.startDictating()
     app.buttons["Finish"].tap()
     let words = app.staticTexts.matching(
       NSPredicate(format: "label BEGINSWITH 'Simulator recording in Spanish'"))
@@ -75,19 +68,52 @@ import XCTest
     let app = XCUIApplication()
     app.launchArguments = ["-simulatorLongest", "25", "-simulatorWarning", "22"]
     reopen(app)
-    app.scrollViews.buttons["Dictate"].tap()
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    let allow = springboard.alerts.buttons["Allow"].firstMatch
-    // Not `appears`: a tap on a permission alert in its first moment does nothing.
-    if allow.waitForExistence(timeout: 5) { allow.tap() }
-    XCTAssertTrue(app.staticTexts["Less than a minute left"].appears(within: 20))
-    let reached = app.staticTexts["5-minute limit reached. Copied to the clipboard."]
+    app.startDictating(until: "Less than a minute left")
+    let reached = app.staticTexts["5-minute limit reached."]
     XCTAssertTrue(reached.appears(within: 60))
+    XCTAssertEqual(app.staticTexts["dictation status"].label, "Copied to the clipboard.")
     XCTAssertTrue(app.staticTexts["dictated words"].label.hasPrefix("Simulator recording, "))
+  }
+
+  func testCancellingInTheAppGoesBackWithoutWords() {
+    let app = XCUIApplication()
+    reopen(app)
+    app.startDictating()
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(app.buttons["Finish"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 5))
+    XCTAssertFalse(app.staticTexts["dictated words"].exists)
+  }
+
+  /// The Action button can start one while the app asks something. iOS shows its questions above
+  /// everything else, so this one has to go, and nothing may be deleted.
+  func testADictationFromOutsideClosesAnOpenQuestion() {
+    let app = XCUIApplication()
+    reopen(app)
+    app.startDictating()
+    app.buttons["Finish"].tap()
+    XCTAssertTrue(app.buttons["Done"].appears(within: 20))
+    app.launchArguments = ["-simulatorDictateAfter", "20"]
+    reopen(app)
+    app.openPage("History")
+    app.buttons["Delete all"].tap()
+    let question = app.sheets["Delete everything you dictated from this iPhone?"]
+    XCTAssertTrue(question.appears(within: 5))
+    XCTAssertTrue(app.buttons["Finish"].appears(within: 40))
+    XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(app.buttons["Delete all"].appears(within: 5), "the dictations are still there")
   }
 
   func testADownloadThatFailsSaysWhyAndWorksWhenTriedAgain() {
     let app = XCUIApplication()
+    addTeardownBlock { @MainActor in
+      // Whatever happens here, the other tests speak English.
+      app.launchArguments = []
+      self.reopen(app)
+      app.openLanguages()
+      app.removeLanguage("German (Germany)")
+    }
     app.launchArguments = ["-simulatorDownload", "offline"]
     reopen(app)
     app.openLanguages()
@@ -105,7 +131,6 @@ import XCTest
     let german = app.languageRow("German (Germany)")
     // deadline-fallback: the signal is the row becoming selected
     XCTAssertTrue(german.wait(for: \.isSelected, toEqual: true, timeout: 20))
-    app.removeLanguage("German (Germany)")
   }
 
   func testAWordIsInTheDictionaryOnceUntilItIsDeleted() {

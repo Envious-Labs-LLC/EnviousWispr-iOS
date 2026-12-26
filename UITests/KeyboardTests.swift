@@ -32,7 +32,7 @@ import XCTest
 
   func testTypingIsCorrectedAndDictationFollowsIt() {
     showKeyboard()
-    eventually("setup shows the keyboard as on") { self.app.staticTexts["Keyboard, Done"].exists }
+    XCTAssertFalse(app.staticTexts["Keyboard"].exists, "that step is done")
     for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
     eventually("the misspelling was put right") { self.typed == "The " }
     startListening()
@@ -86,6 +86,12 @@ import XCTest
 
   /// Typed, and said: the word is also heard as what the Simulator always hears.
   func testWordsFromTheDictionaryAreSpelledTheirWay() {
+    // Whatever happens here, the other tests expect to hear their words as they are.
+    addTeardownBlock { @MainActor in
+      self.reopen(self.app)
+      self.app.openDictionary()
+      self.app.deleteFromDictionary("SimCorder")
+    }
     app.openDictionary()
     app.addToDictionary("SimCorder")
     app.changeInDictionary("SimCorder", heardAs: "simulator recording")
@@ -96,9 +102,6 @@ import XCTest
     startListening()
     app.buttons["Finish dictation"].tap()
     eventually("so has the spoken one") { self.typed.hasPrefix("SimCorder SimCorder, ") }
-    reopen(app)
-    app.openDictionary()
-    app.deleteFromDictionary("SimCorder")
   }
 
   func testWhatWasTypedIsInTheHistoryUntilItIsDeleted() {
@@ -197,12 +200,11 @@ import XCTest
       status.exists && status.label == "Copied to the clipboard."
     }
     XCTAssertTrue(app.staticTexts["dictated words"].label.hasPrefix("Simulator recording"))
+    app.buttons["Done"].tap()
+    showKeyboard()
     XCTAssertTrue(insert.appears(within: 5))
     insert.tap()
     eventually("the words are in the field") { self.typed.hasPrefix("Simulator recording") }
-    // The card no longer says where the words are waiting, and still shows them.
-    XCTAssertTrue(status.waitForNonExistence(timeout: 5))
-    XCTAssertTrue(app.staticTexts["dictated words"].exists)
   }
 
   /// Added in the app, switched above the keys while speaking, and used by the app as well.
@@ -236,12 +238,13 @@ import XCTest
 
     reopen(app)
     app.scrollViews.buttons["Dictate"].tap()
-    XCTAssertTrue(app.scrollViews.buttons["Language: Spanish"].appears(within: 15))
+    XCTAssertTrue(app.buttons["Language: Spanish"].appears(within: 15))
     app.buttons["Finish"].tap()
     let words = app.staticTexts["dictated words"]
     eventually("the app hears Spanish too") {
       words.exists && words.label.hasPrefix("Simulator recording in Spanish")
     }
+    app.buttons["Done"].tap()
     // So that they are not waiting for the next test.
     showKeyboard()
     app.buttons["Insert"].tap()
@@ -262,21 +265,22 @@ import XCTest
       self.typed.hasPrefix("Simulator recording")
     }
 
-    // In the app, with the keyboard closed, the card follows each turn.
+    // In the app the words and what to tap stay on screen.
     turn(.portrait)
     reopen(app)
     app.scrollViews.buttons["Dictate"].tap()
     let status = app.staticTexts["dictation status"]
     eventually("the app is listening") { status.exists && status.label == "Listening" }
-    let title = app.staticTexts["Dictate without the keyboard"]
     let finish = app.buttons["Finish"]
     turn(.landscapeLeft)
-    eventually("the card is on screen") { self.isOnScreen(title) && self.isOnScreen(finish) }
+    eventually("it still listens") { self.isOnScreen(status) && self.isOnScreen(finish) }
     finish.tap()
     let words = app.staticTexts["dictated words"]
-    eventually("the words are on screen") { self.isOnScreen(title) && self.isOnScreen(words) }
+    let done = app.buttons["Done"]
+    eventually("the words are on screen") { self.isOnScreen(words) && self.isOnScreen(done) }
     turn(.portrait)
     eventually("the words stay on screen") { self.isOnScreen(words) }
+    done.tap()
 
     // Or they wait in the keyboard for the next test.
     showKeyboard()
@@ -345,10 +349,9 @@ import XCTest
     }
   }
 
-  /// Whole on screen, and not under the bar at the top.
+  /// Whole on screen.
   private func isOnScreen(_ element: XCUIElement) -> Bool {
     element.exists && element.isHittable && app.windows.firstMatch.frame.contains(element.frame)
-      && element.frame.minY >= app.navigationBars.firstMatch.frame.maxY
   }
 
   private func leaveAndComeBack() {
@@ -377,7 +380,8 @@ import XCTest
 
   private func turnOnKeyboard() {
     // As it is when the tests run again on the same iPhone.
-    if app.staticTexts["Keyboard, Done"].exists { return }
+    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
+    if !app.staticTexts["Keyboard"].exists { return }
     let row = settings.buttons["Keyboards"]
     // While Settings starts for the first time on a busy Mac, iOS can land on its main page
     // instead of the app's.

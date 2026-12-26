@@ -103,7 +103,7 @@
           // A sleep can take longer than asked, but a recording is as long as it took.
           let new = Int((ContinuousClock.now - start) / block) - count
           count += new
-          self?.onEvent?(.audio(Data(count: new * SpeechAudio.bytesPerSecond / 10), level: 0.2))
+          self?.onEvent?(.audio(Data(count: new * SpeechAudio.bytesPerSecond / 10)))
         }
       }
     }

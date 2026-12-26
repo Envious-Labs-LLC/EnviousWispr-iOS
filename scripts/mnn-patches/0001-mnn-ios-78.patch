@@ -1,0 +1,1162 @@
+diff --git a/transformers/llm/engine/src/diskembedding.cpp b/transformers/llm/engine/src/diskembedding.cpp
+index df935c1..f067130 100644
+--- a/transformers/llm/engine/src/diskembedding.cpp
++++ b/transformers/llm/engine/src/diskembedding.cpp
+@@ -4,8 +4,16 @@
+ //  Created by MNN on 2025/04/08.
+ //  Copyright © 2018, Alibaba Group Holding Limited
+ //
++//  Modified by Envious Labs LLC (2026) for EnviousWispr-iOS:
++//  Stream file-backed alpha rows on demand, validate declared spans, and fail closed on invalid reads.
++//
+ 
++#include <cstring>
++#include <limits>
+ #include <memory>
++#if !defined(_WIN32)
++#include <sys/stat.h>
++#endif
+ #include <unordered_map>
+ #include "diskembedding.hpp"
+ #include "half.hpp"
+@@ -13,6 +21,22 @@
+ namespace MNN {
+ namespace Transformer {
+ 
++static bool checkedMul(size_t a, size_t b, size_t& out) {
++    if (a == 0 || b == 0) {
++        out = 0;
++        return true;
++    }
++    if (a > std::numeric_limits<size_t>::max() / b) {
++        return false;
++    }
++    out = a * b;
++    return true;
++}
++
++static bool spanFits(size_t offset, size_t bytes, size_t totalBytes) {
++    return offset <= totalBytes && bytes <= totalBytes - offset;
++}
++
+ static void q41_dequant_ref(const uint8_t* src, float* dst, float scale, float zero, int size) {
+     for (int i = 0; i < size / 2; i++) {
+         int x          = src[i];
+@@ -58,40 +82,118 @@ static void q31_dequant_ref(const uint8_t* src, float* dst, float scale, float z
+     }
+ }
+ 
+-void DiskEmbedding::seek_read(uint8_t* dst, size_t size, size_t offset) {
++bool DiskEmbedding::seek_read(uint8_t* dst, size_t size, size_t offset) {
++    if (size == 0) {
++        return true;
++    }
++    if (dst == nullptr) {
++        return false;
++    }
+     if (mSource.data) {
+         if (offset <= mSource.size && size <= mSource.size - offset) {
+             memcpy(dst, mSource.data + offset, size);
+-        } else {
+-            memset(dst, 0, size);
+-            MNN_ERROR("Embedding read exceeds resource bounds.\n");
++            return true;
+         }
+-        return;
++        memset(dst, 0, size);
++        MNN_ERROR("Embedding read exceeds resource bounds.\n");
++        return false;
++    }
++    if (!mFile || !mFile->valid()) {
++        memset(dst, 0, size);
++        return false;
+     }
+-    mFile->offset(offset);
+-    mFile->read((char*)dst, size);
++    if (offset > static_cast<size_t>(std::numeric_limits<int64_t>::max()) ||
++        size > static_cast<size_t>(std::numeric_limits<int64_t>::max())) {
++        memset(dst, 0, size);
++        MNN_ERROR("Embedding read offset/size overflow.\n");
++        return false;
++    }
++    if (mFile->offset(static_cast<int64_t>(offset)) != 0 ||
++        !mFile->read(reinterpret_cast<char*>(dst), static_cast<int64_t>(size))) {
++        memset(dst, 0, size);
++        MNN_ERROR("Failed to read embedding data at offset %zu (size %zu).\n", offset, size);
++        return false;
++    }
++    return true;
+ }
+ 
+ DiskEmbedding::DiskEmbedding(const std::shared_ptr<LlmConfig>& config, std::string fileName, int hiddenSize, std::vector<int64_t> quant_info) {
++    if (!config) {
++        MNN_ERROR("Invalid null LlmConfig for DiskEmbedding.\n");
++        return;
++    }
+     auto open = [&](const std::string& path) {
+         mSource = config->resource(path);
+         if (!mSource.data) {
+             mFile.reset(new FileLoader(mSource.filePath().c_str(), true));
+         }
+     };
++    size_t sourceBytes = 0;
++    bool hasSourceBytes = false;
++    auto openAndMeasure = [&](const std::string& path) -> bool {
++        open(path);
++        if (!mSource.valid() || (!mSource.data && (!mFile || !mFile->valid()))) {
++            return false;
++        }
++        if (mSource.data || mSource.bounded) {
++            if (mSource.size > std::numeric_limits<size_t>::max()) {
++                return false;
++            }
++            sourceBytes = static_cast<size_t>(mSource.size);
++            hasSourceBytes = true;
++            return true;
++        }
++#if !defined(_WIN32)
++        struct stat st{};
++        if (::stat(mSource.path.c_str(), &st) == 0 && st.st_size >= 0) {
++            if (static_cast<uint64_t>(st.st_size) > std::numeric_limits<size_t>::max()) {
++                return false;
++            }
++            sourceBytes = static_cast<size_t>(st.st_size);
++            hasSourceBytes = true;
++        }
++#endif
++        return true;
++    };
+     // External positional list (e.g. ple_quant) takes precedence; otherwise read structured form from config.
+     LlmConfig::TieEmbeddingsInfo info =
+         quant_info.size() >= 5 ? LlmConfig::parseTieEmbeddings(quant_info) : config->tie_embeddings_info();
+-    mHiddenSize        = hiddenSize > 0 ? hiddenSize : config->hidden_size();
++    const int resolvedHiddenSize = hiddenSize > 0 ? hiddenSize : config->hidden_size();
++    if (resolvedHiddenSize <= 0) {
++        MNN_ERROR("Invalid embedding hidden size: %d\n", resolvedHiddenSize);
++        return;
++    }
++    mHiddenSize = static_cast<size_t>(resolvedHiddenSize);
++    if (mHiddenSize > std::numeric_limits<size_t>::max() / 16) {
++        MNN_ERROR("Embedding hidden size overflow: %zu\n", mHiddenSize);
++        return;
++    }
+     if (hiddenSize > 0 && !fileName.empty() && quant_info.empty()) {
+         // PLE bf16 path
+         mTokenSize = mHiddenSize * sizeof(int16_t);
+-        open(fileName);
++        if (!openAndMeasure(fileName)) {
++            MNN_ERROR("Failed to open embedding file!\n");
++            return;
++        }
++        if (hasSourceBytes) {
++            mQuantRows = sourceBytes / mTokenSize;
++            if (mQuantRows == 0) {
++                MNN_ERROR("Embedding source too small for one row.\n");
++                return;
++            }
++        }
+     } else if (info.valid) {
+         mWeightOffset = info.weight_offset;
+         mQuantBit = info.quant_bit;
+         mQuantBlock = info.quant_block;
+-        const bool alphaIsFp16 = info.alpha_fp16;
++        mAlphaIsFp16 = info.alpha_fp16;
++        if (mWeightOffset < 0 ||
++            static_cast<uint64_t>(mWeightOffset) > std::numeric_limits<size_t>::max() ||
++            (mQuantBit != 2 && mQuantBit != 3 && mQuantBit != 4 && mQuantBit != 8 && mQuantBit != 16) ||
++            (mHiddenSize * static_cast<size_t>(mQuantBit)) % 8 != 0) {
++            MNN_ERROR("Invalid quantized embedding metadata.\n");
++            return;
++        }
+         if (mWeightOffset == 0) {
+             // embedding_int8/4.bin
+             if (fileName.empty()) {
+@@ -100,19 +202,27 @@ DiskEmbedding::DiskEmbedding(const std::shared_ptr<LlmConfig>& config, std::stri
+         } else {
+             fileName = config->llm_weight();
+         }
+-        open(fileName);
+-        if (!valid()) {
++        if (!openAndMeasure(fileName)) {
+             MNN_ERROR("Failed to open embedding resource: %s\n", fileName.c_str());
+             return;
+         }
+-        mTokenSize = mHiddenSize * mQuantBit / 8;
++        mTokenSize = mHiddenSize * static_cast<size_t>(mQuantBit) / 8;
++        const size_t weightOffset = static_cast<size_t>(mWeightOffset);
+         // TODO: optimize dequant function
+         if (mQuantBit != 16) {
+             if (mQuantBlock == 0) {
+                 mBlockNum = 1;
+-                mQuantBlock = mHiddenSize; // be used for mDequantFunc.
++                mQuantBlock = static_cast<int64_t>(mHiddenSize); // be used for mDequantFunc.
+             } else {
+-                mBlockNum = mHiddenSize / mQuantBlock;
++                if (mQuantBlock < 0 || mHiddenSize % static_cast<size_t>(mQuantBlock) != 0) {
++                    MNN_ERROR("Invalid quant block size: %lld\n", static_cast<long long>(mQuantBlock));
++                    return;
++                }
++                mBlockNum = static_cast<int64_t>(mHiddenSize / static_cast<size_t>(mQuantBlock));
++            }
++            if ((static_cast<size_t>(mQuantBlock) * static_cast<size_t>(mQuantBit)) % 8 != 0) {
++                MNN_ERROR("Invalid quant block bit alignment.\n");
++                return;
+             }
+             if (mQuantBit == 8) {
+                 mDequantFunc = q81_dequant_ref;
+@@ -123,35 +233,111 @@ DiskEmbedding::DiskEmbedding(const std::shared_ptr<LlmConfig>& config, std::stri
+             } else {
+                 mDequantFunc = q21_dequant_ref;
+             }
+-            auto a_offset = info.alpha_offset;
+-            auto alpha_size_disk = info.alpha_size;
+-            size_t oc = (a_offset - mWeightOffset) * 8 / mQuantBit / mHiddenSize;
+-
+-            // Always store alpha internally as fp32; if disk format is fp16, decode on load.
+-            const size_t alphaElemBytes = alphaIsFp16 ? sizeof(uint16_t) : sizeof(float);
+-            const size_t alphaElems = alpha_size_disk / alphaElemBytes;
+-            const size_t alphaSizeFp32 = alphaElems * sizeof(float);
+-            mAlpha.reset(new uint8_t[alphaSizeFp32]);
+-            if (alphaIsFp16) {
+-                std::vector<uint16_t> tmp(alphaElems);
+-                seek_read(reinterpret_cast<uint8_t*>(tmp.data()), alpha_size_disk, a_offset);
+-                auto src = reinterpret_cast<half_float::half*>(tmp.data());
+-                auto dst = reinterpret_cast<float*>(mAlpha.get());
+-                for (size_t i = 0; i < alphaElems; ++i) {
+-                    dst[i] = float(src[i]);
+-                }
++            const int64_t a_offset = info.alpha_offset;
++            const int64_t alpha_size_disk = info.alpha_size;
++            if (a_offset < mWeightOffset || alpha_size_disk <= 0 ||
++                static_cast<uint64_t>(a_offset) > std::numeric_limits<size_t>::max() ||
++                static_cast<uint64_t>(alpha_size_disk) > std::numeric_limits<size_t>::max()) {
++                MNN_ERROR("Invalid embedding alpha offset/size.\n");
++                return;
++            }
++            const size_t alphaOffset = static_cast<size_t>(a_offset);
++            const size_t alphaSizeDisk = static_cast<size_t>(alpha_size_disk);
++            const size_t oc = (alphaOffset - weightOffset) / mTokenSize;
++            const size_t alphaElemBytes = mAlphaIsFp16 ? sizeof(uint16_t) : sizeof(float);
++            if (oc == 0 || alphaSizeDisk % alphaElemBytes != 0) {
++                MNN_ERROR("Invalid embedding alpha dimensions.\n");
++                return;
++            }
++            size_t symElems = 0;
++            if (!checkedMul(static_cast<size_t>(mBlockNum), oc, symElems)) {
++                MNN_ERROR("Embedding alpha element count overflow.\n");
++                return;
++            }
++            const size_t alphaElems = alphaSizeDisk / alphaElemBytes;
++            if (alphaElems == symElems) {
++                mAsymc = false;
++            } else if (symElems <= std::numeric_limits<size_t>::max() / 2 && alphaElems == 2 * symElems) {
++                mAsymc = true;
+             } else {
+-                seek_read(mAlpha.get(), alpha_size_disk, a_offset);
++                MNN_ERROR("Embedding alpha size mismatch (alphaElems=%zu, blocks=%lld, oc=%zu).\n",
++                          alphaElems, static_cast<long long>(mBlockNum), oc);
++                return;
+             }
++
++            size_t weightBytes = 0;
++            if (!checkedMul(mTokenSize, oc, weightBytes)) {
++                MNN_ERROR("Embedding weight span overflow.\n");
++                return;
++            }
++            const size_t rowAlphaElems = static_cast<size_t>(mBlockNum) * (mAsymc ? 2 : 1);
++            if (!checkedMul(rowAlphaElems, alphaElemBytes, mAlphaTokenBytes)) {
++                MNN_ERROR("Embedding row alpha byte size overflow.\n");
++                return;
++            }
++            size_t totalAlphaBytes = 0;
++            if (!checkedMul(mAlphaTokenBytes, oc, totalAlphaBytes) || totalAlphaBytes != alphaSizeDisk) {
++                MNN_ERROR("Embedding alpha total byte size mismatch.\n");
++                return;
++            }
++            if (hasSourceBytes &&
++                (!spanFits(weightOffset, weightBytes, sourceBytes) ||
++                 !spanFits(alphaOffset, totalAlphaBytes, sourceBytes))) {
++                MNN_ERROR("Embedding declared spans exceed source size (%zu).\n", sourceBytes);
++                return;
++            }
++
+             mOffset = -(1 << (mQuantBit - 1));
+-            if (alphaSizeFp32 == sizeof(float) * mBlockNum * oc) {
+-                mAsymc = false;
++            mHasQuantAlpha = true;
++            mAlphaOffset = a_offset;
++            mQuantRows = oc;
++
++            if (mSource.data) {
++                // In-memory resource: keep full decoded fp32 alpha table.
++                size_t alphaSizeFp32 = 0;
++                if (!checkedMul(alphaElems, sizeof(float), alphaSizeFp32)) {
++                    MNN_ERROR("Embedding fp32 alpha allocation overflow.\n");
++                    return;
++                }
++                mAlpha.reset(new uint8_t[alphaSizeFp32]);
++                if (mAlphaIsFp16) {
++                    std::vector<uint16_t> tmp(alphaElems);
++                    if (!seek_read(reinterpret_cast<uint8_t*>(tmp.data()), alphaSizeDisk, alphaOffset)) {
++                        return;
++                    }
++                    auto src = reinterpret_cast<const half_float::half*>(tmp.data());
++                    auto dst = reinterpret_cast<float*>(mAlpha.get());
++                    for (size_t i = 0; i < alphaElems; ++i) {
++                        dst[i] = float(src[i]);
++                    }
++                } else {
++                    if (!seek_read(mAlpha.get(), alphaSizeDisk, alphaOffset)) {
++                        return;
++                    }
++                }
++                if (mAsymc) {
++                    auto alphaPtr = reinterpret_cast<float*>(mAlpha.get());
++                    for (size_t i = 0; i < symElems; ++i) {
++                        alphaPtr[2 * i] = alphaPtr[2 * i] + alphaPtr[2 * i + 1] * mOffset;
++                    }
++                }
+             } else {
+-                MNN_ASSERT(alphaSizeFp32 == 2 * sizeof(float) * mBlockNum * oc);
+-                mAsymc = true;
+-                auto alphaPtr = (float*)mAlpha.get();
+-                for (int i=0; i<mBlockNum * oc; ++i) {
+-                    alphaPtr[2*i] = alphaPtr[2*i] + alphaPtr[2*i+1] * mOffset;
++                // File-backed resource: allocate only per-token scratch and read alpha on demand.
++                mAlphaRowFp32.reset(new float[rowAlphaElems]);
++                if (mAlphaIsFp16) {
++                    mAlphaScratch.reset(new uint8_t[mAlphaTokenBytes]);
++                }
++            }
++        } else {
++            if (hasSourceBytes) {
++                if (weightOffset > sourceBytes) {
++                    MNN_ERROR("FP16 embedding weight offset exceeds source size.\n");
++                    return;
++                }
++                mQuantRows = (sourceBytes - weightOffset) / mTokenSize;
++                if (mQuantRows == 0) {
++                    MNN_ERROR("FP16 embedding source too small for one row.\n");
++                    return;
+                 }
+             }
+         }
+@@ -160,86 +346,205 @@ DiskEmbedding::DiskEmbedding(const std::shared_ptr<LlmConfig>& config, std::stri
+             fileName = config->embedding_file();
+         }
+         mTokenSize = mHiddenSize * sizeof(int16_t);
+-        open(fileName);
+-    }
+-    if (!valid()) {
+-        MNN_ERROR("Failed to open embedding file!\n");
++        if (!openAndMeasure(fileName)) {
++            MNN_ERROR("Failed to open embedding file!\n");
++            return;
++        }
++        mWeightOffset = 0;
++        if (hasSourceBytes) {
++            mQuantRows = sourceBytes / mTokenSize;
++            if (mQuantRows == 0) {
++                MNN_ERROR("Embedding source too small for one row.\n");
++                return;
++            }
++        }
+     }
+     mWeight.reset(new uint8_t[mTokenSize]);
++    mValid = true;
+ }
+ 
+-void DiskEmbedding::embedding(const std::vector<int>& input_ids, float* dst) {
++bool DiskEmbedding::embedding(const std::vector<int>& input_ids, float* dst) {
++    if (input_ids.empty()) {
++        return valid();
++    }
++    auto zeroRemaining = [&](size_t index) {
++        if (dst == nullptr || index >= input_ids.size()) {
++            return;
++        }
++        size_t remFloats = 0;
++        size_t remBytes = 0;
++        if (checkedMul(input_ids.size() - index, mHiddenSize, remFloats) &&
++            checkedMul(remFloats, sizeof(float), remBytes)) {
++            memset(dst + index * mHiddenSize, 0, remBytes);
++        }
++    };
++    if (!valid() || dst == nullptr) {
++        zeroRemaining(0);
++        MNN_ERROR("DiskEmbedding is invalid.\n");
++        return false;
++    }
+     std::unordered_map<int, int> cache_tokens;
+ #define TRY_CACHE_TOKEN \
+-    if (cache_tokens.find(token) != cache_tokens.end()) {\
+-        int index = cache_tokens[token];\
++    if (cache_tokens.find(raw_token) != cache_tokens.end()) {\
++        int index = cache_tokens[raw_token];\
+         memcpy(dst + i * mHiddenSize, dst + index * mHiddenSize, mHiddenSize * sizeof(float));\
+         continue;\
+     } else {\
+-        cache_tokens.insert(std::make_pair(token, i));\
++        cache_tokens.insert(std::make_pair(raw_token, static_cast<int>(i)));\
+     }
+ 
+-    if (mAlpha.get()) {
++    if (mHasQuantAlpha) {
+         // quant
+-        if (mAsymc) {
+-            for (size_t i = 0; i < input_ids.size(); i++) {
+-                size_t token = input_ids[i];
+-                TRY_CACHE_TOKEN;
+-                seek_read(mWeight.get(), mTokenSize, mWeightOffset + token * mTokenSize);
+-                auto dptr      = dst + i * mHiddenSize;
+-                auto alpha_ptr = reinterpret_cast<float*>(mAlpha.get()) + token * mBlockNum * 2;
+-                for (int n = 0; n < mBlockNum; n++) {
++        const size_t rowAlphaElems = static_cast<size_t>(mBlockNum) * (mAsymc ? 2 : 1);
++        for (size_t i = 0; i < input_ids.size(); i++) {
++            const int raw_token = input_ids[i];
++            if (raw_token < 0) {
++                zeroRemaining(i);
++                MNN_ERROR("Invalid negative token id: %d\n", raw_token);
++                return false;
++            }
++            const size_t token = static_cast<size_t>(raw_token);
++            if (mQuantRows > 0 && token >= mQuantRows) {
++                zeroRemaining(i);
++                MNN_ERROR("Token id %zu out of embedding bounds (%zu).\n", token, mQuantRows);
++                return false;
++            }
++            TRY_CACHE_TOKEN;
++            size_t weightTokenOff = 0;
++            if (!checkedMul(token, mTokenSize, weightTokenOff) ||
++                static_cast<size_t>(mWeightOffset) > std::numeric_limits<size_t>::max() - weightTokenOff) {
++                zeroRemaining(i);
++                MNN_ERROR("Embedding weight offset overflow.\n");
++                return false;
++            }
++            if (!seek_read(mWeight.get(), mTokenSize, static_cast<size_t>(mWeightOffset) + weightTokenOff)) {
++                zeroRemaining(i);
++                return false;
++            }
++            const float* alpha_ptr = nullptr;
++            if (mAlpha.get()) {
++                alpha_ptr = reinterpret_cast<const float*>(mAlpha.get()) + token * rowAlphaElems;
++            } else {
++                size_t alphaTokenOff = 0;
++                if (!checkedMul(token, mAlphaTokenBytes, alphaTokenOff) ||
++                    static_cast<size_t>(mAlphaOffset) > std::numeric_limits<size_t>::max() - alphaTokenOff) {
++                    zeroRemaining(i);
++                    MNN_ERROR("Embedding alpha offset overflow.\n");
++                    return false;
++                }
++                const size_t alpha_off = static_cast<size_t>(mAlphaOffset) + alphaTokenOff;
++                if (mAlphaIsFp16) {
++                    if (!seek_read(mAlphaScratch.get(), mAlphaTokenBytes, alpha_off)) {
++                        zeroRemaining(i);
++                        return false;
++                    }
++                    const auto* src = reinterpret_cast<const half_float::half*>(mAlphaScratch.get());
++                    for (size_t k = 0; k < rowAlphaElems; ++k) {
++                        mAlphaRowFp32[k] = float(src[k]);
++                    }
++                } else {
++                    if (!seek_read(reinterpret_cast<uint8_t*>(mAlphaRowFp32.get()), mAlphaTokenBytes, alpha_off)) {
++                        zeroRemaining(i);
++                        return false;
++                    }
++                }
++                if (mAsymc) {
++                    for (int64_t n = 0; n < mBlockNum; ++n) {
++                        mAlphaRowFp32[2 * n] = mAlphaRowFp32[2 * n] + mAlphaRowFp32[2 * n + 1] * mOffset;
++                    }
++                }
++                alpha_ptr = mAlphaRowFp32.get();
++            }
++
++            auto dptr = dst + i * mHiddenSize;
++            if (mAsymc) {
++                for (int64_t n = 0; n < mBlockNum; n++) {
+                     auto dst_ptr     = dptr + n * mQuantBlock;
+                     uint8_t* src_ptr = mWeight.get() + n * (mQuantBlock * mQuantBit / 8);
+                     float zero       = (alpha_ptr + n * 2)[0];
+                     float scale      = (alpha_ptr + n * 2)[1];
+-                    mDequantFunc(src_ptr, dst_ptr, scale, zero, mQuantBlock);
++                    mDequantFunc(src_ptr, dst_ptr, scale, zero, static_cast<int>(mQuantBlock));
+                 }
+-            }
+-        } else {
+-            for (size_t i = 0; i < input_ids.size(); i++) {
+-                size_t token = input_ids[i];
+-                TRY_CACHE_TOKEN;
+-                seek_read(mWeight.get(), mTokenSize, mWeightOffset + token * mTokenSize);
+-                auto dptr      = dst + i * mHiddenSize;
+-                auto alpha_ptr = reinterpret_cast<float*>(mAlpha.get()) + token * mBlockNum;
+-                for (int n = 0; n < mBlockNum; n++) {
++            } else {
++                for (int64_t n = 0; n < mBlockNum; n++) {
+                     auto dst_ptr     = dptr + n * mQuantBlock;
+                     uint8_t* src_ptr = mWeight.get() + n * (mQuantBlock * mQuantBit / 8);
+                     float scale      = (alpha_ptr + n)[0];
+                     float zero       = mOffset * scale;
+-                    mDequantFunc(src_ptr, dst_ptr, scale, zero, mQuantBlock);
++                    mDequantFunc(src_ptr, dst_ptr, scale, zero, static_cast<int>(mQuantBlock));
+                 }
+             }
+         }
+-        return;
++        return true;
+     }
+     if (mQuantBit == 16) {
+         // FP16
+         for (size_t i = 0; i < input_ids.size(); i++) {
+-            size_t token = input_ids[i];
++            const int raw_token = input_ids[i];
++            if (raw_token < 0) {
++                zeroRemaining(i);
++                MNN_ERROR("Invalid negative token id: %d\n", raw_token);
++                return false;
++            }
++            const size_t token = static_cast<size_t>(raw_token);
++            if (mQuantRows > 0 && token >= mQuantRows) {
++                zeroRemaining(i);
++                MNN_ERROR("Token id %zu out of embedding bounds (%zu).\n", token, mQuantRows);
++                return false;
++            }
+             TRY_CACHE_TOKEN;
+-            seek_read(mWeight.get(), mTokenSize, mWeightOffset + token * mTokenSize);
+-            auto src = (half_float::half*)mWeight.get();
++            size_t weightTokenOff = 0;
++            if (!checkedMul(token, mTokenSize, weightTokenOff) ||
++                static_cast<size_t>(mWeightOffset) > std::numeric_limits<size_t>::max() - weightTokenOff) {
++                zeroRemaining(i);
++                MNN_ERROR("Embedding weight offset overflow.\n");
++                return false;
++            }
++            if (!seek_read(mWeight.get(), mTokenSize, static_cast<size_t>(mWeightOffset) + weightTokenOff)) {
++                zeroRemaining(i);
++                return false;
++            }
++            auto src = reinterpret_cast<const half_float::half*>(mWeight.get());
+             auto dst_ptr = reinterpret_cast<float*>(dst + i * mHiddenSize);
+-            for (int j = 0; j < mHiddenSize; j++) {
++            for (size_t j = 0; j < mHiddenSize; j++) {
+                 dst_ptr[j] = src[j];
+             }
+         }
+-        return;
++        return true;
+     }
+     // bf16
+     for (size_t i = 0; i < input_ids.size(); i++) {
+-        size_t token = input_ids[i];
++        const int raw_token = input_ids[i];
++        if (raw_token < 0) {
++            zeroRemaining(i);
++            MNN_ERROR("Invalid negative token id: %d\n", raw_token);
++            return false;
++        }
++        const size_t token = static_cast<size_t>(raw_token);
++        if (mQuantRows > 0 && token >= mQuantRows) {
++            zeroRemaining(i);
++            MNN_ERROR("Token id %zu out of embedding bounds (%zu).\n", token, mQuantRows);
++            return false;
++        }
+         TRY_CACHE_TOKEN;
+-        seek_read(mWeight.get(), mTokenSize, token * mTokenSize);
++        size_t weightTokenOff = 0;
++        if (!checkedMul(token, mTokenSize, weightTokenOff)) {
++            zeroRemaining(i);
++            MNN_ERROR("Embedding weight offset overflow.\n");
++            return false;
++        }
++        if (!seek_read(mWeight.get(), mTokenSize, weightTokenOff)) {
++            zeroRemaining(i);
++            return false;
++        }
+         int16_t* dst_ptr = reinterpret_cast<int16_t*>(dst + i * mHiddenSize);
+-        for (int j = 0; j < mHiddenSize; j++) {
++        for (size_t j = 0; j < mHiddenSize; j++) {
+             dst_ptr[j * 2]     = 0;
+             dst_ptr[j * 2 + 1] = reinterpret_cast<int16_t*>(mWeight.get())[j];
+         }
+     }
+ #undef TRY_CACHE_TOKEN
++    return true;
+ }
+ 
+ }
+diff --git a/transformers/llm/engine/src/diskembedding.hpp b/transformers/llm/engine/src/diskembedding.hpp
+index 45eeee2..d4e0025 100644
+--- a/transformers/llm/engine/src/diskembedding.hpp
++++ b/transformers/llm/engine/src/diskembedding.hpp
+@@ -4,6 +4,9 @@
+ //  Created by MNN on 2025/04/08.
+ //  Copyright © 2018, Alibaba Group Holding Limited
+ //
++//  Modified by Envious Labs LLC (2026) for EnviousWispr-iOS:
++//  Stream quantized embedding alpha rows on demand, validate spans, and propagate read errors.
++//
+ 
+ #ifndef DISKEMBEDDING_hpp
+ #define DISKEMBEDDING_hpp
+@@ -20,20 +23,28 @@ class DiskEmbedding {
+ public:
+     explicit DiskEmbedding(const std::shared_ptr<LlmConfig>& config, std::string fileName = "", int hiddenSize = 0, std::vector<int64_t> quant_info = {});
+     ~DiskEmbedding() {}
+-    bool valid() const { return mSource.valid() && (mSource.data || (mFile && mFile->valid())); }
+-    void embedding(const std::vector<int>& input_ids, float* ptr);
++    bool valid() const { return mValid && mSource.valid() && (mSource.data || (mFile && mFile->valid())); }
++    bool embedding(const std::vector<int>& input_ids, float* ptr);
+ 
+ private:
+-    void seek_read(uint8_t* dst, size_t size, size_t offset);
++    bool seek_read(uint8_t* dst, size_t size, size_t offset);
+     std::unique_ptr<uint8_t[]> mAlpha  = nullptr;
++    std::unique_ptr<uint8_t[]> mAlphaScratch = nullptr;
++    std::unique_ptr<float[]> mAlphaRowFp32 = nullptr;
+     std::unique_ptr<uint8_t[]> mWeight = nullptr;
+     std::unique_ptr<FileLoader> mFile;
+     LlmResources::Resource mSource;
+-    DequantFunction mDequantFunc;
+-    size_t mHiddenSize, mTokenSize;
++    DequantFunction mDequantFunc = nullptr;
++    size_t mHiddenSize = 0, mTokenSize = 0;
++    size_t mAlphaTokenBytes = 0;
++    size_t mQuantRows = 0;
+     float mOffset = 0.0f;
+     bool mAsymc = true;
++    bool mHasQuantAlpha = false;
++    bool mAlphaIsFp16 = false;
++    bool mValid = false;
+     int64_t mWeightOffset = 0;
++    int64_t mAlphaOffset = 0;
+     int64_t mBlockNum = 0, mQuantBlock = 0, mQuantBit = 0;
+ };
+ 
+diff --git a/transformers/llm/engine/src/llm.cpp b/transformers/llm/engine/src/llm.cpp
+index 4059d26..e05b55b 100644
+--- a/transformers/llm/engine/src/llm.cpp
++++ b/transformers/llm/engine/src/llm.cpp
+@@ -4,6 +4,9 @@
+ //  Created by MNN on 2023/08/25.
+ //  ZhaodeWang
+ //
++//  Modified by Envious Labs LLC (2026) for EnviousWispr-iOS:
++//  Use partial executor GC after prefill and propagate DiskEmbedding failures.
++//
+ // #define MNN_OPEN_TIME_TRACE 1
+ 
+ #include <fstream>
+@@ -831,6 +834,9 @@ VARP Llm::forward(MNN::Express::VARP input_embeds) {
+ std::vector<VARP> Llm::forwardVec(const std::vector<int>& input_ids) {
+     MNN::Express::ExecutorScope s(mExecutor);
+     auto input_embeds = embedding(input_ids);
++    if (input_embeds == nullptr) {
++        return {};
++    }
+     auto outputs = forwardVec(input_embeds);
+     return outputs;
+ }
+@@ -1261,7 +1267,7 @@ std::vector<int> Llm::generate(MNN::Express::VARP input_embeds, int max_tokens)
+     }
+     updateContext(seqLen, 0);
+     mContext->prefill_us += _t.durationInUs();
+-    MNN::Express::ExecutorScope::Current()->gc(); // after prefill
++    MNN::Express::ExecutorScope::Current()->gc(MNN::Express::Executor::PART); // after prefill
+ 
+     // Clear file_flag after prefill, before the decode loop. Otherwise each
+     // L=1 decode step re-enters op-level PendingWrite and overwrites the
+@@ -1680,7 +1686,10 @@ VARP Llm::embedding(const std::vector<int>& input_ids) {
+ 
+     VARP res = _Input({seq_len, 1, hidden_size}, NCHW);
+     // disk embedding to save memory
+-    mDiskEmbedding->embedding(input_ids, res->writeMap<float>());
++    if (!mDiskEmbedding || !mDiskEmbedding->embedding(input_ids, res->writeMap<float>())) {
++        mContext->status = LlmStatus::INTERNAL_ERROR;
++        return nullptr;
++    }
+     // scale_emb is in ONNX model, not here. C++ passes raw embedding.
+ 
+     // PLE embedding lookup (gemma4). Omni::embedding overrides it for multimodal prefill.
+@@ -1688,7 +1697,10 @@ VARP Llm::embedding(const std::vector<int>& input_ids) {
+         int ple_dim = mConfig->ple_embed_dim();
+         float ple_scale = mConfig->ple_embed_scale();
+         mPleInput = _Input({1, seq_len, ple_dim}, NCHW);
+-        mPleEmbedding->embedding(input_ids, mPleInput->writeMap<float>());
++        if (!mPleEmbedding->embedding(input_ids, mPleInput->writeMap<float>())) {
++            mContext->status = LlmStatus::INTERNAL_ERROR;
++            return nullptr;
++        }
+         if (ple_scale != 1.0f) {
+             mPleInput = mPleInput * _Scalar<float>(ple_scale);
+         }
+diff --git a/transformers/llm/engine/src/tokenizer/tokenizer.cpp b/transformers/llm/engine/src/tokenizer/tokenizer.cpp
+index 6ae927d..9db451b 100644
+--- a/transformers/llm/engine/src/tokenizer/tokenizer.cpp
++++ b/transformers/llm/engine/src/tokenizer/tokenizer.cpp
+@@ -4,6 +4,9 @@
+ //  Created by MNN on 2023/09/25.
+ //  ZhaodeWang
+ //
++//  Modified by Envious Labs LLC (2026) for EnviousWispr-iOS:
++//  Memory-map PipelineTokenizer vocab/merges with block index and bounded BPE cache.
++//
+ 
+ #include <MNN/MNNDefine.h>
+ #define MNN_OPEN_TIME_TRACE 1
+@@ -25,6 +28,13 @@
+ #include <climits>
+ #include <cctype>
+ #include <cstring>
++#include <limits>
++#if !defined(_WIN32)
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#endif
+ namespace MNN {
+ namespace Transformer {
+ 
+@@ -79,14 +89,14 @@ Tokenizer* Tokenizer::createTokenizer(const std::string& filename) {
+         MNN_ERROR("Failed: can't load tokenizer from: %s.\n", filename.c_str());
+         return nullptr;
+     }
+-    auto tokenizer = createTokenizer(file);
++    auto tokenizer = createTokenizer(file, filename);
+     if (!tokenizer) {
+         MNN_ERROR("Failed: malformed tokenizer in: %s.\n", filename.c_str());
+     }
+     return tokenizer;
+ }
+ 
+-Tokenizer* Tokenizer::createTokenizer(std::istream& file) {
++Tokenizer* Tokenizer::createTokenizer(std::istream& file, const std::string& filename) {
+     std::string line;
+     if (!std::getline(file, line)) {
+         return nullptr;
+@@ -116,7 +126,22 @@ Tokenizer* Tokenizer::createTokenizer(std::istream& file) {
+         default:
+             return nullptr;
+     }
+-    if (!tokenizer->load_special(file) || !tokenizer->load_vocab(file)) {
++    if (!tokenizer->load_special(file)) {
++        return nullptr;
++    }
++    bool loaded = false;
++    if (type == PIPELINE && !filename.empty()) {
++        const auto cur_pos = file.tellg();
++        if (cur_pos >= 0) {
++            loaded = static_cast<PipelineTokenizer*>(tokenizer.get())
++                         ->load_vocab_from_file(filename, static_cast<size_t>(cur_pos), file);
++        } else {
++            loaded = tokenizer->load_vocab(file);
++        }
++    } else {
++        loaded = tokenizer->load_vocab(file);
++    }
++    if (!loaded) {
+         return nullptr;
+     }
+     tokenizer->cache_special_tokens();
+@@ -1576,39 +1601,147 @@ static inline int vocab_find(const std::vector<VocabEntry>& v, const char* s, ui
+ 
+ class BPEModel : public TokenizerModel {
+ public:
++    static constexpr size_t kVocabBlockSize = 16;
++    static constexpr size_t kCacheMaxEntries = 8192;
++
+     bool use_byte_level_;
+-    std::vector<StringRef> id_to_token_;
+-    std::vector<VocabEntry> sorted_vocab_;
+-    std::vector<std::pair<uint64_t, int>> sorted_merges_;
++    const char* vocab_base_ = nullptr;
++    std::vector<uint32_t> id_to_offset_;
++    std::vector<uint32_t> vocab_block_offsets_;
++    std::vector<VocabEntry> fallback_sorted_vocab_;
++    const char* merge_base_ = nullptr;
++    size_t merge_size_ = 0;
++    std::vector<std::pair<uint64_t, int>> fallback_sorted_merges_;
+     mutable std::unordered_map<std::string, std::vector<int>> cache_;
+ 
++    static inline int cmp_vocab_record(const char* rec, const char* s, uint16_t len) {
++        uint16_t rlen = 0;
++        memcpy(&rlen, rec, 2);
++        const char* rstr = rec + 2;
++        const uint16_t mlen = rlen < len ? rlen : len;
++        int c = mlen ? memcmp(rstr, s, mlen) : 0;
++        if (c != 0) return c;
++        return (rlen < len) ? -1 : (rlen > len ? 1 : 0);
++    }
++
+     int find_merge(uint64_t key) const {
+-        auto it = std::lower_bound(sorted_merges_.begin(), sorted_merges_.end(), key,
++        if (fallback_sorted_merges_.empty()) {
++            if (merge_base_ == nullptr || merge_size_ == 0) {
++                return -1;
++            }
++            size_t lo = 0, hi = merge_size_;
++            while (lo < hi) {
++                const size_t mid = lo + (hi - lo) / 2;
++                const char* rec = merge_base_ + mid * 12;
++                uint32_t id1 = 0, id2 = 0;
++                memcpy(&id1, rec, 4);
++                memcpy(&id2, rec + 4, 4);
++                const uint64_t k = merge_key(static_cast<int>(id1), static_cast<int>(id2));
++                if (k < key) {
++                    lo = mid + 1;
++                } else {
++                    hi = mid;
++                }
++            }
++            if (lo < merge_size_) {
++                const char* rec = merge_base_ + lo * 12;
++                uint32_t id1 = 0, id2 = 0, rank = 0;
++                memcpy(&id1, rec, 4);
++                memcpy(&id2, rec + 4, 4);
++                if (merge_key(static_cast<int>(id1), static_cast<int>(id2)) == key) {
++                    memcpy(&rank, rec + 8, 4);
++                    return static_cast<int>(rank);
++                }
++            }
++            return -1;
++        }
++        auto it = std::lower_bound(fallback_sorted_merges_.begin(), fallback_sorted_merges_.end(), key,
+             [](const std::pair<uint64_t, int>& p, uint64_t k) { return p.first < k; });
+-        if (it != sorted_merges_.end() && it->first == key) return it->second;
++        if (it != fallback_sorted_merges_.end() && it->first == key) return it->second;
+         return -1;
+     }
+ 
+-    // Constructor: zero-copy, buf owned by PipelineTokenizer::binary_buf_
+-    BPEModel(std::vector<StringRef>&& id_to_token,
+-             std::vector<VocabEntry>&& sorted_vocab,
+-             std::vector<std::pair<uint64_t, int>>&& merges,
++    // Constructor: zero-copy, backing buffer owned by PipelineTokenizer (mmap or binary_buf_)
++    BPEModel(const char* vocab_base,
++             std::vector<uint32_t>&& id_to_offset,
++             std::vector<uint32_t>&& vocab_block_offsets,
++             std::vector<VocabEntry>&& fallback_sorted_vocab,
++             const char* merge_base,
++             size_t merge_size,
++             std::vector<std::pair<uint64_t, int>>&& fallback_sorted_merges,
+              bool use_byte_level)
+-        : id_to_token_(std::move(id_to_token)),
+-          sorted_vocab_(std::move(sorted_vocab)), sorted_merges_(std::move(merges)),
+-          use_byte_level_(use_byte_level) {}
++        : use_byte_level_(use_byte_level),
++          vocab_base_(vocab_base),
++          id_to_offset_(std::move(id_to_offset)),
++          vocab_block_offsets_(std::move(vocab_block_offsets)),
++          fallback_sorted_vocab_(std::move(fallback_sorted_vocab)),
++          merge_base_(merge_base),
++          merge_size_(merge_size),
++          fallback_sorted_merges_(std::move(fallback_sorted_merges)) {}
+ 
+     int token_to_id(const std::string& token) const {
+-        return vocab_find(sorted_vocab_, token.c_str(), (uint16_t)token.size());
++        if (token.size() > std::numeric_limits<uint16_t>::max()) {
++            return -1;
++        }
++        return token_to_id(token.c_str(), static_cast<uint16_t>(token.size()));
+     }
+     int token_to_id(const char* s, uint16_t len) const {
+-        return vocab_find(sorted_vocab_, s, len);
++        if (!fallback_sorted_vocab_.empty()) {
++            return vocab_find(fallback_sorted_vocab_, s, len);
++        }
++        if (vocab_base_ == nullptr || vocab_block_offsets_.empty()) {
++            return -1;
++        }
++        size_t lo = 0, hi = vocab_block_offsets_.size();
++        while (lo < hi) {
++            const size_t mid = lo + (hi - lo) / 2;
++            const int cmp = cmp_vocab_record(vocab_base_ + vocab_block_offsets_[mid], s, len);
++            if (cmp <= 0) {
++                lo = mid + 1;
++            } else {
++                hi = mid;
++            }
++        }
++        if (lo == 0) {
++            return -1;
++        }
++        const size_t block_idx = lo - 1;
++        const size_t max_scan = std::min<size_t>(kVocabBlockSize, id_to_offset_.size() - block_idx * kVocabBlockSize);
++        const char* p = vocab_base_ + vocab_block_offsets_[block_idx];
++        for (size_t j = 0; j < max_scan; ++j) {
++            uint16_t rlen = 0;
++            memcpy(&rlen, p, 2);
++            const char* rstr = p + 2;
++            const uint16_t mlen = rlen < len ? rlen : len;
++            int c = mlen ? memcmp(rstr, s, mlen) : 0;
++            if (c == 0) {
++                if (rlen == len) {
++                    int id = -1;
++                    memcpy(&id, p + 2 + rlen, 4);
++                    return id;
++                }
++                c = (rlen < len) ? -1 : 1;
++            }
++            if (c > 0) {
++                return -1;
++            }
++            p += 2 + rlen + 4;
++        }
++        return -1;
+     }
+     std::string id_to_token(int id) const override {
+-        if (id >= 0 && id < (int)id_to_token_.size()) return id_to_token_[id].str();
++        if (id >= 0 && static_cast<size_t>(id) < id_to_offset_.size() && vocab_base_ != nullptr) {
++            const uint32_t off = id_to_offset_[static_cast<size_t>(id)];
++            if (off != std::numeric_limits<uint32_t>::max()) {
++                const char* p = vocab_base_ + off;
++                uint16_t len = 0;
++                memcpy(&len, p, 2);
++                return std::string(p + 2, len);
++            }
++        }
+         return "";
+     }
+-    size_t vocab_size() const override { return id_to_token_.size(); }
++    size_t vocab_size() const override { return id_to_offset_.size(); }
+ 
+     std::vector<int> tokenize(const std::string& text) const override {
+         if (text.empty()) return {};
+@@ -1655,6 +1788,9 @@ public:
+             int nid = token_to_id(m); if (nid == -1) break;
+             out[best] = nid; out.erase(out.begin() + best + 1);
+         }
++        if (cache_.size() >= kCacheMaxEntries) {
++            cache_.clear();
++        }
+         cache_[text] = out;
+         return out;
+     }
+@@ -2007,7 +2143,16 @@ public:
+ 
+ 
+ PipelineTokenizer::PipelineTokenizer() = default;
+-PipelineTokenizer::~PipelineTokenizer() = default;
++PipelineTokenizer::~PipelineTokenizer() {
++    model_.reset();
++#if !defined(_WIN32)
++    if (mapped_base_ != nullptr && mapped_size_ > 0) {
++        ::munmap(const_cast<uint8_t*>(mapped_base_), mapped_size_);
++        mapped_base_ = nullptr;
++        mapped_size_ = 0;
++    }
++#endif
++}
+ 
+ void PipelineTokenizer::encode(const std::string& str, std::vector<int>& ids) {
+     if (str.empty()) return;
+@@ -2269,6 +2414,33 @@ static inline StringRef read_str_ref(const char*& p) {
+ // ==========================================
+ // load_vocab - binary .mtok format
+ // ==========================================
++bool PipelineTokenizer::load_vocab_from_file(const std::string& filename, size_t offset, std::istream& fallback_file) {
++#if !defined(_WIN32)
++    int fd = ::open(filename.c_str(), O_RDONLY);
++    if (fd >= 0) {
++        struct stat st{};
++        if (::fstat(fd, &st) == 0 && st.st_size > 0 && offset < static_cast<size_t>(st.st_size)) {
++            const size_t file_size = static_cast<size_t>(st.st_size);
++            void* addr = ::mmap(nullptr, file_size, PROT_READ, MAP_SHARED, fd, 0);
++            ::close(fd);
++            if (addr != MAP_FAILED) {
++                mapped_base_ = static_cast<const uint8_t*>(addr);
++                mapped_size_ = file_size;
++                const char* ptr = reinterpret_cast<const char*>(mapped_base_) + offset;
++                const char* buf_end = reinterpret_cast<const char*>(mapped_base_) + mapped_size_;
++                return load_vocab_buffer(ptr, buf_end);
++            }
++        } else {
++            ::close(fd);
++        }
++    }
++#else
++    (void)filename;
++    (void)offset;
++#endif
++    return load_vocab(fallback_file);
++}
++
+ bool PipelineTokenizer::load_vocab(std::istream& file) {
+     // Fast file read: seek to get size, then read all at once
+     auto cur_pos = file.tellg();
+@@ -2286,6 +2458,13 @@ bool PipelineTokenizer::load_vocab(std::istream& file) {
+     }
+     const char* ptr = binary_buf_.c_str();
+     const char* buf_end = ptr + binary_buf_.size();
++    return load_vocab_buffer(ptr, buf_end);
++}
++
++bool PipelineTokenizer::load_vocab_buffer(const char* ptr, const char* buf_end) {
++    if (ptr == nullptr || buf_end == nullptr || ptr >= buf_end) {
++        return false;
++    }
+     bool valid = true;
+     auto available = [&](const char*& p, size_t count) -> bool {
+         if (count > size_t(buf_end - p)) {
+@@ -2468,29 +2647,101 @@ bool PipelineTokenizer::load_vocab(std::istream& file) {
+             }
+ 
+             // Vocab stored sorted by string: [len][bytes][uint32 id]
+-            std::vector<StringRef> id_to_token(vocab_size);
+-            std::vector<VocabEntry> sorted_vocab(vocab_size);
++            const char* vocab_base = ptr;
++            std::vector<uint32_t> id_to_offset(vocab_size, std::numeric_limits<uint32_t>::max());
++            std::vector<uint32_t> vocab_block_offsets;
++            vocab_block_offsets.reserve((vocab_size + BPEModel::kVocabBlockSize - 1) / BPEModel::kVocabBlockSize);
++            bool vocab_sorted = true;
++            StringRef prev_sr = {"", 0};
+             for (uint32_t i = 0; i < vocab_size; i++) {
++                const char* rec_start = ptr;
++                const size_t rec_off_sz = static_cast<size_t>(rec_start - vocab_base);
++                if (rec_off_sz > std::numeric_limits<uint32_t>::max()) {
++                    MNN_ERROR("[Tokenizer] Vocab payload exceeds 4GiB offset limit.\n");
++                    return false;
++                }
++                const uint32_t rec_off = static_cast<uint32_t>(rec_off_sz);
+                 StringRef sr = read_str_ref(ptr);
+                 int id = (int)read_u32(ptr);
+                 // id is a signed 32-bit file field used directly as a vector index.
+-                if (id < 0 || (uint32_t)id >= vocab_size) {
++                if (!valid || id < 0 || (uint32_t)id >= vocab_size) {
+                     MNN_ERROR("[Tokenizer] Vocab entry %u has id %d outside [0, %u).\n", i, id, vocab_size);
+                     return false;
+                 }
+-                id_to_token[id] = sr;
+-                sorted_vocab[i] = {sr.ptr, sr.len, id};
++                if (i > 0 && vocab_sorted) {
++                    const uint16_t mlen = prev_sr.len < sr.len ? prev_sr.len : sr.len;
++                    int c = mlen ? memcmp(prev_sr.ptr, sr.ptr, mlen) : 0;
++                    if (c > 0 || (c == 0 && prev_sr.len > sr.len)) {
++                        vocab_sorted = false;
++                    }
++                }
++                prev_sr = sr;
++                if ((i % BPEModel::kVocabBlockSize) == 0) {
++                    vocab_block_offsets.push_back(rec_off);
++                }
++                id_to_offset[id] = rec_off;
++            }
++            std::vector<VocabEntry> fallback_sorted_vocab;
++            if (!vocab_sorted) {
++                vocab_block_offsets.clear();
++                vocab_block_offsets.shrink_to_fit();
++                fallback_sorted_vocab.reserve(vocab_size);
++                const char* scan = vocab_base;
++                for (uint32_t i = 0; i < vocab_size; i++) {
++                    StringRef sr = MNN::Transformer::read_str_ref(scan);
++                    int id = (int)MNN::Transformer::read_u32(scan);
++                    fallback_sorted_vocab.push_back({sr.ptr, sr.len, id});
++                }
++                std::sort(fallback_sorted_vocab.begin(), fallback_sorted_vocab.end(), vocab_entry_less);
+             }
+-            std::vector<std::pair<uint64_t, int>> merges;
+-            merges.reserve(merge_size);
+-            for (uint32_t i = 0; i < merge_size; i++) {
+-                uint32_t id1 = read_u32(ptr);
+-                uint32_t id2 = read_u32(ptr);
+-                uint32_t rank = read_u32(ptr);
+-                merges.push_back({merge_key((int)id1, (int)id2), (int)rank});
++
++            const char* merge_base = ptr;
++            const size_t merge_bytes = static_cast<size_t>(merge_size) * 12;
++            if (!available(ptr, merge_bytes)) {
++                return false;
+             }
+-            model_ = make_unique_<BPEModel>(std::move(id_to_token),
+-                std::move(sorted_vocab), std::move(merges), (bool)byte_level);
++            ptr += merge_bytes;
++
++            bool merges_sorted = true;
++            uint64_t prev_key = 0;
++            for (uint32_t i = 0; i < merge_size; ++i) {
++                const char* rec = merge_base + static_cast<size_t>(i) * 12;
++                uint32_t id1 = 0, id2 = 0;
++                memcpy(&id1, rec, 4);
++                memcpy(&id2, rec + 4, 4);
++                const uint64_t k = merge_key(static_cast<int>(id1), static_cast<int>(id2));
++                if (i > 0 && k < prev_key) {
++                    merges_sorted = false;
++                    break;
++                }
++                prev_key = k;
++            }
++
++            std::vector<std::pair<uint64_t, int>> fallback_merges;
++            if (!merges_sorted) {
++                fallback_merges.reserve(merge_size);
++                const char* mptr = merge_base;
++                for (uint32_t i = 0; i < merge_size; i++) {
++                    uint32_t id1 = MNN::Transformer::read_u32(mptr);
++                    uint32_t id2 = MNN::Transformer::read_u32(mptr);
++                    uint32_t rank = MNN::Transformer::read_u32(mptr);
++                    fallback_merges.push_back({merge_key((int)id1, (int)id2), (int)rank});
++                }
++                std::sort(fallback_merges.begin(), fallback_merges.end(),
++                    [](const std::pair<uint64_t, int>& a, const std::pair<uint64_t, int>& b) {
++                        return a.first < b.first;
++                    });
++            }
++
++            model_ = make_unique_<BPEModel>(
++                vocab_base,
++                std::move(id_to_offset),
++                std::move(vocab_block_offsets),
++                std::move(fallback_sorted_vocab),
++                merges_sorted ? merge_base : nullptr,
++                merges_sorted ? static_cast<size_t>(merge_size) : 0,
++                std::move(fallback_merges),
++                (bool)byte_level);
+         } else if (type == 1) { // WordPiece
+             std::string unk_token = read_str(ptr);
+             std::string prefix = read_str(ptr);
+diff --git a/transformers/llm/engine/src/tokenizer/tokenizer.hpp b/transformers/llm/engine/src/tokenizer/tokenizer.hpp
+index 8961a32..7512ed0 100644
+--- a/transformers/llm/engine/src/tokenizer/tokenizer.hpp
++++ b/transformers/llm/engine/src/tokenizer/tokenizer.hpp
+@@ -4,6 +4,9 @@
+ //  Created by MNN on 2023/09/25.
+ //  ZhaodeWang
+ //
++//  Modified by Envious Labs LLC (2026) for EnviousWispr-iOS:
++//  Support file-backed mmap vocabulary loading in PipelineTokenizer.
++//
+ 
+ #ifndef TOKENIZER_hpp
+ #define TOKENIZER_hpp
+@@ -173,7 +176,7 @@ protected:
+     };
+     void cache_special_tokens();
+     PostProcessorInfo apply_post_processor(std::vector<int>& ids) const;
+-    static Tokenizer* createTokenizer(std::istream& file);
++    static Tokenizer* createTokenizer(std::istream& file, const std::string& filename = "");
+     virtual bool load_special(std::istream& file);
+     virtual bool load_vocab(std::istream& file) = 0;
+     virtual void encode(const std::string& str, std::vector<int>& ids) = 0;
+@@ -328,8 +331,11 @@ public:
+ 
+ protected:
+     virtual bool load_vocab(std::istream& file) override;
++    bool load_vocab_from_file(const std::string& filename, size_t offset, std::istream& fallback_file);
++    bool load_vocab_buffer(const char* ptr, const char* buf_end);
+     virtual void encode(const std::string& str, std::vector<int>& ids) override;
+ private:
++    friend class Tokenizer;
+     std::unique_ptr<Normalizer> normalizer_;
+     std::unique_ptr<PreTokenizer> pre_tokenizer_;
+     std::unique_ptr<TokenizerModel> model_;
+@@ -337,7 +343,9 @@ private:
+     struct AddedToken { int id; std::string content; bool special; bool lstrip; bool rstrip; };
+     std::vector<AddedToken> added_tokens_;
+     std::vector<std::string> added_token_strings_;
+-    std::string binary_buf_;  // holds binary file data for zero-copy token references
++    const uint8_t* mapped_base_ = nullptr;
++    size_t mapped_size_ = 0;
++    std::string binary_buf_;  // fallback holds binary data when not file-mmap backed
+     bool byte_level_ = false; // true if model uses byte-level encoding (GPT-2 style)
+     bool wordpiece_decode_ = false; // true if model uses WordPiece decoder
+     std::string wordpiece_prefix_; // "##" typically

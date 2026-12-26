@@ -5,7 +5,7 @@ public enum MicrophoneEvent: Equatable, Sendable {
   /// Lockdown Mode is the known case where it cannot.
   case available(Bool)
   /// Audio in the shape described by `SpeechAudio`. The first one means the microphone is live.
-  case audio(Data, level: Float)
+  case audio(Data)
   /// The microphone is off and everything recorded has been delivered.
   case stopped
   /// The system took the microphone away. It is off; what was recorded has been delivered.

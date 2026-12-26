@@ -24,9 +24,16 @@ struct EG1Folders: Sendable {
   ]
 
   /// What the model and its copy weighed when the mark was written.
-  private struct Mark: Codable {
+  fileprivate struct Mark: Codable {
     var model: [String: Int]
     var prepared: [String: Int]
+  }
+
+  /// Prepared mark metadata ready for an atomic write inside an external lock.
+  struct PreparedMark: Sendable {
+    fileprivate let mark: Mark
+    fileprivate let name: String
+    fileprivate let folder: URL
   }
 
   private static let readyMark = "ready.json"
@@ -63,7 +70,7 @@ struct EG1Folders: Sendable {
     return folder
   }
 
-  func markReady(for model: URL) throws {
+  func prepareReadyMark(for model: URL) throws -> PreparedMark {
     let folder = prepared(for: model)
     var sizes: [String: Int] = [:]
     for name in try FileManager.default.contentsOfDirectory(atPath: folder.path)
@@ -73,12 +80,30 @@ struct EG1Folders: Sendable {
         [.protectionKey: Self.protection], ofItemAtPath: file.path)
       sizes[name] = size(of: file)
     }
-    try write(Mark(model: weights(of: model) ?? [:], prepared: sizes), Self.readyMark, in: folder)
+    return PreparedMark(
+      mark: Mark(model: weights(of: model) ?? [:], prepared: sizes),
+      name: Self.readyMark,
+      folder: folder)
+  }
+
+  func prepareFailedMark(for model: URL) throws -> PreparedMark {
+    let folder = try startOver(for: model)
+    return PreparedMark(
+      mark: Mark(model: weights(of: model) ?? [:], prepared: [:]),
+      name: Self.failedMark,
+      folder: folder)
+  }
+
+  func commitMark(_ prepared: PreparedMark) throws {
+    try write(prepared.mark, prepared.name, in: prepared.folder)
+  }
+
+  func markReady(for model: URL) throws {
+    try commitMark(try prepareReadyMark(for: model))
   }
 
   func markFailed(for model: URL) throws {
-    let folder = try startOver(for: model)
-    try write(Mark(model: weights(of: model) ?? [:], prepared: [:]), Self.failedMark, in: folder)
+    try commitMark(try prepareFailedMark(for: model))
   }
 
   /// For a person who tries again: a copy that failed is made once more.

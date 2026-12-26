@@ -56,7 +56,16 @@ private final class IdleClock: Sendable {
 private final class Count: Sendable {
   private let value = Mutex(0)
   var now: Int { value.withLock { $0 } }
-  func add() { value.withLock { $0 += 1 } }
+  @discardableResult func add() -> Int {
+    value.withLock {
+      $0 += 1
+      return $0
+    }
+  }
+}
+
+private final class EngineRef: Sendable {
+  let value = Mutex<EG1Engine?>(nil)
 }
 
 /// A model folder and the engine over it, as the app has them.
@@ -67,27 +76,37 @@ private struct Bench {
   let clock = IdleClock()
   /// One element for each model let go of.
   let gone = AsyncStream.makeStream(of: Void.self)
-  private let folders: EG1Folders
+  let folders: EG1Folders
 
   var model: URL { root.appending(path: "revision-1") }
   var copy: URL { folders.prepared(for: model) }
 
   init(
-    brokenLoad: Bool = false, reply: @escaping @Sendable (String) -> String? = { $0 }
+    brokenLoad: Bool = false,
+    reply: @escaping @Sendable (String) -> String? = { $0 },
+    onLoad: @escaping @Sendable (_ loadCount: Int, _ engine: EG1Engine?) -> Void = { _, _ in },
+    beforeCommit: @escaping @Sendable (_ engine: EG1Engine?) -> Void = { _ in }
   ) throws {
     folders = EG1Folders(cacheRoot: root, key: "test")
+    let ref = EngineRef()
     let (loads, clock, continuation) = (loads, clock, gone.continuation)
     engine = EG1Engine(
       folders: folders,
       loader: { _, prepared in
-        loads.add()
-        guard !brokenLoad else { return nil }
+        let loadCount = loads.add()
+        guard !brokenLoad else {
+          onLoad(loadCount, ref.value.withLock { $0 })
+          return nil
+        }
         // As MNN does, the first load leaves its copy of the weights behind.
         FileManager.default.createFile(
           atPath: prepared.appending(path: "weights.static").path, contents: Data("copy".utf8))
+        onLoad(loadCount, ref.value.withLock { $0 })
         return EchoModel(reply, gone: continuation)
       },
-      pause: { _ in try await clock.pause() })
+      pause: { _ in try await clock.pause() },
+      beforeCommit: { beforeCommit(ref.value.withLock { $0 }) })
+    ref.value.withLock { $0 = engine }
     try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
     for name in EG1Folders.modelFiles { try Data(name.utf8).write(to: model.appending(path: name)) }
     engine.use(modelAt: model)
@@ -209,6 +228,86 @@ struct EngineTests {
     }
     if cancels { answering.cancel() } else { engine.stop() }
     #expect(await answering.value == .stopped)
+  }
+
+  @Test func stoppingDuringFirstBuildLoadSkipsProofAndAllowsRetry() async throws {
+    let bench = try Bench(onLoad: { loadCount, engine in
+      if loadCount == 1 { engine?.stop() }
+    })
+    defer { bench.remove() }
+    #expect(await bench.engine.prepare() == false)
+    #expect(bench.loads.now == 1)
+    #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
+    #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "failed.json").path))
+    #expect(!bench.engine.isReady)
+    #expect(await bench.engine.prepare())
+    #expect(bench.loads.now == 3)
+    #expect(bench.engine.isReady)
+    #expect(FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
+  }
+
+  @Test func cancellingPrepareMidProofLeavesUnpreparedAndAllowsRetry() async throws {
+    let cancelledOnce = Mutex(false)
+    let bench = try Bench(reply: { text in
+      let shouldCancel = cancelledOnce.withLock { alreadyCancelled in
+        guard !alreadyCancelled else { return false }
+        alreadyCancelled = true
+        return true
+      }
+      if shouldCancel { withUnsafeCurrentTask { $0?.cancel() } }
+      return text
+    })
+    defer { bench.remove() }
+    let task = Task { await bench.engine.prepare() }
+    #expect(await task.value == false)
+    #expect(bench.loads.now == 2)
+    #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
+    #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "failed.json").path))
+    #expect(bench.folders.state(for: bench.model) == .unprepared)
+    #expect(!bench.engine.isReady)
+    #expect(await bench.engine.prepare())
+    #expect(bench.loads.now == 4)
+    #expect(bench.engine.isReady)
+  }
+
+  @Test func partialCacheWithoutReadyMarkIsRecoveredOnPrepare() async throws {
+    let bench = try Bench()
+    defer { bench.remove() }
+    try FileManager.default.createDirectory(at: bench.copy, withIntermediateDirectories: true)
+    try Data("partial".utf8).write(to: bench.copy.appending(path: "0_0_0_0_0.static"))
+    try Data("sync".utf8).write(to: bench.copy.appending(path: "0_0_0_0_sync.static"))
+    #expect(!bench.engine.isReady)
+    #expect(bench.folders.state(for: bench.model) == .unprepared)
+    #expect(await bench.engine.prepare())
+    #expect(bench.engine.isReady)
+    #expect(
+      !FileManager.default.fileExists(atPath: bench.copy.appending(path: "0_0_0_0_0.static").path))
+    #expect(
+      !FileManager.default.fileExists(
+        atPath: bench.copy.appending(path: "0_0_0_0_sync.static").path))
+    #expect(FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
+  }
+
+  @Test func stopAtCommitPointPreventsReadyMarkPublication() async throws {
+    let stoppedOnce = Mutex(false)
+    let bench = try Bench(beforeCommit: { engine in
+      let shouldStop = stoppedOnce.withLock { alreadyStopped in
+        guard !alreadyStopped else { return false }
+        alreadyStopped = true
+        return true
+      }
+      if shouldStop { engine?.stop() }
+    })
+    defer { bench.remove() }
+    #expect(await bench.engine.prepare() == false)
+    #expect(bench.loads.now == 2)
+    #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
+    #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "failed.json").path))
+    #expect(!bench.engine.isReady)
+    #expect(await bench.engine.prepare())
+    #expect(bench.loads.now == 4)
+    #expect(bench.engine.isReady)
+    #expect(FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
   }
 }
 

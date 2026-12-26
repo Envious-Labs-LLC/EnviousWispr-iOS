@@ -160,6 +160,7 @@ private final class FakeLanguages: SpeechLanguageSource {
   }
 
   func fail(with error: NSError?) { state.withLock { $0.failure = error } }
+  func begin(_ locale: Locale) { state.withLock { _ = $0.arriving.insert(locale.bcp47) } }
   func arrive(_ locale: Locale) { state.withLock { _ = $0.downloaded.insert(locale.bcp47) } }
   func lose(_ locale: Locale) { state.withLock { _ = $0.downloaded.remove(locale.bcp47) } }
 
@@ -312,6 +313,20 @@ private final class FakeLanguages: SpeechLanguageSource {
     pause.elapse(.seconds(1))
     #expect(await done.value)
     #expect(list.need == .nothing)
+  }
+
+  /// The page said "Downloading from Apple" until the person left the app and came back.
+  @Test func noticesWhenAppleFinishesADownloadItBeganByItself() async {
+    let source = FakeLanguages(downloaded: [])
+    source.begin(english)
+    let pause = ManualPause()
+    let list = LanguageList(
+      choice: saved.choice(), source: source, isOnline: { true }, pause: pause.callAsFunction)
+    await list.refresh()
+    #expect(list.need == .downloading(nil))
+    source.arrive(english)
+    pause.elapse(.seconds(2))
+    #expect(await eventually { list.need == .nothing })
   }
 
   @Test(arguments: [

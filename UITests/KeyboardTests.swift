@@ -80,11 +80,54 @@ import XCTest
   private func turn(_ name: String, on page: String, to on: Bool) {
     app.openPage(page)
     let toggle = app.switches[name]
+    // At the foot of a long page, where the list may not have made the row yet.
+    for _ in 0..<4 where !toggle.appears(within: 3) { app.swipeUp() }
     XCTAssertTrue(toggle.appears(within: 10))
     let wanted = on ? "1" : "0"
     // A tap on the row's middle leaves a SwiftUI switch as it is.
     if toggle.value as? String != wanted { toggle.switches.firstMatch.tap() }
     eventually("the switch is \(on ? "on" : "off")") { toggle.value as? String == wanted }
+  }
+
+  /// The card under Dictate, which shows once the microphone and the keyboard are done.
+  func testTheFirstPageOffersEG1UntilItIsRefusedOrUsed() {
+    let offered = ["-standInModel", "YES"]
+    let new = offered + ["-standInReset", "YES"]
+    addTeardownBlock { @MainActor in
+      // Nothing chosen and nothing downloaded for the next test.
+      self.app.launchArguments = new
+      self.reopen(self.app)
+      self.app.launchArguments = []
+    }
+    // The app hears that the keyboard is ready from the keyboard, once it has been open.
+    showKeyboard()
+    app.launchArguments = new
+    reopen(app)
+    let refuse = app.scrollViews.buttons["Not now"]
+    XCTAssertTrue(refuse.appears(within: 20))
+    refuse.tap()
+    XCTAssertTrue(refuse.waitForNonExistence(timeout: 5))
+    app.launchArguments = offered
+    reopen(app)
+    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 20))
+    // Not `appears`: a card that came back late would still be seen.
+    XCTAssertFalse(refuse.waitForExistence(timeout: 3))
+
+    app.launchArguments = new
+    reopen(app)
+    let download = app.scrollViews.buttons["Download"]
+    XCTAssertTrue(download.appears(within: 20))
+    while !download.isHittable { app.swipeUp() }
+    download.tap()
+    let ready = app.staticTexts["EG-1 is ready. Tap Dictate above."]
+    XCTAssertTrue(ready.appears(within: 30))
+    app.swipeDown()
+    app.scrollViews.buttons["Dictate"].tap()
+    app.buttons["Finish"].tap()
+    let words = app.staticTexts["dictated words"]
+    eventually("EG-1 polished them") { words.exists && words.label.hasPrefix("EG-1 heard: ") }
+    app.buttons["Done"].tap()
+    XCTAssertTrue(ready.waitForNonExistence(timeout: 5))
   }
 
   /// Typed, and said: the word is also heard as what the Simulator always hears.
@@ -177,6 +220,10 @@ import XCTest
     app.turnOnAIPolish(key: "not-a-real-key")
     app.backToStart()
     showKeyboard()
+    // Words an earlier dictation left to insert would be said in place of what this one says.
+    let insert = app.buttons["Insert"]
+    if insert.exists { app.buttons["Dismiss"].tap() }
+    XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
     startListening()
     app.buttons["Finish dictation"].tap()
     eventually("the recording's text is in the field") {

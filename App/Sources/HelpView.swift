@@ -105,9 +105,19 @@ struct HelpView: View {
         )
       }
       topic("AI polish", symbol: "sparkles") {
-        Text(
-          "Off until you turn it on with your own key. Then \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
-        )
+        if ModelOffer.isOn {
+          Text(
+            "Off until you choose one. EG-1 is our own model and runs on your iPhone: your words are not sent anywhere."
+          )
+          Text(EG1Words.whereItPolishes)
+          Text(
+            "With your own key, \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
+          )
+        } else {
+          Text(
+            "Off until you turn it on with your own key. Then \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
+          )
+        }
       }
       topic("Full Access", symbol: "lock.open") {
         Text(

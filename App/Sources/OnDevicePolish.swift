@@ -38,6 +38,11 @@ import UIKit
 
   /// Called as the app launches.
   static func start() {
+    guard ModelOffer.isOn else {
+      // Taken away again. Nobody is left with a model that they have no page to remove.
+      Task { await choice.remove() }
+      return
+    }
     let center = NotificationCenter.default
     let warned = center.notifications(named: UIApplication.didReceiveMemoryWarningNotification)
       .map { _ in }
@@ -59,8 +64,14 @@ import UIKit
     }
     // What could not happen beside a dictation happens after it.
     Task {
+      var wasBusy = false
       for await busy in Observations({ isDictating }) {
-        if !busy { await takeOver() }
+        if !busy {
+          // Someone who has dictated with EG-1 needs no card about it.
+          if wasBusy, choice.isChosen { EG1SetupCard.dismiss() }
+          await takeOver()
+        }
+        wasBusy = busy
       }
     }
   }

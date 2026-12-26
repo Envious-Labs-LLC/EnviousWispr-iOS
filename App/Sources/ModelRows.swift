@@ -9,7 +9,8 @@ enum ModelOffer {
 
 extension UIDevice {
   /// The Action button came with the iPhone 15 Pro, which calls itself "iPhone16,1", and every
-  /// iPhone since has it. Words that name the button are for those only.
+  /// iPhone since has it but the iPhone Duo, "iPhone19,4". Words that name the button are for
+  /// those only.
   static let hasActionButton: Bool = {
     var name = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
     if name.isEmpty {
@@ -22,7 +23,7 @@ extension UIDevice {
     guard name.hasPrefix("iPhone"),
       let generation = Int(name.dropFirst("iPhone".count).prefix { $0 != "," })
     else { return false }
-    return generation >= 16
+    return generation >= 16 && name != "iPhone19,4"
   }()
 }
 

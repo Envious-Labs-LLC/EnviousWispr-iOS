@@ -12,7 +12,8 @@ import XCTest
     let app = XCUIApplication()
     reopen(app)
     app.openPage("Help and privacy")
-    XCTAssertTrue(app.staticTexts["The keyboard does not show up"].appears(within: 10))
+    let trouble = app.buttons["The keyboard does not show up"]
+    XCTAssertTrue(trouble.appears(within: 10))
     // What VoiceOver needs, as in `AccessibilityTests`, at the top of the page and at its end.
     func check() throws {
       Thread.sleep(forTimeInterval: 1)  // settle: no one element says that a page stopped moving
@@ -28,6 +29,10 @@ import XCTest
       return element
     }
     try check()
+    trouble.tap()
+    XCTAssertTrue(app.buttons["Open Settings"].appears(within: 10))
+    try check()
+    app.buttons["BackButton"].tap()
     for name in ["Email us", "hello@enviouswispr.com", "Privacy policy", "Source code"] {
       _ = scroll(to: name)
     }

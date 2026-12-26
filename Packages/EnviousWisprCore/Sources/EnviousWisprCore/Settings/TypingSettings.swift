@@ -47,4 +47,15 @@ public struct TypingSettingsStore: Sendable {
   public func write(_ settings: TypingSettings) throws {
     try DurableFileIO.writeJSONAtomically(settings, to: fileURL, tempPrefix: "typing-settings")
   }
+
+  /// Saves one switch and leaves the others as they are saved now, whatever a page was showing.
+  /// Gives back what is saved after.
+  public func save(
+    _ isOn: Bool, to key: WritableKeyPath<TypingSettings, Bool>
+  ) throws -> TypingSettings {
+    var next = read()
+    next[keyPath: key] = isOn
+    try write(next)
+    return next
+  }
 }

@@ -81,12 +81,9 @@ struct TypingView: View {
 
   /// A switch stays where it was when the choice can't be saved.
   private func save(_ isOn: Bool, to key: WritableKeyPath<TypingSettings, Bool>) {
-    var next = settings
-    next[keyPath: key] = isOn
     do {
       guard let store else { throw CocoaError(.fileNoSuchFile) }
-      try store.write(next)
-      settings = next
+      settings = try store.save(isOn, to: key)
       problem = nil
     } catch {
       problem = String(localized: "Could not save. Try again.")

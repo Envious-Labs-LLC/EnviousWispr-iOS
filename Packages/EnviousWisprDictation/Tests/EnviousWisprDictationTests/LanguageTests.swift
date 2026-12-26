@@ -218,9 +218,19 @@ private final class FakeLanguages: SpeechLanguageSource {
     #expect(list.yours.map(\.bcp47) == ["en-US", "es-ES"])
   }
 
+  @Test func aPickIsHeardAtOnceBeforeAppleAnswers() async {
+    saved.choice().use(spanish, beside: english)
+    let source = FakeLanguages(downloaded: [english, spanish])
+    let list = list(source)
+    #expect(await list.use(english))
+    #expect(saved.choice().current.bcp47 == "en-US")
+    #expect(source.downloads.isEmpty)
+  }
+
+  /// Apple hears Canadian English as another English here.
   @Test func theLastPickCanGoBeforeAppleAnswers() async {
     saved.choice().use(spanish, beside: english)
-    let list = list(FakeLanguages())
+    let list = list(FakeLanguages(), iPhone: Locale(identifier: "en-CA"))
     await list.remove(spanish)
     #expect(list.yours.map(\.bcp47) == ["en-US"])
     #expect(saved.choice().languages.isEmpty, "it follows the iPhone again")

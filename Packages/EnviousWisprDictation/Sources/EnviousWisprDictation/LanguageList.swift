@@ -170,7 +170,10 @@ public enum DownloadProblem: Equatable, Sendable {
     let id = locale.bcp47
     taps[id] = choice.countChoice()
     removed.remove(id)
-    if !downloaded.contains(id) {
+    // Before Apple has answered, one that was picked earlier counts as there. If its files are gone,
+    // the main page says so.
+    let isPicked = !hasRead && choice.languages.contains { $0.bcp47 == id }
+    if !downloaded.contains(id), !isPicked {
       guard await download(locale) else { return false }
     }
     guard !removed.contains(id) else { return false }
@@ -188,9 +191,13 @@ public enum DownloadProblem: Equatable, Sendable {
 
   public func remove(_ locale: Locale) async {
     removed.insert(locale.bcp47)
-    choice.remove(locale, iPhone: iPhone ?? choice.iPhoneLanguage)
+    choice.remove(locale, iPhone: iPhone)
     reread()
     await refresh()
+    // Only now may Apple have named the iPhone's language, which alone is not a pick.
+    guard removed.contains(locale.bcp47) else { return }
+    choice.remove(locale, iPhone: iPhone)
+    reread()
   }
 
   /// Reads the saved choice again, without asking Apple anything: the keyboard may have switched.

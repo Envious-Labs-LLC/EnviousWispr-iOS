@@ -62,6 +62,7 @@ public enum DownloadProblem: Equatable, Sendable {
   public private(set) var problems: [String: DownloadProblem] = [:]
   /// Apple goes on with these by itself.
   private var arriving: Set<String> = []
+  @ObservationIgnored private var asksAgain = false
   /// Whether Apple has said yet which files are there.
   public private(set) var hasRead = false
   /// Counted so that a read going on meanwhile is done again.
@@ -74,14 +75,17 @@ public enum DownloadProblem: Equatable, Sendable {
   @ObservationIgnored private let choice: SpeechChoice
   @ObservationIgnored private let source: any SpeechLanguageSource
   @ObservationIgnored private let isOnline: @Sendable () async -> Bool
+  @ObservationIgnored private let pause: DictationSession.Pause
 
   public init(
     choice: SpeechChoice, source: any SpeechLanguageSource,
-    isOnline: @escaping @Sendable () async -> Bool = DownloadProblem.isOnline
+    isOnline: @escaping @Sendable () async -> Bool = DownloadProblem.isOnline,
+    pause: @escaping DictationSession.Pause = { try await Task.sleep(for: $0) }
   ) {
     self.choice = choice
     self.source = source
     self.isOnline = isOnline
+    self.pause = pause
     current = choice.current
     // Apple can take seconds to answer after a start. What was picked is known already.
     yours = choice.languages
@@ -118,6 +122,18 @@ public enum DownloadProblem: Equatable, Sendable {
       before = finished
       await read()
     } while before != finished
+    if !arriving.isEmpty { askAgain() }
+  }
+
+  /// Apple says nothing when a download it went on with by itself is there.
+  private func askAgain() {
+    guard !asksAgain else { return }
+    asksAgain = true
+    Task { [weak self, pause] in
+      try? await pause(.seconds(2))
+      self?.asksAgain = false
+      await self?.refresh()
+    }
   }
 
   private func read() async {

@@ -78,7 +78,7 @@ import Observation
   @ObservationIgnored private let cleanup: SpeechCleanup
   @ObservationIgnored private let polisher: (any TextPolishing)?
   @ObservationIgnored private let journal: DictationJournal?
-  @ObservationIgnored private let limits: Limits
+  @ObservationIgnored public let limits: Limits
   @ObservationIgnored private let pause: Pause
   /// The language of the dictation going on, or of the last one. It belongs to the recording.
   public private(set) var locale = Locale(identifier: "en-US")

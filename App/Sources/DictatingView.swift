@@ -136,13 +136,20 @@ struct DictatingView: View {
         .accessibilityIdentifier("dictation status")
         .accessibilityAddTraits(.isHeader)
       if phase == .listening {
-        Text(dictation.listeningSince, style: .timer)
+        time
           .font(.title3)
           .monospacedDigit()
           .foregroundStyle(
             Color(session.timeLimit == .near ? Palette.problem : Palette.secondaryText))
       }
     }
+  }
+
+  /// How long it has listened, and in the last minute how long it still can.
+  private var time: Text {
+    let start = dictation.listeningSince
+    guard session.timeLimit == .near else { return Text(start, style: .timer) }
+    return Text(timerInterval: start...(start + Double(session.limits.longestSeconds)))
   }
 
   private var working: String {

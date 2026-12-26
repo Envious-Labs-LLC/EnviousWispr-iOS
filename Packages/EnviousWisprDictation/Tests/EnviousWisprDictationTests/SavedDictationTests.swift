@@ -56,9 +56,13 @@ import Testing
     func insert() { session.insertWaitingText { typed.append($0) } }
   }
 
+  /// What the stores read. A test that measures an age holds it still, so the age it asks for is
+  /// exact however slow the Mac is.
+  var clock: @Sendable () -> Date = { Date() }
+
   /// By default a keyboard that stopped using its recording counts as closed at once.
   func store(staleAfter: TimeInterval = 0) -> DictationStore {
-    DictationStore(rootURL: folder, staleAfter: staleAfter)
+    DictationStore(rootURL: folder, staleAfter: staleAfter, now: clock)
   }
 
   func keyboard(
@@ -67,7 +71,8 @@ import Testing
 
   /// The same folder, looked at `seconds` from now.
   func store(later seconds: TimeInterval) -> DictationStore {
-    DictationStore(rootURL: folder, staleAfter: 0, now: { Date().addingTimeInterval(seconds) })
+    DictationStore(
+      rootURL: folder, staleAfter: 0, now: { [clock] in clock().addingTimeInterval(seconds) })
   }
 
   /// A dictation whose field was gone, so its words wait.
@@ -427,6 +432,9 @@ import Testing
 
   @Test(arguments: [(599.0, ["Copied."]), (601.0, [String]())])
   func copiedWordsStopWaitingAfterTenMinutes(after: TimeInterval, still: [String]) async throws {
+    // Written and read by one clock: on the real one a slow Mac turns 599 seconds into 600.
+    let written = Date()
+    clock = { written }
     await leaveInKeyboard("Only here.")
     await sayInApp("Copied.")
     #expect(await offered(in: store(later: after)) == ["Only here."] + still)

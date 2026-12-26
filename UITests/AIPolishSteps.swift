@@ -91,6 +91,8 @@ import XCTest
   /// Leaves nothing for the next test: no key, no model, no company.
   func turnOffAIPolish() {
     waitForPolishStatus("AI polish is on")
+    // On a small iPhone the key's rows can be below what the list has made so far.
+    for _ in 0..<4 where !buttons["Remove key"].exists { swipeUp() }
     buttons["Remove key"].tap()
     // With EG-1 above the companies, the words under the key field, and Off, can be below what the
     // list has made so far.

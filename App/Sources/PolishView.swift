@@ -427,8 +427,9 @@ private struct EG1Block: View {
       footnote(cost)
     } else {
       replacement
-      if keyInUse == nil { footnote(cost) }
       Button("Download", action: pick).buttonStyle(.second)
+      // With a key in use, the words above already say what the keyboard's microphone does.
+      footnote(keyInUse == nil ? cost : EG1Words.sizes(download.model))
     }
   }
 
@@ -460,17 +461,17 @@ private struct EG1Block: View {
   }
 
   private var cost: String {
-    let downloaded = ModelDownload.size(download.model.downloadBytes)
-    let installed = ModelDownload.size(download.model.installedBytes)
-    return UIDevice.hasActionButton
+    let works =
+      UIDevice.hasActionButton
       ? String(
         localized:
-          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Works in the app, the Action button, Control Center and Shortcuts; the keyboard's own microphone types tidied text."
+          "Works in the app, the Action button, Control Center and Shortcuts; the keyboard's own microphone types tidied text."
       )
       : String(
         localized:
-          "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone. Works in the app, Control Center and Shortcuts; the keyboard's own microphone types tidied text."
+          "Works in the app, Control Center and Shortcuts; the keyboard's own microphone types tidied text."
       )
+    return "\(EG1Words.sizes(download.model)) \(works)"
   }
 
   private func size(_ bytes: Int64) -> some View {

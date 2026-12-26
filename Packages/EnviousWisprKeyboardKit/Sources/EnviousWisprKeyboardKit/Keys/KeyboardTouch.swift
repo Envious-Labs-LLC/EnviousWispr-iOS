@@ -8,6 +8,8 @@ extension TypingEngine {
   /// One finger on the keys.
   struct ActiveTouch: Equatable {
     var key: KeyboardKey
+    /// The key the finger went down on, kept while it slides to others.
+    let downKey: KeyboardKey
     /// Where the finger went down, or where a slide moved it onto this key.
     var startPoint: CGPoint
     /// Where the finger went down, above the keys too.

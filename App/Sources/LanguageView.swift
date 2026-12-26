@@ -138,6 +138,9 @@ private struct AddLanguageView: View {
         if search.isEmpty { Text("Downloads are best on Wi-Fi.").quiet() }
       }
     }
+    .overlay {
+      if !search.isEmpty, found.isEmpty { ContentUnavailableView.search(text: search) }
+    }
     .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always))
     .autocorrectionDisabled()
     .scrollContentBackground(.hidden)

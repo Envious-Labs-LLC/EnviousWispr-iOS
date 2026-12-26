@@ -88,8 +88,8 @@ struct FirstRunView: View {
       }
     }
     .tint(Color(Palette.accent))
-    .sheet(isPresented: $isAskingForHelp) { sheet($isAskingForHelp) { HelpView() } }
-    .sheet(isPresented: $isChoosingLanguage) { sheet($isChoosingLanguage) { LanguageView() } }
+    .sheet(isPresented: $isAskingForHelp) { ClosableSheet { HelpView() } }
+    .sheet(isPresented: $isChoosingLanguage) { ClosableSheet { LanguageView() } }
     // A dictation from the Action button covers these pages, not the other way round.
     .closesForDictation($isAskingForHelp)
     .closesForDictation($isChoosingLanguage)
@@ -138,19 +138,6 @@ struct FirstRunView: View {
       isKeyboardReady = KeyboardSetup.isDone
       Task { await languages.refresh() }
     }
-  }
-
-  private func sheet(
-    _ isShown: Binding<Bool>, @ViewBuilder content: () -> some View
-  ) -> some View {
-    NavigationStack {
-      content().toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Close", systemImage: "xmark") { isShown.wrappedValue = false }
-        }
-      }
-    }
-    .tint(Color(Palette.accent))
   }
 
   // MARK: - Before the keyboard

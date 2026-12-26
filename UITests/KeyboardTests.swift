@@ -23,6 +23,13 @@ import XCTest
     }
   }
 
+  /// Runs first, as XCTest goes by name. A new simulator is slow at what it does only once, the
+  /// walk through Settings in `setUp` and iOS opening our keyboard, and sometimes fails at it on a
+  /// busy Mac. Here that fails under its own name and not under a test about typing.
+  func testAPersonTurnsTheKeyboardOnInSettingsAndOpensItTheFirstTime() {
+    showKeyboard()
+  }
+
   func testTypingIsCorrectedAndDictationFollowsIt() {
     showKeyboard()
     XCTAssertFalse(app.staticTexts["Keyboard"].exists, "that step is done")
@@ -41,9 +48,12 @@ import XCTest
   /// The choice is made in the app and read by the keyboard's own process.
   func testWithAutocorrectOffTheWordStaysAsTyped() {
     // The other tests expect the switch on, whatever happens here.
-    addTeardownBlock { @MainActor in self.turn("Autocorrect", on: "Typing", to: true) }
+    addTeardownBlock { @MainActor in
+      self.reopen(self.app)
+      self.turn("Autocorrect", on: "Typing", to: true)
+    }
     turn("Autocorrect", on: "Typing", to: false)
-    reopen(app)
+    app.backToStart()
     showKeyboard()
     for key in ["T", "e", "h", "Space"] { app.keys[key].tap() }
     eventually("the word is as typed") { self.typed == "Teh " }
@@ -53,10 +63,11 @@ import XCTest
   func testWithCleanupOffTheWordsAreAsHeard() {
     // The other tests expect the switch on, whatever happens here.
     addTeardownBlock { @MainActor in
+      self.reopen(self.app)
       self.turn("Clean up my words", on: "Cleanup and AI polish", to: true)
     }
     turn("Clean up my words", on: "Cleanup and AI polish", to: false)
-    reopen(app)
+    app.backToStart()
     showKeyboard()
     startListening()
     app.buttons["Finish dictation"].tap()
@@ -64,7 +75,6 @@ import XCTest
   }
 
   private func turn(_ name: String, on page: String, to on: Bool) {
-    reopen(app)
     app.openPage(page)
     let toggle = app.switches[name]
     XCTAssertTrue(toggle.appears(within: 10))
@@ -76,11 +86,10 @@ import XCTest
 
   /// Typed, and said: the word is also heard as what the Simulator always hears.
   func testWordsFromTheDictionaryAreSpelledTheirWay() {
-    reopen(app)
     app.openDictionary()
     app.addToDictionary("SimCorder")
     app.changeInDictionary("SimCorder", heardAs: "simulator recording")
-    reopen(app)
+    app.backToStart()
     showKeyboard()
     for key in "Simcorder".map(String.init) + ["Space"] { app.keys[key].tap() }
     eventually("the typed word has its capitals") { self.typed == "SimCorder " }
@@ -158,10 +167,9 @@ import XCTest
 
   /// With a key no company knows, and with no network either, the words arrive as they were.
   func testTheWordsAreTypedWhenAIPolishFails() {
-    reopen(app)
     app.openAIPolish()
     app.turnOnAIPolish(key: "not-a-real-key")
-    reopen(app)
+    app.backToStart()
     showKeyboard()
     startListening()
     app.buttons["Finish dictation"].tap()
@@ -205,11 +213,10 @@ import XCTest
       app.openLanguages()
       app.removeLanguage("Spanish (Spain)")
     }
-    reopen(app)
     app.openLanguages()
     app.pickLanguage("Spanish (Spain)")
     XCTAssertTrue(app.navigationBars["Speech language"].appears(within: 20))
-    reopen(app)
+    app.backToStart()
     showKeyboard()
 
     startListening()

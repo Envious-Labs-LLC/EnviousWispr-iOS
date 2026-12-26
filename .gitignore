@@ -66,3 +66,6 @@ docs/internal/
 /artifacts/
 logs/*.log
 /*.png
+
+# The on-device polish engine, built by scripts/build-mnn.sh
+Packages/EnviousWisprEG1/Frameworks/

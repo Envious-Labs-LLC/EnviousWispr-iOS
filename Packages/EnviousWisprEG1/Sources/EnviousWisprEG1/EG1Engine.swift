@@ -1,0 +1,203 @@
+import Foundation
+import Synchronization
+
+/// What writing one more token came to.
+enum EG1Step { case more, stopped, capped, failed }
+
+/// The loaded model as the engine uses it. Tests put a stand-in here.
+protocol EG1Model: AnyObject {
+  /// Reads the prompt. False when the answer could not fit.
+  func start(system: String, user: String, maxTokens: Int) -> Bool
+  func step() -> EG1Step
+  var answer: String { get }
+}
+
+typealias EG1Loader = @Sendable (_ config: URL, _ prepared: URL) -> sending (any EG1Model)?
+
+enum EG1Answer: Equatable, Sendable {
+  case finished(String)
+  /// It did not fit, or reached its cap.
+  case refused
+  case timedOut
+  /// Cancelled, or the model was let go of.
+  case stopped
+  case failed
+}
+
+/// The one owner of the model: preparing it, loading it, running it and letting go of it. One thing
+/// at a time, on a thread of its own, since each takes long and none of it can wait halfway.
+actor EG1Engine {
+  private struct Shared {
+    var model: URL?
+    /// Rises whenever what is running must end.
+    var stops = 0
+  }
+
+  /// What a wrong copy of the model would not say.
+  static let testText = "um so we will meet on Tuesday to go over the budget"
+
+  nonisolated private let shared = Mutex(Shared())
+  nonisolated private let folders: EG1Folders
+  private let loader: EG1Loader
+  private let pause: @Sendable (Duration) async throws -> Void
+  private var loaded: (any EG1Model)?
+  private var loadedFrom: URL?
+  private var idleTimer: Task<Void, Never>?
+
+  nonisolated private let queue = DispatchSerialQueue(
+    label: "com.enviouswispr.eg1", qos: .userInitiated)
+  nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+  /// How long the model stays loaded after its last answer.
+  static let idle: Duration = .seconds(60)
+
+  init(
+    folders: EG1Folders, loader: @escaping EG1Loader,
+    pause: @escaping @Sendable (Duration) async throws -> Void = {
+      try await Task.sleep(for: $0)
+    }
+  ) {
+    self.folders = folders
+    self.loader = loader
+    self.pause = pause
+  }
+
+  /// Where the model is. Nil while there is none.
+  nonisolated func use(modelAt folder: URL?) {
+    shared.withLock {
+      guard $0.model != folder else { return }
+      $0.model = folder
+      $0.stops += 1
+    }
+  }
+
+  nonisolated var isReady: Bool {
+    shared.withLock(\.model).map { folders.state(for: $0) == .ready } ?? false
+  }
+
+  /// Names this moment: an answer asked for since it ends when the engine is stopped.
+  nonisolated var stamp: Int { shared.withLock(\.stops) }
+
+  /// Ends what is running and lets go of the model, as for a memory warning.
+  nonisolated func stop() {
+    shared.withLock { $0.stops += 1 }
+    Task { await unload() }
+  }
+
+  /// Lets go of every file, so that they can be removed. Nothing loads until a folder is named.
+  nonisolated func release() async {
+    shared.withLock {
+      $0.model = nil
+      $0.stops += 1
+    }
+    await unload()
+  }
+
+  var isLoaded: Bool { loaded != nil }
+
+  func unload() {
+    idleTimer?.cancel()
+    idleTimer = nil
+    loaded = nil
+    loadedFrom = nil
+  }
+
+  /// Loads the model if it is not. False when it cannot be used.
+  func load(since stamp: Int) -> Bool {
+    let (folder, stops) = shared.withLock { ($0.model, $0.stops) }
+    guard stops == stamp, let folder, folders.state(for: folder) == .ready else { return false }
+    if loaded != nil, loadedFrom == folder { return true }
+    unload()
+    loaded = loader(folder.appending(path: "config.json"), folders.prepared(for: folder))
+    guard loaded != nil else {
+      folders.unmark(for: folder)
+      return false
+    }
+    loadedFrom = folder
+    rest()
+    return true
+  }
+
+  func answer(
+    system: String, user: String, maxTokens: Int, until deadline: ContinuousClock.Instant,
+    since stamp: Int
+  ) -> EG1Answer {
+    guard load(since: stamp), let loaded else { return self.stamp == stamp ? .failed : .stopped }
+    let answer = run(
+      loaded, system: system, user: user, maxTokens: maxTokens, until: deadline, since: stamp)
+    if answer == .failed { unload() } else { rest() }
+    return answer
+  }
+
+  /// Makes the model's copy, once for each model and engine, and proves that it answers. Only
+  /// while the app is on screen: it takes the most memory of all, and iOS may stop an app off
+  /// screen in the middle of it. True when the model is ready.
+  @discardableResult func prepare() -> Bool {
+    let (folder, stamp) = shared.withLock { ($0.model, $0.stops) }
+    guard let folder else { return false }
+    switch folders.state(for: folder) {
+    case .ready: return true
+    case .missing, .failed: return false
+    case .unprepared: break
+    }
+    unload()
+    // A copy that answers wrongly may have been made wrong, so it is made once more.
+    for _ in 0..<2 {
+      guard self.stamp == stamp, let copy = try? folders.startOver(for: folder) else {
+        return false
+      }
+      let config = folder.appending(path: "config.json")
+      // The first load writes the copy. The second reads it, as every later load will.
+      guard loader(config, copy) != nil, let model = loader(config, copy) else { continue }
+      let answer = run(
+        model, system: EG1Prompt.system, user: EG1Prompt.user(Self.testText), maxTokens: 96,
+        until: .now + .seconds(60), since: stamp)
+      guard self.stamp == stamp else { return false }
+      if proves(answer) {
+        guard (try? folders.markReady(for: folder)) != nil else { return false }
+        loaded = model
+        loadedFrom = folder
+        rest()
+        return true
+      }
+    }
+    try? folders.markFailed(for: folder)
+    return false
+  }
+
+  private func proves(_ answer: EG1Answer) -> Bool {
+    guard case .finished(let text) = answer,
+      let checked = EG1Checks.checked(text, of: Self.testText)?.lowercased()
+    else { return false }
+    return checked.contains("tuesday") && checked.contains("budget")
+  }
+
+  private func run(
+    _ model: any EG1Model, system: String, user: String, maxTokens: Int,
+    until deadline: ContinuousClock.Instant, since stamp: Int
+  ) -> EG1Answer {
+    func ended() -> EG1Answer? {
+      if Task.isCancelled || self.stamp != stamp { return .stopped }
+      return ContinuousClock.now < deadline ? nil : .timedOut
+    }
+    if let ended = ended() { return ended }
+    guard model.start(system: system, user: user, maxTokens: maxTokens) else { return .refused }
+    while true {
+      if let ended = ended() { return ended }
+      switch model.step() {
+      case .more: continue
+      case .stopped: return .finished(model.answer)
+      case .capped: return .refused
+      case .failed: return .failed
+      }
+    }
+  }
+
+  private func rest() {
+    idleTimer?.cancel()
+    idleTimer = Task { [pause] in
+      guard (try? await pause(Self.idle)) != nil, !Task.isCancelled else { return }
+      unload()
+    }
+  }
+}

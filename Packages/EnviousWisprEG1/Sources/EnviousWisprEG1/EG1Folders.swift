@@ -1,0 +1,118 @@
+import Foundation
+
+/// The copy of the model that MNN makes to run it, and the marks saying what became of it. The
+/// model's own folder belongs to whoever downloaded it. Only the `prepared-*` folders are ours.
+struct EG1Folders: Sendable {
+  let cacheRoot: URL
+  /// Names the engine, its settings and the chip: a copy made for one is noise to another.
+  let key: String
+
+  enum State: Equatable {
+    /// The model is not all there.
+    case missing
+    case unprepared
+    case ready
+    /// Its copy answered wrongly, or could not be made.
+    case failed
+  }
+
+  static let modelFiles = [
+    "config.json", "llm.mnn", "llm.mnn.weight", "llm_config.json", "tokenizer.mtok",
+  ]
+
+  /// What the model and its copy weighed when the mark was written.
+  private struct Mark: Codable {
+    var model: [String: Int]
+    var prepared: [String: Int]
+  }
+
+  private static let readyMark = "ready.json"
+  private static let failedMark = "failed.json"
+  /// Readable while the iPhone is locked, as the Action button dictates then too.
+  private static let protection = FileProtectionType.completeUntilFirstUserAuthentication
+
+  func prepared(for model: URL) -> URL {
+    cacheRoot.appending(
+      path: "prepared-\(model.lastPathComponent)-\(key)", directoryHint: .isDirectory)
+  }
+
+  func state(for model: URL) -> State {
+    guard let weights = weights(of: model) else { return .missing }
+    let folder = prepared(for: model)
+    if let mark = read(Self.readyMark, in: folder), mark.model == weights, !mark.prepared.isEmpty,
+      mark.prepared.allSatisfy({ size(of: folder.appending(path: $0.key)) == $0.value })
+    {
+      return .ready
+    }
+    return read(Self.failedMark, in: folder)?.model == weights ? .failed : .unprepared
+  }
+
+  /// An empty folder for a new copy. Every older copy goes first: each is as large as the model.
+  func startOver(for model: URL) throws -> URL {
+    removeCopies()
+    var folder = prepared(for: model)
+    let attributes: [FileAttributeKey: Any] = [.protectionKey: Self.protection]
+    try FileManager.default.createDirectory(
+      at: folder, withIntermediateDirectories: true, attributes: attributes)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try folder.setResourceValues(values)
+    return folder
+  }
+
+  func markReady(for model: URL) throws {
+    let folder = prepared(for: model)
+    var sizes: [String: Int] = [:]
+    for name in try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    where name != Self.readyMark && name != Self.failedMark {
+      let file = folder.appending(path: name)
+      try FileManager.default.setAttributes(
+        [.protectionKey: Self.protection], ofItemAtPath: file.path)
+      sizes[name] = size(of: file)
+    }
+    try write(Mark(model: weights(of: model) ?? [:], prepared: sizes), Self.readyMark, in: folder)
+  }
+
+  func markFailed(for model: URL) throws {
+    let folder = try startOver(for: model)
+    try write(Mark(model: weights(of: model) ?? [:], prepared: [:]), Self.failedMark, in: folder)
+  }
+
+  /// For a copy that no longer loads, so that it is made again.
+  func unmark(for model: URL) {
+    try? FileManager.default.removeItem(
+      at: prepared(for: model).appending(path: Self.readyMark))
+  }
+
+  private func removeCopies() {
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: cacheRoot.path)) ?? []
+    for name in names where name.hasPrefix("prepared-") {
+      try? FileManager.default.removeItem(at: cacheRoot.appending(path: name))
+    }
+  }
+
+  private func weights(of model: URL) -> [String: Int]? {
+    var sizes: [String: Int] = [:]
+    for name in Self.modelFiles {
+      guard let size = size(of: model.appending(path: name)), size > 0 else { return nil }
+      sizes[name] = size
+    }
+    return sizes
+  }
+
+  private func size(of file: URL) -> Int? {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)
+    return (attributes?[.size] as? NSNumber)?.intValue
+  }
+
+  private func read(_ mark: String, in folder: URL) -> Mark? {
+    guard let data = try? Data(contentsOf: folder.appending(path: mark)) else { return nil }
+    return try? JSONDecoder().decode(Mark.self, from: data)
+  }
+
+  private func write(_ mark: Mark, _ name: String, in folder: URL) throws {
+    try JSONEncoder().encode(mark).write(
+      to: folder.appending(path: name),
+      options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+}

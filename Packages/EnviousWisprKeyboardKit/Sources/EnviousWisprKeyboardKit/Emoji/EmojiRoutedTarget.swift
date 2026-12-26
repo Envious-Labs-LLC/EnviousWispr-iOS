@@ -63,4 +63,8 @@ final class EmojiRoutedTarget: KeyboardTextTarget {
     guard !isSearching else { return }
     document.adjustTextPosition(byCharacterOffset: offset)
   }
+
+  func withCachedContext<T>(_ body: () -> T) -> T {
+    document.withCachedContext(body)
+  }
 }

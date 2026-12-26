@@ -22,17 +22,19 @@ import Observation
   @ObservationIgnored private let speech: any SpeechTranscribing
   @ObservationIgnored private let cleanup: SpeechCleanup
   @ObservationIgnored private let polisher: any TextPolishing
+  @ObservationIgnored private let onDevice: (any OnDevicePolishing)?
   @ObservationIgnored private let pause: DictationSession.Pause
 
   public init(
     history: DictationHistory?, speech: any SpeechTranscribing, cleanup: SpeechCleanup,
-    polisher: any TextPolishing,
+    polisher: any TextPolishing, onDevice: (any OnDevicePolishing)? = nil,
     pause: @escaping DictationSession.Pause = { try await Task.sleep(for: $0) }
   ) {
     self.history = history
     self.speech = speech
     self.cleanup = cleanup
     self.polisher = polisher
+    self.onDevice = onDevice
     self.pause = pause
   }
 
@@ -57,6 +59,11 @@ import Observation
     return problem
   }
 
+  /// Whether writing a dictation again also polishes it.
+  public var polishes: Bool {
+    if case .off = PolishChoice(onDevice, polisher) { false } else { true }
+  }
+
   /// Writes a dictation again from what was heard, with the dictionary and the AI polish of today.
   /// When polish was asked for and fails, the words stay as they are, and this says why.
   public func writeAgain(_ item: DictationHistoryItem) async -> Problem? {
@@ -67,10 +74,20 @@ import Observation
     let locale = Locale(identifier: item.record.language)
     let words = await cleanup.clean(heard, locale: locale)
     var text = words.text
-    if let model = polisher.chosenModel, AIPolish.isLongEnough(words.tidied, locale: locale) {
-      let result = await polisher.polish(text, with: model, locale: locale) { [pause] in
-        try await pause(DictationSession.Limits().polish)
-      }
+    let limit = { @Sendable [pause] in try await pause(DictationSession.Limits().polish) }
+    let choice: PolishChoice =
+      AIPolish.isLongEnough(words.tidied, locale: locale)
+      ? PolishChoice(onDevice, polisher) : .off
+    switch choice {
+    case .off: break
+    case .onDevice(let onDevice):
+      let result = await onDevice.polish(text, locale: locale, orGiveUpAfter: limit)
+      // There is no company to name. The words stay as they are.
+      guard result.didPolish else { return nil }
+      text = result.text
+    case .cloud(let polisher, let model):
+      let result = await polisher.polish(
+        text, with: model, locale: locale, orGiveUpAfter: limit)
       guard result.didPolish else {
         return result.fallbackReason.map {
           .polish(PolishProblem(provider: model.provider, reason: $0))

@@ -6,7 +6,8 @@ extension PastDictations {
   /// One for the app, so the first page and the history show the same.
   static let app = PastDictations(
     history: DictationHistory(appGroup: appGroup), speech: DictationSetup.speech,
-    cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher)
+    cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher,
+    onDevice: OnDevicePolish.model)
 }
 
 /// Everything dictated on this iPhone, until the person deletes it.
@@ -185,7 +186,7 @@ struct PastDictationView: View {
         copied = item.displayText
       }
       if item.canBeWrittenAgain {
-        again(DictationSetup.polisher.chosenModel == nil ? "Write again" : "Polish again") {
+        again(past.polishes ? "Polish again" : "Write again") {
           let before = item.displayText
           let problem = await past.writeAgain(item)
           let after = past.all?.first { $0.id == id }?.displayText

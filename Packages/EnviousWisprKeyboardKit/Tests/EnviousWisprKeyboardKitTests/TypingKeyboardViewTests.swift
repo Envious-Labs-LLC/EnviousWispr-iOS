@@ -36,6 +36,41 @@ final class TypingKeyboardViewTests: XCTestCase {
     await Task { @MainActor in }.value
   }
 
+  // MARK: Pop-ups
+
+  /// A picture as large as the keyboard takes close to 4 MB, and iOS ends a keyboard that takes too
+  /// much.
+  func testAPopUpIsDrawnNoLargerThanItIsAndLeavesNoPicture() throws {
+    let view = makeKeyboard(FixtureTextTarget(text: ""))
+    let layout = view.engine.layout
+    let key = try XCTUnwrap(layout.key(.character("g")))
+    let menu = AccentMenu.build(
+      for: key.frame, rawOptions: ["e", "é", "è"], in: view.bounds.width)
+    let pops: [(UIView, CGRect, () -> Void)] = [
+      (
+        view.callout, try XCTUnwrap(layout.balloon(for: key)).bubble,
+        { view.callout.show(nil, label: "") }
+      ),
+      (view.accentCallout, menu.bubbleFrame, { view.accentCallout.show(nil) }),
+    ]
+    view.callout.show(layout.balloon(for: key), label: "g")
+    view.accentCallout.show(menu)
+    for (pop, bubble, close) in pops {
+      let canvas = try XCTUnwrap(pop.subviews.first)
+      XCTAssertFalse(canvas.isHidden)
+      XCTAssertTrue(canvas.frame.contains(bubble), "\(canvas.frame) \(bubble)")
+      XCTAssertLessThan(
+        canvas.frame.width * canvas.frame.height, view.bounds.width * view.bounds.height / 2)
+      XCTAssertEqual(canvas.bounds.origin, canvas.frame.origin, "drawn where the pop-up is")
+      canvas.layer.displayIfNeeded()
+      XCTAssertNotNil(canvas.layer.contents)
+      XCTAssertNil(pop.layer.contents)
+      close()
+      XCTAssertTrue(canvas.isHidden)
+      XCTAssertNil(canvas.layer.contents)
+    }
+  }
+
   // MARK: Microphone
 
   func testTheMicrophoneKeyEndsTheStripAndOnlyReportsTaps() throws {

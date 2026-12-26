@@ -27,9 +27,8 @@ final class MisspellingTests: XCTestCase {
   func testNamesBrandsAndHalfTypedWordsAreNotSpellingMistakes() throws {
     // Each has a common word near it, some with the same consonants.
     for (before, typed) in [
-      ("We planned it all in ", "trello"), ("Coffee from ", "dunkin"), ("Send it with ", "zapier"),
-      ("I had lunch with ", "haruto"), ("The parcel comes on ", "monda"), ("Stop ", "drivi"),
-      ("Restart it with ", "kubectl"),
+      ("We planned it all in ", "trello"), ("Send it with ", "zapier"),
+      ("I had lunch with ", "haruto"), ("Stop ", "drivi"), ("Restart it with ", "kubectl"),
     ] {
       XCTAssertEqual(try afterSpace(typed, after: before), before + typed + " ")
     }

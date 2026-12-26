@@ -5,6 +5,9 @@ import SwiftUI
 @main struct EnviousWisprApp: App {
   /// Also runs when the Action button or Control Center starts the app without showing it.
   init() {
+    #if targetEnvironment(simulator)
+      FocusLog.watch()
+    #endif
     AppDictation.shared.prepare()
     OnDevicePolish.start()
   }

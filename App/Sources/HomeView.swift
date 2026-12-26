@@ -140,7 +140,9 @@ struct HomeView: View {
     _ title: LocalizedStringResource, symbol: String, value: Text? = nil,
     @ViewBuilder destination: @escaping () -> some View
   ) -> some View {
-    NavigationLink(destination: destination) {
+    NavigationLink {
+      WhenOpened(page: destination)
+    } label: {
       CardRow(symbol: symbol, title: Text(title), value: value)
     }
     .accessibilityIdentifier(title.key)
@@ -149,4 +151,11 @@ struct HomeView: View {
   private func refresh() {
     isKeyboardReady = KeyboardSetup.isDone
   }
+}
+
+/// Keep it: a page made along with its link can show choices that were saved before a change.
+private struct WhenOpened<Page: View>: View {
+  let page: () -> Page
+
+  var body: some View { page() }
 }

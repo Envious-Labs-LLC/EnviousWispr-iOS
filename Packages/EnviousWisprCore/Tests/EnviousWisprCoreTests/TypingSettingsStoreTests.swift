@@ -46,4 +46,22 @@ struct TypingSettingsStoreTests {
       #expect(TypingSettingsStore(rootURL: folder).read() == chosen)
     }
   }
+
+  @Test("saving one switch leaves the others as they are saved")
+  func savingOneSwitchKeepsTheOthers() throws {
+    try withFolder { folder in
+      let store = TypingSettingsStore(rootURL: folder)
+      // Saved after a page had read the settings, which the page does not know.
+      var meanwhile = TypingSettings()
+      meanwhile.autocorrect = false
+      try store.write(meanwhile)
+
+      let saved = try store.save(false, to: \.keyVibration)
+
+      var expected = meanwhile
+      expected.keyVibration = false
+      #expect(saved == expected)
+      #expect(store.read() == expected)
+    }
+  }
 }

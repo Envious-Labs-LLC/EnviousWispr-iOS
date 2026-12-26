@@ -43,6 +43,7 @@ struct LanguageStep: View {
 struct LanguageView: View {
   private let languages = LanguageList.app
   @State private var isAdding = false
+  @Environment(\.dynamicTypeSize) private var textSize
 
   var body: some View {
     Form {
@@ -57,7 +58,9 @@ struct LanguageView: View {
         .deleteDisabled(!languages.canRemove)
         // Beside the others, or large text puts it far below the note.
         if languages.hasRoom {
-          Button("Add a language", systemImage: "plus") { isAdding = true }
+          let add = Button("Add a language", systemImage: "plus") { isAdding = true }
+          // In the largest text the plus steps back, or the second line starts under it.
+          if textSize.isAccessibilitySize { add.labelStyle(.titleOnly) } else { add }
         }
       } header: {
         Text("You speak").quiet()

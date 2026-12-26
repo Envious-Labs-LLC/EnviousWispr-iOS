@@ -102,6 +102,10 @@ import XCTest
     app.turnOnAIPolish(key: "not-a-real-key")
 
     openPage(Self.offered + ["-standInFails", "YES"])
+    // With a key in use the size still stands by the button, without the words about the
+    // keyboard's microphone that stand above it.
+    let size = app.staticTexts["3 MB download, on Wi-Fi. Takes about 6 MB on this iPhone."]
+    XCTAssertTrue(size.appears(within: 10))
     reach(app.buttons["Download"]).tap()
     let stillPolishing = app.staticTexts[
       "EG-1 could not start on this iPhone. Your Claude key keeps polishing."]

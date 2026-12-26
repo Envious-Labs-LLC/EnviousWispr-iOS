@@ -383,9 +383,15 @@ final class AutocorrectEngine {
     return [literal, primary] + (secondary.map { [$0] } ?? [])
   }
 
+  /// The most a completion may cost (-ln P after the word before) to take a half typed word's
+  /// place from a spelling guess; it keeps out rare words ("untill" -> "untilled"). 12 and 14
+  /// measured nearly the same.
+  static let halfTypedCompletionCost = 13.0
+
   /// The strip's candidates for `token` after `autoFix` (already in the strip), at most
-  /// `limit`: a contraction space won't apply, other readings of your taps, spelling guesses
-  /// for a word the dictionary doesn't know, then completions.
+  /// `limit`: a contraction space won't apply, your own word, a half typed word's likeliest
+  /// completion, other readings of your taps, spelling guesses for a word the dictionary doesn't
+  /// know, then more completions.
   private func candidates(
     for token: String, autoFix: String?, limit: Int, model: TypingDecoderModel?
   ) -> [String] {
@@ -405,20 +411,28 @@ final class AutocorrectEngine {
       pool.append(term)
     }
 
-    // A short prefix is usually an unfinished word. Reserve a slot for its most likely
-    // completion in this phrase without changing what space does to the literal.
+    // A half typed word keeps a place for its likeliest completion in this phrase, without
+    // changing what space does to the literal: any word of up to three letters, and from the
+    // fourth on one the dictionary doesn't know, which spelling guesses would else crowd out.
+    let halfTyped = token.count > 3 && autoFix?.lowercased() != lower && !knowsAsTyped(token)
     var predictions: [String] = []
-    if pool.count < end, token.count <= 6, let model {
+    if pool.count < end, token.count <= 6 || halfTyped, let model {
       let previous = Self.previousWord(beforeInput ?? "", token: token)
-      predictions =
-        (preparedSuggestions?.completions
+      let words =
+        preparedSuggestions?.completions
         ?? model.completions(
-          of: lower, after: previous, allowing: { mayOffer($0, after: previous) }
-        ))
-        .map { Self.matchCase(of: token, onto: stripSpelling(of: $0)) }
-      if autoFix == nil, token.count <= 3, let first = predictions.first(where: { !has($0) }) {
+          of: lower, after: previous, allowing: { mayOffer($0, after: previous) })
+      predictions = words.map { Self.matchCase(of: token, onto: stripSpelling(of: $0)) }
+      if token.count <= 3 {
+        if autoFix == nil, let first = predictions.first(where: { !has($0) }) { pool.append(first) }
+      } else if halfTyped, let word = words.first, let first = predictions.first, !has(first),
+        let cost = model.cost(of: word, after: previous), cost <= Self.halfTypedCompletionCost
+      {
         pool.append(first)
       }
+      // Past six letters the model's completion only takes that place: the checker's fill the
+      // rest.
+      if token.count > 6 { predictions = [] }
     }
 
     // Other readings of your taps.

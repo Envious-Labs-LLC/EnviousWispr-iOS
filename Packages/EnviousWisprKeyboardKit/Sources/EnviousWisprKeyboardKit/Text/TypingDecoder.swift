@@ -216,7 +216,7 @@ nonisolated final class TypingDecoderModel: @unchecked Sendable {
   func completions(of prefix: String, after previous: String?, allowing: (String) -> Bool)
     -> [String]
   {
-    guard let codes = encode(prefix), (1...6).contains(codes.count) else { return [] }
+    guard let codes = encode(prefix), !codes.isEmpty else { return [] }
     var lo = 0
     var hi = wordCount
     for (depth, code) in codes.enumerated() {

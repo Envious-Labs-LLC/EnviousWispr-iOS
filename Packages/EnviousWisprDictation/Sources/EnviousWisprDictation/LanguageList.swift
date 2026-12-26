@@ -51,7 +51,7 @@ public enum DownloadProblem: Equatable, Sendable {
 
   /// Every language this iPhone can write. Empty until first read.
   public private(set) var supported: [Locale] = []
-  /// The person's languages: those they picked, else the iPhone's.
+  /// The person's languages: those they picked, else the iPhone's once Apple has named it.
   public private(set) var yours: [Locale] = []
   public private(set) var current: Locale
   /// The iPhone's language as Apple hears it. Nil when it cannot.
@@ -62,7 +62,8 @@ public enum DownloadProblem: Equatable, Sendable {
   public private(set) var problems: [String: DownloadProblem] = [:]
   /// Apple goes on with these by itself.
   private var arriving: Set<String> = []
-  private var hasRead = false
+  /// Whether Apple has said yet which files are there.
+  public private(set) var hasRead = false
   /// Counted so that a read going on meanwhile is done again.
   private var finished = 0
   /// The number of the last tap on each language, and those swiped away since they were tapped.
@@ -82,6 +83,8 @@ public enum DownloadProblem: Equatable, Sendable {
     self.source = source
     self.isOnline = isOnline
     current = choice.current
+    // Apple can take seconds to answer after a start. What was picked is known already.
+    yours = choice.languages
   }
 
   /// For the main page, about the language in use.
@@ -185,7 +188,7 @@ public enum DownloadProblem: Equatable, Sendable {
 
   public func remove(_ locale: Locale) async {
     removed.insert(locale.bcp47)
-    choice.remove(locale, iPhone: iPhone)
+    choice.remove(locale, iPhone: iPhone ?? choice.iPhoneLanguage)
     reread()
     await refresh()
   }

@@ -86,6 +86,12 @@ import XCTest
 
   /// Typed, and said: the word is also heard as what the Simulator always hears.
   func testWordsFromTheDictionaryAreSpelledTheirWay() {
+    // Whatever happens here, the other tests expect to hear their words as they are.
+    addTeardownBlock { @MainActor in
+      self.reopen(self.app)
+      self.app.openDictionary()
+      self.app.deleteFromDictionary("SimCorder")
+    }
     app.openDictionary()
     app.addToDictionary("SimCorder")
     app.changeInDictionary("SimCorder", heardAs: "simulator recording")
@@ -96,9 +102,6 @@ import XCTest
     startListening()
     app.buttons["Finish dictation"].tap()
     eventually("so has the spoken one") { self.typed.hasPrefix("SimCorder SimCorder, ") }
-    reopen(app)
-    app.openDictionary()
-    app.deleteFromDictionary("SimCorder")
   }
 
   func testWhatWasTypedIsInTheHistoryUntilItIsDeleted() {

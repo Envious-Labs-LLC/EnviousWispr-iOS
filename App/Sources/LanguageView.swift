@@ -83,7 +83,7 @@ struct LanguageView: View {
       HStack {
         VStack(alignment: .leading, spacing: 4) {
           Text(verbatim: locale.nameInApp).foregroundStyle(Color(Palette.text))
-          state(of: locale)
+          if languages.hasRead { state(of: locale) }
         }
         Spacer()
         if isCurrent {

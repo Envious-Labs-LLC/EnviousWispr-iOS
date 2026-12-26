@@ -1,11 +1,14 @@
 import EnviousWisprModels
 import SwiftUI
 
-/// Whether the app offers EG-1 yet. It will once EG-1 can polish: until then a download would do
-/// nothing for anyone.
+/// Whether the app offers EG-1 yet. No public build does until a real iPhone has shown that the
+/// download finishes in the background and that EG-1 runs well. A build made with the flag
+/// `EG1_OFFER` offers it, for that check.
 enum ModelOffer {
   static var isOn: Bool {
-    #if targetEnvironment(simulator)
+    #if EG1_OFFER
+      true
+    #elseif targetEnvironment(simulator)
       UserDefaults.standard.bool(forKey: "offerEG1")
     #else
       false
@@ -116,7 +119,7 @@ struct ModelSection: View {
       if received > 0 { progress(Text(of(received)), received) }
     }
     if received == 0 {
-      Button("Cancel") { Task { await download.remove() } }
+      Button("Cancel") { Task { await OnDevicePolish.choice.remove() } }
     } else {
       Button("Pause") { Task { await download.pause() } }
     }
@@ -146,7 +149,9 @@ struct ModelSection: View {
       .confirmationDialog(
         "Remove EG-1 from this iPhone?", isPresented: $isAskingToRemove, titleVisibility: .visible
       ) {
-        Button("Remove EG-1", role: .destructive) { Task { await download.remove() } }
+        Button("Remove EG-1", role: .destructive) {
+          Task { await OnDevicePolish.choice.remove() }
+        }
       } message: {
         Text("Dictation keeps working. You can download it again.")
       }

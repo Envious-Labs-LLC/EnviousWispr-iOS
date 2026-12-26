@@ -71,8 +71,15 @@ actor EG1Engine {
     }
   }
 
-  nonisolated var isReady: Bool {
-    shared.withLock(\.model).map { folders.state(for: $0) == .ready } ?? false
+  nonisolated var condition: EG1Condition {
+    shared.withLock(\.model).map { folders.state(for: $0) } ?? .missing
+  }
+
+  nonisolated var isReady: Bool { condition == .ready }
+
+  /// The next `prepare` makes the copy again after all.
+  nonisolated func forgetFailure() {
+    shared.withLock(\.model).map { folders.forgetFailure(for: $0) }
   }
 
   /// Names this moment: an answer asked for since it ends when the engine is stopped.

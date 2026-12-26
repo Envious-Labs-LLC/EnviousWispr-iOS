@@ -1,5 +1,15 @@
 import Foundation
 
+/// What became of the model on this iPhone.
+public enum EG1Condition: Equatable, Sendable {
+  /// The model is not all there.
+  case missing
+  case unprepared
+  case ready
+  /// Its copy answered wrongly, or could not be made.
+  case failed
+}
+
 /// The copy of the model that MNN makes to run it, and the marks saying what became of it. The
 /// model's own folder belongs to whoever downloaded it. Only the `prepared-*` folders are ours.
 struct EG1Folders: Sendable {
@@ -7,14 +17,7 @@ struct EG1Folders: Sendable {
   /// Names the engine, its settings and the chip: a copy made for one is noise to another.
   let key: String
 
-  enum State: Equatable {
-    /// The model is not all there.
-    case missing
-    case unprepared
-    case ready
-    /// Its copy answered wrongly, or could not be made.
-    case failed
-  }
+  typealias State = EG1Condition
 
   static let modelFiles = [
     "config.json", "llm.mnn", "llm.mnn.weight", "llm_config.json", "tokenizer.mtok",
@@ -76,6 +79,12 @@ struct EG1Folders: Sendable {
   func markFailed(for model: URL) throws {
     let folder = try startOver(for: model)
     try write(Mark(model: weights(of: model) ?? [:], prepared: [:]), Self.failedMark, in: folder)
+  }
+
+  /// For a person who tries again: a copy that failed is made once more.
+  func forgetFailure(for model: URL) {
+    try? FileManager.default.removeItem(
+      at: prepared(for: model).appending(path: Self.failedMark))
   }
 
   /// For a copy that no longer loads, so that it is made again.

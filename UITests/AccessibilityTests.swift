@@ -3,16 +3,38 @@ import XCTest
 @MainActor final class AccessibilityTests: XCTestCase {
   /// 4.5 to 1 is what the web's guidelines ask for small text.
   func testTextStandsOutFromWhatIsBehindIt() {
-    let pairs = [Palette.text, Palette.secondaryText, Palette.accent, Palette.problem]
-      .flatMap { [($0, Palette.background), ($0, Palette.surface)] }
-    for (text, behind) in pairs + [(Palette.onAccent, Palette.accent)] {
-      for look in [UIUserInterfaceStyle.light, .dark] {
-        let traits = UITraitCollection(userInterfaceStyle: look)
-        let light = [text, behind].map { luminance($0.resolvedColor(with: traits)) }.sorted()
+    let words = [Palette.text, Palette.secondaryText, Palette.accent, Palette.problem]
+    // The darkest and the lightest spot of the picture on the wall, which only the day has.
+    let walls: [(UIUserInterfaceStyle, UIColor)] = [
+      (.light, Palette.colour(0xDCD3EE)), (.light, Palette.colour(0xFADCD4)),
+      (.light, Palette.background), (.dark, Palette.background),
+    ]
+    for (look, wall) in walls {
+      let traits = UITraitCollection(userInterfaceStyle: look)
+      func check(_ text: UIColor, on layers: [UIColor], _ place: String) {
+        let behind = layers.reduce(wall.resolvedColor(with: traits)) {
+          laid($1.resolvedColor(with: traits), over: $0)
+        }
+        let light = [text.resolvedColor(with: traits), behind].map(luminance).sorted()
         let contrast = (light[1] + 0.05) / (light[0] + 0.05)
-        XCTAssertGreaterThan(contrast, 4.5, "\(text) on \(behind), look \(look.rawValue)")
+        XCTAssertGreaterThan(contrast, 4.5, "\(text) on the \(place), look \(look.rawValue)")
       }
+      for text in words {
+        check(text, on: [], "wall")
+        check(text, on: [Palette.surface], "card")
+        check(text, on: [Palette.surface, Palette.field], "field")
+      }
+      check(Palette.text, on: [Palette.surface, Palette.tint], "tint")
+      check(Palette.accent, on: [Palette.surface, Palette.tint], "tint")
+      check(.white, on: [Palette.button], "button")
+      check(Palette.onAccent, on: [Palette.accent], "accent")
     }
+  }
+
+  private func laid(_ colour: UIColor, over behind: UIColor) -> UIColor {
+    let (top, bottom) = (colour.cgColor.components!, behind.cgColor.components!)
+    let mixed = (0..<3).map { top[$0] * top[3] + bottom[$0] * (1 - top[3]) }
+    return UIColor(red: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
   }
 
   /// A name for each control, room to touch it, and nothing VoiceOver cannot reach. Xcode's checks
@@ -54,7 +76,7 @@ import XCTest
   }
 
   private func luminance(_ colour: UIColor) -> CGFloat {
-    let linear = colour.cgColor.components!.map {
+    let linear = colour.cgColor.components!.prefix(3).map {
       $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
     }
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]

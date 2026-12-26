@@ -35,11 +35,10 @@ struct SetupView: View {
         } action: { _, _ in
           keepDictationInView()
         }
-        .background(Color(Palette.background))
+        .background(Wall())
         .foregroundStyle(Color(Palette.text))
         .navigationTitle("EnviousWispr")
-        // The large title does not fit in the largest text.
-        .navigationBarTitleDisplayMode(textSize.isAccessibilitySize ? .inline : .large)
+        .navigationBarTitleDisplayMode(.inline)
     }
     .tint(Color(Palette.accent))
     .task {
@@ -57,9 +56,16 @@ struct SetupView: View {
 
   private var scrollingSteps: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 16) {
-        Text("Speak anywhere you can type.")
-          .font(.title2.weight(.semibold))
+      VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 24) {
+          Lips().frame(width: textSize.isAccessibilitySize ? 130 : 190)
+          Text("Speak anywhere you can type.")
+            .font(.headline(23, like: .title2))
+            .multilineTextAlignment(.center)
+            .accessibilityAddTraits(.isHeader)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
         step(
           "Microphone", isDone: microphone == .granted,
           detail: "Your audio is turned into text on this iPhone and is never sent anywhere.",
@@ -73,34 +79,10 @@ struct SetupView: View {
         if languages.need != .nothing { LanguageStep() }
         practiceField.id("practice")
         DictateCard().id("dictate")
-        page("History", detail: Text("What you dictated, to copy, write again or delete.")) {
-          HistoryView()
-        }
-        page("Speech language", detail: Text(verbatim: languages.current.nameInApp)) {
-          LanguageView()
-        }
-        page(
-          "Dictionary", isOptional: true,
-          detail: Text("Names and words EnviousWispr should spell your way.")
-        ) { DictionaryView() }
-        page(
-          "Typing", detail: Text("Autocorrect, capitals, the double space period and vibration.")
-        ) {
-          TypingView()
-        }
-        page(
-          "Cleanup and AI polish",
-          detail: Text(
-            "Choose how your words are written, with or without your own OpenAI, Gemini or Claude key."
-          )
-        ) { PolishView() }
-        page(
-          "Help and privacy",
-          detail: Text("What to do when something goes wrong, and what happens to your words.")
-        ) { HelpView() }
+        pages
       }
       .scrollTargetLayout()
-      .padding(20)
+      .padding(16)
     }
     .scrollPosition($position)
     .scrollDismissesKeyboard(.interactively)
@@ -119,25 +101,36 @@ struct SetupView: View {
       .accessibilityAddTraits(.isHeader)
       if !isDone {
         Text(detail).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-        Button(action, action: perform)
-          .buttonStyle(.borderedProminent)
-          .foregroundStyle(Color(Palette.onAccent))
+        Button(action, action: perform).buttonStyle(.main)
       }
     }
   }
 
+  private var pages: some View {
+    Card(spacing: 0) {
+      page("History", symbol: "clock.arrow.circlepath") { HistoryView() }
+      CardLine()
+      page("Cleanup and AI polish", symbol: "sparkles") { PolishView() }
+      CardLine()
+      page(
+        "Speech language", symbol: "character.bubble",
+        value: Text(verbatim: languages.current.nameInApp)
+      ) { LanguageView() }
+      CardLine()
+      page("Dictionary", symbol: "character.book.closed") { DictionaryView() }
+      CardLine()
+      page("Typing", symbol: "keyboard") { TypingView() }
+      CardLine()
+      page("Help and privacy", symbol: "questionmark.circle") { HelpView() }
+    }
+  }
+
   private func page(
-    _ title: LocalizedStringResource, isOptional: Bool = false, detail: Text,
+    _ title: LocalizedStringResource, symbol: String, value: Text? = nil,
     @ViewBuilder destination: @escaping () -> some View
   ) -> some View {
     NavigationLink(destination: destination) {
-      Card {
-        CardTitle(title: Text(title), note: isOptional ? "Optional" : nil) {
-          Image(systemName: "chevron.right").foregroundStyle(Color(Palette.secondaryText))
-        }
-        detail.font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-      }
-      .multilineTextAlignment(.leading)
+      CardRow(symbol: symbol, title: Text(title), value: value)
     }
     .accessibilityIdentifier(title.key)
   }
@@ -152,7 +145,7 @@ struct SetupView: View {
         .focused($isPractising)
         .accessibilityIdentifier("practice")
         .padding(12)
-        .background(Color(Palette.background), in: .rect(cornerRadius: 12))
+        .background(Color(Palette.field), in: .rect(cornerRadius: 16))
     }
   }
 

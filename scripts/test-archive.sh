@@ -153,9 +153,10 @@ record_fail() {
 
 clone_archive() {
   local case_dir="$1"
+  local src="${2:-$archive_path}"
   local clone_path="$case_dir/EnviousWispr.xcarchive"
   mkdir -p "$case_dir"
-  cp -c -R "$archive_path" "$clone_path"
+  cp -c -R -H "$src" "$clone_path"
   echo "$clone_path"
 }
 
@@ -210,6 +211,9 @@ run_negative_case() {
   rm -rf "$case_dir"
 }
 
+# Prevent inherited ARCHIVE_SIGN=1 from forcing signed verification on non-G8b cases.
+export ARCHIVE_SIGN=0
+
 # --- Baseline positive check ---
 echo "Testing archive: $archive_path"
 baseline_dir="$tmp_root/case-baseline"
@@ -238,6 +242,23 @@ else
   fi
 fi
 rm -rf "$baseline_dir"
+
+# --- Symlink clone safety regression check ---
+symlink_src="$tmp_root/symlink.xcarchive"
+ln -s "$archive_path" "$symlink_src"
+symlink_dir="$tmp_root/case-symlink"
+symlink_clone="$(clone_archive "$symlink_dir" "$symlink_src")"
+if [ -L "$symlink_clone" ] || [ ! -d "$symlink_clone" ]; then
+  record_fail "SYMLINK_CLONE" "clone of symlinked archive is not a real directory"
+else
+  rm -rf "$symlink_clone/Products/Applications/EnviousWispr.app/PlugIns/EnviousWisprKeyboard.appex"
+  if [ ! -d "$archive_path/Products/Applications/EnviousWispr.app/PlugIns/EnviousWisprKeyboard.appex" ]; then
+    record_fail "SYMLINK_CLONE" "mutating symlink clone affected source archive"
+  else
+    record_pass "SYMLINK_CLONE" "cp -c -R -H materializes symlinked archive as isolated directory"
+  fi
+fi
+rm -rf "$symlink_dir" "$symlink_src"
 
 # --- Negative mutation callbacks ---
 mutate_g1() {

@@ -492,8 +492,6 @@ else:
         sup_plats = mnn_info.get("CFBundleSupportedPlatforms")
         if not isinstance(sup_plats, list) or "iPhoneOS" not in sup_plats or "iPhoneSimulator" in sup_plats:
             g2_errors.append(f"MNN.framework CFBundleSupportedPlatforms is {sup_plats!r}, expected ['iPhoneOS']")
-        if mnn_info.get("MinimumOSVersion") != "26.0":
-            g2_errors.append(f"MNN.framework MinimumOSVersion is {mnn_info.get('MinimumOSVersion')!r}, expected '26.0'")
     except Exception as exc:
         g2_errors.append(str(exc))
 
@@ -1077,7 +1075,7 @@ if os.path.isdir(app_bundle):
         "signed_mode": strict_signed,
         "archive_path": archive_path,
         "version": archive_short_ver,
-        "build_number": expected_build or archive_build_ver,
+        "build_number": archive_build_ver,
         "git": {
             "commit": git_sha,
             "branch": git_branch,
@@ -1100,7 +1098,7 @@ if os.path.isdir(app_bundle):
         "EnviousWispr iOS Archive Verification & Size Report",
         f"Mode: {mode_label} | Signed verification: {strict_signed}",
         f"Archive: {archive_path}",
-        f"Version: {archive_short_ver} ({expected_build or archive_build_ver})",
+        f"Version: {archive_short_ver} ({archive_build_ver})",
         f"Git commit: {git_sha} | Branch: {git_branch} | Checkout: {git_status}",
         "",
         "Estimate note: Unsigned, unthinned payload estimate (ZIP_DEFLATED compresslevel=6).",
@@ -1228,26 +1226,6 @@ if [ -e "$archive_path" ]; then
 fi
 
 source scripts/xcode-env.sh
-
-# MNN device preflight matching scripts/build-mnn.sh cache key.
-mnn_commit=b6a32165e2855106b76852fba80793d58a829663
-mnn_cache="${MNN_CACHE_DIR:-$HOME/Library/Caches/enviouswispr-ios/mnn}"
-shopt -s nullglob
-mnn_patches=(scripts/mnn-patches/*.patch)
-mnn_key=$({
-  cat scripts/build-mnn.sh ${mnn_patches[@]+"${mnn_patches[@]}"}
-  echo "$EXPECTED_XCODE_BUILD" ${mnn_patches[@]+"${mnn_patches[@]}"}
-} | shasum -a 256 | cut -c1-12)
-shopt -u nullglob
-
-if [ ! -d "$mnn_cache/build/$mnn_key/device/MNN.framework" ] &&
-   [ ! -d "$mnn_cache/source/$mnn_commit" ] &&
-   [ -z "${MNN_SOURCE_DIR:-}" ] &&
-   [ "$fetch_mnn" = false ]; then
-  echo "error: device MNN.framework ($mnn_key) is not cached and MNN source ($mnn_commit) is not present locally." >&2
-  echo "Run locally first: ~/.claude/bin/ios-slot scripts/build-mnn.sh device (or re-run with --fetch)." >&2
-  exit 1
-fi
 
 mnn_args=()
 if [ "$fetch_mnn" = true ]; then

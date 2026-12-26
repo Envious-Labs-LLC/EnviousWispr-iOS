@@ -55,7 +55,7 @@ public struct Model: Sendable, Equatable {
   public static let eg1Micro = Model(
     folder: "eg1-micro",
     revision: "eg1-micro-1.0-g3d-mnn-b32",
-    server: URL(string: "https://models.enviouslabs.co/eg1")!,
+    server: URL(string: "https://models.enviouswispr.com/eg1")!,
     files: [
       File(
         name: "config.json", bytes: 254,

@@ -13,7 +13,7 @@ struct WaitingText: Sendable, Equatable {
   var startedAt: Date?
 }
 
-/// A dictation the app is working on now.
+/// A dictation the app or a keyboard is working on now.
 public struct LiveDictation: Equatable, Sendable {
   public let id: UUID
   public let startedAt: Date
@@ -223,13 +223,21 @@ public actor DictationJournal {
     }
   }
 
-  /// The newest dictation of the app that is still being made. One that has stopped giving signs
-  /// of life is left behind, not being made.
-  func dictationOfTheApp() -> LiveDictation? {
+  /// The dictation this process is making now.
+  func currentID() -> UUID? { current?.recordID }
+
+  /// Still `recording` on disk, whether or not anyone is alive to end it.
+  func isStillRecording(_ id: UUID) -> Bool {
+    (try? store.record(id: id))?.state == .recording
+  }
+
+  /// The newest dictation of the app, or of a keyboard, that is still being made. One that has
+  /// stopped giving signs of life is left behind, not being made.
+  func liveDictation(of kind: DictationActorKind) -> LiveDictation? {
     let records = (try? store.records()) ?? []
     let live = records.first {
-      $0.owner.kind == .app && ($0.state == .recording || $0.state == .captured)
-        && Date().timeIntervalSince($0.heartbeatAt) < staleAfter
+      $0.owner.kind == kind && ($0.state == .recording || $0.state == .captured)
+        && !isAbandoned($0)
     }
     return live.map {
       LiveDictation(id: $0.id, startedAt: $0.createdAt, isRecording: $0.state == .recording)
@@ -256,14 +264,16 @@ public actor DictationJournal {
     }
 
     let unfinished = records.filter { $0.state == .recording || $0.state == .captured }
-    let isAbandoned = { [staleAfter] (record: DictationRecord) in
-      Date().timeIntervalSince(record.heartbeatAt) >= staleAfter
-    }
     let failed = records.last { $0.state == .failed && $0.failureReason != Self.setAside }
     let recording = unfinished.first(where: isAbandoned) ?? failed
     return Leftovers(
       texts: texts, recording: recording?.id,
       mayFindMoreLater: !unfinished.allSatisfy(isAbandoned))
+  }
+
+  /// Whoever was making it has given no sign of life for too long.
+  private func isAbandoned(_ record: DictationRecord) -> Bool {
+    Date().timeIntervalSince(record.heartbeatAt) >= staleAfter
   }
 
   /// Makes a recording someone left this process's own. Nil when it is gone, empty, or still

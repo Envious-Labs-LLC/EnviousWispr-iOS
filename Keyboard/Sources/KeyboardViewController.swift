@@ -161,7 +161,7 @@ final class KeyboardViewController: UIInputViewController {
     super.updateProperties()
     let phase = dictation.session?.phase ?? .idle
     keys.microphoneState = microphoneState(in: phase)
-    say(isDictatingIn: phase)
+    say(keys.microphoneState)
     var state =
       explainsFullAccess && !hasFullAccess
       ? .needsFullAccess
@@ -194,12 +194,13 @@ final class KeyboardViewController: UIInputViewController {
       typesPeriodOnDoubleSpace: settings.doubleSpacePeriod, vibrates: settings.keyVibration)
   }
 
-  /// For a page of the app that points at our microphone.
-  private func say(isDictatingIn phase: DictationSession.Phase) {
+  /// For a page of the app that points at our microphone: busy when the key shows it is, with our
+  /// dictation or with one of the app's that it can end.
+  private func say(_ key: MicrophoneKeyState) {
     let isDictating =
-      switch phase {
-      case .starting, .listening, .transcribing, .polishing: true
-      case .idle, .failed: false
+      switch key {
+      case .starting, .listening, .working: true
+      case .ready, .unavailable: false
       }
     guard isDictating != saidIsDictating else { return }
     saidIsDictating = isDictating
@@ -207,7 +208,10 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   private func microphoneState(in phase: DictationSession.Phase) -> MicrophoneKeyState {
-    guard hasFullAccess, dictation.session?.canRecord != false else { return .unavailable }
+    guard hasFullAccess else { return .unavailable }
+    // The app's dictation can be ended from here even where this keyboard cannot record.
+    if let outside = dictation.outside { return outside.isRecording ? .listening : .working }
+    guard dictation.session?.canRecord != false else { return .unavailable }
     switch phase {
     case .idle, .failed: return .ready
     case .starting: return .starting

@@ -21,7 +21,7 @@ struct EG1Folders: Sendable {
   ]
 
   /// What the model and its copy weighed when the mark was written.
-  private struct Mark: Codable {
+  fileprivate struct Mark: Codable {
     var model: [String: Int]
     var prepared: [String: Int]
   }

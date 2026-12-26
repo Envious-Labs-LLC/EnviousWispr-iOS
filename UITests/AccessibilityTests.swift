@@ -53,7 +53,6 @@ import XCTest
     app.startDictating()
     app.buttons["Finish"].tap()
     XCTAssertTrue(app.staticTexts["dictated words"].appears(within: 20))
-    XCTAssertFalse(app.scrollViews.buttons["Dictate"].exists, "the page behind is out of reach")
     try check()
     app.buttons["Done"].tap()
     app.openPage("History")

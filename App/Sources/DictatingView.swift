@@ -63,7 +63,8 @@ struct DictatingView: View {
     let layout =
       isSideways ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 0))
     layout {
-      if isRunning, !isSideways { state.padding(.top, 24) }
+      // The lips take what the words and the buttons leave them.
+      if isRunning, !isSideways { state.padding(.top, 24).layoutPriority(1) }
       lips(isSideways)
       VStack(spacing: 16) {
         if isRunning, isSideways { state.frame(maxHeight: .infinity) }
@@ -71,6 +72,7 @@ struct DictatingView: View {
         buttons
       }
       .frame(maxWidth: .infinity)
+      .layoutPriority(isRunning && !isSideways ? 1 : 0)
     }
     .padding(.horizontal, 20)
     .padding(.vertical, 12)
@@ -107,7 +109,7 @@ struct DictatingView: View {
       .frame(maxWidth: isSideways ? 240 : .infinity)
       // While it works the lips have the page to themselves.
       .frame(maxHeight: isRunning || isSideways ? .infinity : nil)
-      .padding(.vertical, isRunning && !isSideways ? 40 : 0)
+      .padding(.vertical, isRunning && !isSideways ? (isLarge ? 16 : 40) : 0)
   }
 
   private var mood: Lips.Mood {
@@ -161,7 +163,7 @@ struct DictatingView: View {
     case .failed(let problem):
       ScrollView {
         VStack(spacing: 10) {
-          Text(problem.title)
+          Text(title(of: problem))
             .font(.headline(28, like: .title))
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("dictation status")
@@ -227,12 +229,23 @@ struct DictatingView: View {
     return remarks.isEmpty ? nil : remarks.joined(separator: " ")
   }
 
+  /// The files may come while the page is open.
+  private var isLanguageHere: Bool { languages.need(of: session.locale) == .nothing }
+
+  private func title(of problem: DictationSession.Problem) -> String {
+    problem == .languageNotReady && isLanguageHere
+      ? String(localized: "Your language is ready.") : problem.title
+  }
+
   private func detail(of problem: DictationSession.Problem) -> String? {
-    problem == .languageNotReady
-      ? String(
-        localized:
-          "Apple's speech files for \(session.locale.nameInApp) need to download once. Best on Wi-Fi. Your recording is safe."
-      ) : problem.detail
+    guard problem == .languageNotReady else { return problem.detail }
+    if isLanguageHere {
+      return String(localized: "Your recording is safe. Try the same words again.")
+    }
+    return String(
+      localized:
+        "Apple's speech files for \(session.locale.nameInApp) need to download once. Best on Wi-Fi. Your recording is safe."
+    )
   }
 
   @ViewBuilder private var download: some View {
@@ -298,7 +311,7 @@ struct DictatingView: View {
         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
       }
       .buttonStyle(.main)
-    case .languageNotReady where languages.need(of: session.locale) != .nothing:
+    case .languageNotReady where !isLanguageHere:
       let locale = session.locale
       Button("Download") { Task { await languages.download(locale) } }
         .buttonStyle(.main)
@@ -333,7 +346,7 @@ struct DictatingView: View {
     case .idle: [dictation.place, remark].compactMap(\.self).joined(separator: " ")
     case .failed(let problem):
       LimitWording.before(
-        [problem.title, detail(of: problem)].compactMap(\.self).joined(separator: " "),
+        [title(of: problem), detail(of: problem)].compactMap(\.self).joined(separator: " "),
         session.timeLimit)
     case .starting, .listening: nil
     // The limit is reached only once the microphone is off.

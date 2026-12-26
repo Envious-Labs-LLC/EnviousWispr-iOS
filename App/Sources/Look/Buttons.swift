@@ -48,14 +48,16 @@ extension View {
   }
 }
 
-/// Two buttons side by side with the main one on the right, or on top in the largest text.
+/// Two buttons side by side with the main one on the right, or on top in the largest text. Not on
+/// an iPhone held sideways, which has no height to spare: there their text stops growing earlier.
 struct ButtonPair<Second: View, Main: View>: View {
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.verticalSizeClass) private var height
   @ViewBuilder let second: Second
   @ViewBuilder let main: Main
 
   var body: some View {
-    if textSize.isAccessibilitySize {
+    if textSize.isAccessibilitySize, height != .compact {
       VStack(spacing: 10) {
         main
         second
@@ -65,6 +67,7 @@ struct ButtonPair<Second: View, Main: View>: View {
         second
         main
       }
+      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
   }
 }

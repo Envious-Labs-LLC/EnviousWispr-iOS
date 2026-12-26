@@ -1,3 +1,69 @@
+#if DEBUG
+  import Foundation
+  import Synchronization
+
+  /// Queued utterances for UI tests and automated App Store captures in the Simulator. Compiled
+  /// only in Debug builds so production Release builds never contain test speech overrides.
+  public enum SimulatorSpeechScript {
+    public static let argument = "simulatorSpeech"
+    public static let environmentKey = "ENVIOUSWISPR_SIMULATOR_SPEECH"
+    public static let separator = "|||"
+    private static let queueKey = "debug.simulatorSpeech.queue"
+    private static let lock = Mutex(())
+
+    /// Reads `-simulatorSpeech` (preferred) or `ENVIOUSWISPR_SIMULATOR_SPEECH` into `defaults`.
+    /// Passing an empty string clears any remaining utterances; omitting both leaves the queue
+    /// untouched so follow-up launches can continue draining an existing script.
+    public static func loadFromProcess(
+      into defaults: UserDefaults,
+      arguments: [String] = ProcessInfo.processInfo.arguments,
+      environment: [String: String] = ProcessInfo.processInfo.environment
+    ) {
+      let raw: String? =
+        if let index = arguments.firstIndex(of: "-\(argument)"), index + 1 < arguments.count {
+          arguments[index + 1]
+        } else {
+          environment[environmentKey]
+        }
+      guard let raw else { return }
+      let phrases =
+        raw
+        .components(separatedBy: separator)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+      lock.withLock { _ in
+        if phrases.isEmpty {
+          defaults.removeObject(forKey: queueKey)
+        } else {
+          defaults.set(phrases, forKey: queueKey)
+        }
+      }
+    }
+
+    /// Pops and returns the next scripted utterance from `defaults`, or `nil` when empty.
+    public static func next(from defaults: UserDefaults) -> String? {
+      lock.withLock { _ in
+        guard var queue = defaults.stringArray(forKey: queueKey), !queue.isEmpty else {
+          return nil
+        }
+        let first = queue.removeFirst()
+        if queue.isEmpty {
+          defaults.removeObject(forKey: queueKey)
+        } else {
+          defaults.set(queue, forKey: queueKey)
+        }
+        return first
+      }
+    }
+
+    /// Pops and returns the next scripted utterance from the App Group suite (or `.standard`).
+    public static func next(inSuite suiteName: String?) -> String? {
+      let defaults = suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+      return next(from: defaults)
+    }
+  }
+#endif
+
 #if targetEnvironment(simulator)
   import Foundation
 
@@ -6,10 +72,23 @@
   /// recognise anything. Its "Um" is there to be tidied away. It is not compiled for a real
   /// iPhone.
   public struct SimulatorSpeech: SpeechTranscribing {
-    public init() {}
+    #if DEBUG
+      private let appGroup: String?
+
+      public init(appGroup: String? = nil) {
+        self.appGroup = appGroup
+      }
+    #else
+      public init() {}
+    #endif
 
     public func transcribe(_ audio: Data, locale: Locale) async throws -> String {
       guard !audio.isEmpty else { return "" }
+      #if DEBUG
+        if let scripted = SimulatorSpeechScript.next(inSuite: appGroup) {
+          return scripted
+        }
+      #endif
       let seconds = SpeechAudio.duration(ofBytes: audio.count)
         .formatted(.number.precision(.fractionLength(1)))
       let code = locale.language.languageCode?.identifier ?? "en"
@@ -97,6 +176,10 @@
     public func start() {
       let block = Duration.milliseconds(100)
       let start = ContinuousClock.now
+      let silentBlock = Data(count: SpeechAudio.bytesPerSecond / 10)
+      #if DEBUG
+        let synthesizeVoice = UserDefaults.standard.bool(forKey: "simulatorVoice")
+      #endif
       recording = Task { [weak self] in
         var count = 0
         while !Task.isCancelled {
@@ -104,11 +187,52 @@
           guard !Task.isCancelled else { return }
           // A sleep can take longer than asked, but a recording is as long as it took.
           let new = Int((ContinuousClock.now - start) / block) - count
+          guard new > 0 else { continue }
+          #if DEBUG
+            if synthesizeVoice {
+              var chunk = Data(capacity: silentBlock.count * new)
+              for _ in 0..<new {
+                let blockIndex = count
+                count += 1
+                chunk.append(Self.syntheticVoiceBlock(index: blockIndex))
+              }
+              self?.onEvent?(.audio(chunk))
+              continue
+            }
+          #endif
           count += new
-          self?.onEvent?(.audio(Data(count: new * SpeechAudio.bytesPerSecond / 10)))
+          let chunk: Data
+          if new == 1 {
+            chunk = silentBlock
+          } else {
+            var repeated = Data(capacity: silentBlock.count * new)
+            for _ in 0..<new { repeated.append(silentBlock) }
+            chunk = repeated
+          }
+          self?.onEvent?(.audio(chunk))
         }
       }
     }
+
+    #if DEBUG
+      /// Synthesizes 100 ms of 16 kHz mono Int16 PCM: periodic quiet room tone keeps `VoiceMeter`'s
+      /// room floor anchored while 220 Hz voice blocks drive active lip movement.
+      private static func syntheticVoiceBlock(index: Int) -> Data {
+        let sampleCount = SpeechAudio.bytesPerSecond / 20
+        let isQuietRoom = (index % 14) < 2
+        let amplitude: Double = isQuietRoom ? 30 : 14_000
+        let frequency = 220.0
+        var data = Data(capacity: sampleCount * 2)
+        for sampleIndex in 0..<sampleCount {
+          let phase =
+            2.0 * Double.pi * frequency * (Double(index * sampleCount + sampleIndex) / 16_000.0)
+          let clamped = Int16(max(-32_767, min(32_767, Int((sin(phase) * amplitude).rounded()))))
+          var le = clamped.littleEndian
+          withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        return data
+      }
+    #endif
 
     public func stop() {
       cancel()

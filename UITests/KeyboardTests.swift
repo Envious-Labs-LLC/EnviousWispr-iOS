@@ -23,6 +23,13 @@ import XCTest
     }
   }
 
+  /// Runs first, as XCTest goes by name. A new simulator is slow at what it does only once, the
+  /// walk through Settings in `setUp` and iOS opening our keyboard, and sometimes fails at it on a
+  /// busy Mac. Here that fails under its own name and not under a test about typing.
+  func testAPersonTurnsTheKeyboardOnInSettingsAndOpensItTheFirstTime() {
+    showKeyboard()
+  }
+
   func testTypingIsCorrectedAndDictationFollowsIt() {
     showKeyboard()
     eventually("setup shows the keyboard as on") { self.app.staticTexts["Keyboard, Done"].exists }

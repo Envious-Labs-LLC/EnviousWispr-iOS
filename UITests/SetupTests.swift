@@ -32,7 +32,7 @@ import XCTest
     }
     func check() throws {
       Thread.sleep(forTimeInterval: 1)  // settle: no one element says that a page stopped moving
-      try app.performAccessibilityAudit(
+      try app.audit(
         for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
     }
 
@@ -76,7 +76,7 @@ import XCTest
     // What VoiceOver needs, as in `AccessibilityTests`, at the top of the page and at its end.
     func check() throws {
       Thread.sleep(forTimeInterval: 1)  // settle: no one element says that a page stopped moving
-      try app.performAccessibilityAudit(
+      try app.audit(
         for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
       ) { issue in
         // VoiceOver reads the address as it is written; the audit calls any address unreadable.

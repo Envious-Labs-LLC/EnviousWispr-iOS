@@ -30,6 +30,22 @@ import notify
 }
 
 @MainActor extension XCUIApplication {
+  /// Apple's accessibility audit. On a slow Mac it can run out of time, which says nothing about
+  /// the page, so then it runs once more.
+  func audit(
+    for types: XCUIAccessibilityAuditType,
+    _ handle: ((XCUIAccessibilityAuditIssue) throws -> Bool)? = nil
+  ) throws {
+    do {
+      try performAccessibilityAudit(for: types, handle)
+    } catch let error as NSError
+      where error.domain == "com.apple.xcode.xctest.accessibilityAudit" && error.code == -56
+    {
+      print("== the accessibility audit ran out of time, running it once more")
+      try performAccessibilityAudit(for: types, handle)
+    }
+  }
+
   /// Types once the keyboard has its keys. When an app closes while its keyboard is still starting,
   /// iOS keeps that keyboard's process, and crashes it as soon as the next app shows a keyboard.
   func type(_ text: String, into field: XCUIElement) {

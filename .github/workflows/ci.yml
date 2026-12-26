@@ -20,7 +20,11 @@ jobs:
   changes:
     name: What changed
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Long enough for the wait that the run of `main` makes below.
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      actions: read
     outputs:
       shared: ${{ steps.pick.outputs.shared }}
       keys: ${{ steps.pick.outputs.keys }}
@@ -42,6 +46,15 @@ jobs:
           if [[ $GITHUB_EVENT_NAME == pull_request ]] && git rev-parse -q --verify HEAD^2 >/dev/null; then
             git diff --name-only --no-renames HEAD^1 HEAD
           fi | scripts/what-changed.sh | tee -a "$GITHUB_OUTPUT"
+      # The three checks of `main` take the Macs that pull requests wait for, and nothing waits for
+      # their answer. So they start once no pull request waits, and run whatever happens here.
+      - name: On main, let waiting pull requests go first
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 65
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/let-pull-requests-first.sh
 
   packages:
     name: Shared code

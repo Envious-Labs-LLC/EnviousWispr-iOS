@@ -9,6 +9,8 @@ struct DictionaryView: View {
   @FocusState private var isAdding: Bool
   @Environment(\.dynamicTypeSize) private var textSize
 
+  private var isBlank: Bool { newWord.allSatisfy(\.isWhitespace) }
+
   var body: some View {
     ScrollViewReader { page in
       list
@@ -47,7 +49,7 @@ struct DictionaryView: View {
               .autocorrectionDisabled()
               .submitLabel(.done)
               .onSubmit(add)
-            Button("Add", action: add).disabled(newWord.allSatisfy(\.isWhitespace))
+            Button("Add", action: add).disabled(isBlank)
           }
           .id("new word")
           if let problem = words.problem { Text(problem).foregroundStyle(Color(Palette.problem)) }
@@ -84,8 +86,9 @@ struct DictionaryView: View {
     .listRowBackground(Color(Palette.surface))
   }
 
-  /// The field stays open, because names seldom come alone.
+  /// The field stays open, because names seldom come alone. With nothing in it, done closes it.
   private func add() {
+    guard !isBlank else { return }
     if words.add(newWord) { newWord = "" }
     isAdding = true
   }

@@ -79,11 +79,16 @@ struct DictateCard: View {
     switch session.phase {
     case .idle:
       guard dictation.words != nil else { return nil }
+      // Where the words are waiting is no news once the keyboard has typed them.
       let place =
-        dictation.isCopied
-        ? String(localized: "Copied to the clipboard.")
-        : String(localized: "Ready to insert from the keyboard.")
-      return limited([place, dictation.note].compactMap(\.self).joined(separator: " "))
+        dictation.isInserted
+        ? nil
+        : dictation.isCopied
+          ? String(localized: "Copied to the clipboard.")
+          : String(localized: "Ready to insert from the keyboard.")
+      let rest = [place, dictation.note].compactMap(\.self).joined(separator: " ")
+      if !rest.isEmpty { return limited(rest) }
+      return session.timeLimit == .reached ? "\(LimitWording.reached)." : nil
     case .starting: return String(localized: "Starting")
     case .listening:
       return session.timeLimit == .near ? LimitWording.near : String(localized: "Listening")

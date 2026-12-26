@@ -76,7 +76,7 @@ import os
       session.retry()
     } else {
       self.keyboard = keyboard
-      field = keyboard.textDocumentProxy.documentIdentifier
+      field = keyboard.currentDocumentIdentifier
       session.start(locale: choice.current)
     }
   }
@@ -104,7 +104,11 @@ import os
   }
 
   func insertWaitingText(in keyboard: KeyboardViewController) {
-    session?.insertWaitingText { keyboard.insert($0) }
+    session?.insertWaitingText {
+      keyboard.insert($0)
+      // The app's card says where its words are. Words a keyboard made say nothing about those.
+      if session?.offersWordsOfTheApp == true { Announcement.wordsInserted.post() }
+    }
   }
 
   private func prepareToRecord(in view: UIView) {
@@ -149,7 +153,7 @@ import os
 
   /// False when the field the recording began in is gone.
   private func typeIntoField(_ text: String) -> Bool {
-    guard let keyboard, let field, keyboard.textDocumentProxy.documentIdentifier == field else {
+    guard let keyboard, let field, keyboard.currentDocumentIdentifier == field else {
       return false
     }
     keyboard.insert(text)

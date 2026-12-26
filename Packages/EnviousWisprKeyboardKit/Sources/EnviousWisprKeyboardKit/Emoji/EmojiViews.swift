@@ -179,6 +179,10 @@ final class EmojiRowView: UIView, UICollectionViewDataSource, UICollectionViewDe
     refreshEmpty()
   }
 
+  func clearBitmaps() {
+    for case let cell as EmojiCell in collection.visibleCells { cell.clear() }
+  }
+
   private func refreshEmpty() {
     emptyLabel.text = emptyText
     emptyLabel.isHidden = !items.isEmpty || emptyText == nil

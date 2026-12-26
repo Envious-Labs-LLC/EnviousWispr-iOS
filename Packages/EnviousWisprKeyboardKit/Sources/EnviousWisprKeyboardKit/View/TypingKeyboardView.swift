@@ -248,6 +248,7 @@ extension TypingKeyboardView {
     warmUp = nil
     closeEmojiPanel()
     plane.cancelAllTouches()
+    plane.releaseBacking()
     endCalloutLinger()
     feedback.tearDown()
   }

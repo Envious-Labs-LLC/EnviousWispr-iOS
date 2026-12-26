@@ -21,6 +21,9 @@ enum DictationSetup {
     #endif
   }
   static var choice: SpeechChoice { SpeechChoice(appGroup: appGroup) }
+  static func requests(to recipient: OutsideRequests.Recipient) -> OutsideRequests {
+    OutsideRequests(defaults: UserDefaults(suiteName: appGroup) ?? .standard, to: recipient)
+  }
   static let cleanup = SpeechCleanup(
     ownWords: ownWords, isOn: { CleanupSettingsStore(appGroup: appGroup)?.read().isOn ?? true })
   static let polisher = AIPolish(appGroup: appGroup)

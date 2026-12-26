@@ -189,7 +189,10 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   private func microphoneState(in phase: DictationSession.Phase) -> MicrophoneKeyState {
-    guard hasFullAccess, dictation.session?.canRecord != false else { return .unavailable }
+    guard hasFullAccess else { return .unavailable }
+    // The app's dictation can be ended from here even where this keyboard cannot record.
+    if let outside = dictation.outside { return outside.isRecording ? .listening : .working }
+    guard dictation.session?.canRecord != false else { return .unavailable }
     switch phase {
     case .idle, .failed: return .ready
     case .starting: return .starting

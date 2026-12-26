@@ -18,6 +18,7 @@ import SwiftUI
     #endif
     AppDictation.shared.prepare()
     OnDevicePolish.start()
+    AppTabs.setTitleLetters()
   }
 
   var body: some Scene {

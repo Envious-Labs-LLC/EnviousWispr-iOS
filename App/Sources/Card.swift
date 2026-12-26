@@ -16,7 +16,49 @@ struct Card<Content: View>: View {
       }
   }
 
-  private var shape: RoundedRectangle { .rect(cornerRadius: 26, style: .continuous) }
+  private var shape: RoundedRectangle { .card }
+}
+
+extension RoundedRectangle {
+  /// The corner of every panel in the app, as round as the groups of iOS's own forms.
+  static var card: RoundedRectangle { .rect(cornerRadius: 26, style: .continuous) }
+}
+
+/// A row of a list that stands as a panel of its own, and can still be swiped.
+private struct CardListRow: ViewModifier {
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  func body(content: Content) -> some View {
+    content
+      // 16 to the panel, and 16 more to what is in it.
+      .listRowInsets(EdgeInsets(top: 17, leading: 32, bottom: 17, trailing: 32))
+      .listRowSeparator(.hidden)
+      .listRowBackground(
+        RoundedRectangle.card
+          .fill(Color(Palette.surface))
+          .overlay {
+            if contrast == .increased {
+              RoundedRectangle.card.strokeBorder(Color(Palette.secondaryText))
+            }
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 5))
+  }
+}
+
+/// A row of such a list with nothing behind it: a heading, or a note.
+private struct BareListRow: ViewModifier {
+  func body(content: Content) -> some View {
+    content
+      .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 4, trailing: 20))
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
+  }
+}
+
+extension View {
+  func cardListRow() -> some View { modifier(CardListRow()) }
+  func bareListRow() -> some View { modifier(BareListRow()) }
 }
 
 /// One of several rows in a card: a symbol, a name, and what is chosen. What does not fit beside

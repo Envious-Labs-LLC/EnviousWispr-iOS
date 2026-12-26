@@ -4,8 +4,9 @@ import EnviousWisprEG1
 import EnviousWisprModels
 import SwiftUI
 
-/// EG-1 offered on the first page, under Dictate: until the person says no, or takes it and dictates
-/// with it. That page comes only after the first setup, finished or put off with "Not now".
+/// EG-1 on the first page, in one row that leads to the AI polish page: until the person says no,
+/// or takes it and dictates with it. That page comes only after the first setup, finished or put
+/// off with "Not now".
 struct EG1SetupCard: View {
   static let dismissedKey = "eg1.cardDismissed"
 
@@ -14,115 +15,72 @@ struct EG1SetupCard: View {
     if ModelOffer.isOn { UserDefaults.standard.set(true, forKey: dismissedKey) }
   }
 
-  @AppStorage(EG1SetupCard.dismissedKey) private var isDismissed = false
-  /// Nil until the Keychain has answered. Whoever saved a key chose for themselves.
-  @State private var hasNoKey: Bool?
-  @Environment(\.dynamicTypeSize) private var textSize
+  let isDismissed: Bool
+  /// Nil until the Keychain has answered.
+  let hasNoKey: Bool?
+  let openPolish: () -> Void
   private let choice = OnDevicePolish.choice
   private let download = ModelDownload.eg1
 
   var body: some View {
-    if ModelOffer.isOn, !isDismissed {
-      if choice.choice != nil
+    if ModelOffer.isOn, !isDismissed,
+      choice.choice != nil
         || (hasNoKey == true && PolishSettings(appGroup: appGroup)?.provider == nil)
-      {
-        card
-      } else if hasNoKey == nil {
-        // No space of its own while the Keychain answers.
-        Color.clear.frame(height: 0).task { hasNoKey = await Self.noKeyIsSaved() }
-      }
-    }
-  }
-
-  private var card: some View {
-    Card {
-      header
-      content
-    }
-    .announcing(ModelRows.announcement)
-    .announcing(choice.choice == .on ? String(localized: "EG-1 is ready. Tap Dictate above.") : nil)
-  }
-
-  private var header: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(spacing: 12) {
-        EG1Mark()
-        title.fixedSize()
-        Spacer(minLength: 8)
-        Chip(text: "Optional")
-      }
-      VStack(alignment: .leading, spacing: 8) {
-        // In the largest text the mark would only push the words down.
-        if !textSize.isAccessibilitySize { EG1Mark() }
-        title
-        Chip(text: "Optional")
-      }
-    }
-  }
-
-  private var title: some View {
-    Text("AI polish with EG-1").font(.headline).accessibilityAddTraits(.isHeader)
-  }
-
-  @ViewBuilder private var content: some View {
-    if choice.choice == nil {
-      offer
-    } else if let trouble = choice.trouble {
-      ModelProblem(words: EG1Words.couldNotStart(trouble))
-      Button("Try again") { Task { await choice.tryAgain() } }.buttonStyle(.second)
-    } else {
-      switch download.state {
-      case .ready:
-        if choice.choice == .on {
-          Text("EG-1 is ready. Tap Dictate above.")
-        } else {
-          EG1Preparing()
+    {
+      HStack(spacing: 4) {
+        Button(action: openPolish) {
+          HStack(spacing: CardSymbol.gap) {
+            EG1Mark()
+            VStack(alignment: .leading, spacing: 3) {
+              Text(title).font(.headline)
+              note.font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .contentShape(.rect)
         }
-      case .notDownloaded:
-        Text(EG1Words.notHere)
-        Button("Download") { Task { await choice.choose() } }.buttonStyle(.second)
-        cost
-      default:
-        ModelRows(
-          whileComing: Text("You can go on. It turns on when it is ready."),
-          whileStopped: Text(EG1Words.untilReady))
+        .buttonStyle(.borderless)
+        .foregroundStyle(Color(Palette.text))
+        .accessibilityIdentifier("EG-1 offer")
+        if choice.choice == nil {
+          Button("Not now", systemImage: "xmark") { Self.dismiss() }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .font(.footnote.weight(.bold))
+            .foregroundStyle(Color(Palette.secondaryText))
+            .frame(width: 44, height: 44)
+            .padding(.trailing, -12)
+        } else {
+          Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color(Palette.secondaryText))
+            .accessibilityHidden(true)
+        }
       }
+      .cardListRow()
+      .announcing(ModelRows.announcement)
+      .announcing(choice.choice == .on ? String(localized: "EG-1 is ready. Tap Dictate.") : nil)
     }
   }
 
-  /// Neither button is filled: Dictate, above, is.
-  @ViewBuilder private var offer: some View {
-    Text("Turns loose speech into clean writing. Free, on your iPhone, with no key or account.")
-      .foregroundStyle(Color(Palette.secondaryText))
-    EG1Example()
-    ButtonPair {
-      Button("Not now") { isDismissed = true }.buttonStyle(.second)
-    } main: {
-      Button("Download") { Task { await choice.choose() } }.buttonStyle(.second)
+  private var title: LocalizedStringResource {
+    choice.choice == nil ? "Free AI polish with EG-1" : "AI polish with EG-1"
+  }
+
+  private var note: Text {
+    guard choice.choice != nil else { return Text("Cleaner writing, made on your iPhone.") }
+    if let trouble = choice.trouble { return Text(EG1Words.couldNotStart(trouble)) }
+    switch download.state {
+    case .ready:
+      return choice.choice == .on
+        ? Text("EG-1 is ready. Tap Dictate.") : Text("Getting EG-1 ready. This takes a moment.")
+    case .notDownloaded: return Text(EG1Words.notHere)
+    default: return Text("Downloading. Tap to see how far.")
     }
-    cost
   }
 
-  /// What a Download here fetches and takes, under its button.
-  private var cost: some View {
-    Text(footnote).font(.footnote).foregroundStyle(Color(Palette.secondaryText))
-  }
-
-  private var footnote: String {
-    let works =
-      UIDevice.hasActionButton
-      ? String(
-        localized:
-          "Polishes what you dictate here, or with the Action button, Control Center or Shortcuts. The keyboard's own microphone types tidied text."
-      )
-      : String(
-        localized:
-          "Polishes what you dictate here, or with Control Center or Shortcuts. The keyboard's own microphone types tidied text."
-      )
-    return "\(EG1Words.sizes(download.model)) \(works)"
-  }
-
-  private static func noKeyIsSaved() async -> Bool {
+  static func noKeyIsSaved() async -> Bool {
     let keys = PolishKeys(appGroup: appGroup)
     for company in CloudPolishProvider.allCases {
       if await keys.isSaved(for: company) { return false }

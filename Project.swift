@@ -31,6 +31,7 @@ let project = Project(
     .local(path: "Packages/EnviousWisprCore"),
     .local(path: "Packages/EnviousWisprDictation"),
     .local(path: "Packages/EnviousWisprKeyboardKit"),
+    .local(path: "Packages/EnviousWisprModels"),
   ],
   settings: .settings(base: settings),
   targets: [
@@ -62,6 +63,7 @@ let project = Project(
         .target(name: "EnviousWisprWidgets"),
         .package(product: "EnviousWisprCore"),
         .package(product: "EnviousWisprDictation"),
+        .package(product: "EnviousWisprModels"),
       ]
     ),
     .target(

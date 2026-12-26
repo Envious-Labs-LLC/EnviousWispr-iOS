@@ -1,4 +1,5 @@
 import AppIntents
+import EnviousWisprModels
 import SwiftUI
 
 @main struct EnviousWisprApp: App {
@@ -6,7 +7,16 @@ import SwiftUI
   init() { AppDictation.shared.prepare() }
 
   var body: some Scene {
-    WindowGroup { SetupView() }
+    WindowGroup {
+      // A download that an earlier run left goes on by itself.
+      SetupView().task { await ModelDownload.eg1.open() }
+    }
+    // iOS runs this when it wakes the app for the download.
+    .backgroundTask(
+      .urlSession(matching: { $0.hasPrefix(ModelDownload.Environment.defaultSessionName) })
+    ) { name in
+      await ModelDownload.eg1.handleBackgroundEvents(session: name)
+    }
   }
 }
 

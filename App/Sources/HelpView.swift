@@ -19,8 +19,8 @@ struct HelpView: View {
   var body: some View {
     Form {
       troubles
-      writing
       privacy
+      writing
       about
     }
     .scrollContentBackground(.hidden)
@@ -32,7 +32,7 @@ struct HelpView: View {
 
   private var troubles: some View {
     Section {
-      topic("The keyboard does not show up") {
+      topic("The keyboard does not show up", symbol: "keyboard", opensSettings: true) {
         Text(
           "Tap Open Settings, then Keyboards. Turn on EnviousWispr, then turn on Allow Full Access and tap Allow. If Settings opens on its main page, tap Apps, then EnviousWispr. You can also add the keyboard in Settings under General, Keyboard, Keyboards."
         )
@@ -43,7 +43,7 @@ struct HelpView: View {
           "Password fields and some phone number fields use Apple's keyboard. Some apps allow only that one."
         )
       }
-      topic("The microphone key does nothing") {
+      topic("The microphone key does nothing", symbol: "mic.slash", opensSettings: true) {
         Text("Tap it and read the line above the keys.")
         Text(
           "If it asks for Full Access, turn on Allow Full Access in Settings. If it asks for the microphone or your language, open EnviousWispr and finish that step on its first page."
@@ -51,9 +51,6 @@ struct HelpView: View {
         Text(
           "If it still cannot record, tap Dictate on that page. Your words are copied, ready to paste."
         )
-      }
-      Button("Open Settings") {
-        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
       }
     } header: {
       Text("If something goes wrong").quiet()
@@ -91,30 +88,30 @@ struct HelpView: View {
 
   private var privacy: some View {
     Section {
-      topic("Your audio") {
+      topic("Your audio", symbol: "waveform") {
         Text(
           "Your audio is turned into text on this iPhone and is never sent anywhere. The recording is deleted once your words are inserted or put away. If they could not be written, it is kept so that you can try again from History. Failed recordings older than seven days are cleared the next time the app looks for them."
         )
       }
-      topic("What you type") {
+      topic("What you type", symbol: "character.cursor.ibeam") {
         Text("The keyboard does not save or send what you type.")
       }
-      topic("Your dictations") {
+      topic("Your dictations", symbol: "text.bubble") {
         Text(
           "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary. EnviousWispr asks iOS to leave your recordings out. You can delete dictations in History."
         )
       }
-      topic("AI polish") {
+      topic("AI polish", symbol: "sparkles") {
         Text(
           "Off until you turn it on with your own key. Then \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
         )
       }
-      topic("Full Access") {
+      topic("Full Access", symbol: "lock.open") {
         Text(
           "iOS needs Allow Full Access before a keyboard can record, vibrate the keys, save your dictations for the app or use AI polish. It is never used to send what you type. Typing works without it, and so does Dictate in the app."
         )
       }
-      topic("Envious Labs") {
+      topic("Envious Labs", symbol: "building.2") {
         if ModelOffer.isOn {
           Text(
             "The app has no ads and no tracking. If you download EG-1, your iPhone fetches it from our server. Nothing you say or type goes with it. If you email us, we get what you write."
@@ -125,7 +122,7 @@ struct HelpView: View {
           )
         }
       }
-      link("Privacy policy", to: "https://enviouswispr.com/privacy-policy/")
+      policy
     } header: {
       Text("Privacy").quiet()
     }
@@ -152,17 +149,79 @@ struct HelpView: View {
     .listRowBackground(Color(Palette.surface))
   }
 
-  private func topic(_ title: LocalizedStringKey, @ViewBuilder detail: () -> some View) -> some View
-  {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-      detail().font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
+  /// A link out, drawn like the topics above it.
+  private var policy: some View {
+    URL(string: "https://enviouswispr.com/privacy-policy/").map { address in
+      Link(destination: address) {
+        HStack {
+          HelpRow(symbol: "hand.raised", title: "Privacy policy")
+          Spacer()
+          Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color(Palette.secondaryText))
+            .accessibilityHidden(true)
+        }
+      }
     }
-    .padding(.vertical, 4)
+  }
+
+  private func topic(
+    _ title: LocalizedStringKey, symbol: String, opensSettings: Bool = false,
+    @ViewBuilder detail: @escaping () -> some View
+  ) -> some View {
+    NavigationLink {
+      HelpTopicView(title: title, opensSettings: opensSettings, detail: detail)
+    } label: {
+      HelpRow(symbol: symbol, title: title)
+    }
   }
 
   private func link(_ title: LocalizedStringKey, to address: String) -> some View {
     URL(string: address).map { Link(title, destination: $0) }
+  }
+}
+
+private struct HelpRow: View {
+  @Environment(\.dynamicTypeSize) private var textSize
+  let symbol: String
+  let title: LocalizedStringKey
+
+  var body: some View {
+    HStack(spacing: CardSymbol.gap) {
+      if CardSymbol.inset(in: textSize) > 0 { CardSymbol(name: symbol) }
+      Text(title).foregroundStyle(Color(Palette.text))
+    }
+    .frame(minHeight: 44)
+  }
+}
+
+/// One thing that can go wrong, or one thing about a person's words.
+private struct HelpTopicView<Detail: View>: View {
+  @Environment(\.openURL) private var openURL
+  let title: LocalizedStringKey
+  let opensSettings: Bool
+  @ViewBuilder let detail: () -> Detail
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        Text(title)
+          .font(.headline(23, like: .title2))
+          .accessibilityAddTraits(.isHeader)
+          .padding(.horizontal, 18)
+        Card(spacing: 12) { detail() }
+        if opensSettings {
+          Button("Open Settings") {
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+          }
+          .buttonStyle(.main)
+        }
+      }
+      .padding(16)
+    }
+    .background(Wall())
+    .foregroundStyle(Color(Palette.text))
+    .navigationBarTitleDisplayMode(.inline)
   }
 }
 

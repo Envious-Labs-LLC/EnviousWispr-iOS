@@ -76,6 +76,18 @@ struct CardSymbol: View {
   }
 }
 
+/// The round mark at the end of a row that can be chosen.
+struct ChoiceMark: View {
+  let isChosen: Bool
+
+  var body: some View {
+    Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
+      .font(.title3)
+      .foregroundStyle(Color(isChosen ? Palette.accent : Palette.secondaryText))
+      .accessibilityHidden(true)
+  }
+}
+
 /// Between two rows, under their names.
 struct CardLine: View {
   @Environment(\.dynamicTypeSize) private var textSize

@@ -58,6 +58,7 @@ struct HomeView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         top
+        EG1SetupCard(isSetUp: microphone == .granted && isKeyboardReady)
         if microphone != .granted {
           step(
             "Microphone",

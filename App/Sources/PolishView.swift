@@ -1,15 +1,17 @@
 import EnviousWisprCore
 import EnviousWisprDictation
+import EnviousWisprModels
 import SwiftUI
 
-/// How spoken words are written: the cleanup switch, and AI polish with a company, the person's own
-/// key, and a model. Each choice is saved as it is made, and the keyboard uses it from the next
-/// dictation.
+/// How spoken words are written: AI polish by EG-1 on this iPhone or by a company with the
+/// person's own key, one of them or none, and the cleanup switch. Each choice is saved as it is
+/// made, and the keyboard uses it from the next dictation.
 struct PolishView: View {
   @State private var setup = PolishSetup()
+  private let eg1 = OnDevicePolish.choice
 
   /// What AI polish sends, said the same way on the question, under the choice and in Help. A
-  /// matched entry also takes the spellings saved under "Heard as", whether they were said or not.
+  /// matched entry also takes the spellings saved under “Heard as”, whether they were said or not.
   static func whatGoes(to receiver: String) -> String {
     String(
       localized:
@@ -17,39 +19,29 @@ struct PolishView: View {
     )
   }
 
+  /// Chosen, also while it is still on its way: the company saved beside it is not shown as chosen.
+  private var isEG1Picked: Bool { ModelOffer.isOn && eg1.choice != nil }
+  /// The company marked as chosen, and the one whose row is open: the same, unless a company was
+  /// tapped that cannot polish yet.
+  private var picked: CloudPolishProvider? { isEG1Picked ? nil : setup.saved }
+  private var opened: CloudPolishProvider? { setup.tapped ?? picked }
+  private var isOffPicked: Bool { !isEG1Picked && setup.saved == nil }
+
   var body: some View {
     Form {
+      choices
+      if picked != nil, setup.tapped == nil, setup.isOn { trial }
       CleanupSection()
-      if ModelOffer.isOn { ModelSection() }
-      Text(
-        "AI polish turns what you said into clean writing before it is typed, using your own account with one of these companies. It rewrites your words even when cleanup is off."
-      )
-      .foregroundStyle(Color(Palette.secondaryText))
-      .listRowBackground(Color.clear)
-      Section {
-        Picker("AI polish", selection: $setup.provider) {
-          Text("Off").tag(CloudPolishProvider?.none)
-          ForEach(CloudPolishProvider.allCases, id: \.self) { provider in
-            Text(verbatim: provider.name).tag(Optional(provider))
-          }
-        }
-        .pickerStyle(.inline)
-        .labelsHidden()
-      } footer: {
-        Text(status).quiet().accessibilityIdentifier("polish status")
-      }
-      .listRowBackground(Color(Palette.surface))
-      if let provider = setup.provider, let hasKey = setup.hasKey {
-        key(for: provider, isSaved: hasKey)
-        if hasKey { model(of: provider) }
-        if setup.isOn { trial }
-      }
     }
     .scrollContentBackground(.hidden)
     .background(Wall())
     .navigationTitle("Cleanup and AI polish")
     .navigationBarTitleDisplayMode(.inline)
-    .announcing(setup.provider != nil && setup.hasKey == nil ? nil : status)
+    .announcing(
+      (isEG1Picked && setup.tapped == nil) || (setup.provider != nil && setup.hasKey == nil)
+        ? nil : status
+    )
+    .announcing(isEG1Picked && eg1.choice == .on ? EG1Words.isOn : nil)
     .alert(
       "Send your words to \(setup.provider?.name ?? "")?", isPresented: $setup.isAsking,
       presenting: setup.asking
@@ -59,6 +51,76 @@ struct PolishView: View {
     } message: { model in
       Text("If you turn this on, \(Self.whatGoes(to: model.provider.recipient))")
     }
+    // Removing EG-1 can change what is saved.
+    .onChange(of: eg1.choice) { setup.reload() }
+  }
+
+  /// One list, so that exactly one choice is on.
+  private var choices: some View {
+    Section {
+      if ModelOffer.isOn {
+        EG1Block(
+          company: setup.saved, isCompanyOn: setup.isSavedOn, isPicked: isEG1Picked, pick: pickEG1)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("With your own key").font(.subheadline.weight(.semibold))
+          Text("Your text goes to the company you choose.").font(.footnote)
+        }
+        .foregroundStyle(Color(Palette.secondaryText))
+        .accessibilityElement(children: .combine)
+        .listRowSeparator(.hidden, edges: .bottom)
+      } else {
+        Text(
+          "AI polish turns what you said into clean writing before it is typed, using your own account with one of these companies. It rewrites your words even when cleanup is off."
+        )
+        .font(.subheadline)
+        .foregroundStyle(Color(Palette.secondaryText))
+      }
+      ForEach(CloudPolishProvider.allCases, id: \.self) { provider in
+        row(Text(verbatim: provider.name), isChosen: picked == provider) { setup.pick(provider) }
+          .listRowSeparator(opened == provider ? .hidden : .automatic, edges: .bottom)
+        if opened == provider { details(of: provider) }
+      }
+      row(Text("Off"), isChosen: isOffPicked) { setup.pick(nil) }
+        .listRowSeparator(
+          isOffPicked && setup.tapped == nil ? .hidden : .automatic, edges: .bottom)
+      if isOffPicked, setup.tapped == nil { note }
+    } footer: {
+      if ModelOffer.isOn {
+        NavigationLink {
+          AcknowledgementsView()
+        } label: {
+          Text("EG-1 license").frame(minHeight: 44).contentShape(.rect)
+        }
+      }
+    }
+    .listRowBackground(Color(Palette.surface))
+  }
+
+  private func row(_ name: Text, isChosen: Bool, pick: @escaping () -> Void) -> some View {
+    Button(action: pick) {
+      HStack {
+        name.foregroundStyle(Color(Palette.text))
+        Spacer()
+        ChoiceMark(isChosen: isChosen)
+      }
+      .contentShape(.rect)
+    }
+    .accessibilityAddTraits(isChosen ? .isSelected : [])
+  }
+
+  private func pickEG1() {
+    EG1SetupCard.dismiss()
+    setup.close()
+    Task { await eg1.choose() }
+  }
+
+  /// What AI polish does now, under the choice it is about.
+  private var note: some View {
+    Text(status)
+      .font(.footnote)
+      .foregroundStyle(Color(Palette.secondaryText))
+      .accessibilityIdentifier("polish status")
+      .listRowSeparator(.hidden, edges: .top)
   }
 
   private var status: String {
@@ -74,67 +136,129 @@ struct PolishView: View {
     guard let hasKey = setup.hasKey else {
       return String(localized: "Looking for your \(provider.name) key.")
     }
+    let goes = Self.whatGoes(to: provider.name)
+    // A company tapped and not yet taken leaves what was chosen in place.
+    guard setup.tapped == nil else {
+      return hasKey
+        ? String(
+          localized:
+            "Choose a model to turn on AI polish. Nothing changes until you turn it on. Then \(goes)"
+        )
+        : String(
+          localized:
+            "Add your \(provider.name) key to go on. Nothing changes until AI polish is on. Then \(goes)"
+        )
+    }
     return hasKey
       ? String(
         localized:
-          "Choose a model to turn on AI polish. Then \(Self.whatGoes(to: provider.name)) Dictation works without AI polish."
-      )
+          "Choose a model to turn on AI polish. Then \(goes) Dictation works without AI polish.")
       : String(
         localized:
-          "Add your \(provider.name) key to go on. Once AI polish is on, \(Self.whatGoes(to: provider.name)) Dictation works without AI polish."
+          "Add your \(provider.name) key to go on. Once AI polish is on, \(goes) Dictation works without AI polish."
       )
   }
 
-  private func key(for provider: CloudPolishProvider, isSaved: Bool) -> some View {
-    Section {
-      if isSaved {
-        Label("Saved in this iPhone's Keychain", systemImage: "lock.fill")
-        Button("Remove key", role: .destructive) { Task { await setup.removeKey() } }
-          .foregroundStyle(Color(Palette.problem))
-          .disabled(setup.isChangingKey)
+  /// The key and the model of the company chosen, under its name.
+  @ViewBuilder private func details(of provider: CloudPolishProvider) -> some View {
+    Group {
+      if let hasKey = setup.hasKey {
+        if hasKey {
+          note
+          model(of: provider)
+          savedKey
+        } else {
+          SecureField("Paste your \(provider.name) API key", text: $setup.typedKey)
+            .textContentType(.password)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .onSubmit { Task { await setup.saveKey() } }
+            .padding(12)
+            .background(Color(Palette.field), in: .rect(cornerRadius: 14))
+          Button("Save key") { Task { await setup.saveKey() } }
+            .buttonStyle(.main)
+            .disabled(setup.isChangingKey || setup.typedKey.allSatisfy(\.isWhitespace))
+          Link(destination: provider.keyPage) {
+            Text("Get a key from \(provider.name)")
+              .frame(maxWidth: .infinity, minHeight: 44)
+              .contentShape(.rect)
+          }
+          .font(.subheadline.weight(.semibold))
+          note
+        }
+        if let problem = setup.keyProblem {
+          Text(problem).foregroundStyle(Color(Palette.problem))
+        }
       } else {
-        SecureField("Paste your \(provider.name) API key", text: $setup.typedKey)
-          .textContentType(.password)
-          .autocorrectionDisabled()
-          .textInputAutocapitalization(.never)
-          .onSubmit { Task { await setup.saveKey() } }
-        Button("Save key") { Task { await setup.saveKey() } }
-          .disabled(setup.isChangingKey || setup.typedKey.allSatisfy(\.isWhitespace))
-        Link("Get a key from \(provider.name)", destination: provider.keyPage)
+        note
       }
-      if let problem = setup.keyProblem {
-        Text(problem).foregroundStyle(Color(Palette.problem))
-      }
-    } header: {
-      Text("Your \(provider.name) key").quiet()
     }
-    .listRowBackground(Color(Palette.surface))
+    .listRowSeparator(.hidden)
   }
 
   private func model(of provider: CloudPolishProvider) -> some View {
-    Section {
+    Menu {
       ForEach(setup.models) { model in
         Button {
           setup.choose(model)
         } label: {
-          HStack {
-            Text(verbatim: model.displayName).foregroundStyle(Color(Palette.text))
-            Spacer()
-            if model.isRecommended {
-              Text("Recommended").font(.footnote).foregroundStyle(Color(Palette.secondaryText))
-            }
-            if model.id == setup.model?.id {
-              Image(systemName: "checkmark").foregroundStyle(Color(Palette.accent))
-                .accessibilityHidden(true)
-            }
-          }
+          Text(verbatim: model.displayName)
+          if model.isRecommended { Text("Recommended") }
+          if model.id == setup.model?.id { Image(systemName: "checkmark") }
         }
-        .accessibilityAddTraits(model.id == setup.model?.id ? .isSelected : [])
       }
-    } header: {
-      Text("Choose a model").quiet()
+    } label: {
+      HStack {
+        Text("Model").foregroundStyle(Color(Palette.text))
+        Spacer()
+        (setup.model.map { Text(verbatim: $0.displayName) } ?? Text("Choose"))
+          .foregroundStyle(Color(Palette.secondaryText))
+        Image(systemName: "chevron.up.chevron.down")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Color(Palette.secondaryText))
+          .accessibilityHidden(true)
+      }
+      .frame(minHeight: 44)
+      .contentShape(.rect)
     }
-    .listRowBackground(Color(Palette.surface))
+    .accessibilityIdentifier("polish model")
+  }
+
+  private var savedKey: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack {
+        keychain.fixedSize()
+        Spacer()
+        removeKey
+      }
+      .lineLimit(1)
+      VStack(alignment: .leading, spacing: 0) {
+        keychain
+        removeKey
+      }
+    }
+  }
+
+  /// Not a `Label`: in a list it keeps a wide column for its sign, and the words are cut off.
+  private var keychain: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 6) {
+      Image(systemName: "lock.fill").accessibilityHidden(true)
+      Text("Saved in this iPhone's Keychain")
+    }
+    .font(.subheadline)
+    .foregroundStyle(Color(Palette.secondaryText))
+  }
+
+  private var removeKey: some View {
+    Button(role: .destructive) {
+      Task { await setup.removeKey() }
+    } label: {
+      Text("Remove key").frame(minHeight: 44).contentShape(.rect)
+    }
+    .buttonStyle(.borderless)
+    .font(.subheadline.weight(.semibold))
+    .foregroundStyle(Color(Palette.problem))
+    .disabled(setup.isChangingKey)
   }
 
   private var trial: some View {
@@ -147,6 +271,211 @@ struct PolishView: View {
       Text("Try it").quiet()
     }
     .listRowBackground(Color(Palette.surface))
+  }
+}
+
+/// EG-1 at the top of the list: what it is, and whatever of it is on its way, on, or wrong.
+private struct EG1Block: View {
+  /// The company saved, if any: its key is what EG-1 would take over from.
+  let company: CloudPolishProvider?
+  let isCompanyOn: Bool
+  let isPicked: Bool
+  let pick: () -> Void
+  @Environment(\.dynamicTypeSize) private var textSize
+  private let choice = OnDevicePolish.choice
+  private let download = ModelDownload.eg1
+
+  /// The company that polishes now and would stop, or goes on until EG-1 is ready.
+  private var keyInUse: String? {
+    isCompanyOn && choice.choice != .on ? company?.name : nil
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      header
+      content
+    }
+    .padding(.vertical, 6)
+    // The line under EG-1 goes right across.
+    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+    // Again once it is on: getting ready adds to what it takes up on the iPhone.
+    .task(id: choice.choice) { await download.open() }
+    .announcing(ModelRows.announcement)
+  }
+
+  private var header: some View {
+    Button(action: pick) {
+      HStack(spacing: 12) {
+        // In the largest text the words need the whole width, so only the mark shares a line.
+        if textSize.isAccessibilitySize {
+          VStack(alignment: .leading, spacing: 4) {
+            HStack {
+              name
+              Spacer(minLength: 0)
+              ChoiceMark(isChosen: isPicked)
+            }
+            Chip(text: "Recommended")
+            staying
+          }
+        } else {
+          EG1Mark()
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+              name
+              Chip(text: "Recommended")
+            }
+            staying
+          }
+          Spacer(minLength: 0)
+          ChoiceMark(isChosen: isPicked)
+        }
+      }
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("EG-1")
+    .accessibilityAddTraits(isPicked ? .isSelected : [])
+  }
+
+  private var name: some View {
+    Text("EG-1").font(.headline(22, like: .title2)).lineLimit(1)
+      .foregroundStyle(Color(Palette.text))
+  }
+
+  private var staying: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 4) {
+      Image(systemName: "lock.fill").accessibilityHidden(true)
+      Text("Stays on this iPhone")
+    }
+    .font(.footnote)
+    .foregroundStyle(Color(Palette.secondaryText))
+  }
+
+  @ViewBuilder private var content: some View {
+    if isPicked, choice.couldNotStart {
+      ModelProblem(words: EG1Words.couldNotStart)
+      Button("Try again") { Task { await choice.tryAgain() } }.buttonStyle(.second)
+      ModelRemoveButton(title: "Remove EG-1")
+    } else {
+      switch download.state {
+      case .notDownloaded:
+        if isPicked { gone } else { offer }
+      case .ready(let bytes):
+        if !isPicked {
+          introduction
+          replacement
+          size(bytes)
+        } else if choice.choice == .on {
+          Text(EG1Words.isOn).fontWeight(.semibold)
+          quiet(EG1Words.whereItPolishes)
+          EG1Example()
+          size(bytes)
+        } else {
+          EG1Preparing()
+          if let keyInUse { quiet(keeps(keyInUse)) }
+          ModelRemoveButton(title: "Remove EG-1")
+        }
+      default:
+        if isPicked {
+          ModelRows(
+            whileComing: keyInUse.map { Text(keeps($0)) }
+              ?? Text(
+                "It turns on when it is ready. Until then your words are tidied, not polished."),
+            whileStopped: Text(keyInUse.map(keeps) ?? EG1Words.untilReady))
+        } else {
+          introduction
+          ModelRows(whileComing: Text("You can use other apps while it downloads."))
+        }
+      }
+    }
+  }
+
+  /// Not chosen and not here: what it is, one thing it did, and the way to get it.
+  @ViewBuilder private var offer: some View {
+    introduction
+    if company == nil {
+      EG1Example()
+      Button(action: pick) {
+        HStack(spacing: 8) {
+          Image(systemName: "arrow.down").accessibilityHidden(true)
+          Text("Download")
+        }
+      }
+      .buttonStyle(.main)
+      footnote(cost)
+    } else {
+      replacement
+      if keyInUse == nil { footnote(cost) }
+      Button("Download", action: pick).buttonStyle(.second)
+    }
+  }
+
+  /// Chosen, but not on this iPhone: after an update with a new model, or on a restored iPhone.
+  @ViewBuilder private var gone: some View {
+    Text(keyInUse.map(keeps) ?? EG1Words.notHere)
+    Button("Download", action: pick).buttonStyle(.second)
+    footnote(cost)
+  }
+
+  private var introduction: some View {
+    Text("Turns loose speech into clean writing. Free, on your iPhone, no key or account.")
+  }
+
+  /// What changes for someone whose own key polishes now.
+  @ViewBuilder private var replacement: some View {
+    if let keyInUse {
+      quiet(
+        UIDevice.hasActionButton
+          ? String(
+            localized:
+              "Polishes what you dictate in the app, or with the Action button or Control Center. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
+          )
+          : String(
+            localized:
+              "Polishes what you dictate in the app, or with Control Center. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
+          ))
+    }
+  }
+
+  private var cost: String {
+    let downloaded = ModelDownload.size(download.model.downloadBytes)
+    let installed = ModelDownload.size(download.model.installedBytes)
+    return UIDevice.hasActionButton
+      ? String(
+        localized:
+          "\(downloaded) on Wi-Fi. About \(installed) once it runs. Works in the app, the Action button and Control Center; the keyboard's own microphone types tidied text."
+      )
+      : String(
+        localized:
+          "\(downloaded) on Wi-Fi. About \(installed) once it runs. Works in the app and Control Center; the keyboard's own microphone types tidied text."
+      )
+  }
+
+  private func keeps(_ company: String) -> String {
+    String(localized: "Your \(company) key keeps polishing until EG-1 is ready.")
+  }
+
+  private func size(_ bytes: Int64) -> some View {
+    ViewThatFits(in: .horizontal) {
+      HStack {
+        quiet(String(localized: "Uses \(ModelDownload.size(bytes))."))
+        Spacer()
+        ModelRemoveButton(title: "Remove EG-1")
+      }
+      .lineLimit(1)
+      VStack(alignment: .leading, spacing: 0) {
+        quiet(String(localized: "Uses \(ModelDownload.size(bytes))."))
+        ModelRemoveButton(title: "Remove EG-1")
+      }
+    }
+  }
+
+  private func quiet(_ words: String) -> some View {
+    Text(words).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
+  }
+
+  private func footnote(_ words: String) -> some View {
+    Text(words).font(.footnote).foregroundStyle(Color(Palette.secondaryText))
   }
 }
 
@@ -177,13 +506,16 @@ extension CloudPolishProvider {
   @ObservationIgnored private let settings = PolishSettings(appGroup: appGroup)
   @ObservationIgnored private let keys = PolishKeys(appGroup: appGroup)
 
-  var provider: CloudPolishProvider? {
-    didSet {
-      guard provider != oldValue else { return }
-      settings?.provider = provider
-      refresh()
-    }
-  }
+  /// The company saved: the one that polishes, or is remembered. Saved by `take`, never by reading
+  /// it: opening the page changes nothing.
+  private(set) var saved: CloudPolishProvider?
+  /// A company whose row was tapped and that is not saved, as it cannot polish yet.
+  private(set) var tapped: CloudPolishProvider?
+  /// The company that the key and the model here are about.
+  var provider: CloudPolishProvider? { tapped ?? saved }
+  /// Whether the saved company polishes, also while another one's row is open.
+  var isSavedOn: Bool { provider == saved ? isOn : wasSavedOn }
+  private var wasSavedOn = false
   var model: CloudPolishModel? {
     didSet {
       guard let provider, model != oldValue else { return }
@@ -212,21 +544,71 @@ extension CloudPolishProvider {
   }
 
   init() {
-    provider = settings?.provider
+    saved = settings?.provider
     refresh()
   }
 
   var isOn: Bool { hasKey == true && model != nil && isAllowed }
 
+  /// A company, or Off. Off is saved at once. A company is saved only when it can polish, with a
+  /// key, a model and a yes to what it is sent: until then what was chosen goes on, and refusing,
+  /// or leaving halfway, changes nothing.
+  func pick(_ company: CloudPolishProvider?) {
+    guard let company else { return take(nil) }
+    if provider == saved { wasSavedOn = isOn }
+    // A company not open yet is taken up when the Keychain answers about its key.
+    open(company)
+    takeIfAble()
+  }
+
+  /// EG-1 was tapped, so no company's row stays open for it.
+  func close() { open(nil) }
+
+  /// Removing EG-1 while it was on leaves AI polish off.
+  func reload() {
+    let before = provider
+    saved = settings?.provider
+    if provider != before { refresh() }
+  }
+
   /// Before the first words can go to a company, the person is asked.
   func choose(_ picked: CloudPolishModel) {
-    if isAllowed { model = picked } else { asking = picked }
+    guard isAllowed else {
+      asking = picked
+      return
+    }
+    model = picked
+    takeIfAble()
   }
 
   func allowSending(with picked: CloudPolishModel) {
     settings?.allow(true, for: picked.provider)
     isAllowed = true
     model = picked
+    takeIfAble()
+  }
+
+  private func open(_ company: CloudPolishProvider?) {
+    let before = provider
+    tapped = company
+    if provider != before { refresh() }
+  }
+
+  /// Takes up the company tapped, if it can polish. At once, as the page then says it is on, and
+  /// the app may be closed the next moment.
+  private func takeIfAble() {
+    guard let company = tapped, isOn else { return }
+    take(company)
+  }
+
+  /// Saves the choice. It leaves EG-1, and the first page stops offering it.
+  private func take(_ company: CloudPolishProvider?) {
+    let before = provider
+    EG1SetupCard.dismiss()
+    OnDevicePolish.choice.choose(company)
+    saved = company
+    tapped = nil
+    if provider != before { refresh() }
   }
 
   /// A model chosen in an older version stays on offer.
@@ -296,7 +678,10 @@ extension CloudPolishProvider {
     guard let provider else { return }
     Task {
       let isSaved = await keys.isSaved(for: provider)
-      if provider == self.provider, hasKey == nil { hasKey = isSaved }
+      if provider == self.provider, hasKey == nil {
+        hasKey = isSaved
+        takeIfAble()
+      }
     }
   }
 

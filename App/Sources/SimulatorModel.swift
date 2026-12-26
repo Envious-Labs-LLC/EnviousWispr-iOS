@@ -1,6 +1,7 @@
 #if targetEnvironment(simulator)
   import CryptoKit
   import EnviousWisprCore
+  import EnviousWisprDictation
   import EnviousWisprEG1
   import EnviousWisprModels
   import Foundation
@@ -10,7 +11,7 @@
   /// - `-modelServer <url>` fetches the real files from a server on this Mac.
   /// - `-standInModel YES` is a tiny model made here, with no network, run by a stand-in engine,
   ///   as the real one cannot read it. `-standInReset YES` removes what an earlier run downloaded
-  ///   of it.
+  ///   of it, and what it chose. `-standInFails YES` is a model that cannot be made ready.
   /// - `-modelPath cellular|hotspot|lowData|offline` says which network the iPhone is on, which the
   ///   Simulator cannot.
   /// - `-modelFreeSpace <bytes>` says how much room there is.
@@ -26,6 +27,9 @@
         environment.configuration = StandIn.configuration
         if asked.bool(forKey: "standInReset") {
           try? FileManager.default.removeItem(at: model.root)
+          // With what was chosen or put away, so that a test starts as a new iPhone does.
+          PolishSettings(appGroup: appGroup)?.save(provider: nil, onDevice: nil)
+          asked.removeObject(forKey: EG1SetupCard.dismissedKey)
         }
       } else if let server = server(asked) {
         model = Model(
@@ -47,7 +51,9 @@
       return ModelDownload(model: model, environment: environment)
     }
 
-    static func engine() -> any EG1Running { StandInEngine() }
+    static func engine() -> any EG1Running {
+      StandInEngine(fails: UserDefaults.standard.bool(forKey: "standInFails"))
+    }
 
     /// Kept, so that a launch iOS makes by itself asks the same server.
     private static func server(_ asked: UserDefaults) -> URL? {
@@ -72,11 +78,18 @@
     private struct State {
       var folder: URL?
       var isPrepared = false
+      var hasFailed = false
     }
     private let state = Mutex(State())
+    private let fails: Bool
+
+    init(fails: Bool) { self.fails = fails }
 
     var condition: EG1Condition {
-      state.withLock { $0.folder == nil ? .missing : $0.isPrepared ? .ready : .unprepared }
+      state.withLock {
+        $0.folder == nil
+          ? .missing : $0.hasFailed ? .failed : $0.isPrepared ? .ready : .unprepared
+      }
     }
     var isReady: Bool { condition == .ready }
 
@@ -88,11 +101,14 @@
 
     func prepare() async -> Bool {
       try? await Task.sleep(for: .seconds(1))
-      state.withLock { $0.isPrepared = $0.folder != nil }
+      state.withLock {
+        $0.hasFailed = fails && $0.folder != nil
+        $0.isPrepared = !fails && $0.folder != nil
+      }
       return isReady
     }
 
-    func forgetFailure() {}
+    func forgetFailure() { state.withLock { $0.hasFailed = false } }
     func stop() {}
     func release() async { use(modelAt: nil) }
 

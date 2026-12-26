@@ -43,6 +43,10 @@ extension DictationSession {
     self.init(
       microphone: microphone, speech: DictationSetup.speech, cleanup: DictationSetup.cleanup,
       polisher: DictationSetup.polisher, onDevice: onDevice,
-      journal: DictationJournal(appGroup: appGroup, owner: owner), limits: limits)
+      journal: DictationJournal(
+        appGroup: appGroup, owner: owner,
+        // The keyboard says what the app is doing, and looks again when told.
+        onChange: owner == .app ? { @Sendable in Announcement.dictationChanged.post() } : nil),
+      limits: limits)
   }
 }

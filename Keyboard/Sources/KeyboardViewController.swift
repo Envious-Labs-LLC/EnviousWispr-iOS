@@ -61,19 +61,30 @@ final class KeyboardViewController: UIInputViewController {
     keys.onMicrophoneTap = { [weak self] in self?.microphoneTapped() }
     keys.onMicrophoneHoldEnd = { [weak self] in self?.dictation.session?.finish() }
     keys.onEdit = { [weak self] in self?.typed() }
+    keys.onTouch = { [weak self] in
+      guard let self else { return }
+      dictation.touched(self)
+    }
     keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
     strip.onClose = { [weak self] in self?.closeStrip() }
     strip.onLanguage = { [weak self] in
       guard let self else { return }
+      dictation.touched(self)
       dictation.switchLanguage()
       setNeedsUpdateProperties()
     }
     strip.onInsert = { [weak self] in
       guard let self else { return }
+      dictation.touched(self)
       dictation.insertWaitingText(in: self)
     }
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(leaving), name: .NSExtensionHostWillResignActive, object: nil)
+    for (name, action) in [
+      (Notification.Name.NSExtensionHostWillResignActive, #selector(hostResigned)),
+      (.NSExtensionHostDidBecomeActive, #selector(hostBecameActive)),
+      (.NSExtensionHostDidEnterBackground, #selector(hostLeft)),
+    ] {
+      NotificationCenter.default.addObserver(self, selector: action, name: name, object: nil)
+    }
   }
 
   override func viewWillAppear(_ animated: Bool) {
@@ -101,6 +112,7 @@ final class KeyboardViewController: UIInputViewController {
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
     keys.disappeared()
+    dictation.disappeared(self)
     leaving()
   }
 
@@ -117,6 +129,7 @@ final class KeyboardViewController: UIInputViewController {
   override func textDidChange(_ textInput: (any UITextInput)?) {
     super.textDidChange(textInput)
     keys.textChanged()
+    dictation.fieldReported(in: self)
   }
 
   override func didReceiveMemoryWarning() {
@@ -125,6 +138,19 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   func makeRoom() { keys.handleMemoryWarning() }
+
+  /// The field as the keys read it, for watching it.
+  var fieldReading: FieldReading {
+    let field = keys.reportedField
+    return FieldReading(
+      field: field.document, keyboardType: field.keyboardType, returnKeyType: field.returnKeyType,
+      before: field.before, after: field.after, hasSelection: field.hasSelection,
+      isPrivate: field.isPrivate)
+  }
+
+  var isReportOfOwnTyping: Bool { keys.isReportOfOwnTyping }
+  func moveCursor(by offset: Int) { keys.moveCursor(by: offset) }
+  func withReportedField(_ body: () -> Void) { keys.withReportedField(body) }
 
   override func updateProperties() {
     super.updateProperties()
@@ -135,7 +161,8 @@ final class KeyboardViewController: UIInputViewController {
       ? .needsFullAccess
       : DictationStrip.State(
         phase: phase, hasWaitingText: dictation.waitingText != nil,
-        polishProblem: dictation.session?.polishProblem, timeLimit: dictation.session?.timeLimit)
+        polishProblem: dictation.session?.polishProblem, timeLimit: dictation.session?.timeLimit,
+        outside: dictation.note)
     state?.language = dictation.languageSwitch
     strip.show(state)
     keys.stripContent = state == nil ? nil : strip
@@ -177,6 +204,7 @@ final class KeyboardViewController: UIInputViewController {
 
   /// Typing on puts a message away, so the suggestions come back.
   private func typed() {
+    dictation.touched(self)
     dictation.messageSeen()
     guard explainsFullAccess else { return }
     explainsFullAccess = false
@@ -184,6 +212,7 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   private func closeStrip() {
+    dictation.touched(self)
     explainsFullAccess = false
     dictation.dismiss()
     setNeedsUpdateProperties()
@@ -194,5 +223,14 @@ final class KeyboardViewController: UIInputViewController {
     height.constant = keys.preferredHeight
   }
 
-  @objc private func leaving() { dictation.left(self) }
+  private func leaving() { dictation.left(self) }
+
+  @objc private func hostResigned() {
+    dictation.appResigned(self)
+    leaving()
+  }
+
+  @objc private func hostBecameActive() { dictation.appBecameActive(self) }
+
+  @objc private func hostLeft() { dictation.appLeft(self) }
 }

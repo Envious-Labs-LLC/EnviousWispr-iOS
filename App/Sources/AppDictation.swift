@@ -5,7 +5,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Dictation without the keyboard: from the app, the Action button or Control Center. The words go
-/// to the clipboard, and the keyboard offers to insert them.
+/// to the clipboard, and the keyboard types them or offers to insert them.
 @MainActor @Observable final class AppDictation {
   static let shared = AppDictation()
 

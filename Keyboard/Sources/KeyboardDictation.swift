@@ -3,6 +3,13 @@ import Observation
 import UIKit
 import os
 
+/// What the strip says while the app is working on a dictation.
+enum OutsideNote: Equatable {
+  /// `dueHere`: its words will type themselves into the field on screen.
+  case dictating(dueHere: Bool)
+  case writing
+}
+
 /// The one dictation this keyboard process runs. iOS makes a new controller each time the
 /// keyboard comes up, often in the same process, so the recorder lives here.
 @MainActor @Observable final class KeyboardDictation {
@@ -28,12 +35,29 @@ import os
     session?.switchLanguage(to: next, saving: choice)
   }
 
+  /// What the strip says about a dictation the app is working on.
+  private(set) var note: OutsideNote?
+
   @ObservationIgnored private var microphone: WebMicrophone?
   /// The keyboard on screen.
   @ObservationIgnored private weak var keyboard: KeyboardViewController?
   /// Where the current recording may type by itself: the field it began in, until the person
   /// leaves that keyboard.
   @ObservationIgnored private var field: UUID?
+
+  // Words of a dictation started outside the keyboard type themselves only into a field that this
+  // keyboard has watched, untouched, since before the dictation began.
+  @ObservationIgnored private var watch = FieldWatch()
+  /// The keyboard the watch is about. Control Center takes it from `keyboard`, not from here.
+  @ObservationIgnored private weak var watched: KeyboardViewController?
+  @ObservationIgnored private var appIsActive = true
+  @ObservationIgnored private var live: LiveDictation?
+  @ObservationIgnored private var polling: Task<Void, Never>?
+  /// Set while iOS is being asked which box the cursor is in.
+  @ObservationIgnored private var answerWait: AnswerWait?
+  @ObservationIgnored private var isAsking = false
+  /// Words iOS has been asked about, so that the cursor is not moved for them twice.
+  @ObservationIgnored private var askedFor: UUID?
 
   func appeared(in keyboard: KeyboardViewController) {
     // A recording never carries over from another keyboard, however that one went away.
@@ -46,7 +70,10 @@ import os
     } else {
       prepareToRecord(in: keyboard.view)
     }
-    Task { await session?.recover() }
+    watched = keyboard
+    appIsActive = true
+    watch.appeared(keyboard.fieldReading, at: Date())
+    Task { await look() }
     // The app may have downloaded one since this keyboard was last up.
     Task { downloaded = await DictationSetup.languages.downloaded() }
   }
@@ -61,6 +88,133 @@ import os
     endRecording()
   }
 
+  // MARK: - A dictation started outside the keyboard
+
+  /// The keyboard left the screen. An old one still hears the app being typed in.
+  func disappeared(_ keyboard: KeyboardViewController) {
+    guard watched === keyboard else { return }
+    watch.disappeared()
+    watched = nil
+    polling?.cancel()
+    polling = nil
+    updateNote()
+  }
+
+  /// A key, the trackpad, a button of ours, or words we typed.
+  func touched(_ keyboard: KeyboardViewController) {
+    guard watched === keyboard else { return }
+    watch.touched(keyboard.fieldReading, at: Date())
+    updateNote()
+  }
+
+  /// iOS reported the field's text, selection or traits.
+  func fieldReported(in keyboard: KeyboardViewController) {
+    guard watched === keyboard else { return }
+    watch.changed(keyboard.fieldReading, isOwnEcho: keyboard.isReportOfOwnTyping, at: Date())
+    answerWait?.heard(at: .now)
+    updateNote()
+  }
+
+  /// Control Center, a call or the like covers the app being typed in, and so the field.
+  func appResigned(_ keyboard: KeyboardViewController) {
+    guard watched === keyboard else { return }
+    appIsActive = false
+  }
+
+  func appBecameActive(_ keyboard: KeyboardViewController) {
+    guard watched === keyboard else { return }
+    appIsActive = true
+    // Words that came while the app was covered first: looking can wait for another's recording.
+    Task {
+      await typeWordsOfTheApp()
+      await look()
+    }
+  }
+
+  /// Another app, Home or the lock: nothing says the same box comes back.
+  func appLeft(_ keyboard: KeyboardViewController) {
+    guard watched === keyboard else { return }
+    appIsActive = false
+    watch.leftForeground()
+    updateNote()
+  }
+
+  /// What the app is doing, for the strip; and once it is doing nothing, the words it left.
+  private func look() async {
+    guard let session else { return }
+    live = await session.dictationOfTheApp()
+    updateNote()
+    if live == nil {
+      await session.recover()
+    } else {
+      keepLooking()
+    }
+  }
+
+  /// An app that iOS closed says nothing more, and its record then stops counting as live.
+  private func keepLooking() {
+    guard polling == nil, watched != nil else { return }
+    polling = Task { [weak self] in
+      while let self, live != nil {
+        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        await look()
+      }
+      self?.polling = nil
+    }
+  }
+
+  private func updateNote() {
+    let new: OutsideNote? =
+      watched == nil
+      ? nil
+      : live.map {
+        $0.isRecording ? .dictating(dueHere: watch.mayAsk(startedAt: $0.startedAt)) : .writing
+      }
+    if note != new { note = new }
+  }
+
+  /// Types the words the app made into the field, when this keyboard has watched it since before
+  /// the dictation. Otherwise they wait behind Insert.
+  private func typeWordsOfTheApp() async {
+    guard !isAsking, appIsActive, let session, let keyboard = watched, keyboard.hasFullAccess,
+      let words = session.appWords, words.id != askedFor,
+      watch.ask(startedAt: words.startedAt)
+    else { return }
+    isAsking = true
+    defer { isAsking = false }
+    askedFor = words.id
+    keyboard.moveCursor(by: 1)
+    await waitForAnswer()
+    var verdict = watch.answered(at: Date())
+    if verdict == .stepBackThenType {
+      // Asking moved the cursor onto the next line. Move it back, and see that it is the same box.
+      let asked = watch.ask(startedAt: words.startedAt)
+      keyboard.moveCursor(by: -1)
+      guard asked else { return }
+      await waitForAnswer()
+      verdict = watch.answered(at: Date())
+    }
+    // Control Center came up meanwhile: ask again once it has gone.
+    if !appIsActive { askedFor = nil }
+    updateNote()
+    // Nothing waits from here to the words being in the field.
+    guard verdict == .type, appIsActive, watched === keyboard,
+      keyboard.currentDocumentIdentifier != nil
+    else { return }
+    session.insertAppWords(words) { text in
+      keyboard.withReportedField { keyboard.insert(text) }
+      Announcement.wordsInserted.post()
+    }
+  }
+
+  private func waitForAnswer() async {
+    answerWait = AnswerWait(asked: .now)
+    while let wait = answerWait, ContinuousClock.now < wait.ends {
+      do { try await Task.sleep(until: wait.ends, clock: .continuous) } catch { break }
+    }
+    answerWait = nil
+  }
+
   private func endRecording() {
     keyboard = nil
     field = nil
@@ -69,6 +223,7 @@ import os
 
   func microphoneTapped(in keyboard: KeyboardViewController) {
     if session == nil { appeared(in: keyboard) }
+    touched(keyboard)
     guard let session, !session.isWriting else { return }
     if session.isRecording {
       session.finish()
@@ -119,7 +274,13 @@ import os
     self.microphone = microphone
     self.session = session
     // The person may dictate with the Action button while this keyboard is up.
-    Announcement.wordsWaiting.whenPosted { [weak session] in Task { await session?.recover() } }
+    Announcement.wordsWaiting.whenPosted { [weak self] in Task { await self?.look() } }
+    Announcement.dictationChanged.whenPosted { [weak self] in Task { await self?.look() } }
+    Task { [weak self, session] in
+      for await words in Observations({ session.appWords }) where words != nil {
+        await self?.typeWordsOfTheApp()
+      }
+    }
     Task { [weak self, session] in
       for await limit in Observations({ session.timeLimit }) { self?.tell(of: limit) }
     }

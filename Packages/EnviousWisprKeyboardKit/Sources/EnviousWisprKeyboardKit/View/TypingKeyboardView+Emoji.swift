@@ -38,7 +38,10 @@ extension TypingKeyboardView {
     plane.cancelAllTouches()
     let panel = EmojiPanelView(library: library, usage: emojiUsage)
     panel.palette = palette
-    panel.onKeyDown = { [weak self] in self?.feedback.keyDown() }
+    panel.onKeyDown = { [weak self] in
+      self?.feedback.keyDown()
+      self?.onTouch?()
+    }
     panel.onSelectionStep = { [weak self] in self?.feedback.selectionChanged() }
     panel.onInsert = { [weak self] in self?.insertEmoji($0, entry: $1) }
     panel.onDelete = { [weak self] in self?.engine.deleteBackward() }
@@ -114,7 +117,10 @@ extension TypingKeyboardView {
     results.palette = palette
     results.fontSize = panel.rowFontSize
     results.emptyText = String(localized: "No emoji")
-    results.onPick = { [weak self] in self?.pickEmojiResult($0) }
+    results.onPick = { [weak self] in
+      self?.onTouch?()
+      self?.pickEmojiResult($0)
+    }
     addSubview(results)
     emojiResults = results
     plane.isHidden = false

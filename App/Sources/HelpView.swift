@@ -52,6 +52,11 @@ struct HelpView: View {
           "If it still cannot record, tap Dictate on that page. Your words are copied, ready to paste."
         )
       }
+      topic("Words from the Action button or Control Center did not appear") {
+        Text(
+          "If our keyboard stays open in the same box while you dictate with the Action button or Control Center, your words appear there. Otherwise they wait behind Insert."
+        )
+      }
       Button("Open Settings") {
         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
       }

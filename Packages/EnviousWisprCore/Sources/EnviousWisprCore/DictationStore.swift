@@ -50,7 +50,10 @@ public final class DictationStore: Sendable {
 
   // MARK: - Lifecycle & Audio
 
-  public func begin(owner: DictationOwner, language: String) throws -> DictationClaim {
+  /// `startedAt` is when the person asked to dictate, which can be a while before the first audio.
+  public func begin(
+    owner: DictationOwner, language: String, startedAt: Date? = nil
+  ) throws -> DictationClaim {
     try ensureBaseDirectories()
 
     let id = UUID()
@@ -58,7 +61,7 @@ public final class DictationStore: Sendable {
     let record = DictationRecord(
       schemaVersion: DictationRecord.currentSchemaVersion,
       id: id,
-      createdAt: currentNow,
+      createdAt: startedAt ?? currentNow,
       updatedAt: currentNow,
       heartbeatAt: currentNow,
       owner: owner,

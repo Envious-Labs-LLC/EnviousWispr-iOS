@@ -28,34 +28,41 @@ struct PolishView: View {
   private var isOffPicked: Bool { !isEG1Picked && setup.saved == nil }
 
   var body: some View {
-    Form {
-      choices
-      if picked != nil, setup.tapped == nil, setup.isOn { trial }
-      CleanupSection()
+    ScrollViewReader { list in
+      Form {
+        choices
+        if picked != nil, setup.tapped == nil, setup.isOn { trial }
+        CleanupSection()
+      }
+      .scrollContentBackground(.hidden)
+      .background(Wall())
+      .navigationTitle("Cleanup and AI polish")
+      .navigationBarTitleDisplayMode(.inline)
+      .announcing(
+        (isEG1Picked && setup.tapped == nil) || (setup.provider != nil && setup.hasKey == nil)
+          ? nil : status
+      )
+      .announcing(isEG1Picked && eg1.choice == .on ? EG1Words.isOn : nil)
+      .alert(
+        "Send your words to \(setup.provider?.name ?? "")?", isPresented: $setup.isAsking,
+        presenting: setup.asking
+      ) { model in
+        Button("Turn on") { setup.allowSending(with: model) }
+        Button("Cancel", role: .cancel) {}
+      } message: { model in
+        Text("If you turn this on, \(Self.whatGoes(to: model.provider.recipient))")
+      }
+      // Removing EG-1 can change what is saved.
+      .onChange(of: eg1.choice) { setup.reload() }
+      // A tap whose answer from the Keychain has not come goes with the page, so that it never
+      // undoes a choice made later.
+      .onDisappear { setup.close() }
+      // A company's key field and words open under its name, which can be at the foot of the screen,
+      // and its mark does not move yet: bring them up, or the tap seems to have done nothing.
+      .onChange(of: setup.tapped) { _, company in
+        if let company { withAnimation { list.scrollTo(company, anchor: .top) } }
+      }
     }
-    .scrollContentBackground(.hidden)
-    .background(Wall())
-    .navigationTitle("Cleanup and AI polish")
-    .navigationBarTitleDisplayMode(.inline)
-    .announcing(
-      (isEG1Picked && setup.tapped == nil) || (setup.provider != nil && setup.hasKey == nil)
-        ? nil : status
-    )
-    .announcing(isEG1Picked && eg1.choice == .on ? EG1Words.isOn : nil)
-    .alert(
-      "Send your words to \(setup.provider?.name ?? "")?", isPresented: $setup.isAsking,
-      presenting: setup.asking
-    ) { model in
-      Button("Turn on") { setup.allowSending(with: model) }
-      Button("Cancel", role: .cancel) {}
-    } message: { model in
-      Text("If you turn this on, \(Self.whatGoes(to: model.provider.recipient))")
-    }
-    // Removing EG-1 can change what is saved.
-    .onChange(of: eg1.choice) { setup.reload() }
-    // A tap whose answer from the Keychain has not come goes with the page, so that it never
-    // undoes a choice made later.
-    .onDisappear { setup.close() }
   }
 
   /// One list, so that exactly one choice is on.

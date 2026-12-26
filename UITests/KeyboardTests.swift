@@ -67,6 +67,8 @@ import XCTest
     reopen(app)
     app.openPage(page)
     let toggle = app.switches[name]
+    // At the foot of a long page, where the list may not have made the row yet.
+    for _ in 0..<4 where !toggle.appears(within: 3) { app.swipeUp() }
     XCTAssertTrue(toggle.appears(within: 10))
     let wanted = on ? "1" : "0"
     // A tap on the row's middle leaves a SwiftUI switch as it is.

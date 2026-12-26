@@ -646,11 +646,9 @@ final class AutocorrectEngine {
         if !cased.contains(" ") { cased = capitalised(cased) ?? cased }
         return cased
       }
-      // Nothing on these keys reads as a word at all: a misspelling typed as it was
-      // meant is the dictionary's to name (`spellingFix`: "independant" -> "independent").
-      if decision.readings.isEmpty, let spelled = spellingFix(for: token) {
-        return spelled
-      }
+      // The taps name no word: a misspelling typed as it was meant is the dictionary's to
+      // name (`spellingFix`: "independant" -> "independent").
+      if let spelled = spellingFix(for: token) { return spelled }
       // A word the model knows lowercase that the dictionary knows only capitalised (a
       // name, day or place), typed in lowercase, is capitalised ("mary" -> "Mary").
       return capitalised(token)

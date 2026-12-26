@@ -63,7 +63,8 @@ final class KeyboardKeyPlaneView: UIView {
       oldValue?.cancelAll()
       oldValue?.trail.removeFromSuperview()
       guard let swipe else { return }
-      swipe.trail.frame = bounds
+      // From zero, so that the trail has the keys' coordinates (`bounds` starts below the bar).
+      swipe.trail.frame = CGRect(origin: .zero, size: bounds.size)
       swipe.trail.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       swipe.trail.palette = palette
       addSubview(swipe.trail)

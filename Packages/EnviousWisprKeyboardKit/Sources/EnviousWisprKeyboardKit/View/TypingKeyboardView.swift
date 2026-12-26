@@ -497,7 +497,12 @@ extension TypingKeyboardView {
     }
     let layout = engine.layout
     let content = CGRect(x: 0, y: lift, width: bounds.width, height: bounds.height - lift)
-    for view in [plane, callout, accentCallout] { view.frame = content }
+    for view in [callout, accentCallout] { view.frame = content }
+    // The keys' picture leaves out the bar above them, where it would be empty: 0.6 MB on most
+    // iPhones. Their coordinates still start at the top of the bar.
+    let bar = layout.stripBarFrame.height.rounded(.down)
+    plane.frame = content.inset(by: UIEdgeInsets(top: bar, left: 0, bottom: 0, right: 0))
+    plane.bounds.origin.y = bar
     strip.frame = layout.stripFrame.offsetBy(dx: 0, dy: lift)
     strip.geometry = SuggestionStripView.Geometry(
       slots: layout.stripSlotFrames.map { $0.offsetBy(dx: -layout.stripFrame.minX, dy: 0) },

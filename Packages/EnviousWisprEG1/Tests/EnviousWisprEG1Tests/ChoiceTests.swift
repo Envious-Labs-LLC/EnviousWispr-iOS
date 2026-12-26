@@ -110,6 +110,7 @@ private final class FakeEngine: EG1Running {
     settings = PolishSettings(defaults: defaults)
     company = try #require(CloudPolishModel.choices(for: .claude).first)
     settings.choose(company, for: .claude)
+    settings.allow(true, for: .claude)
     settings.provider = provider
   }
 

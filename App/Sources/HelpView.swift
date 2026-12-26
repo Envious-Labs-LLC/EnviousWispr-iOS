@@ -106,7 +106,7 @@ struct HelpView: View {
       }
       topic("AI polish") {
         Text(
-          "Off until you turn it on with your own key. Then the text of each dictation, except very short ones, goes straight from this iPhone to the company you chose, with the words from your dictionary that look or sound like something in it. Your audio is never sent. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
+          "Off until you turn it on with your own key. Then \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
         )
       }
       topic("Full Access") {

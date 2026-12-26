@@ -156,7 +156,7 @@ import XCTest
     reopen(app)
     app.openAIPolish()
     app.waitForPolishStatus("AI polish is off")
-    app.turnOnAIPolish(key: "not-a-real-key")
+    app.turnOnAIPolish(key: "not-a-real-key", refusingFirst: true)
 
     reopen(app)
     app.openAIPolish()
@@ -169,5 +169,9 @@ import XCTest
 
     app.turnOffAIPolish()
     XCTAssertFalse(app.buttons["Remove key"].exists)
+
+    // Removing the key took the yes with it: the same company asks again.
+    app.turnOnAIPolish(key: "not-a-real-key")
+    app.turnOffAIPolish()
   }
 }

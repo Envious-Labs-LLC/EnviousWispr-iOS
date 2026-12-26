@@ -29,8 +29,7 @@ public struct SpeechCleanup: Sendable {
 
   /// Gets ready for the words while the engine still works on them, so they do not wait for it.
   @concurrent func prepare(for locale: Locale) async {
-    let tidying = TextCleanupOptions(language: locale.identifier, spokenPunctuation: false)
-    _ = TextCleanup(options: tidying).clean(Self.example)
+    _ = TextCleanup(options: Self.tidying(locale)).clean(Self.example)
   }
 
   /// Has something of all that cleanup looks for.
@@ -43,12 +42,15 @@ public struct SpeechCleanup: Sendable {
   /// Lets go of what cleanup keeps for the next words, over 1 MB.
   func rest() { TextCleanup.rest() }
 
+  /// The engine punctuates by itself. Turning the word "period" into a mark would also change
+  /// "the grace period".
+  private static func tidying(_ locale: Locale) -> TextCleanupOptions {
+    TextCleanupOptions(language: locale.identifier, spokenPunctuation: false)
+  }
+
   @concurrent func clean(_ heard: String, locale: Locale) async -> Transcript {
     let words = ownWords()
-    // The engine punctuates by itself. Turning the word "period" into a mark would also change
-    // "the grace period".
-    let tidying = TextCleanupOptions(language: locale.identifier, spokenPunctuation: false)
-    let tidied = TextCleanup(dictionary: words, options: tidying).clean(heard)
+    let tidied = TextCleanup(dictionary: words, options: Self.tidying(locale)).clean(heard)
     guard !isOn() else { return Transcript(heard: heard, text: tidied, tidied: tidied) }
     let asHeard = TextCleanupOptions(
       language: locale.identifier, removeFillers: false, spokenPunctuation: false,

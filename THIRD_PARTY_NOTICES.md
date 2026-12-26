@@ -1,14 +1,14 @@
 # Third-party notices
 
 EnviousWispr for iPhone is licensed under the [GNU General Public License v3](https://www.gnu.org/licenses/gpl-3.0.html). The EG-1
-model it can download has its own licence, given first. The typing keyboard
+model it can download has its own license, given first. The typing keyboard
 (`Packages/EnviousWisprKeyboardKit`) includes the code and data that follow it, each under its own
-licence.
+license.
 
 ## EG-1
 
-EG-1 is our own model for tidying dictation. It is free to use under the licence below, which is not
-an open source licence. It is a changed copy of Qwen3.5-0.8B by Alibaba Cloud, Copyright 2026
+EG-1 is our own model for tidying dictation. It is free to use under the license below, which is not
+an open source license. It is a changed copy of Qwen3.5-0.8B by Alibaba Cloud, Copyright 2026
 Alibaba Cloud, used under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
 ```text

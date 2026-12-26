@@ -1425,7 +1425,8 @@ extension AutocorrectEngineTests {
           decoder.replaces(
             with: reading.text, taps: taps, typed: typed, previous: previous, literalIsValid: valid,
             keys: keys),
-          decision.literalCost - reading.cost >= margin, "\(typed) → \(reading.text)"
+          decision.literalCost - reading.cost - reading.doubt >= margin,
+          "\(typed) → \(reading.text)"
         )
       }
     }

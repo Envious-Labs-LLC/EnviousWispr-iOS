@@ -426,6 +426,24 @@ nonisolated struct TypingDecoder: Sendable {
     /// the shorthand list accept, and of one nothing accepts.
     var unknownValidCost = 15.0
     var unknownCost = 22.0
+    /// How far from the middle of their keys a word's taps may land on average (nats, as a tap's
+    /// own cost) before it no longer counts as typed with care (`care`).
+    var carefulTapCost = 0.8
+    /// What a reading of a word nothing knows, typed with care, costs more when space decides,
+    /// for each letter the word is shorter than `carefulLength`: it is a name, slang or a half
+    /// typed word ("tomor") more often than a slip in so few letters.
+    var carefulDoubt = 1.5
+    var carefulLength = 8
+    /// The share of that for two letters swapped: the right letters are all there ("mray").
+    var swapDoubt = 0.75
+    /// The cost of a neighbouring key's middle: a slip nearer the edge has less of that doubt.
+    var squareSlipCost = 6.0
+    /// The share by which each slip costs more, for each of those letters.
+    var slipDoubt = 0.125
+    /// How far (nats of taps and edits) a reading may be from such a word: this, and this for
+    /// each letter. Every nat beyond counts double.
+    var farReading = 3.0
+    var farReadingPerLetter = 0.7
     var maxTapCost = 9.0
     var splits = true
     /// Extra cost of an accented letter typed as its base letter's key (é from e).
@@ -506,6 +524,8 @@ nonisolated struct TypingDecoder: Sendable {
   struct Reading: Equatable, Sendable {
     var text: String
     var cost: Double
+    /// What it costs more when space decides whether to put it in (`doubt`).
+    var doubt = 0.0
   }
 
   struct Decision: Equatable, Sendable {
@@ -609,6 +629,8 @@ nonisolated struct TypingDecoder: Sendable {
     )
     literalCost += parameters.lmWeight * literalLM
     let isKnownWord = literalIndex != nil || literalIsValid || literalIsYours
+    let care = isKnownWord ? 0 : care(taps: taps, typed: typed, keys: keys)
+    let shortDoubt = shortDoubt(care: care, letters: letters.count)
 
     var readings: [Reading] = []
     for (word, spatial) in search(
@@ -618,7 +640,10 @@ nonisolated struct TypingDecoder: Sendable {
       let text = model.word(word)
       let cost =
         spatial + parameters.lmWeight * lmCost(word, after: prev) + properNounCost(for: text)
-      readings.append(Reading(text: text, cost: cost))
+      let doubt =
+        isKnownWord
+        ? 0 : doubt(of: model.encode(text) ?? [], at: spatial, letters, costs, care: care)
+      readings.append(Reading(text: text, cost: cost, doubt: doubt))
     }
     if !userWords.isEmpty {
       for (word, spatial) in search(
@@ -632,6 +657,7 @@ nonisolated struct TypingDecoder: Sendable {
     }
     if parameters.splits, letters.count >= 3 {
       readings += splitReadings(costs, taps: taps, letters: letters, keys: keys, prev: prev)
+        .map { Reading(text: $0.text, cost: $0.cost, doubt: shortDoubt) }
     }
     func ranked(_ list: [Reading]) -> [Reading] {
       var seen = Set<String>()
@@ -660,7 +686,11 @@ nonisolated struct TypingDecoder: Sendable {
     }
     let every = readings
     readings = ranked(every)
-    var replacement = choice(readings)
+    // The strip offers those as they are; space wants more before it changes a word nothing knows.
+    let forSpace =
+      isKnownWord
+      ? readings : ranked(every.map { Reading(text: $0.text, cost: $0.cost + $0.doubt) })
+    var replacement = choice(forSpace)
     // Nothing above could read a word that is no word and no dictionary's: a missed
     // space may still explain it, with a slip in the second word or three or more
     // words run together. Never second-guess a dictionary word, one of yours, or a
@@ -668,10 +698,11 @@ nonisolated struct TypingDecoder: Sendable {
     if replacement == nil, literalIndex == nil, !literalIsValid, !literalIsYours,
       parameters.splits, letters.count >= 5,
       let fallback = missedSpaceReading(
-        costs: costs, letters: letters, prev: prev, literalCost: literalCost)
+        costs: costs, letters: letters, prev: prev,
+        literalCost: literalCost - shortDoubt)
     {
-      let best = readings.first
-      if best == nil || fallback.cost <= best!.cost
+      let best = forSpace.first
+      if best == nil || fallback.cost + shortDoubt <= best!.cost
         || best!.text.lowercased() == fallback.text.lowercased()
       {
         replacement = fallback.text
@@ -716,6 +747,55 @@ nonisolated struct TypingDecoder: Sendable {
     return Decision(
       replacement: replacement, readings: Array(readings.prefix(3)), literalCost: literalCost,
       nearMisses: nearMisses)
+  }
+
+  /// How much care the taps show: 1 when each hit the middle of its key, 0 when they scatter as
+  /// in fast typing, where a neighbouring key is an ordinary slip.
+  private func care(taps: [CGPoint], typed: String, keys: Keys) -> Double {
+    let sx = Double(keys.pitch.width) * parameters.sigmaX
+    let sy = Double(keys.pitch.height) * parameters.sigmaY
+    guard sx > 0, sy > 0, parameters.carefulTapCost > 0 else { return 0 }
+    var total = 0.0
+    for (tap, letter) in zip(taps, typed) {
+      guard let centre = keys.centres[letter] else { return 0 }
+      let dx = Double(tap.x - centre.x) / sx
+      let dy = Double(tap.y - centre.y) / sy
+      total += 0.5 * (dx * dx + dy * dy)
+    }
+    return max(0, 1 - total / Double(taps.count) / parameters.carefulTapCost)
+  }
+
+  /// What `carefulDoubt` comes to for a word this long. Two letters have a rule of their own
+  /// (`AutocorrectEngine.preciseTwoLetterMaxPitch`).
+  private func shortDoubt(care: Double, letters: Int) -> Double {
+    guard letters > 2, letters < parameters.carefulLength else { return 0 }
+    return care * parameters.lmWeight * parameters.carefulDoubt
+      * Double(parameters.carefulLength - letters)
+  }
+
+  /// What reading `codes` for a short word nothing knows costs space beside its taps and edits
+  /// (`spatial`): more the shorter the word, the clearer its slips and the farther it is from
+  /// what was typed, and nothing when the taps show no care.
+  private func doubt(
+    of codes: [UInt8], at spatial: Double, _ letters: [UInt8], _ costs: [[Double]], care: Double
+  ) -> Double {
+    var short = shortDoubt(care: care, letters: letters.count)
+    guard short > 0 else { return 0 }
+    var slips = max(0, spatial - parameters.deletionCost)
+    if codes.count == letters.count {
+      let aligned = codes.indices.reduce(0) { $0 + costs[$1][Int(codes[$1])] }
+      if aligned <= spatial + 0.01 {
+        slips = aligned
+        short *= min(1, aligned / parameters.squareSlipCost)
+      } else {
+        // Dearer letter for letter than the search found it: two letters swapped.
+        slips = max(0, spatial - parameters.transpositionCost)
+        short *= parameters.swapDoubt
+      }
+    }
+    slips *= parameters.slipDoubt * Double(parameters.carefulLength - letters.count)
+    let near = parameters.farReading + parameters.farReadingPerLetter * Double(letters.count)
+    return short + care * (slips + max(0, spatial - near))
   }
 
   /// The text with acute, grave, circumflex and diaeresis marks removed (é -> e, ü -> u),
@@ -1299,6 +1379,7 @@ extension TypingDecoder {
     )
     literalCost += parameters.lmWeight * literalLM
     let isKnownWord = literalIndex != nil || literalIsValid || literalIsYours
+    let care = isKnownWord ? 0 : care(taps: taps, typed: typed, keys: keys)
 
     var readingLM = Double.infinity
     if let index = model.index(ofCodes: codes), !neverSuggest.words.contains(index) {
@@ -1317,19 +1398,22 @@ extension TypingDecoder {
       margin = parameters.accentMargin
     }
     let namePenalty = properNounCost(for: reading)
-    // Usually one alignment the search would also try already clears it: no search then.
-    if let bound = alignedCost(codes, costs),
-      literalCost - (bound + parameters.lmWeight * readingLM + namePenalty) >= margin
-    {
-      return true
+    func clears(_ spatial: Double) -> Bool {
+      let doubt =
+        isKnownWord || userWords.index(of: codes) != nil
+        ? 0 : doubt(of: codes, at: spatial, letters, costs, care: care)
+      return literalCost - (spatial + doubt + parameters.lmWeight * readingLM + namePenalty)
+        >= margin
     }
+    // Usually one alignment the search would also try already clears it: no search then.
+    if let bound = alignedCost(codes, costs), clears(bound) { return true }
     guard
       let spatial = search(
         OneWord(codes: codes), costs, range: 0..<costs.count, limit: 1,
         maxEdits: parameters.maxEdits
       ).first?.1
     else { return false }
-    return literalCost - (spatial + parameters.lmWeight * readingLM + namePenalty) >= margin
+    return clears(spatial)
   }
 
   /// The cost of `codes` read letter for letter from the taps, or with one letter you didn't

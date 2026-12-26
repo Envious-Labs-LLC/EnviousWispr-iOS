@@ -18,6 +18,24 @@ extension OnDevicePolishing {
   }
 }
 
+/// What polishes a dictation: the model on this iPhone when it is ready, or else the company the
+/// person chose for their own key. Nothing else gets the words.
+enum PolishChoice {
+  case off
+  case onDevice(any OnDevicePolishing)
+  case cloud(any TextPolishing, CloudPolishModel)
+
+  init(_ onDevice: (any OnDevicePolishing)?, _ polisher: (any TextPolishing)?) {
+    if let onDevice, onDevice.isReady {
+      self = .onDevice(onDevice)
+    } else if let polisher, let model = polisher.chosenModel {
+      self = .cloud(polisher, model)
+    } else {
+      self = .off
+    }
+  }
+}
+
 /// What `polish` makes of the text, or the text as it was when the pause ends first or the caller
 /// gives up.
 func answer(

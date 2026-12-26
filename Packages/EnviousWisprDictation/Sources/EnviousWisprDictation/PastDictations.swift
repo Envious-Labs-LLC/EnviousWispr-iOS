@@ -60,7 +60,9 @@ import Observation
   }
 
   /// Whether writing a dictation again also polishes it.
-  public var polishes: Bool { onDevice?.isReady == true || polisher.chosenModel != nil }
+  public var polishes: Bool {
+    if case .off = PolishChoice(onDevice, polisher) { false } else { true }
+  }
 
   /// Writes a dictation again from what was heard, with the dictionary and the AI polish of today.
   /// When polish was asked for and fails, the words stay as they are, and this says why.
@@ -72,14 +74,18 @@ import Observation
     let locale = Locale(identifier: item.record.language)
     let words = await cleanup.clean(heard, locale: locale)
     var text = words.text
-    let isLongEnough = AIPolish.isLongEnough(words.tidied, locale: locale)
     let limit = { @Sendable [pause] in try await pause(DictationSession.Limits().polish) }
-    if let onDevice, onDevice.isReady, isLongEnough {
+    let choice: PolishChoice =
+      AIPolish.isLongEnough(words.tidied, locale: locale)
+      ? PolishChoice(onDevice, polisher) : .off
+    switch choice {
+    case .off: break
+    case .onDevice(let onDevice):
       let result = await onDevice.polish(text, locale: locale, orGiveUpAfter: limit)
       // There is no company to name. The words stay as they are.
       guard result.didPolish else { return nil }
       text = result.text
-    } else if let model = polisher.chosenModel, isLongEnough {
+    case .cloud(let polisher, let model):
       let result = await polisher.polish(
         text, with: model, locale: locale, orGiveUpAfter: limit)
       guard result.didPolish else {

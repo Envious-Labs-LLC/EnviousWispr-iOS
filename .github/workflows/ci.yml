@@ -79,7 +79,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/enviouswispr-ios/mnn/build
-          key: mnn-macos-${{ hashFiles('scripts/build-mnn.sh', 'scripts/xcode-env.sh') }}
+          key: mnn-macos-${{ hashFiles('scripts/build-mnn.sh', 'scripts/mnn-patches/*.patch', 'scripts/xcode-env.sh') }}
       - name: Build the polish engine
         if: needs.changes.outputs.shared != 'false'
         run: scripts/build-mnn.sh --fetch macos
@@ -154,7 +154,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/enviouswispr-ios/mnn/build
-          key: mnn-simulator-${{ hashFiles('scripts/build-mnn.sh', 'scripts/xcode-env.sh') }}
+          key: mnn-simulator-${{ hashFiles('scripts/build-mnn.sh', 'scripts/mnn-patches/*.patch', 'scripts/xcode-env.sh') }}
       - name: Build the polish engine
         if: needs.changes.outputs.app != 'false'
         run: scripts/build-mnn.sh --fetch simulator

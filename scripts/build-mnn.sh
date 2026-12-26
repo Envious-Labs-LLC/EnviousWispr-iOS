@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds MNN, the engine that runs the on-device polish model, from one pinned commit, into
-# Packages/EnviousWisprEG1/Frameworks/MNN.xcframework. No binary goes into git.
+# Packages/EnviousWisprEG1/Frameworks/MNN.xcframework. No binary goes into git. Our own changes to
+# MNN, none yet, go in scripts/mnn-patches/*.patch and are applied in name order.
 # Usage: build-mnn.sh [--fetch] macos|simulator|device ...
 # The source comes from the copy kept by an earlier run, or from MNN_SOURCE_DIR (a git checkout that
 # holds the commit, only read). --fetch downloads that one commit from GitHub. Without any of these
@@ -28,8 +29,14 @@ done
 ((${#platforms[@]})) || platforms=(macos)
 
 source scripts/xcode-env.sh
-# A change to this script or to Xcode builds the engine again, and remakes the prepared model.
-key=$({ cat scripts/build-mnn.sh; echo "$EXPECTED_XCODE_BUILD"; } | shasum -a 256 | cut -c1-12)
+shopt -s nullglob
+patches=(scripts/mnn-patches/*.patch)
+# A change to this script, to a patch or to Xcode builds the engine again, and remakes the
+# prepared model.
+key=$({
+  cat scripts/build-mnn.sh ${patches[@]+"${patches[@]}"}
+  echo "$EXPECTED_XCODE_BUILD" ${patches[@]+"${patches[@]}"}
+} | shasum -a 256 | cut -c1-12)
 built="$kept/build/$key"
 work=$(mktemp -d "${TMPDIR:-/tmp}/mnn.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -75,13 +82,21 @@ build() {
   sdk=$(sdk_of "$1")
   command -v cmake >/dev/null || { echo "error: CMake is missing (brew install cmake)." >&2; exit 1; }
   get_source
-  local tree="$work/$platform" generator=() system=()
+  local source="$kept/source/$commit" tree="$work/$platform" generator=() system=() file
+  if ((${#patches[@]})); then
+    # Patched in a copy: the kept source stays as the commit has it.
+    source="$work/patched"
+    if [ ! -d "$source" ]; then
+      cp -R "$kept/source/$commit" "$source"
+      for file in "${patches[@]}"; do patch -p1 -s -d "$source" <"$file"; done
+    fi
+  fi
   command -v ninja >/dev/null && generator=(-G Ninja)
   if [ "$platform" != macos ]; then
     system=(-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_SYSTEM_PROCESSOR=arm64 -DARCHS=arm64)
   fi
   echo "== building MNN for $platform"
-  cmake -S "$kept/source/$commit" -B "$tree" ${generator[@]+"${generator[@]}"} \
+  cmake -S "$source" -B "$tree" ${generator[@]+"${generator[@]}"} \
     ${system[@]+"${system[@]}"} -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER="$(xcrun --sdk "$sdk" -f clang)" \
     -DCMAKE_CXX_COMPILER="$(xcrun --sdk "$sdk" -f clang++)" \

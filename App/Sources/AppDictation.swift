@@ -153,7 +153,7 @@ import UniformTypeIdentifiers
 
   /// iOS stops an app soon after its microphone is off, which is when the words are written.
   private func keepRunning() {
-    // The words must not be lost to a polish that outlasts the time.
+    // A polish that outlasts the time is given up, so that it is not taken up again later.
     if backgroundTime == nil {
       backgroundTime = BackgroundTime { [session] in session.stopPolishing() }
     }
@@ -188,16 +188,12 @@ extension DictationSession.Problem {
 @MainActor final class BackgroundTime {
   private var id = UIBackgroundTaskIdentifier.invalid
 
-  /// `whenOut` runs as the time runs out. What it starts has a second to finish.
+  /// `whenOut` runs as the time runs out. It must be quick: iOS wants the time given back before
+  /// it returns, or it may close the app.
   init(whenOut: (@MainActor () -> Void)? = nil) {
     id = UIApplication.shared.beginBackgroundTask { [weak self] in
-      guard let self else { return }
-      guard let whenOut else { return end() }
-      whenOut()
-      Task {
-        try? await Task.sleep(for: .seconds(1))
-        self.end()
-      }
+      whenOut?()
+      self?.end()
     }
   }
 

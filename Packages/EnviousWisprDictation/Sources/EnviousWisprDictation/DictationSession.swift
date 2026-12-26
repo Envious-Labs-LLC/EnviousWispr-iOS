@@ -80,10 +80,8 @@ import Observation
   @ObservationIgnored private var mustLookAgain = false
   @ObservationIgnored private var run = 0
   @ObservationIgnored private var polishing: Task<CloudPolishResult, Never>?
-  /// What the person had chosen when this dictation began. Nothing else may get its words.
-  @ObservationIgnored private var polishModel: CloudPolishModel?
-  /// The on-device model was ready when this dictation began, so it polishes, and no company does.
-  @ObservationIgnored private var usesOnDevice = false
+  /// What was to polish when this dictation began. Nothing else may get its words.
+  @ObservationIgnored private var polishChoice = PolishChoice.off
   /// The words of this dictation may no longer wait for any polish.
   @ObservationIgnored private var gaveUpPolish = false
   /// Signs of life given since the last audio.
@@ -148,8 +146,7 @@ import Observation
     self.locale = locale
     audio = Data()
     isLeftover = false
-    usesOnDevice = onDevice?.isReady == true
-    polishModel = usesOnDevice ? nil : polisher?.chosenModel
+    polishChoice = PolishChoice(onDevice, polisher)
     gaveUpPolish = false
     unfinishedAudio = nil
     polishProblem = nil
@@ -214,7 +211,8 @@ import Observation
 
   public func forgetPolishProblem() { polishProblem = nil }
 
-  /// For an app that iOS is about to suspend: the words go out now, as the cleanup left them.
+  /// For an app that iOS is about to suspend: polish ends, or does not begin, and the words stay
+  /// as the cleanup left them.
   public func stopPolishing() {
     gaveUpPolish = true
     polishing?.cancel()
@@ -297,8 +295,7 @@ import Observation
     isLeftover = true
     // Nobody knows what was chosen when it was made, so its words stay on this iPhone. Nor are
     // they polished here: a model may be what closed the app before.
-    polishModel = nil
-    usesOnDevice = false
+    polishChoice = .off
     gaveUpPolish = false
     if let failure = recording.failure {
       unfinishedAudio = recording.audio
@@ -393,17 +390,19 @@ import Observation
     let work: @Sendable () async -> CloudPolishResult
     // Only a polish with the person's own key has something to tell them when it fails.
     let provider: CloudPolishProvider?
-    if usesOnDevice, let onDevice {
+    switch polishChoice {
+    case .onDevice(let onDevice):
       work = { [locale, pause, limits] in
         await onDevice.polish(text, locale: locale) { try await pause(limits.polish) }
       }
       provider = nil
-    } else if let polisher, let model = polishModel, model == polisher.chosenModel {
+    // Still what the person wants now.
+    case .cloud(let polisher, let model) where model == polisher.chosenModel:
       work = { [locale, pause, limits] in
         await polisher.polish(text, with: model, locale: locale) { try await pause(limits.polish) }
       }
       provider = model.provider
-    } else {
+    case .cloud, .off:
       return (words, nil)
     }
     guard !gaveUpPolish, AIPolish.isLongEnough(words.tidied, locale: locale) else {

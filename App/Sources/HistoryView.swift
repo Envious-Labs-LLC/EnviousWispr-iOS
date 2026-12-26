@@ -274,7 +274,10 @@ struct PastDictationView: View {
           .quiet()
           .font(.subheadline.weight(.semibold))
           .accessibilityAddTraits(.isHeader)
-        Text(Self.marked(heard, written: item.displayText)).textSelection(.enabled)
+        Text(Self.marked(heard, written: item.displayText))
+          .textSelection(.enabled)
+          // VoiceOver reads the sentence as it was heard, not in pieces.
+          .accessibilityLabel(Text(verbatim: heard))
       }
       .padding(.top, 8)
     }
@@ -315,26 +318,11 @@ struct PastDictationView: View {
     if past.writing.contains(id) { ProgressView().frame(maxWidth: .infinity) }
   }
 
-  /// What was heard, with the words that did not make it into the writing struck through. Capitals
-  /// and punctuation do not count as a change.
+  /// What was heard, with the words that did not make it into the writing struck through.
   static func marked(_ heard: String, written: String) -> AttributedString {
-    func plain(_ word: Substring) -> String {
-      word.lowercased().trimmingCharacters(in: .punctuationCharacters)
-    }
-    let words = heard.split(whereSeparator: \.isWhitespace)
-    let change = written.split(whereSeparator: \.isWhitespace).map(plain)
-      .difference(from: words.map(plain))
-    let gone = Set(
-      change.removals.map { removal in
-        switch removal {
-        case .remove(let offset, _, _), .insert(let offset, _, _): offset
-        }
-      })
     var marked = AttributedString(heard)
-    for index in gone {
-      // With the space before it, when that word went too, so that one line runs through both.
-      let start = gone.contains(index - 1) ? words[index - 1].endIndex : words[index].startIndex
-      guard let range = Range(start..<words[index].endIndex, in: marked) else { continue }
+    for stretch in HeardWords.dropped(from: heard, written: written) {
+      guard let range = Range(stretch, in: marked) else { continue }
       marked[range].strikethroughStyle = .single
       marked[range].foregroundColor = Color(Palette.problem)
     }

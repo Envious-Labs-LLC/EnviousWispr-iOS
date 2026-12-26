@@ -33,7 +33,7 @@ import XCTest
     XCTAssertTrue(app.buttons["Open Settings"].appears(within: 10))
     try check()
     app.buttons["BackButton"].tap()
-    for name in ["Email us", "hello@enviouswispr.com", "Privacy policy", "Source code"] {
+    for name in ["Privacy policy", "Email us", "hello@enviouswispr.com", "Source code"] {
       _ = scroll(to: name)
     }
     scroll(to: "Version ").tap()

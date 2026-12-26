@@ -114,9 +114,8 @@ final class TypingKeyboardViewTests: XCTestCase {
     let center = view.convert(CGPoint(x: key.frame.midX, y: key.frame.midY), from: view.plane)
     XCTAssertTrue(view.hitTest(center, with: nil) === view.microphone)
 
-    let states: [MicrophoneKeyState] = [
-      .unavailable, .ready, .starting, .listening, .working,
-    ]
+    // While it writes, the key is off (`testTheMicrophoneKeyIsOffWhileItWrites`).
+    let states: [MicrophoneKeyState] = [.unavailable, .ready, .starting, .listening]
     for (index, state) in states.enumerated() {
       view.microphoneState = state
       XCTAssertTrue(view.microphone.accessibilityActivate())
@@ -201,6 +200,159 @@ final class TypingKeyboardViewTests: XCTestCase {
     view.microphoneState = .ready
     try press(.emoji, in: view)
     XCTAssertNotNil(view.emojiPanel)
+  }
+
+  // MARK: Keys that are off
+
+  /// A finger on the middle of a key, as far as `began`.
+  private func finger(on kind: KeyKind, in view: TypingKeyboardView) throws -> TouchSample {
+    let frame = try XCTUnwrap(view.engine.layout.key(kind), "\(kind)").frame
+    return TouchSample(point: CGPoint(x: frame.midX, y: frame.midY), timestamp: 0)
+  }
+
+  private func saysDimmed(_ kind: KeyKind, in view: TypingKeyboardView) throws -> Bool {
+    try XCTUnwrap(element(kind, in: view), "\(kind)").accessibilityTraits.contains(.notEnabled)
+  }
+
+  /// The panel cannot open over a recording, so the emoji key is off for as long as that lasts.
+  func testTheEmojiKeyIsOffWhileRecording() throws {
+    let view = makeKeyboard(FixtureTextTarget())
+    var touches = 0
+    // The click and the vibration go out with this.
+    view.onTouch = { touches += 1 }
+    for state in [MicrophoneKeyState.starting, .listening] {
+      view.microphoneState = state
+      let sample = try finger(on: .emoji, in: view)
+      view.plane.began(id: 1, sample: sample)
+      XCTAssertFalse(view.engine.pressedKinds.contains(.emoji), "no light: \(state)")
+      view.plane.ended(id: 1, sample: sample)
+      XCTAssertEqual(touches, 0, "no click: \(state)")
+      XCTAssertNil(view.emojiPanel, "\(state)")
+      XCTAssertTrue(try saysDimmed(.emoji, in: view), "\(state)")
+    }
+    // The recording is over, whether or not its words have come yet.
+    view.microphoneState = .working
+    XCTAssertFalse(try saysDimmed(.emoji, in: view))
+    try press(.emoji, in: view)
+    XCTAssertEqual(touches, 1)
+    XCTAssertNotNil(view.emojiPanel)
+  }
+
+  func testAReturnKeyThatIsOffIsSilent() throws {
+    let target = FixtureTextTarget()
+    target.enablesReturnKeyAutomatically = true
+    let view = makeKeyboard(target)
+    var touches = 0
+    view.onTouch = { touches += 1 }
+    try press(.returnKey, in: view)
+    XCTAssertEqual(touches, 0)
+    XCTAssertTrue(try saysDimmed(.returnKey, in: view))
+    XCTAssertEqual(target.text, "")
+
+    // A letter still held goes in as the next finger lands, so return is on by then.
+    let letter = try finger(on: .character("a"), in: view)
+    let enter = try finger(on: .returnKey, in: view)
+    view.plane.began(id: 1, sample: letter)
+    view.plane.began(id: 2, sample: enter)
+    view.plane.ended(id: 1, sample: letter)
+    view.plane.ended(id: 2, sample: enter)
+    XCTAssertEqual(touches, 2)
+    XCTAssertEqual(target.text, "A\n")
+
+    // A field that reports its text while the finger is on the key still gets its return.
+    target.empty()
+    view.fieldChanged()
+    let late = try finger(on: .returnKey, in: view)
+    view.plane.began(id: 3, sample: late)
+    target.insertText("x")
+    view.plane.ended(id: 3, sample: late)
+    XCTAssertEqual(touches, 2)
+    XCTAssertEqual(target.text, "x\n")
+  }
+
+  func testTheMicrophoneKeyIsOffWhileItWrites() {
+    let view = makeKeyboard(FixtureTextTarget())
+    var taps = 0
+    view.onMicrophoneTap = { taps += 1 }
+    var touches = 0
+    view.onTouch = { touches += 1 }
+    view.microphoneState = .working
+    view.microphone.press(at: 1)
+    view.microphone.lift(at: 1.1)
+    XCTAssertFalse(view.microphone.accessibilityActivate())
+    XCTAssertEqual(taps, 0)
+    XCTAssertTrue(view.microphone.accessibilityTraits.contains(.notEnabled))
+    view.microphone.press(at: 2)
+    view.microphoneState = .ready
+    view.microphone.lift(at: 2.1)
+    XCTAssertEqual(taps, 0, "it came down while the key was off")
+    XCTAssertFalse(view.microphone.accessibilityTraits.contains(.notEnabled))
+  }
+
+  // MARK: The name on the space bar
+
+  /// As the keyboard comes up, as Apple's names its language there. No window: GitHub runs these
+  /// on a Mac without an app, where none can be made. `appeared()` names the bar as joining a
+  /// window does.
+  private func comingUp(_ view: TypingKeyboardView) {
+    view.layoutIfNeeded()
+    view.appeared()
+  }
+
+  private func shownName(in view: TypingKeyboardView) -> SpaceBarName? {
+    view.plane.spaceName.flatMap { $0.isHidden || $0.superview == nil ? nil : $0 }
+  }
+
+  func testTheSpaceBarSaysWhichKeyboardThisIsUntilAKeyIsPressed() throws {
+    let view = makeKeyboard(FixtureTextTarget())
+    comingUp(view)
+    let name = try XCTUnwrap(shownName(in: view))
+    XCTAssertEqual(name.text, "EnviousWispr")
+    XCTAssertEqual(name.frame, try XCTUnwrap(view.engine.layout.key(.space)).frame)
+    XCTAssertFalse(name.isAccessibilityElement)
+    XCTAssertEqual(element(.space, in: view)?.accessibilityLabel, "Space")
+    try press(.character("a"), in: view)
+    XCTAssertNil(view.plane.spaceName)
+    // A field change does not bring it back, the keyboard coming up again does.
+    view.fieldChanged()
+    view.layoutIfNeeded()
+    XCTAssertNil(view.plane.spaceName)
+    view.disappeared()
+    view.appeared()
+    XCTAssertNotNil(shownName(in: view))
+  }
+
+  /// iPhone SE and the minis are 375 pt wide; with the globe and the emoji key beside it the bar is
+  /// at its narrowest there.
+  func testTheNameFitsTheSpaceBarOrIsNotShown() throws {
+    let types: [UIKeyboardType] = [.default, .emailAddress, .URL, .twitter, .webSearch]
+    for width in [375.0, 402.0] {
+      for type in types {
+        let target = FixtureTextTarget()
+        target.keyboardType = type
+        let view = makeKeyboard(target)
+        view.frame.size.width = width
+        comingUp(view)
+        view.engine.showsGlobe = true
+        view.plane.invalidateChanges()
+        XCTAssertNotNil(view.engine.layout.key(.globe))
+        let space = try XCTUnwrap(view.engine.layout.key(.space)).frame
+        if let name = shownName(in: view) {
+          let needed = name.intrinsicContentSize.width
+          XCTAssertLessThanOrEqual(needed, space.width, "never cut off: \(width) \(type.rawValue)")
+          XCTAssertGreaterThanOrEqual(name.font.pointSize, 12, "\(width) \(type.rawValue)")
+        }
+      }
+    }
+    // A bar too narrow even for the smaller letters, and a page with no space bar.
+    let name = SpaceBarName()
+    name.place(on: CGRect(x: 0, y: 0, width: 80, height: 42))
+    XCTAssertTrue(name.isHidden)
+    let number = FixtureTextTarget()
+    number.keyboardType = .numberPad
+    let pad = makeKeyboard(number)
+    comingUp(pad)
+    XCTAssertNil(shownName(in: pad))
   }
 
   // MARK: Strip
@@ -323,6 +475,7 @@ final class TypingKeyboardViewTests: XCTestCase {
   func testKeysClickAlwaysAndTickOnlyWithFullAccess() throws {
     for hasFullAccess in [false, true] {
       let view = makeKeyboard(FixtureTextTarget(), hasFullAccess: hasFullAccess)
+      view.options = TypingOptions(vibrates: true)
       var clicks = 0
       view.feedback.playClick = { clicks += 1 }
       try press(.character("a"), in: view)
@@ -333,8 +486,21 @@ final class TypingKeyboardViewTests: XCTestCase {
     }
   }
 
+  /// As on Apple's keyboard. Neither opening the keyboard nor a key starts the haptic engine.
+  func testKeyVibrationStartsOff() throws {
+    let view = makeKeyboard(FixtureTextTarget(), hasFullAccess: true)
+    var clicks = 0
+    view.feedback.playClick = { clicks += 1 }
+    view.appeared()
+    try press(.character("a"), in: view)
+    XCTAssertEqual(clicks, 1)
+    XCTAssertNil(view.feedback.ticks)
+    view.disappeared()
+  }
+
   func testKeyVibrationOffClicksAndDropsTheTapEngine() throws {
     let view = makeKeyboard(FixtureTextTarget(), hasFullAccess: true)
+    view.options = TypingOptions(vibrates: true)
     var clicks = 0
     view.feedback.playClick = { clicks += 1 }
     try press(.character("a"), in: view)

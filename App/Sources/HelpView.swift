@@ -188,6 +188,8 @@ struct HelpView: View {
       }
     } header: {
       Text("About").quiet()
+    } footer: {
+      KeyboardMemoryLine()
     }
     .listRowBackground(Color(Palette.surface))
   }

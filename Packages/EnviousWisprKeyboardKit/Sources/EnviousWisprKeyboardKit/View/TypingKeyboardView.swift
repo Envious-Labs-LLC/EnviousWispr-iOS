@@ -24,8 +24,8 @@ public final class TypingKeyboardView: UIView {
     }
   }
 
-  /// The microphone key was tapped, in any state. In the `ready` state this comes as the finger
-  /// goes down.
+  /// The microphone key was tapped, in any state but `working`, where it is off. In the `ready`
+  /// state this comes as the finger goes down.
   public var onMicrophoneTap: (() -> Void)?
 
   /// The finger that started dictation was held down and is gone now.
@@ -33,7 +33,10 @@ public final class TypingKeyboardView: UIView {
 
   public var microphoneState: MicrophoneKeyState {
     get { microphone.dictation }
-    set { microphone.dictation = newValue }
+    set {
+      microphone.dictation = newValue
+      plane.emojiIsEnabled = !microphone.isRecording
+    }
   }
 
   /// The keys changed the field's text. iOS does not reliably tell a keyboard about its own edits.
@@ -84,6 +87,8 @@ public final class TypingKeyboardView: UIView {
   let plane: KeyboardKeyPlaneView
   let strip = SuggestionStripView()
   let microphone = MicrophoneKey()
+  /// Whether this appearance of the keyboard has had its name on the space bar.
+  private var isSpaceBarNamed = false
   let globe = UIButton(type: .custom)
   let callout = KeyCalloutView()
   let accentCallout = AccentCalloutView()
@@ -193,6 +198,7 @@ public final class TypingKeyboardView: UIView {
       self?.onUndo?()
     }
     microphone.onTap = { [weak self] in
+      self?.plane.dropSpaceName()
       self?.feedback.keyDown()
       self?.onMicrophoneTap?()
     }
@@ -331,6 +337,9 @@ extension TypingKeyboardView {
 
   /// The keyboard is on screen.
   public func appeared() {
+    // Where the view stayed in its window while the keyboard was away, it has no name yet.
+    nameSpaceBar()
+    plane.fadeSpaceName()
     feedback.prepare()
     if awaitsInitialState, documentTarget?.hasSnapshot != true, initialStateFallback == nil {
       let work = DispatchWorkItem { [weak self] in
@@ -362,6 +371,8 @@ extension TypingKeyboardView {
 
   /// The keyboard left the screen. What it loaded stays for the next time.
   public func disappeared() {
+    plane.dropSpaceName()
+    isSpaceBarNamed = false
     initialStateFallback?.cancel()
     initialStateFallback = nil
     warmUp?.cancel()
@@ -488,6 +499,19 @@ extension TypingKeyboardView {
     }
     return KeyboardPosture.foldableModels.contains(model)
   }()
+
+  public override func didMoveToWindow() {
+    super.didMoveToWindow()
+    // On the first picture of the keys, before the keyboard has finished coming up.
+    if window != nil { nameSpaceBar() }
+  }
+
+  /// Once each time the keyboard comes up.
+  private func nameSpaceBar() {
+    guard !isSpaceBarNamed else { return }
+    isSpaceBarNamed = true
+    plane.showSpaceName()
+  }
 
   public override func layoutSubviews() {
     super.layoutSubviews()

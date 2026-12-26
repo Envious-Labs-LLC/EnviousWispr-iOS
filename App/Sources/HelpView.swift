@@ -115,9 +115,15 @@ struct HelpView: View {
         )
       }
       topic("Envious Labs") {
-        Text(
-          "The app has no ads and no tracking. It sends nothing to us. If you email us, we get what you write."
-        )
+        if ModelOffer.isOn {
+          Text(
+            "The app has no ads and no tracking. If you download EG-1, your iPhone fetches it from our server. Nothing you say or type goes with it. If you email us, we get what you write."
+          )
+        } else {
+          Text(
+            "The app has no ads and no tracking. It sends nothing to us. If you email us, we get what you write."
+          )
+        }
       }
       link("Privacy policy", to: "https://enviouswispr.com/privacy-policy/")
     } header: {

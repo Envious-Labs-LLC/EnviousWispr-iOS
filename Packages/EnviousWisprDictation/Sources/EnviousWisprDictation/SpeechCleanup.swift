@@ -27,7 +27,7 @@ public struct SpeechCleanup: Sendable {
     self.isOn = isOn
   }
 
-  /// Gets ready for the words while the engine still works on them, so they do not wait for it.
+  /// Gets ready for the words before they come, so they do not wait for it.
   @concurrent func prepare(for locale: Locale) async {
     _ = TextCleanup(options: Self.tidying(locale)).clean(Self.example)
   }

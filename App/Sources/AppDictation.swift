@@ -68,7 +68,12 @@ import UniformTypeIdentifiers
     // Also notes the iPhone's language for the keyboard.
     Task { await LanguageList.app.refresh() }
     Announcement.languageChosen.whenPosted { LanguageList.app.reread() }
-    Announcement.wordsInserted.whenPosted { [weak self] in self?.isInserted = true }
+    Announcement.wordsInserted.whenPosted { [weak self] in
+      guard let self else { return }
+      isInserted = true
+      // With a note the card says nothing of pasting, and the note is worth keeping.
+      if note == nil { indicator.wordsAreIn() }
+    }
     DictationCommands.toggle = { [weak self] in try await self?.toggle(openApp: $0) }
     DictationCommands.finish = { [weak self] in self?.finish() }
     // Whatever an app that iOS closed left on the Lock Screen.

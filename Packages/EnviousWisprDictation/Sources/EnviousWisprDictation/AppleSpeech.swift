@@ -15,12 +15,15 @@ public struct AppleSpeech: SpeechTranscribing {
   }
 
   public func transcribe(_ audio: Data, locale: Locale) async throws -> String {
-    guard let engine = await Engine.best(for: locale) else {
-      throw SpeechFailure.languageNotSupported
-    }
-    guard await engine.status() == .installed else {
+    let engines = await Engine.all(for: locale)
+    guard !engines.isEmpty else { throw SpeechFailure.languageNotSupported }
+    guard let engine = await Engine.ready(among: engines) else {
       throw SpeechFailure.languageNotInstalled
     }
+    return try await write(audio, with: engine)
+  }
+
+  func write(_ audio: Data, with engine: Engine) async throws -> String {
     guard !audio.isEmpty else { return "" }
 
     let analyzer = SpeechAnalyzer(modules: [engine.module])
@@ -81,27 +84,34 @@ public struct AppleSpeech: SpeechTranscribing {
     case speech(SpeechTranscriber)
     case dictation(DictationTranscriber)
 
-    /// The language itself where either engine has it, else the closest one. The list of
-    /// languages, the download and the transcription all ask here, so that they mean the same one.
-    static func best(for locale: Locale) async -> Engine? {
+    /// The list of languages, the download and the transcription all ask here, so that they mean
+    /// the same one.
+    static func best(for locale: Locale) async -> Engine? { await all(for: locale).first }
+
+    /// Those that write the language itself, else those that write the closest one. The better
+    /// engine first.
+    static func all(for locale: Locale) async -> [Engine] {
       let hasSpeech = SpeechTranscriber.isAvailable
-      if hasSpeech,
-        let match = await SpeechTranscriber.supportedLocales.first(where: {
-          $0.bcp47 == locale.bcp47
-        })
-      {
-        return speech(match)
+      func isSame(_ other: Locale) -> Bool { other.bcp47 == locale.bcp47 }
+      var speech = hasSpeech ? await SpeechTranscriber.supportedLocales.first(where: isSame) : nil
+      var dictation = await DictationTranscriber.supportedLocales.first(where: isSame)
+      if speech == nil, dictation == nil {
+        speech = hasSpeech ? await SpeechTranscriber.supportedLocale(equivalentTo: locale) : nil
+        dictation = await DictationTranscriber.supportedLocale(equivalentTo: locale)
       }
-      if let match = await DictationTranscriber.supportedLocales.first(where: {
-        $0.bcp47 == locale.bcp47
-      }) {
-        return dictation(match)
-      }
-      if hasSpeech, let match = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
-        return speech(match)
-      }
-      if let match = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
-        return dictation(match)
+      return [speech.map(Self.speech), dictation.map(Self.dictation)].compactMap(\.self)
+    }
+
+    /// The first that can write now. An engine whose files are here needs no reservation to write
+    /// (measured on a Mac), so a keyboard that iOS lets reserve nothing still uses it.
+    static func ready(
+      among engines: [Engine],
+      isInstalled: (Engine) async -> Bool = { await $0.status() == .installed },
+      hasFiles: (Engine) async -> Bool = { await $0.hasFiles() }
+    ) async -> Engine? {
+      for engine in engines {
+        if await isInstalled(engine) { return engine }
+        if await hasFiles(engine) { return engine }
       }
       return nil
     }
@@ -128,6 +138,18 @@ public struct AppleSpeech: SpeechTranscribing {
       }
       _ = try? await AssetInventory.reserve(locale: locale)
       return await AssetInventory.status(forModules: [module])
+    }
+
+    /// Whether Apple's files are on the device, whoever downloaded them.
+    private func hasFiles() async -> Bool {
+      let installed =
+        switch self {
+        case .speech: await SpeechTranscriber.installedLocales
+        case .dictation: await DictationTranscriber.installedLocales
+        }
+      return module.selectedLocales.contains { locale in
+        installed.contains { $0.bcp47 == locale.bcp47 }
+      }
     }
 
     var module: any LocaleDependentSpeechModule {

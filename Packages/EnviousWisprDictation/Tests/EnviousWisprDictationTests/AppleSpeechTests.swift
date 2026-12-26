@@ -47,6 +47,46 @@
       #expect(await SpeechLanguage.readiness(of: Self.english) == .ready)
     }
 
+    /// As in a keyboard that iOS lets reserve nothing.
+    @Test(.enabled("needs Apple's English speech files", isReady), .timeLimit(.minutes(1)))
+    func writesWithoutAReservation() async throws {
+      for locale in await AssetInventory.reservedLocales where locale.language.languageCode == "en"
+      {
+        await AssetInventory.release(reservedLocale: locale)
+      }
+      let engines = await AppleSpeech.Engine.all(for: Self.english)
+      let engine = try #require(
+        await AppleSpeech.Engine.ready(among: engines, isInstalled: { _ in false }))
+      let audio = try spokenAudio("Please bring the blue folder.")
+      let text = try await AppleSpeech().write(audio, with: engine).lowercased()
+      #expect(text.contains("blue folder"))
+      #expect(await AssetInventory.status(forModules: [engine.module]) == .supported)
+    }
+
+    /// `installed`: Apple counts it as this program's. `here`: its files are on the device.
+    @Test(
+      arguments: [
+        (installed: [0, 1], here: [0, 1], used: 0),
+        (installed: [], here: [0], used: 0),
+        (installed: [], here: [0, 1], used: 0),
+        (installed: [1], here: [1], used: 1),
+        (installed: [], here: [1], used: 1),
+        (installed: [], here: [], used: nil),
+      ] as [(installed: Set<Int>, here: Set<Int>, used: Int?)])
+    func usesAnEngineThatHasTheLanguage(installed: Set<Int>, here: Set<Int>, used: Int?) async {
+      let engines: [AppleSpeech.Engine] = [
+        .speech(SpeechTranscriber(locale: Self.english, preset: .transcription)),
+        .dictation(DictationTranscriber(locale: Self.english, preset: .longDictation)),
+      ]
+      func place(_ engine: AppleSpeech.Engine) -> Int {
+        if case .speech = engine { 0 } else { 1 }
+      }
+      let ready = await AppleSpeech.Engine.ready(
+        among: engines, isInstalled: { installed.contains(place($0)) },
+        hasFiles: { here.contains(place($0)) })
+      #expect(ready.map(place) == used)
+    }
+
     @Test(.enabled("needs Apple's Dutch speech files", hasDutch), .timeLimit(.minutes(1)))
     func transcribesTheChosenLanguage() async throws {
       let audio = try spokenAudio(

@@ -124,7 +124,7 @@ final class KeyboardViewController: UIInputViewController {
     super.viewWillDisappear(animated)
     keys.disappeared()
     dictation.disappeared(self)
-    leaving()
+    dictation.left(self)
   }
 
   override func viewWillLayoutSubviews() {
@@ -278,12 +278,7 @@ final class KeyboardViewController: UIInputViewController {
     height.constant = keys.preferredHeight
   }
 
-  private func leaving() { dictation.left(self) }
-
-  @objc private func hostResigned() {
-    dictation.appResigned(self)
-    leaving()
-  }
+  @objc private func hostResigned() { dictation.appResigned(self) }
 
   @objc private func hostBecameActive() { dictation.appBecameActive(self) }
 

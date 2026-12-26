@@ -47,7 +47,7 @@ import UniformTypeIdentifiers
       if warning > 0 { limits.warningSeconds = warning }
     #endif
     session = DictationSession(
-      microphone: microphone, owner: .app, onDevice: OnDevicePolish.model, limits: limits)
+      microphone: microphone, owner: .app, onDevice: OnDevicePolish.choice, limits: limits)
     session.deliver = { [weak self] in
       self?.take($0)
       // They also wait for the keyboard.

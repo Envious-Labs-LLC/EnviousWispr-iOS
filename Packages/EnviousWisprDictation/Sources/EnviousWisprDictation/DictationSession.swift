@@ -429,20 +429,19 @@ import Observation
   private func polished(_ words: Transcript) async -> (Transcript, PolishProblem?) {
     let text = words.text
     let work: @Sendable () async -> CloudPolishResult
-    // Only a polish with the person's own key has something to tell them when it fails.
-    let provider: CloudPolishProvider?
+    let source: PolishProblem.Source
     switch polishChoice {
     case .onDevice(let onDevice):
       work = { [locale, pause, limits] in
         await onDevice.polish(text, locale: locale) { try await pause(limits.polish) }
       }
-      provider = nil
+      source = .thisIPhone
     // Still what the person wants now.
     case .cloud(let polisher, let model) where model == polisher.chosenModel:
       work = { [locale, pause, limits] in
         await polisher.polish(text, with: model, locale: locale) { try await pause(limits.polish) }
       }
-      provider = model.provider
+      source = .company(model.provider)
     case .cloud, .off:
       return (words, nil)
     }
@@ -457,7 +456,7 @@ import Observation
     let result = await polishing.value
     return (
       Transcript(heard: words.heard, text: result.text),
-      provider.flatMap { PolishProblem(provider: $0, result: result) }
+      PolishProblem(source: source, result: result)
     )
   }
 

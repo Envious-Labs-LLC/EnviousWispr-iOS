@@ -82,8 +82,10 @@ import Observation
     case .off: break
     case .onDevice(let onDevice):
       let result = await onDevice.polish(text, locale: locale, orGiveUpAfter: limit)
-      // There is no company to name. The words stay as they are.
-      guard result.didPolish else { return nil }
+      // The words stay as they are.
+      guard result.didPolish else {
+        return PolishProblem(source: .thisIPhone, result: result).map { .polish($0) }
+      }
       text = result.text
     case .cloud(let polisher, let model):
       let result = await polisher.polish(

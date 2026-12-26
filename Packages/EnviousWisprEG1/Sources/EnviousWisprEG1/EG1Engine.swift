@@ -40,6 +40,7 @@ actor EG1Engine {
   nonisolated private let folders: EG1Folders
   private let loader: EG1Loader
   private let pause: @Sendable (Duration) async throws -> Void
+  private let beforeCommit: @Sendable () -> Void
   private var loaded: (any EG1Model)?
   private var loadedFrom: URL?
   private var idleTimer: Task<Void, Never>?
@@ -55,11 +56,13 @@ actor EG1Engine {
     folders: EG1Folders, loader: @escaping EG1Loader,
     pause: @escaping @Sendable (Duration) async throws -> Void = {
       try await Task.sleep(for: $0)
-    }
+    },
+    beforeCommit: @escaping @Sendable () -> Void = {}
   ) {
     self.folders = folders
     self.loader = loader
     self.pause = pause
+    self.beforeCommit = beforeCommit
   }
 
   /// Where the model is. Nil while there is none.
@@ -136,6 +139,19 @@ actor EG1Engine {
     return answer
   }
 
+  private func buildCopy(config: URL, copy: URL) -> Bool {
+    let built = loader(config, copy)
+    return built != nil
+  }
+
+  private func publish(_ mark: EG1Folders.PreparedMark, since stamp: Int) -> Bool {
+    beforeCommit()
+    return shared.withLock { shared in
+      guard shared.stops == stamp, !Task.isCancelled else { return false }
+      return (try? folders.commitMark(mark)) != nil
+    }
+  }
+
   /// Makes the model's copy, once for each model and engine, and proves that it answers. Only
   /// while the app is on screen: it takes the most memory of all, and iOS may stop an app off
   /// screen in the middle of it. True when the model is ready.
@@ -150,25 +166,34 @@ actor EG1Engine {
     unload()
     // A copy that answers wrongly may have been made wrong, so it is made once more.
     for _ in 0..<2 {
-      guard self.stamp == stamp, let copy = try? folders.startOver(for: folder) else {
-        return false
-      }
+      guard self.stamp == stamp, !Task.isCancelled, let copy = try? folders.startOver(for: folder)
+      else { return false }
       let config = folder.appending(path: "config.json")
       // The first load writes the copy. The second reads it, as every later load will.
-      guard loader(config, copy) != nil, let model = loader(config, copy) else { continue }
+      let built = buildCopy(config: config, copy: copy)
+      guard self.stamp == stamp, !Task.isCancelled else { return false }
+      guard built else { continue }
+      let proofModel = loader(config, copy)
+      guard self.stamp == stamp, !Task.isCancelled else { return false }
+      guard let model = proofModel else { continue }
       let answer = run(
         model, system: EG1Prompt.system, user: EG1Prompt.user(Self.testText), maxTokens: 96,
         until: .now + .seconds(60), since: stamp)
-      guard self.stamp == stamp else { return false }
+      guard self.stamp == stamp, !Task.isCancelled else { return false }
       if proves(answer) {
-        guard (try? folders.markReady(for: folder)) != nil else { return false }
+        guard let mark = try? folders.prepareReadyMark(for: folder),
+          publish(mark, since: stamp)
+        else { return false }
         loaded = model
         loadedFrom = folder
         rest()
         return true
       }
     }
-    try? folders.markFailed(for: folder)
+    guard self.stamp == stamp, !Task.isCancelled,
+      let failedMark = try? folders.prepareFailedMark(for: folder)
+    else { return false }
+    _ = publish(failedMark, since: stamp)
     return false
   }
 

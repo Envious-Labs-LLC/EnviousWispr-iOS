@@ -80,6 +80,12 @@ class FixtureTextTarget: KeyboardTextTarget {
     onTextDidChange?()
   }
 
+  /// The app takes all the text, as Send does.
+  func empty() {
+    text = ""
+    cursorIndex = 0
+  }
+
   func adjustTextPosition(byCharacterOffset offset: Int) {
     cursorIndex = max(0, min(text.count, cursorIndex + offset))
   }

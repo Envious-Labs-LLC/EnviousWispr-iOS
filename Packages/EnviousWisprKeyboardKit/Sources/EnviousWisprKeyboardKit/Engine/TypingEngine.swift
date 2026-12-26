@@ -101,6 +101,8 @@ final class TypingEngine {
   var activeRoute: KeyboardFieldRoute?
   var activeTakesEmoji = true
   var activeDocumentIdentifier: UUID?
+  /// Whether the field held text when last looked at, so the app emptying it (Send) is noticed.
+  var fieldHadText = false
   /// Where each letter of the word being typed was tapped (nil for one that came another way,
   /// such as an accent), for spatial autocorrect.
   var tokenTaps: [CGPoint?] = []
@@ -219,6 +221,7 @@ extension TypingEngine {
     activeRoute = route
     activeTakesEmoji = takesEmoji(route)
     activeDocumentIdentifier = target.documentIdentifier
+    fieldHadText = target.hasText
     shift.reset()
     lastSpaceAt = nil
     suggestionSpaceBefore = nil
@@ -254,6 +257,8 @@ extension TypingEngine {
   /// Call after the text or the cursor changed (including UIKit's echo of each keystroke).
   func textDidChange() {
     if activeDocumentIdentifier == nil { activeDocumentIdentifier = target.documentIdentifier }
+    let hadText = fieldHadText
+    fieldHadText = target.hasText
     if isOwnEditEcho || isSeparatorEcho {
       let alreadyRefreshed = hostShadow?.refreshedSuggestions == true
       settleTypingContext()
@@ -268,6 +273,15 @@ extension TypingEngine {
     forgetTypingContext()
     forgetWords()
     autocorrect.hostDidChange(beforeInput: typingContext)
+    // The app emptied the field, as Send does: the next text starts on the field's first page, as
+    // on Apple's keyboard.
+    if hadText, !fieldHadText, case .keys(_, let initialLayer)? = activeRoute,
+      layerState.layer != initialLayer
+    {
+      layerState.reset(to: initialLayer)
+      rebuildLayoutIfNeeded()
+      onChange?()
+    }
     refreshAutoCapitalization()
     refreshSuggestions()
     trackpadFieldChanged()

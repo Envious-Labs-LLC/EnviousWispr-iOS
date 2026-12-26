@@ -26,7 +26,7 @@ import Observation
 
   /// Making the model ready, which takes seconds.
   public private(set) var isPreparing = false
-  /// Its copy could not be made, so the words are tidied only.
+  /// Its copy could not be made, or a memory warning ended it, so the words are tidied only.
   public private(set) var couldNotStart = false
 
   @ObservationIgnored private let engine: any EG1Running
@@ -109,13 +109,16 @@ import Observation
     else { return }
     filesChanged()
     if !engine.isReady {
+      // One that a memory warning ended is made anew; one that failed waits for the person.
+      couldNotStart = engine.condition == .failed
       isPreparing = true
       let done = holdAwake()
       await engine.prepare()
       done()
       isPreparing = false
     }
-    couldNotStart = engine.condition == .failed
+    // Nothing goes on by itself now. Removed meanwhile, it has nothing to start.
+    couldNotStart = [.failed, .unprepared].contains(engine.condition)
     // The choice may have changed, or a dictation begun, while it was preparing.
     guard let settings, settings.onDevice == .waiting, engine.isReady, !isDictating()
     else { return }

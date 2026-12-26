@@ -330,6 +330,37 @@ private final class FakeEngine: EG1Running {
     #expect(phone.engine.preparations == 2)
   }
 
+  /// The page said "Getting EG-1 ready" although nothing was going on any more.
+  @Test func aPreparationThatAMemoryWarningEndedCanBeTriedAgain() async throws {
+    let phone = try Phone()
+    let choice = phone.choice()
+    await choice.choose()
+    phone.downloaded()
+    phone.engine.set(.unprepared, next: .unprepared)
+    await choice.takeOver()
+    #expect(!choice.isPreparing)
+    #expect(choice.trouble == .keyPolishes(.claude))
+    #expect(choice.choice == .waiting)
+    // Coming back to the app tries again by itself, and the page says that it does.
+    phone.engine.set(.unprepared)
+    var said: [EG1Choice.Trouble?] = []
+    phone.engine.whilePreparing { said.append(choice.trouble) }
+    await choice.takeOver()
+    #expect(said == [nil])
+    #expect(choice.trouble == nil)
+    #expect(choice.choice == .on)
+  }
+
+  @Test func aModelRemovedWhileItWasPreparedIsNoTrouble() async throws {
+    let phone = try Phone()
+    let choice = phone.choice()
+    await choice.choose()
+    phone.downloaded()
+    phone.engine.whilePreparing { phone.engine.use(modelAt: nil) }
+    await choice.takeOver()
+    #expect(choice.trouble == nil)
+  }
+
   @Test func aLaunchAlreadyKnowsThatTheCopyFailed() throws {
     let phone = try Phone()
     phone.downloaded()

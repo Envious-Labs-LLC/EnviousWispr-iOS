@@ -36,6 +36,27 @@ final class TypingKeyboardViewTests: XCTestCase {
     await Task { @MainActor in }.value
   }
 
+  // MARK: Where the keyboard sits
+
+  /// iOS gives the input view other heights while the keyboard comes up: the whole screen, then
+  /// about 200 points too many. The keys are where they will stay at every one of them.
+  func testTheKeysStayAtTheBottomWhateverHeightIOSGivesTheView() {
+    let view = TypingKeyboardView.upright(FixtureTextTarget(), hasFullAccess: false)
+    let input = UIView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+    _ = view.holdToBottom(of: input)
+    let wanted = view.preferredHeight
+    for given in [874, wanted + 228, wanted, wanted + 201] {
+      input.frame.size.height = given
+      input.layoutIfNeeded()
+      XCTAssertEqual(
+        view.frame, CGRect(x: 0, y: given - wanted, width: 402, height: wanted), "given \(given)")
+    }
+    // Where iOS gives less than asked for, the keyboard takes what there is.
+    input.frame.size.height = wanted - 20
+    input.layoutIfNeeded()
+    XCTAssertEqual(view.frame, CGRect(x: 0, y: 0, width: 402, height: wanted - 20))
+  }
+
   // MARK: The keys' picture
 
   func testTheKeysPictureLeavesOutTheBarAndNothingMoves() throws {

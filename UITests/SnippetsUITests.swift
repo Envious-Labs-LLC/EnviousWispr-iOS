@@ -67,7 +67,7 @@ import XCTest
     XCTAssertTrue(scrollUntilExists(editor))
     editor.tap()
     editor.typeText(
-      "Hi team,\n\nHere is our weekly status update for tomorrow morning:\n1. Finished all core tests and verified device rules.\n2. Next step is final polish review across Dark mode, compact screens, and large text.\n3. Let me know if anything should change before shipping.\n\nThanks,\nSaurabh "
+      "Hi team,\n\nHere is our weekly status update for tomorrow morning:\n1. Finished all core tests and verified device rules.\n2. Next step is final polish review across Dark mode, compact screens, and large text.\n3. Let me know if anything should change before shipping.\n\nThanks,\nAlex Rivera "
     )
     if app.toolbars.buttons["Done"].appears(within: 2) {
       app.toolbars.buttons["Done"].tap()
@@ -89,6 +89,7 @@ import XCTest
       app.staticTexts.matching(
         NSPredicate(format: "label BEGINSWITH %@", "You already have a snippet for those words:")
       ).firstMatch.appears(within: 5))
+    XCTAssertFalse(app.staticTexts["Say \"backslash My Email.\" to paste this snippet."].exists)
     capture("03-duplicate-error")
 
     // Save with unique trigger and verify in list.
@@ -105,16 +106,16 @@ import XCTest
     rowContaining("my email").tap()
     let editExpansion = app.textViews["snippet expansion"]
     XCTAssertTrue(editExpansion.appears(within: 10))
-    replaceText(in: editExpansion, with: "saurabh@example.com", tapAtEnd: true)
+    replaceText(in: editExpansion, with: "alex.rivera@example.com", tapAtEnd: true)
     app.buttons["Save"].tap()
 
-    XCTAssertTrue(rowContaining("saurabh@example.com").appears(within: 10))
+    XCTAssertTrue(rowContaining("alex.rivera@example.com").appears(within: 10))
     XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Example")).count, 1)
 
     reopen(app)
     app.openTab("Dictionary")
     app.buttons["Snippets"].tap()
-    XCTAssertTrue(rowContaining("saurabh@example.com").appears(within: 10))
+    XCTAssertTrue(rowContaining("alex.rivera@example.com").appears(within: 10))
 
     // 6. Keyword validation refuses multi-word and resets blank to backslash.
     rowContaining("Keyword").tap()

@@ -61,7 +61,7 @@ struct SnippetsList: View {
   }
 
   private var about: some View {
-    Text("Say your keyword and trigger to paste saved text, dates, or times.")
+    Text("Say a few words and longer saved text is typed.")
       .foregroundStyle(Color(Palette.secondaryText))
       .bareListRow()
   }
@@ -203,6 +203,8 @@ private struct SnippetEditView: View {
         .onKeyboardGrowth {
           if let typing { withAnimation { page.scrollTo(typing, anchor: .bottom) } }
         }
+        .onChange(of: trigger) { problem = nil }
+        .onChange(of: expansion) { problem = nil }
         .onChange(of: problem) {
           if problem != nil { withAnimation { page.scrollTo("problem", anchor: .center) } }
         }
@@ -248,18 +250,15 @@ private struct SnippetEditView: View {
       } header: {
         Text("Speak").quiet()
       } footer: {
-        Text("Say \"\(store.keyword) \(triggerPreview)\" to paste this snippet.").quiet()
-      }
-      .listRowBackground(Color(Palette.surface))
-
-      if let problem {
-        Section {
+        if let problem {
           Text(problem)
             .foregroundStyle(Color(Palette.problem))
             .id("problem")
+        } else {
+          Text("Say \"\(store.keyword) \(triggerPreview)\" to paste this snippet.").quiet()
         }
-        .listRowBackground(Color(Palette.surface))
       }
+      .listRowBackground(Color(Palette.surface))
 
       Section {
         TextEditor(text: $expansion)
@@ -344,7 +343,7 @@ private struct SnippetKeywordView: View {
         Text("Spoken before every snippet").quiet()
       } footer: {
         Text(
-          "Say this single word right before a snippet trigger. Leave blank to reset to \(SnippetVocabulary.defaultKeyword)."
+          "Say this single word right before the words for a snippet. Leave blank to reset to \(SnippetVocabulary.defaultKeyword)."
         )
         .quiet()
       }

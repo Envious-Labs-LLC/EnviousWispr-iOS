@@ -5,11 +5,11 @@ on:
   push:
     branches: [main]
 
-# A newer commit ends the older run, on `main` too: every run of `main` runs every check, so the
-# newest one covers what the older ones were checking. GitHub gives only a few Macs at a time.
+# PR branches cancel superseded runs; pushes to `main` each keep their own run_id group so
+# a newer merge never cancels an earlier main hygiene check. GitHub gives only a few Macs at a time.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
@@ -33,8 +33,33 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
+      - name: Run hygiene and hook self-tests
+        run: |
+          scripts/ci/check-hygiene.sh --self-test
+          scripts/githooks/install.sh --self-test
+          scripts/githooks/pre-push --self-test
+      - name: Check repository hygiene
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          case "$EVENT_NAME" in
+            pull_request)
+              scripts/ci/check-hygiene.sh --base "$PR_BASE" --head "$PR_HEAD"
+              ;;
+            push)
+              scripts/ci/check-hygiene.sh --base "$PUSH_BEFORE" --head "$PUSH_AFTER"
+              ;;
+            *)
+              echo "::error::Unsupported github.event_name '$EVENT_NAME' for hygiene check" >&2
+              exit 1
+              ;;
+          esac
       - name: Check the picker
         run: scripts/test-what-changed.sh
       - name: Pick the checks
@@ -50,8 +75,7 @@ jobs:
   packages:
     name: Shared code
     needs: changes
-    # Only the exact word false skips the work, so a failed "What changed" runs it.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
     runs-on: ${{ needs.changes.outputs.shared == 'false' && 'ubuntu-latest' || 'xcode-27' }}
     # A guard, not the target: a check takes about 4 minutes, and more only on the run after the
     # engine's build script or Xcode changed.
@@ -108,8 +132,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [autocorrect, others]
-    # Only the exact word false skips the work, so a failed "What changed" runs it.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
     runs-on: ${{ needs.changes.outputs.keys == 'false' && 'ubuntu-latest' || 'xcode-27' }}
     # A guard, not the target: a check takes about 4 minutes, and more only on the run after the
     # engine's build script or Xcode changed.
@@ -145,8 +168,7 @@ jobs:
   app:
     name: App and keyboard
     needs: changes
-    # Only the exact word false skips the work, so a failed "What changed" runs it.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
     runs-on: ${{ needs.changes.outputs.app == 'false' && 'ubuntu-latest' || 'xcode-27' }}
     # A guard, not the target: a check takes about 4 minutes, and more only on the run after the
     # engine's build script or Xcode changed.
@@ -198,4 +220,24 @@ jobs:
             xcodebuild -workspace EnviousWispr.xcworkspace -scheme "$scheme" \
               -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
               -derivedDataPath .derivedData -quiet build-for-testing
+          done
+
+  build-check:
+    name: build-check
+    needs: [changes, packages, keys, app]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every lane
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          PACKAGES: ${{ needs.packages.result }}
+          KEYS: ${{ needs.keys.result }}
+          APP: ${{ needs.app.result }}
+        run: |
+          for name in CHANGES PACKAGES KEYS APP; do
+            val="${!name}"
+            echo "$name=$val"
+            [[ "$val" == "success" ]] || exit 1
           done

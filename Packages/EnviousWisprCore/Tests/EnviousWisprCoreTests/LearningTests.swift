@@ -43,6 +43,10 @@ struct LearningTests {
       !found("send it to Prianka", "send it to Priyanka too").contains("Prianka>Priyanka too"))
   }
 
+  @Test func theNextSentenceIsNoPartOfAFixedName() {
+    #expect(found("Send it to Prianka.", "Send it to Priyanka. OK.") == ["Prianka>Priyanka"])
+  }
+
   @Test func aFirstNameIsNeverReplacedByItself() throws {
     let (learning, store) = learning()
     let correction = Correction(heard: "Christine", right: "Christina")

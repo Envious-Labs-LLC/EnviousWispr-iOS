@@ -310,10 +310,7 @@ final class DocumentProxyTextTargetTests: XCTestCase {
 
     view.insert({ _ in "ask Saurabh" }, spacing: { _, _ in false })
 
-    var whole = ""
-    view.withReportedField { whole = view.boxNow.whole }
     XCTAssertEqual(view.boxNow.whole, "ask Saurabh")
-    print("BOX reported [\(view.reportedText.before)] within a report [\(whole)]")
     XCTAssertEqual(view.reportedText.before, "", "iOS has not reported the typing")
   }
 

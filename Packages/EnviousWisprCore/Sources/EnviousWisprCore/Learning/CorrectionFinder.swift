@@ -36,7 +36,8 @@ public struct CorrectionFinder: Sendable {
   }
 
   public func find(in reading: String) -> Finding {
-    let read = Array(Self.words(reading).suffix(Self.mostRead))
+    let written = Self.sentences(reading)
+    let read = Array(written.flatMap { $0 }.suffix(Self.mostRead))
     guard !dictated.isEmpty, !read.isEmpty else {
       return Finding(seesDictation: false, corrections: [])
     }
@@ -47,10 +48,18 @@ public struct CorrectionFinder: Sendable {
     let ours = [start ?? ""] + dictated + [end ?? ""]
     let theirs = (start == nil ? [""] : []) + read + (end == nil ? [""] : [])
     let matches = Self.matches(ours, theirs)
+    // Where each sentence starts in `theirs`: a fix never runs on into the next one.
+    var starts: Set<Int> = []
+    var place = (start == nil ? 1 : 0) + read.count - written.reduce(0) { $0 + $1.count }
+    for sentence in written {
+      starts.insert(place)
+      place += sentence.count
+    }
     var corrections: [Correction] = []
     for (left, right) in zip(matches, matches.dropFirst()) {
       let old = ours[(left.0 + 1)..<right.0]
-      let new = theirs[(left.1 + 1)..<right.1]
+      var new = theirs[(left.1 + 1)..<right.1]
+      if let next = new.indices.dropFirst().first(where: starts.contains) { new = new[..<next] }
       guard (1...Self.mostInOneFix).contains(old.count),
         (1...Self.mostInOneFix).contains(new.count),
         // With nothing of the dictation left on either side, only all of it can be a fix.
@@ -102,6 +111,20 @@ public struct CorrectionFinder: Sendable {
       }
     }
     return pairs
+  }
+
+  /// The words of each sentence. A stop between two digits, as in 4.8, ends none.
+  private static func sentences(_ text: String) -> [[String]] {
+    var sentences: [String] = [""]
+    var previous: Character?
+    for character in text {
+      if character.isWhitespace, let previous, character.isNewline || ".!?…".contains(previous) {
+        sentences.append("")
+      }
+      sentences[sentences.count - 1].append(character)
+      previous = character
+    }
+    return sentences.map(words).filter { !$0.isEmpty }
   }
 
   static func words(_ text: String) -> [String] {

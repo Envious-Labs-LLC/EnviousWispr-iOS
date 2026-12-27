@@ -15,7 +15,7 @@ enum EG1Checks {
     guard !polished.isEmpty, polished.count <= max(text.count * 3, 200) else { return nil }
     let words = text.split(whereSeparator: \.isWhitespace).count
     if words >= 10, polished.split(whereSeparator: \.isWhitespace).count < (words * 2 + 4) / 5,
-      !TakeBack.explains(polished, of: text)
+      !SpokenTakeBack.explains(polished, of: text)
     {
       return nil
     }

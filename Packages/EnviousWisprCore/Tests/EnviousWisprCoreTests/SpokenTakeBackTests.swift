@@ -3,7 +3,7 @@ import Testing
 @testable import EnviousWisprCore
 
 /// Made-up sentences.
-struct TakeBackTests {
+struct SpokenTakeBackTests {
   private static let lunch = "Let's have lunch at the Italian place, never mind, let's get tacos."
 
   @Test(arguments: [
@@ -38,7 +38,7 @@ struct TakeBackTests {
     ),
   ])
   func theEditOfWordsTakenBackIsExplained(dictation: String, answer: String) {
-    #expect(TakeBack.explains(answer, of: dictation))
+    #expect(SpokenTakeBack.explains(answer, of: dictation))
   }
 
   @Test(arguments: [
@@ -108,12 +108,12 @@ struct TakeBackTests {
     ),
   ])
   func anythingElseThatIsShortIsNot(dictation: String, answer: String) {
-    #expect(!TakeBack.explains(answer, of: dictation))
+    #expect(!SpokenTakeBack.explains(answer, of: dictation))
   }
 
   @Test func aSignedNumberKeptAsSaidIsAccepted() {
     #expect(
-      TakeBack.explains(
+      SpokenTakeBack.explains(
         "Set it to -5 degrees.",
         of: "Set the freezer to 5 degrees, scratch that, set it to -5 degrees."))
   }

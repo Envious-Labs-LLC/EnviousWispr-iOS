@@ -5,7 +5,7 @@ import Foundation
 /// short answer is that edit and nothing else: the dictation with one stretch cut out, the stretch
 /// that ends at a take-back phrase. So everything said after the phrase is in the answer, to the
 /// end, and nothing in the answer was made up, moved or changed.
-public enum TakeBack {
+public enum SpokenTakeBack {
   private static let values: [String: Int] = [
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
     "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,

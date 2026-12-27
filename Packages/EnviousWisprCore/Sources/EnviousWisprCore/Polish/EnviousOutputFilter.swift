@@ -172,7 +172,7 @@ package enum EnviousOutputFilter {
     }
 
     if rawInput.count >= 30 && Double(stripped.count) < Double(rawInput.count) * 0.4,
-      !TakeBack.explains(stripped, of: rawInput)
+      !SpokenTakeBack.explains(stripped, of: rawInput)
     {
       return FilterResult(
         text: rawInput,

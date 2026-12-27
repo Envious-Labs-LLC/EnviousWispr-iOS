@@ -110,14 +110,16 @@ struct HelpView: View {
         )
       }
       topic("What you type", symbol: "character.cursor.ibeam") {
-        Text("The keyboard does not save or send what you type.")
+        Text(
+          "The keyboard does not save or send what you type, apart from the words it learns, below."
+        )
         Text(
           "As your dictated words are typed, the keyboard reads the text around the cursor, to spell names the way they are written there and to lay out a letter's greeting and sign-off. What it reads stays on this iPhone. It is not saved, and it is not sent to a company that polishes."
         )
       }
       topic("Words it learns", symbol: "character.book.closed") {
         Text(
-          "With Full Access, when you correct a name the keyboard typed from your voice, it adds that word to your dictionary on this iPhone and shows you, with Undo. You can delete it in Dictionary. Your dictionary words go with your text to a company that polishes, if you use one."
+          "With Full Access, when you correct a name the keyboard typed from your voice, it saves your spelling, and what was heard, on this iPhone and shows you, with Undo. It remembers what you undo, so as not to learn it again. You can delete a word in Dictionary. If a company polishes your text, the dictionary entries that match a dictation go with it."
         )
       }
       topic("Your dictations", symbol: "text.bubble") {

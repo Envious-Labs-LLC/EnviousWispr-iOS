@@ -87,11 +87,14 @@ public struct DictionaryLearning: Sendable {
   }
 
   /// What to replace with the word from now on. A single ordinary word, as cloud heard for Claude,
-  /// is never one: it would be replaced every time it is said.
+  /// is never one: it would be replaced every time it is said. Nor is a single first name, or
+  /// Christine would be written Christina from then on.
   private func alias(for correction: Correction, among records: [CustomWordRecord]) -> String? {
     let heard = correction.heard
     guard heard.caseInsensitiveCompare(correction.right) != .orderedSame,
-      heard.contains(" ") || OrdinaryEnglishWords.shared?.contains(heard) == false,
+      heard.contains(" ")
+        || (OrdinaryEnglishWords.shared?.contains(heard) == false
+          && !InverseTextNormalizer.firstNames.contains(heard.lowercased())),
       !records.contains(where: { $0.word.caseInsensitiveCompare(heard) == .orderedSame })
     else { return nil }
     return heard

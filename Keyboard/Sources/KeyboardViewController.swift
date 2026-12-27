@@ -147,7 +147,7 @@ final class KeyboardViewController: UIInputViewController {
     super.textDidChange(textInput)
     keys.textChanged()
     dictation.fieldReported(in: self)
-    watchForFixes()
+    watchForFixes(byKey: isReportOfOwnTyping)
   }
 
   override func didReceiveMemoryWarning() {
@@ -185,8 +185,8 @@ final class KeyboardViewController: UIInputViewController {
       hasSelection: text.hasSelection)
   }
 
-  private func watchForFixes() {
-    learning.look(fieldReading, selected: textDocumentProxy.selectedText ?? "")
+  private func watchForFixes(byKey: Bool) {
+    learning.look(fieldReading, selected: textDocumentProxy.selectedText ?? "", byKey: byKey)
   }
 
   override func updateProperties() {
@@ -215,6 +215,7 @@ final class KeyboardViewController: UIInputViewController {
     strip.show(state)
     keys.stripContent = state == nil ? nil : strip
     keys.undoChip = dictation.undoChip
+    learning.onScreen(showsPill)
   }
 
   func insert(_ text: String) {
@@ -306,7 +307,7 @@ final class KeyboardViewController: UIInputViewController {
 
   /// Typing on puts a message away, so the suggestions come back.
   private func typed() {
-    watchForFixes()
+    watchForFixes(byKey: true)
     dictation.forgetOffer()
     dictation.touched(self)
     dictation.messageSeen()

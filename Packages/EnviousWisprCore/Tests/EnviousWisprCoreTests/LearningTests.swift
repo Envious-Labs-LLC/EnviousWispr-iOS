@@ -38,6 +38,19 @@ struct LearningTests {
     #expect(found(dictated, fixed).isEmpty)
   }
 
+  @Test func wordsAddedAfterAFixedNameAreNoPartOfIt() {
+    #expect(
+      !found("send it to Prianka", "send it to Priyanka too").contains("Prianka>Priyanka too"))
+  }
+
+  @Test func aFirstNameIsNeverReplacedByItself() throws {
+    let (learning, store) = learning()
+    let correction = Correction(heard: "Christine", right: "Christina")
+    _ = learning.learn(correction)
+    _ = learning.learn(correction)
+    #expect(try store.readRecords().first?.aliases == [])
+  }
+
   @Test func aRetypedNameIsKeptFromAutocorrect() {
     let finder = CorrectionFinder(dictated: "book at zee omaras", before: "", after: "")
     #expect(finder.isRetype("Xiomaras"))

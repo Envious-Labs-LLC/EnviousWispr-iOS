@@ -122,6 +122,8 @@ public struct CorrectionFinder: Sendable {
     let right = correction.right.split(separator: " ").map(String.init)
     let calendar = TextCleanup.englishCalendarWords
     guard !heard.contains(where: calendar.contains),
+      // Every word of a longer name has its capital: "Priyanka too" is the sentence going on.
+      right.count == 1 || right.allSatisfy({ $0.first?.isUppercase == true }),
       !right.contains(where: { calendar.contains($0.lowercased()) }),
       // A name: a capital inside, or a capital on a first name or a word that is not ordinary.
       right.contains(where: { word in

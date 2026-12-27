@@ -634,9 +634,9 @@ import Observation
       // On disk before a model is loaded here: iOS may close a keyboard that polishes, without a
       // word, and these must be there when it next opens.
       let current = run
-      await journal?.flushed()
-      // Cancelled or stopped while it saved: then no model is loaded.
-      guard current == run, !gaveUpPolish else { return (words, nil) }
+      let isKept = await journal?.flushedDraft() ?? true
+      // Not saved, or cancelled or stopped while it saved: then no model is loaded.
+      guard isKept, current == run, !gaveUpPolish else { return (words, nil) }
     }
     let polishing = Task { await work() }
     self.polishing = polishing

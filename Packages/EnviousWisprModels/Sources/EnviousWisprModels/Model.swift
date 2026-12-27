@@ -66,18 +66,26 @@ public struct Model: Sendable, Equatable {
       let shared = FileManager.default.containerURL(
         forSecurityApplicationGroupIdentifier: appGroup)
     else { return root }
-    return Self.move(root, to: root(in: shared))
+    return Self.move(root, to: root(in: shared)) {
+      ModelStore(model: self, root: $0).isReady
+    }
   }
 
-  static func move(_ old: URL, to new: URL) -> URL {
+  static func move(_ old: URL, to new: URL, isWhole: (URL) -> Bool) -> URL {
     let files = FileManager.default
     if !files.fileExists(atPath: old.path) { return leftOutOfBackups(new) }
     do {
       try files.createDirectory(
         at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
       // Both only after a return to an earlier build, which downloaded it again. The newer
-      // download wins.
-      if files.fileExists(atPath: new.path) { try files.removeItem(at: new) }
+      // download wins, unless it was left unfinished and the one here is whole.
+      if files.fileExists(atPath: new.path) {
+        if isWhole(new), !isWhole(old) {
+          try? files.removeItem(at: old)
+          return leftOutOfBackups(new)
+        }
+        try files.removeItem(at: new)
+      }
       try files.moveItem(at: old, to: new)
     } catch {
       return old

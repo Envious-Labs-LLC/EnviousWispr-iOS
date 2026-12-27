@@ -152,7 +152,7 @@ private struct ActionButtonDrawing: View {
 }
 
 /// A corner of Control Center with our microphone picked out.
-private struct ControlCenterDrawing: View {
+struct ControlCenterDrawing: View {
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {

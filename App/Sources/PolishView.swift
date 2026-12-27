@@ -39,6 +39,7 @@ struct PolishView: View {
         if ModelOffer.isOn { license }
       }
       .contentMargins(.top, 10, for: .scrollContent)
+      .listSectionSpacing(14)
       // The keyboard would cover half of "Save key" on the smallest iPhone.
       .onKeyboardGrowth {
         if isTypingKey {
@@ -49,8 +50,8 @@ struct PolishView: View {
       }
       .scrollContentBackground(.hidden)
       .background(Wall())
-      .navigationTitle("Cleanup and AI polish")
-      .navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("AI polish")
+      .toolbarTitleDisplayMode(.inlineLarge)
       .announcing(
         (isEG1Picked && setup.tapped == nil) || (setup.provider != nil && setup.hasKey == nil)
           ? nil : status
@@ -82,11 +83,16 @@ struct PolishView: View {
   }
 
   /// One list, so that exactly one choice is on.
-  private var choices: some View {
-    Section {
-      if ModelOffer.isOn {
+  @ViewBuilder private var choices: some View {
+    if ModelOffer.isOn {
+      Section {
         EG1Block(
           company: setup.saved, keyInUse: EG1Words.keyInUse, isPicked: isEG1Picked, pick: pickEG1)
+      }
+      .listRowBackground(Color(Palette.surface))
+    }
+    Section {
+      if ModelOffer.isOn {
         VStack(alignment: .leading, spacing: 2) {
           Text("With your own key").font(.subheadline.weight(.semibold))
           Text("Your text goes to the company you choose.").font(.footnote)
@@ -319,8 +325,6 @@ private struct EG1Block: View {
       content
     }
     .padding(.vertical, 6)
-    // The line under EG-1 goes right across.
-    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
     // Again once it is on: getting ready adds to what it takes up on the iPhone.
     .task(id: choice.choice) { await download.open() }
     .announcing(ModelRows.announcement)
@@ -443,6 +447,7 @@ private struct EG1Block: View {
 
   private var introduction: some View {
     Text("Turns loose speech into clean writing. Free, on your iPhone, no key or account.")
+      .fixedSize(horizontal: false, vertical: true)
   }
 
   /// What changes for someone whose own key polishes now.
@@ -461,18 +466,14 @@ private struct EG1Block: View {
     }
   }
 
+  /// What to know before a Download: what it fetches, what it takes up, and where it works.
   private var cost: String {
-    let works =
-      UIDevice.hasActionButton
-      ? String(
-        localized:
-          "Works in the app, the Action button, Control Center and Shortcuts; the keyboard's own microphone types tidied text."
-      )
-      : String(
-        localized:
-          "Works in the app, Control Center and Shortcuts; the keyboard's own microphone types tidied text."
-      )
-    return "\(EG1Words.sizes(download.model)) \(works)"
+    let downloaded = ModelDownload.size(download.model.downloadBytes)
+    let installed = ModelDownload.size(download.model.installedBytes)
+    return String(
+      localized:
+        "\(downloaded) on Wi-Fi, \(installed) on your iPhone. Works everywhere except the keyboard's microphone."
+    )
   }
 
   private func size(_ bytes: Int64) -> some View {
@@ -529,7 +530,7 @@ extension PolishSetup {
       couldNotSave: String(localized: "Your key could not be saved. Try again."),
       couldNotRemove: String(localized: "Your key could not be removed. Try again."),
       takeUp: { company in
-        // A choice made here: the first page stops offering EG-1.
+        // A choice made here: Home stops offering EG-1.
         EG1SetupCard.dismiss()
         OnDevicePolish.choice.choose(company)
       },

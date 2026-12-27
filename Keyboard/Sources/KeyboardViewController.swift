@@ -199,10 +199,38 @@ final class KeyboardViewController: UIInputViewController {
   func insert(_ text: String) {
     KeyboardState.noteTypingDictation()
     let typed = keys.insert(
-      { InsertionSpacing.text(text, after: $0) }, spacing: Self.spacesNextWord)
+      { InsertionSpacing.text(written(text, after: $0), after: $0) },
+      spacing: Self.spacesNextWord)
     UIAccessibility.announce(text)
     Announcement.keyboardChanged.post()
     if let typed { dictation.offerUndo(of: typed, in: self) }
+  }
+
+  /// The words as the text around the cursor asks for them: a name already there, a letter's
+  /// greeting and sign-off. Done here, as they are typed, so that nothing read from the box is
+  /// saved with the dictation or goes to a company that polishes.
+  private func written(_ text: String, after before: String?) -> String {
+    var written = text
+    // All of the field that is read here is what iOS last reported.
+    keys.withReportedField {
+      let field = keys.reportedField
+      guard !field.isPrivate else { return }
+      written = NearbyWriting.text(
+        text,
+        in: NearbyWriting.Surroundings(
+          before: before ?? "", selected: textDocumentProxy.selectedText ?? "",
+          after: field.after, takesLetters: takesLetters),
+        locale: dictation.session?.locale ?? .current)
+    }
+    return written
+  }
+
+  /// A box for running text: not one for a search, an address, a number or a form.
+  private var takesLetters: Bool {
+    let proxy = textDocumentProxy
+    return (proxy.keyboardType ?? .default) == .default
+      && (proxy.returnKeyType ?? .default) == .default
+      && (proxy.textContentType ?? nil) == nil
   }
 
   /// Whether a space goes before a next word typed after `before`.

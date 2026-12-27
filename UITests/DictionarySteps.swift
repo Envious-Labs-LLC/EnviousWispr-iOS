@@ -5,7 +5,7 @@ import XCTest
   var dictionaryField: XCUIElement { textFields["Name or word"] }
 
   func openDictionary() {
-    openPage("Dictionary")
+    openTab("Dictionary")
     XCTAssertTrue(dictionaryField.appears(within: 10))
   }
 

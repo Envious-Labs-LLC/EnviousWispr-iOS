@@ -120,7 +120,7 @@ import XCTest
     openEnviousWisprKeyboard(on: practice, in: app)
     let skip = app.buttons["Not now"]
     if skip.appears(within: 5) { skip.tap() }
-    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 15))
+    XCTAssertTrue(app.buttons["dictate"].appears(within: 15))
   }
 
   private func setupDictionaryAndCapture07() {
@@ -160,9 +160,7 @@ import XCTest
     XCTAssertTrue(done.appears(within: 30))
     done.tap()
 
-    app.openPage("History")
-    XCTAssertTrue(app.navigationBars["History"].appears(within: 10))
-    let firstRow = app.cells.buttons.firstMatch
+    let firstRow = app.buttons.matching(identifier: "dictation").firstMatch
     XCTAssertTrue(firstRow.appears(within: 10))
     firstRow.tap()
     XCTAssertTrue(app.staticTexts["What was heard"].appears(within: 10))
@@ -196,12 +194,11 @@ import XCTest
     if let modelServer { args += ["-modelServer", modelServer] }
     launchEnviousWispr(extraArgs: args)
 
-    app.openPage("History")
-    XCTAssertTrue(app.navigationBars["History"].appears(within: 10))
-    let seededRow = app.staticTexts.matching(
+    app.openTab("Home")
+    let seededRow = app.buttons.matching(
       NSPredicate(format: "label CONTAINS %@", "Mateo Alvarez")
     ).firstMatch
-    XCTAssertTrue(seededRow.appears(within: 10), "Expected seeded keyboard rows in History")
+    XCTAssertTrue(seededRow.appears(within: 10), "Expected seeded keyboard rows on Home")
 
     let search = app.searchFields.firstMatch
     XCTAssertTrue(search.appears(within: 5))
@@ -210,15 +207,14 @@ import XCTest
     if openEnviousWisprKeyboard(on: activeSearch, in: app) {
       // Reopen our app with EnviousWispr already chosen so iOS drops its 17 pt globe-switch band.
       launchEnviousWispr(extraArgs: args)
-      app.openPage("History")
-      XCTAssertTrue(app.navigationBars["History"].appears(within: 10))
+      app.openTab("Home")
       activeSearch = app.searchFields.firstMatch
       XCTAssertTrue(activeSearch.appears(within: 5))
       activeSearch.tap()
       _ = openEnviousWisprKeyboard(on: activeSearch, in: app)
     }
     activeSearch.typeText("Priya")
-    let matchedPriya = app.staticTexts.matching(
+    let matchedPriya = app.buttons.matching(
       NSPredicate(format: "label CONTAINS %@", "Check with Priya")
     ).firstMatch
     XCTAssertTrue(matchedPriya.appears(within: 5))
@@ -241,7 +237,7 @@ import XCTest
     Thread.sleep(forTimeInterval: 1.3)
     saveScreenshot(named: "04-voice-stays")
     app.buttons["Cancel"].tap()
-    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 10))
+    XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
 
     // #05: Answer Live Activities permission first, wake wallpaper cleanly, and capture Listening + Stop.
     app.startDictating()
@@ -267,7 +263,7 @@ import XCTest
     if app.buttons["Cancel"].appears(within: 5) {
       app.buttons["Cancel"].tap()
     }
-    XCTAssertTrue(app.scrollViews.buttons["Dictate"].appears(within: 10))
+    XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
   }
 
   private func runMessagesAndCapture01And06() {

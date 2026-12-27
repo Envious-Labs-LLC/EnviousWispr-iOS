@@ -111,7 +111,7 @@ extension PastDictationsTests {
       cleanup: SpeechCleanup { [] }, polisher: polisher, onDevice: FakeOnDevice())
     await past.refresh()
     #expect(past.polishes)
-    #expect(await past.writeAgain(try #require(past.all?.first)) == nil)
+    #expect(await writeAndKeep(try #require(past.all?.first), in: past) == nil)
     #expect(past.all?.map(\.displayText) == ["Polished here."])
     #expect(polisher.texts.isEmpty)
   }
@@ -125,7 +125,7 @@ extension PastDictationsTests {
     await past.refresh()
     #expect(
       await past.writeAgain(try #require(past.all?.first))
-        == .polish(PolishProblem(source: .thisIPhone, reason: .modelUnavailable)))
+        == .problem(.polish(PolishProblem(source: .thisIPhone, reason: .modelUnavailable))))
     #expect(past.all?.map(\.displayText) == ["We all met tuesday."])
     #expect(polisher.texts.isEmpty)
   }

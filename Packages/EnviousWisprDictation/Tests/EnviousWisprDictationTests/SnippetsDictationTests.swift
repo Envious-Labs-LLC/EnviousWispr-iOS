@@ -577,14 +577,23 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     await past.refresh()
     let items = try #require(past.all)
     let mixedItem = try #require(items.first { $0.id == claimMixed.recordID })
-    let err = await past.writeAgain(mixedItem)
-    #expect(err == nil)
+    guard case .newVersion(let version) = await past.writeAgain(mixedItem) else {
+      Issue.record("Expected preview version from PastDictations.writeAgain")
+      return
+    }
+    #expect(version.current == "Old text")
+    #expect(version.new.contains("alex.rivera@example.com"))
+    #expect(!version.new.contains("EWSNIP"))
+    #expect(version.snippets == SnippetPresence(any: true, atStart: false, atEnd: false))
     #expect(cloud.sentPrompts.count == 1)
     #expect(cloud.sentPrompts[0].contains("EWSNIP"))
     #expect(!cloud.sentPrompts[0].contains("alex.rivera@example.com"))
+    #expect(try store.record(id: claimMixed.recordID)?.finalText == "Old text")
+    let keepErr = await past.keep(version)
+    #expect(keepErr == nil)
     let updated = try #require(past.all?.first { $0.id == claimMixed.recordID })
-    #expect(updated.displayText.contains("alex.rivera@example.com"))
-    #expect(!updated.displayText.contains("EWSNIP"))
+    #expect(updated.displayText == version.new)
+    #expect(try store.record(id: claimMixed.recordID)?.snippets == version.snippets)
 
     let mutatingCloud = CapturingCloudPolisher { masked, _ in
       CloudPolishResult(text: masked.lowercased(), didPolish: true)
@@ -594,7 +603,8 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     await mutatingPast.refresh()
     let currentItem = try #require(mutatingPast.all?.first { $0.id == claimMixed.recordID })
     let rejectErr = await mutatingPast.writeAgain(currentItem)
-    #expect(rejectErr == .polish(PolishProblem(provider: .claude, reason: .outputRejected)))
+    #expect(
+      rejectErr == .problem(.polish(PolishProblem(provider: .claude, reason: .outputRejected))))
     #expect(mutatingPast.all?.first { $0.id == claimMixed.recordID }?.displayText == updated.displayText)
 
     let failedClaim = try store.begin(owner: DictationOwner(kind: .keyboard), language: "en_US")

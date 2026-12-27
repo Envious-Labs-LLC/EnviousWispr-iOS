@@ -257,11 +257,14 @@ public final class DictationStore: Sendable {
     }
   }
 
-  public func updateFinalText(_ final: String, claim: DictationClaim) throws {
+  public func updateFinalText(
+    _ final: String, snippets: SnippetPresence? = nil, claim: DictationClaim
+  ) throws {
     try mutateRecord(claim: claim) { [self] record in
       switch record.state {
       case .ready, .delivered:
         record.finalText = final
+        if let snippets { record.snippets = snippets }
         record.updatedAt = now()
       case .recording, .captured, .delivering, .failed:
         throw DictationStoreError.invalidStateTransition(

@@ -322,14 +322,14 @@ import XCTest
     let practice = app.descendants(matching: .any)["practice"]
     XCTAssertTrue(practice.appears(within: 10))
     let either = app.buttons.matching(
-      NSPredicate(format: "label IN %@", ["Next keyboard", "Start dictation"])
+      NSPredicate(format: "label IN %@", ["Emoji", "Next keyboard", "Start dictation"])
     ).firstMatch
     KeyboardOpening(for: practice).open(until: either)
     if app.buttons["Start dictation"].appears(within: 2) { return }
 
     let next = app.buttons["Next keyboard"]
     let choice = app.tables.staticTexts["EnviousWispr"]
-    if next.appears(within: 5) {
+    if next.appears(within: 2) {
       next.press(forDuration: 1.5)
       if choice.appears(within: 3) {
         choice.tap()

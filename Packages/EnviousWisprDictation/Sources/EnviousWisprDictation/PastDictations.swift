@@ -10,6 +10,30 @@ import Observation
     case polish(PolishProblem)
     /// The iPhone would not take it, most likely because it is full.
     case notSaved
+    /// The words were changed elsewhere after the new version was made from them.
+    case changed
+  }
+
+  /// A dictation written again, waiting for a yes. Nothing of it is saved.
+  public struct NewVersion: Equatable, Sendable {
+    public let id: UUID
+    public let current: String
+    public let new: String
+    public let snippets: SnippetPresence
+
+    public init(id: UUID, current: String, new: String, snippets: SnippetPresence = .none) {
+      self.id = id
+      self.current = current
+      self.new = new
+      self.snippets = snippets
+    }
+  }
+
+  /// What came of writing a dictation again.
+  public enum Rewrite: Equatable, Sendable {
+    case newVersion(NewVersion)
+    case same
+    case problem(Problem)
   }
 
   /// Newest first. Nil until they have been read.
@@ -64,9 +88,9 @@ import Observation
     if case .off = PolishChoice(onDevice, polisher) { false } else { true }
   }
 
-  /// Writes a dictation again from what was heard, with the dictionary and the AI polish of today.
-  /// When polish was asked for and fails, the words stay as they are, and this says why.
-  public func writeAgain(_ item: DictationHistoryItem) async -> Problem? {
+  /// Writes a dictation again from what was heard, with the dictionary and the AI polish of today,
+  /// and saves nothing: `keep` does that. Nil when it cannot be written again, or is being now.
+  public func writeAgain(_ item: DictationHistoryItem) async -> Rewrite? {
     guard let history, item.canBeWrittenAgain, let heard = item.record.rawText,
       writing.insert(item.id).inserted
     else { return nil }
@@ -74,6 +98,7 @@ import Observation
     let locale = Locale(identifier: item.record.language)
     let words = await cleanup.clean(heard, locale: locale)
     var text = words.text
+    var snippets = words.snippets
     let limit = { @Sendable [pause] in try await pause(DictationSession.Limits().polish) }
     let choice: PolishChoice =
       words.shouldPolish(locale: locale)
@@ -87,21 +112,33 @@ import Observation
       guard resolved.didPolish else {
         let result = CloudPolishResult(
           text: resolved.text, didPolish: false, fallbackReason: resolved.fallbackReason)
-        return PolishProblem(source: .thisIPhone, result: result).map { .polish($0) }
+        return PolishProblem(source: .thisIPhone, result: result).map { .problem(.polish($0)) }
+          ?? .same
       }
       text = resolved.text
+      snippets = resolved.snippets
     case .cloud(let polisher, let model):
       let resolved = words.resolvingPolish(
         await polisher.polish(
           words.textForPolish, with: model, locale: locale, orGiveUpAfter: limit))
       guard resolved.didPolish else {
         return resolved.fallbackReason.map {
-          .polish(PolishProblem(provider: model.provider, reason: $0))
-        }
+          .problem(.polish(PolishProblem(provider: model.provider, reason: $0)))
+        } ?? .same
       }
       text = resolved.text
+      snippets = resolved.snippets
     }
-    let problem = await Self.replaceText(of: item.id, with: text, in: history)
+    guard !text.isEmpty, text != item.displayText else { return .same }
+    return .newVersion(
+      NewVersion(id: item.id, current: item.displayText, new: text, snippets: snippets))
+  }
+
+  /// Puts the new words in the place of the ones they were compared with.
+  public func keep(_ version: NewVersion) async -> Problem? {
+    guard let history, writing.insert(version.id).inserted else { return nil }
+    defer { writing.remove(version.id) }
+    let problem = await Self.replaceText(of: version, in: history)
     await refresh()
     return problem
   }
@@ -156,13 +193,19 @@ import Observation
   }
 
   @concurrent private static func replaceText(
-    of id: UUID, with text: String, in history: DictationHistory
+    of version: NewVersion, in history: DictationHistory
   ) async -> Problem? {
-    guard !text.isEmpty else { return nil }
-    return saving {
-      let claim = try history.store.claim(id: id, owner: history.owner)
-      try history.store.updateFinalText(text, claim: claim)
+    var hasChanged = false
+    let problem = saving {
+      // Claimed first: whoever held the words before can no longer write them.
+      let claim = try history.store.claim(id: version.id, owner: history.owner)
+      let record = try history.store.record(id: version.id)
+      hasChanged = (record?.finalText ?? record?.rawText ?? "") != version.current
+      if !hasChanged {
+        try history.store.updateFinalText(version.new, snippets: version.snippets, claim: claim)
+      }
     }
+    return problem ?? (hasChanged ? .changed : nil)
   }
 
   @concurrent private static func delete(_ ids: [UUID], from history: DictationHistory) async {

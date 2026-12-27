@@ -25,7 +25,7 @@ struct NextStep: View {
         Button {
           firstRun = .pending
         } label: {
-          Text("Turn on the keyboard").tapRoom()
+          Text("Turn on the keyboard").stepAction()
         }
         .buttonStyle(.borderless)
         .fontWeight(.semibold)
@@ -53,7 +53,7 @@ struct NextStep: View {
       case .unsupported:
         Text("Speech to text is not available for \(name) yet. Choose the language you speak.")
           .stepNote()
-        NavigationLink(value: HomePlace.languages) { Text("Choose a language").tapRoom() }
+        NavigationLink(value: HomePlace.languages) { Text("Choose a language").stepAction() }
           .buttonStyle(.borderless)
           .fontWeight(.semibold)
       case .download:
@@ -73,7 +73,7 @@ struct NextStep: View {
     Button {
       Task { await languages.download(languages.current) }
     } label: {
-      Text(title).tapRoom()
+      Text(title).stepAction()
     }
     .buttonStyle(.borderless)
     .fontWeight(.semibold)
@@ -99,10 +99,14 @@ struct StepRow<Content: View>: View {
   }
 }
 
-extension View {
-  /// At least 44 points to tap around one line of words, without taking more room in the card.
-  fileprivate func tapRoom() -> some View {
-    padding(.vertical, 12).contentShape(.rect).padding(.vertical, -12)
+extension Text {
+  /// The words of a step's button: the accent colour, so that they do not read as a second heading,
+  /// wrapped lines that start where the heading does, and at least 44 points to tap around one line
+  /// without taking more room in the card.
+  fileprivate func stepAction() -> some View {
+    foregroundStyle(Color(Palette.accent))
+      .multilineTextAlignment(.leading)
+      .padding(.vertical, 12).contentShape(.rect).padding(.vertical, -12)
   }
 }
 

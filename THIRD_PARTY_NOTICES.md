@@ -466,6 +466,24 @@ and Australian word list.  It is under the following copyright:
   SUCH DAMAGE.
 ```
 
+## Capital letters in the middle of a sentence
+
+A small model by Envious Labs tells a name from an ordinary word by the words around it. It runs on
+the phone and holds number weights, no sentences. Envious Labs trained it on annotated sentences from
+Universal Dependencies release 2.15. For English that is the collection below, with the contributors
+it lists, and it comes without any warranty.
+
+```text
+  UD English-EWT (CC BY-SA 4.0): Silveira, Natalia; Dozat, Timothy; Manning,
+    Christopher; Schuster, Sebastian; Chi, Ethan; Bauer, John; Connor, Miriam;
+    de Marneffe, Marie-Catherine; Schneider, Nathan; Bowman, Sam; Zhu, Hanzhi;
+    Galbraith, Daniel; Bauer, John
+```
+
+The licence covers the annotations. The collection, with its full notice:
+<https://github.com/UniversalDependencies/UD_English-EWT> (tag r2.15). CC BY-SA 4.0:
+<https://creativecommons.org/licenses/by-sa/4.0/legalcode>
+
 ## Leipzig Corpora Collection
 
 English words newer than the books, and their spellings (`en.wordmodel`, `en.spellings`), come from

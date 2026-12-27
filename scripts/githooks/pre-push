@@ -464,15 +464,15 @@ snapshot() {
 
 main() {
   local local_ref local_sha remote_ref remote_sha seen="" sha tree check rc tip
-  local blocked=0 warned=0 checked=0 failed="" key
+  local blocked=0 warned=0 checked=0 failed="" key raw_work=""
 
   command -v pgrep > /dev/null 2>&1 || hook_fault "missing tool: pgrep"
   git rev-parse --show-toplevel > /dev/null || hook_fault "not inside a git checkout"
   REPO="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
   [ -n "$REPO" ] && [ -d "$REPO" ] || hook_fault "cannot resolve the repository's main worktree"
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_PREFIX
-  WORK="$(mktemp -d "${TMPDIR:-/tmp}/ew-pre-push.XXXXXX")" || hook_fault "cannot create a temp directory"
-  WORK="$(cd -- "$WORK" && pwd -P)" || hook_fault "cannot resolve the temp directory"
+  raw_work="$(mktemp -d "${TMPDIR:-/tmp}/ew-pre-push.XXXXXX")" || hook_fault "cannot create a temp directory"
+  WORK="$(cd -- "$raw_work" && pwd -P)" || { rm -rf "$raw_work" 2> /dev/null || true; hook_fault "cannot resolve the temp directory"; }
 
   while read -r local_ref local_sha remote_ref remote_sha; do
     [ -n "$local_ref" ] || continue
@@ -544,14 +544,14 @@ main() {
 # ---------------------------------------------------------------------------
 # shellcheck disable=SC2016
 self_test() {
-  local hook real_hygiene real_xcode_env tmp repo remote fails=0 cases=0 rc sha_good sha_bad pid leftovers_before
+  local hook real_hygiene real_xcode_env raw_tmp tmp repo remote fails=0 cases=0 rc sha_good sha_bad pid leftovers_before
   set +e
   hook="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
   real_hygiene="$(cd "$(dirname "$0")/.." && pwd -P)/ci/check-hygiene.sh"
   real_xcode_env="$(cd "$(dirname "$0")/.." && pwd -P)/xcode-env.sh"
   leftovers_before="$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'ew-pre-push.*' | wc -l | tr -d ' ')"
-  tmp="$(mktemp -d)" || { echo "self-test: cannot create temporary directory" >&2; exit 2; }
-  tmp="$(cd -- "$tmp" && pwd -P)" || { rm -rf "$tmp"; echo "self-test: cannot resolve temporary directory" >&2; exit 2; }
+  raw_tmp="$(mktemp -d)" || { echo "self-test: cannot create temporary directory" >&2; exit 2; }
+  tmp="$(cd -- "$raw_tmp" && pwd -P)" || { rm -rf "$raw_tmp" 2> /dev/null || true; echo "self-test: cannot resolve temporary directory" >&2; exit 2; }
   remote="$tmp/remote.git"
   repo="$tmp/repo"
   : > "$tmp/global-config"

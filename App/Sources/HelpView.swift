@@ -111,6 +111,9 @@ struct HelpView: View {
       }
       topic("What you type", symbol: "character.cursor.ibeam") {
         Text("The keyboard does not save or send what you type.")
+        Text(
+          "As your dictated words are typed, the keyboard reads the text around the cursor, to spell names the way they are written there and to lay out a letter's greeting and sign-off. What it reads stays on this iPhone. It is not saved, and it is not sent to a company that polishes."
+        )
       }
       topic("Your dictations", symbol: "text.bubble") {
         Text(

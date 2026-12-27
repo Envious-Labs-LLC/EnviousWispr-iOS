@@ -51,14 +51,21 @@ private struct WordList: View {
             WordView(record: record, words: words)
           } label: {
             VStack(alignment: .leading, spacing: 4) {
-              // Smaller before broken: a hyphen here would look like part of the word. Only one
-              // too long for the smallest of these wraps, so that none is ever cut off.
-              ViewThatFits(in: .horizontal) {
-                wholeWord(record.word, atMost: .accessibility5)
-                wholeWord(record.word, atMost: .accessibility3)
-                wholeWord(record.word, atMost: .accessibility1)
-                wholeWord(record.word, atMost: .xxxLarge)
-                Text(verbatim: record.word).font(.headline)
+              HStack(spacing: 6) {
+                // Smaller before broken: a hyphen here would look like part of the word. Only one
+                // too long for the smallest of these wraps, so that none is ever cut off.
+                ViewThatFits(in: .horizontal) {
+                  wholeWord(record.word, atMost: .accessibility5)
+                  wholeWord(record.word, atMost: .accessibility3)
+                  wholeWord(record.word, atMost: .accessibility1)
+                  wholeWord(record.word, atMost: .xxxLarge)
+                  Text(verbatim: record.word).font(.headline)
+                }
+                if record.learned == true {
+                  Image(systemName: "sparkles")
+                    .foregroundStyle(Color(Palette.accent))
+                    .accessibilityLabel("Learned from your correction")
+                }
               }
               if !record.aliases.isEmpty {
                 Text("Instead of \(record.aliases.formatted(.list(type: .or)))")

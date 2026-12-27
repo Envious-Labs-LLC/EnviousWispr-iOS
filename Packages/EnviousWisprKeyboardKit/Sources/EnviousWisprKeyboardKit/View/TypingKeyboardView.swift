@@ -42,6 +42,12 @@ public final class TypingKeyboardView: UIView {
   /// The keys changed the field's text. iOS does not reliably tell a keyboard about its own edits.
   public var onEdit: (() -> Void)?
 
+  /// Asked before autocorrect changes a finished word. True keeps it as typed.
+  public var keepsAsTyped: ((String) -> Bool)? {
+    get { engine.keepsAsTyped }
+    set { engine.keepsAsTyped = newValue }
+  }
+
   /// A finger used a key, a suggestion, the globe or the emoji panel, whether or not the field's
   /// text changed.
   public var onTouch: (() -> Void)?

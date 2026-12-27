@@ -22,7 +22,7 @@ import XCTest
     reopen(app)
   }
 
-  func testSnippetsFlowPersistenceAndAudit() throws {
+  func test1SnippetsFlowPersistenceAndAudit() throws {
     // 1. Dictionary opens on Words by default.
     app.openDictionary()
     capture("00-dictionary-words-default")
@@ -149,6 +149,248 @@ import XCTest
     app.openTab("Dictionary")
     app.buttons["Snippets"].tap()
     XCTAssertTrue(app.staticTexts["No snippets yet"].appears(within: 10))
+  }
+
+  func test2SnippetsDictationInAppAndKeyboard() throws {
+    if isPictureOnlyRun {
+      return
+    }
+    addTeardownBlock { @MainActor in
+      self.app.launchArguments = ["-simulatorSpeech", ""]
+    }
+
+    // 1. Ensure fixtures exist with made-up names ("alex.rivera@example.com", "Alex Rivera", "status stamp").
+    app.openDictionary()
+    let snippetsSegment = app.buttons["Snippets"]
+    XCTAssertTrue(snippetsSegment.appears(within: 10))
+    snippetsSegment.tap()
+    XCTAssertTrue(app.buttons["Add snippet"].appears(within: 10))
+    ensureSnippet(trigger: "my email", expansion: "alex.rivera@example.com")
+    ensureSnippet(trigger: "my signature", expansion: "Thanks,\nAlex Rivera")
+    ensureSnippet(trigger: "status stamp", expansion: "Logged {{date}} at {{time}}")
+
+    // 2. App dictation path with scripted utterances across core snippet scenarios.
+    let appPhrases = [
+      "Backslash my email.",
+      "Backslash my signature.",
+      "Um, send it to backslash my email before five pm.",
+      "Backslash status stamp.",
+      "明日の会議の資料は backslash my email まで送ってください。",
+      "Please check my email before lunch.",
+    ]
+    app.launchArguments = [
+      "-firstRun", "finished",
+      "-simulatorSpeech", appPhrases.joined(separator: "|||"),
+    ]
+    reopen(app)
+    app.launchArguments = []
+
+    for verify in [
+      { (text: String) in XCTAssertEqual(text, "alex.rivera@example.com") },
+      { (text: String) in XCTAssertEqual(text, "Thanks,\nAlex Rivera") },
+      { (text: String) in
+        XCTAssertTrue(text.contains("alex.rivera@example.com"), text)
+        XCTAssertTrue(text.contains("5:00 PM"), text)
+      },
+      { (text: String) in
+        XCTAssertTrue(text.hasPrefix("Logged "), text)
+        XCTAssertFalse(text.contains("{{date}}"), text)
+        XCTAssertFalse(text.contains("{{time}}"), text)
+      },
+      { (text: String) in
+        XCTAssertEqual(text, "明日の会議の資料は alex.rivera@example.com まで送ってください。")
+      },
+      { (text: String) in XCTAssertEqual(text, "Please check my email before lunch.") },
+    ] {
+      app.openTab("Home")
+      app.startDictating()
+      let finish = app.buttons["Finish"]
+      XCTAssertTrue(finish.appears(within: 10))
+      finish.tap()
+      let words = app.staticTexts["dictated words"]
+      XCTAssertTrue(words.appears(within: 20))
+      verify(words.label)
+      app.buttons["Done"].tap()
+      XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
+    }
+
+    // 3. Keyboard dictation path + verification that KeyboardLearning does not learn from snippet text.
+    ensureKeyboardReadyAndOpenPractice()
+    app.launchArguments = [
+      "-firstRun", "finished",
+      "-simulatorSpeech",
+      ["Backslash my email.", "Send it to backslash my email."].joined(separator: "|||"),
+    ]
+    reopen(app)
+    app.launchArguments = []
+    showOurKeyboardInPractice()
+
+    if app.buttons["Dismiss"].appears(within: 1) {
+      app.buttons["Dismiss"].tap()
+    }
+
+    let practice = app.descendants(matching: .any)["practice"]
+    let startMic = app.buttons["Start dictation"]
+    XCTAssertTrue(startMic.appears(within: 10))
+    startMic.tap()
+    XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 15))
+    app.buttons["Finish dictation"].tap()
+    waitUntil("single snippet typed into keyboard field") {
+      (practice.value as? String ?? "").contains("alex.rivera@example.com")
+    }
+
+    XCTAssertTrue(startMic.appears(within: 10))
+    startMic.tap()
+    XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 15))
+    app.buttons["Finish dictation"].tap()
+    waitUntil("mixed snippet sentence typed into keyboard field") {
+      (practice.value as? String ?? "").contains("Send it to alex.rivera@example.com.")
+    }
+
+    // Edit directly inside the inserted snippet output; KeyboardLearning must not learn or show pill.
+    for _ in 0..<4 { app.keys["Delete"].tap() }
+    for letter in ["J", "o", "r", "d", "a", "n", "Space"] {
+      if app.keys[letter].exists {
+        app.keys[letter].tap()
+      } else {
+        app.keys[letter.lowercased()].tap()
+      }
+    }
+    let learnedPill = app.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS[c] %@", "added to dictionary")
+    ).firstMatch
+    XCTAssertFalse(learnedPill.waitForExistence(timeout: 3))
+  }
+
+  private func ensureSnippet(trigger: String, expansion: String) {
+    if scrollDownUntilExists(rowContaining(trigger)) || scrollUntilExists(rowContaining(trigger)) {
+      rowContaining(trigger).tap()
+      let editExpansion = app.textViews["snippet expansion"]
+      XCTAssertTrue(editExpansion.appears(within: 10))
+      if (editExpansion.value as? String) != expansion {
+        replaceText(in: editExpansion, with: expansion, tapAtEnd: true)
+        app.buttons["Save"].tap()
+      } else {
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+      }
+      return
+    }
+    app.buttons["Add snippet"].tap()
+    let triggerField = app.textFields["snippet trigger"]
+    XCTAssertTrue(triggerField.appears(within: 10))
+    triggerField.tap()
+    triggerField.typeText(trigger)
+    if app.toolbars.buttons["Done"].appears(within: 1) {
+      app.toolbars.buttons["Done"].tap()
+    }
+    let editor = app.textViews["snippet expansion"]
+    XCTAssertTrue(scrollUntilExists(editor))
+    editor.tap()
+    editor.typeText(expansion)
+    if app.toolbars.buttons["Done"].appears(within: 1) {
+      app.toolbars.buttons["Done"].tap()
+    }
+    app.buttons["Save"].tap()
+    XCTAssertTrue(scrollUntilExists(rowContaining(trigger)))
+  }
+
+  private func ensureKeyboardReadyAndOpenPractice() {
+    app.openPage("Typing")
+    let practice = app.descendants(matching: .any)["practice"]
+    XCTAssertTrue(practice.appears(within: 10))
+    let either = app.buttons.matching(
+      NSPredicate(format: "label IN %@", ["Next keyboard", "Start dictation"])
+    ).firstMatch
+    KeyboardOpening(for: practice).open(until: either)
+    if app.buttons["Start dictation"].appears(within: 2) { return }
+
+    let next = app.buttons["Next keyboard"]
+    let choice = app.tables.staticTexts["EnviousWispr"]
+    if next.appears(within: 5) {
+      next.press(forDuration: 1.5)
+      if choice.appears(within: 3) {
+        choice.tap()
+        if app.buttons["Start dictation"].appears(within: 5) { return }
+      }
+    }
+
+    // Fresh simulator without keyboard enabled yet: run first-run setup cleanly.
+    let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    app.launchArguments = ["-simulatorFirstRun", "pending"]
+    reopen(app, showingFirstRun: true)
+    app.launchArguments = []
+    if app.buttons["Continue"].appears(within: 5) {
+      app.buttons["Continue"].tap()
+      let allow = springboard.alerts.buttons["Allow"].firstMatch
+      if allow.waitForExistence(timeout: 10) { allow.tap() }
+    }
+    settings.terminate()
+    let row = settings.buttons["Keyboards"]
+    for _ in 0..<3 {
+      app.activate()
+      if app.buttons["Start dictation"].exists { app.buttons["Next keyboard"].firstMatch.tap() }
+      if app.buttons["EnviousWispr is not in the list"].appears(within: 2) {
+        app.buttons["EnviousWispr is not in the list"].tap()
+      }
+      if app.buttons["Open Settings"].firstMatch.appears(within: 10) {
+        app.buttons["Open Settings"].firstMatch.tap()
+      }
+      if row.appears(within: 20) { break }
+    }
+    XCTAssertTrue(row.exists)
+    row.tap()
+    let keyboard = settings.switches["EnviousWispr"]
+    XCTAssertTrue(keyboard.appears(within: 10))
+    let access = settings.switches["Allow Full Access"]
+    for _ in 0..<3 {
+      if (keyboard.value as? String) == "0" {
+        keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+      }
+      if access.appears(within: 15) { break }
+    }
+    XCTAssertTrue(access.exists)
+    if (access.value as? String) == "0" {
+      access.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+      let allow = settings.alerts.buttons["Allow"].firstMatch
+      if allow.waitForExistence(timeout: 10) { allow.tap() }
+    }
+    waitUntil("Full Access enabled") { (access.value as? String) != "0" }
+    settings.terminate()
+  }
+
+  private func showOurKeyboardInPractice() {
+    app.openPage("Typing")
+    let practice = app.descendants(matching: .any)["practice"]
+    XCTAssertTrue(practice.appears(within: 10))
+    let next = app.buttons["Next keyboard"]
+    let dictation = app.buttons["Start dictation"]
+    let either = app.buttons.matching(
+      NSPredicate(format: "label IN %@", ["Next keyboard", "Start dictation"])
+    ).firstMatch
+    let opener = KeyboardOpening(for: practice)
+    opener.open(until: either)
+    let choice = app.tables.staticTexts["EnviousWispr"]
+    let tip = app.buttons["Continue"]
+    for _ in 0..<8 {
+      if dictation.appears(within: 8) { break }
+      opener.restore(until: either)
+      if !next.appears(within: 8) { opener.restore(until: next) }
+      XCTAssertTrue(next.exists, app.debugDescription)
+      next.press(forDuration: 1.5)
+      if choice.appears(within: 5) { choice.tap() } else if tip.exists { tip.tap() }
+    }
+    XCTAssertTrue(dictation.appears(within: 10), app.debugDescription)
+    waitUntil("microphone key ready") { (dictation.value as? String) != "Unavailable" }
+  }
+
+  private func waitUntil(_ description: String, _ condition: @escaping @MainActor () -> Bool) {
+    if condition() { return }
+    let predicate = NSPredicate { _, _ in MainActor.assumeIsolated { condition() } }
+    let exp = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+    // deadline-fallback: the signal is the condition itself, polled by XCTest
+    let result = XCTWaiter.wait(for: [exp], timeout: 15)
+    XCTAssertTrue(result == .completed || condition(), "Timed out: \(description)")
   }
 
   private func rowContaining(_ substring: String) -> XCUIElement {

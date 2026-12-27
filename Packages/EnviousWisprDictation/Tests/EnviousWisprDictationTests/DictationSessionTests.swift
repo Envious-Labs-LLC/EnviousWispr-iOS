@@ -21,8 +21,8 @@ import Testing
     let speech = FakeSpeech(.success("Hello there."))
     let session = session(speech)
     var texts: [String] = []
-    session.deliver = {
-      texts.append($0)
+    session.deliver = { text, _ in
+      texts.append(text)
       return true
     }
 
@@ -124,8 +124,8 @@ import Testing
     let speech = FakeSpeech(.success("Yes."))
     let session = session(speech)
     var texts: [String] = []
-    session.deliver = {
-      texts.append($0)
+    session.deliver = { text, _ in
+      texts.append(text)
       return true
     }
     session.start(locale: english)
@@ -162,8 +162,8 @@ import Testing
     let speech = FakeSpeech(.success("Too late."), .success("Second."))
     let session = session(speech)
     var texts: [String] = []
-    session.deliver = {
-      texts.append($0)
+    session.deliver = { text, _ in
+      texts.append(text)
       return true
     }
     session.start(locale: english)
@@ -183,8 +183,8 @@ import Testing
   @Test func anInterruptionStillTurnsWordsIntoText() async {
     let session = session(FakeSpeech(.success("Half a thought")))
     var texts: [String] = []
-    session.deliver = {
-      texts.append($0)
+    session.deliver = { text, _ in
+      texts.append(text)
       return true
     }
     session.start(locale: english)
@@ -197,8 +197,8 @@ import Testing
   @Test func aRecorderThatHangsOnStopIsSwitchedOffAndNothingIsLost() async {
     let session = session(FakeSpeech(.success("Kept.")))
     var texts: [String] = []
-    session.deliver = {
-      texts.append($0)
+    session.deliver = { text, _ in
+      texts.append(text)
       return true
     }
     session.start(locale: english)
@@ -213,7 +213,7 @@ import Testing
 
   @Test func saysOnceForEachRecordingThatItListens() async {
     let session = session(FakeSpeech(.success("Hello.")))
-    session.deliver = { _ in true }
+    session.deliver = { _, _ in true }
     var times = 0
     session.startedListening = { times += 1 }
 
@@ -259,7 +259,7 @@ import Testing
   @Test func neverSaysItListensOnceThePersonHasEndedTheRecording() async {
     let speech = FakeSpeech(.failure(.unreadableAudio), .success("Kept."))
     let session = session(speech)
-    session.deliver = { _ in true }
+    session.deliver = { _, _ in true }
     var times = 0
     session.startedListening = { times += 1 }
     session.start(locale: english)
@@ -297,8 +297,8 @@ import Testing
     let speech = FakeSpeech(.failure(.languageNotInstalled), .success("All of it."))
     let session = session(speech)
     var texts: [String] = []
-    session.deliver = {
-      texts.append($0)
+    session.deliver = { text, _ in
+      texts.append(text)
       return true
     }
     session.start(locale: english)
@@ -323,8 +323,8 @@ import Testing
     let speech = FakeSpeech(.failure(.unreadableAudio), .success("Second time lucky."))
     let session = session(speech)
     var texts: [String] = []
-    session.deliver = {
-      texts.append($0)
+    session.deliver = { text, _ in
+      texts.append(text)
       return true
     }
     session.start(locale: english)
@@ -346,8 +346,8 @@ import Testing
       microphone: microphone, speech: HangingSpeech(late: "Too late."), limits: limits,
       pause: { [pause] in try await pause($0) })
     var texts: [String] = []
-    session.deliver = {
-      texts.append($0)
+    session.deliver = { text, _ in
+      texts.append(text)
       return true
     }
     session.start(locale: english)
@@ -374,8 +374,8 @@ import Testing
       microphone: microphone, speech: FakeSpeech(.success("All done.")), limits: limits,
       pause: { [pause] in try await pause($0) })
     var texts: [String] = []
-    session.deliver = {
-      texts.append($0)
+    session.deliver = { text, _ in
+      texts.append(text)
       return true
     }
     session.start(locale: english)
@@ -480,8 +480,8 @@ import Testing
   @Test func theEndIsAnnouncedAheadAndTheLimitOnlyOnceTheMicrophoneIsOff() async {
     let session = session(FakeSpeech(.success("Long.")), longest: 5, warning: 2)
     var texts: [String] = []
-    session.deliver = {
-      texts.append($0)
+    session.deliver = { text, _ in
+      texts.append(text)
       return true
     }
     session.start(locale: english)
@@ -510,7 +510,7 @@ import Testing
   @Test(arguments: [false, true])
   func stoppingBeforeTheLimitSaysNothingAboutIt(cancelled: Bool) async {
     let session = session(FakeSpeech(.success("Done.")), longest: 5, warning: 2)
-    session.deliver = { _ in true }
+    session.deliver = { _, _ in true }
     session.start(locale: english)
     microphone.speak(seconds: 4)
     #expect(session.timeLimit == .near)
@@ -527,7 +527,7 @@ import Testing
   @Test func theLimitStaysWithItsRecordingUntilTheNextOne() async {
     let speech = FakeSpeech(.failure(.unreadableAudio), .success("Long."))
     let session = session(speech, longest: 1)
-    session.deliver = { _ in true }
+    session.deliver = { _, _ in true }
     session.start(locale: english)
     microphone.speak()
     pause.elapse(.milliseconds(300))

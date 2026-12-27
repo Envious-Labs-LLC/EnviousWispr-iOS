@@ -51,13 +51,20 @@ public struct AIPolish: TextPolishing {
   }
 
   /// A model given only "Yeah" makes things up. The same limits as the Mac app.
-  public static func isLongEnough(_ text: String, locale: Locale) -> Bool {
+  public static func isLongEnough(
+    _ text: String, locale: Locale, excludingSentinels sentinels: [String] = []
+  ) -> Bool {
+    let remaining = sentinels.reduce(text) { partial, sentinel in
+      sentinel.isEmpty ? partial : partial.replacingOccurrences(of: sentinel, with: " ")
+    }
     if let language = locale.language.languageCode?.identifier,
       languagesWithoutSpaces.contains(language)
     {
-      return text.unicodeScalars.count { !$0.properties.isWhitespace } >= 10
+      return remaining.unicodeScalars.count { !$0.properties.isWhitespace } >= 10
     }
-    return text.split(whereSeparator: \.isWhitespace).count > 3
+    return remaining.split(whereSeparator: \.isWhitespace).count { token in
+      token.contains { $0.isLetter || $0.isNumber }
+    } > 3
   }
 }
 

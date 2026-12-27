@@ -32,7 +32,7 @@ import Testing
       session = DictationSession(
         microphone: microphone, speech: speech, journal: journal,
         pause: { [pause] in try await pause($0) })
-      session.deliver = { [weak self] text in
+      session.deliver = { [weak self] text, _ in
         guard let self, hasField else { return false }
         typed.append(text)
         return true
@@ -53,7 +53,7 @@ import Testing
     /// Ends once everything asked of the journal so far is on disk.
     func saved() async { await journal.settled() }
 
-    func insert() { session.insertWaitingText { typed.append($0) } }
+    func insert() { session.insertWaitingText { text, _ in typed.append(text) } }
   }
 
   /// What the stores read. A test that measures an age holds it still, so the age it asks for is
@@ -243,7 +243,7 @@ import Testing
     #expect(!keyboard.session.offersWordsOfTheApp)
 
     var offeredWhileTyping: [String] = []
-    keyboard.session.insertWaitingText { _ in
+    keyboard.session.insertWaitingText { _, _ in
       // Whatever was asked of the journal before this moment gets the time to happen.
       let settled = DispatchSemaphore(value: 0)
       Task.detached { [journal = keyboard.journal] in
@@ -303,8 +303,8 @@ import Testing
     let words = try #require(second.session.appWords)
     #expect(words.startedAt >= pressed && words.startedAt <= Date())
     var typed: [String] = []
-    let first = second.session.insertAppWords(words) { typed.append($0) }
-    let again = second.session.insertAppWords(words) { typed.append($0) }
+    let first = second.session.insertAppWords(words) { text, _ in typed.append(text) }
+    let again = second.session.insertAppWords(words) { text, _ in typed.append(text) }
     #expect(first && !again)
     #expect(typed == ["From the app."])
     #expect(second.session.waitingText == "Kept.")

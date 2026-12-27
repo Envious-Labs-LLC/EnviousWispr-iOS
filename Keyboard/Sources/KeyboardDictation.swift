@@ -310,8 +310,8 @@ enum OutsideNote: Equatable {
     guard verdict == .type, appIsActive, !undoWaits, watched === keyboard,
       keyboard.currentDocumentIdentifier != nil
     else { return }
-    session.insertAppWords(words) { text in
-      keyboard.withReportedField { keyboard.insert(text) }
+    session.insertAppWords(words) { text, usedSnippets in
+      keyboard.withReportedField { keyboard.insert(text, usedSnippets: usedSnippets) }
       Announcement.wordsInserted.post()
     }
   }
@@ -522,8 +522,8 @@ enum OutsideNote: Equatable {
 
   func insertWaitingText(in keyboard: KeyboardViewController) {
     used(keyboard)
-    session?.insertWaitingText {
-      keyboard.insert($0)
+    session?.insertWaitingText { text, usedSnippets in
+      keyboard.insert(text, usedSnippets: usedSnippets)
       // The app's card says where its words are. Words a keyboard made say nothing about those.
       if session?.offersWordsOfTheApp == true { Announcement.wordsInserted.post() }
     }
@@ -532,7 +532,9 @@ enum OutsideNote: Equatable {
   private func prepareToRecord(in view: UIView) {
     let microphone = WebMicrophone(host: view)
     let session = DictationSession(microphone: microphone, owner: .keyboard)
-    session.deliver = { [weak self] in self?.typeIntoField($0) ?? false }
+    session.deliver = { [weak self] text, usedSnippets in
+      self?.typeIntoField(text, usedSnippets: usedSnippets) ?? false
+    }
     session.startedListening = { [weak self] in self?.tapAsItListens() }
     session.hasRoomToRecord = { [weak self] in self?.hasRoomToRecord() ?? true }
     session.isMicrophoneAllowed = { MicrophonePermission.isAllowed }
@@ -590,11 +592,11 @@ enum OutsideNote: Equatable {
   }
 
   /// False when the field the recording began in is gone, or Undo is at work in it.
-  private func typeIntoField(_ text: String) -> Bool {
+  private func typeIntoField(_ text: String, usedSnippets: Bool) -> Bool {
     guard !isTakingBack, let keyboard, let field, keyboard.currentDocumentIdentifier == field else {
       return false
     }
-    keyboard.insert(text)
+    keyboard.insert(text, usedSnippets: usedSnippets)
     return true
   }
 }

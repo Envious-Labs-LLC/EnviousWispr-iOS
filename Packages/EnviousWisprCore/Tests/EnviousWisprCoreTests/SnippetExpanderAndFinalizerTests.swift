@@ -209,7 +209,72 @@ struct SnippetExpanderAndFinalizerTests {
       records: [recA, recB]
     )
     #expect(dropped.rejectedPolish)
+    #expect(dropped.appliedSnippets)
     #expect(dropped.finalText == "Ship from Warehouse A to Customer B.")
+  }
+
+  @Test("Case 6b & 6e: omitted sentinel allowed ONLY when SpokenTakeBack explains the cut and remaining stay in order")
+  func takeBackOmissionAndStrictRejections() {
+    let s1 = "EWSNIP00000000000000000000000000000001"
+    let s2 = "EWSNIP00000000000000000000000000000002"
+    let rec1 = SnippetExpansionRecord(sentinel: s1, expansion: "alex.rivera@example.com")
+    let rec2 = SnippetExpansionRecord(sentinel: s2, expansion: "Thanks,\nAlex Rivera")
+
+    // Case 6b: single snippet taken back ("Call Maya instead.") -> accepts omission, appliedSnippets == false.
+    let singleTakenBack = SnippetFinalizer.resolve(
+      deterministicText: "Send it to \(s1), never mind, call Maya instead.",
+      polishedText: "Call Maya instead.",
+      records: [rec1]
+    )
+    #expect(singleTakenBack.rejectedPolish == false)
+    #expect(singleTakenBack.appliedSnippets == false)
+    #expect(singleTakenBack.finalText == "Call Maya instead.")
+
+    // Case 6e: first snippet taken back, second kept in order -> accepts omission, expands remaining.
+    let firstTakenBack = SnippetFinalizer.resolve(
+      deterministicText: "Send it to \(s1), never mind, send it to \(s2).",
+      polishedText: "Send it to \(s2).",
+      records: [rec1, rec2]
+    )
+    #expect(firstTakenBack.rejectedPolish == false)
+    #expect(firstTakenBack.appliedSnippets == true)
+    #expect(firstTakenBack.finalText == "Send it to Thanks,\nAlex Rivera.")
+
+    // Missing sentinel WITHOUT take-back cue -> MUST reject and restore snippet.
+    let droppedWithoutCue = SnippetFinalizer.resolve(
+      deterministicText: "Send it to \(s1) and call Maya instead.",
+      polishedText: "Call Maya instead.",
+      records: [rec1]
+    )
+    #expect(droppedWithoutCue.rejectedPolish)
+    #expect(droppedWithoutCue.appliedSnippets)
+    #expect(droppedWithoutCue.finalText == "Send it to alex.rivera@example.com and call Maya instead.")
+
+    // Doubled remaining sentinel WITH take-back cue -> MUST reject.
+    let doubledWithCue = SnippetFinalizer.resolve(
+      deterministicText: "Send it to \(s1), never mind, send it to \(s2).",
+      polishedText: "Send it to \(s2) \(s2).",
+      records: [rec1, rec2]
+    )
+    #expect(doubledWithCue.rejectedPolish)
+    #expect(doubledWithCue.appliedSnippets)
+
+    // Reordered sentinels WITH take-back cue -> MUST reject.
+    let reorderedWithCue = SnippetFinalizer.resolve(
+      deterministicText: "Note, never mind, send \(s1) and \(s2).",
+      polishedText: "Send \(s2) and \(s1).",
+      records: [rec1, rec2]
+    )
+    #expect(reorderedWithCue.rejectedPolish)
+
+    // Earlier sentence snippet dropped even though later sentence has a valid take-back -> MUST reject.
+    let earlierDropped = SnippetFinalizer.resolve(
+      deterministicText: "Email \(s1). Text Sam, never mind, text Maya.",
+      polishedText: "Text Maya.",
+      records: [rec1]
+    )
+    #expect(earlierDropped.rejectedPolish)
+    #expect(earlierDropped.finalText == "Email alex.rivera@example.com. Text Sam, never mind, text Maya.")
   }
 
   @Test("Adversarial round-trip through TextCleanup.clean preserves EWSNIP sentinels across languages")
@@ -254,7 +319,13 @@ struct SnippetExpanderAndFinalizerTests {
       ),
       (
         "de ordinal-ending sentinel before period+command",
-        TextCleanupOptions(language: "de-DE", removeFillers: true, spokenPunctuation: true, normalizeText: true),
+        TextCleanupOptions(
+          language: "de-DE",
+          removeFillers: true,
+          spokenPunctuation: true,
+          normalizeText: true,
+          protectedSentinels: sentinels
+        ),
         "Sende an \(sentinels[0]) bitte \(sentinels[1]). Diktiere Komma fertig"
       ),
     ]
@@ -273,10 +344,8 @@ struct SnippetExpanderAndFinalizerTests {
       #expect(result.finalText.contains("john.doe@example.com"), "Missing email in \(label)")
       #expect(result.finalText.contains("Thanks,\nJohn Doe"), "Missing signature in \(label)")
       if label.contains("ordinal-ending") {
-        // Empirical Phase 1 finding: sentinel itself survives intact, while Phase 2 should wire
-        // `protectedSentinels` into `TextCleanup` so digit-ending sentinels in non-English
-        // spoken punctuation don't treat trailing recognizer dots as ordinal dots.
-        #expect(cleaned.contains("\(sentinels[1]).,"))
+        #expect(cleaned.contains("\(sentinels[1]), fertig"))
+        #expect(!cleaned.contains("\(sentinels[1]).,"))
       }
     }
   }

@@ -207,14 +207,18 @@ final class KeyboardViewController: UIInputViewController {
     learning.onScreen(showsPill)
   }
 
-  func insert(_ text: String) {
+  func insert(_ text: String, usedSnippets: Bool = false) {
     KeyboardState.noteTypingDictation()
     let typed = keys.insert(
       {
-        let words = written(text, after: $0)
-        learning.willType(
-          words, before: $0 ?? "", after: keys.typedText.after, in: fieldReading,
-          hasFullAccess: hasFullAccess)
+        let words = usedSnippets ? text : written(text, after: $0)
+        if usedSnippets {
+          learning.end()
+        } else {
+          learning.willType(
+            words, before: $0 ?? "", after: keys.typedText.after, in: fieldReading,
+            hasFullAccess: hasFullAccess)
+        }
         return InsertionSpacing.text(words, after: $0)
       },
       spacing: Self.spacesNextWord)

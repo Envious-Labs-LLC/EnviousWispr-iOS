@@ -17,17 +17,20 @@ public struct TextCleanupOptions: Equatable, Sendable {
   public let spokenPunctuation: Bool
   public let normalizeText: Bool
   public let language: String
+  public let protectedSentinels: [String]
 
   public init(
     language: String,
     removeFillers: Bool = true,
     spokenPunctuation: Bool = false,
-    normalizeText: Bool = true
+    normalizeText: Bool = true,
+    protectedSentinels: [String] = []
   ) {
     self.language = language
     self.removeFillers = removeFillers
     self.spokenPunctuation = spokenPunctuation
     self.normalizeText = normalizeText
+    self.protectedSentinels = protectedSentinels
   }
 }
 
@@ -185,7 +188,9 @@ public struct TextCleanup: Sendable {
         let startWord = SpokenPunctuationRules.defaultStartWord(for: baseLanguage),
         !startWord.isEmpty
       {
-        let sentinels = protectedValues.indices.map { "\(sentinelPrefix)\($0)\(sentinelSuffix)" }
+        let sentinels =
+          protectedValues.indices.map { "\(sentinelPrefix)\($0)\(sentinelSuffix)" }
+          + options.protectedSentinels
         text =
           normalizer.applyStartWordPunctuation(
             text,

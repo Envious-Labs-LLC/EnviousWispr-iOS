@@ -422,6 +422,8 @@ private struct SnippetKeywordView: View {
     } catch SnippetStoreError.unsupportedVersion(let version) {
       snippets = []
       readIssue = .newerVersion(version)
+    } catch SnippetStoreError.busy {
+      return
     } catch {
       snippets = []
       readIssue = .corrupted

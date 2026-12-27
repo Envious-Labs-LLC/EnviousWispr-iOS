@@ -76,26 +76,30 @@ import Observation
     var text = words.text
     let limit = { @Sendable [pause] in try await pause(DictationSession.Limits().polish) }
     let choice: PolishChoice =
-      AIPolish.isLongEnough(words.tidied, locale: locale)
+      words.shouldPolish(locale: locale)
       ? PolishChoice(onDevice, polisher) : .off
     switch choice {
     case .off: break
     case .onDevice(let onDevice):
-      let result = await onDevice.polish(text, locale: locale, orGiveUpAfter: limit)
+      let resolved = words.resolvingPolish(
+        await onDevice.polish(words.textForPolish, locale: locale, orGiveUpAfter: limit))
       // The words stay as they are.
-      guard result.didPolish else {
+      guard resolved.didPolish else {
+        let result = CloudPolishResult(
+          text: resolved.text, didPolish: false, fallbackReason: resolved.fallbackReason)
         return PolishProblem(source: .thisIPhone, result: result).map { .polish($0) }
       }
-      text = result.text
+      text = resolved.text
     case .cloud(let polisher, let model):
-      let result = await polisher.polish(
-        text, with: model, locale: locale, orGiveUpAfter: limit)
-      guard result.didPolish else {
-        return result.fallbackReason.map {
+      let resolved = words.resolvingPolish(
+        await polisher.polish(
+          words.textForPolish, with: model, locale: locale, orGiveUpAfter: limit))
+      guard resolved.didPolish else {
+        return resolved.fallbackReason.map {
           .polish(PolishProblem(provider: model.provider, reason: $0))
         }
       }
-      text = result.text
+      text = resolved.text
     }
     let problem = await Self.replaceText(of: item.id, with: text, in: history)
     await refresh()
@@ -138,7 +142,9 @@ import Observation
         words.text.isEmpty
         ? .speech(.nothingHeard)
         : saving {
-          try history.store.finishDelivery(claim: claim, raw: words.heard, final: words.text)
+          try history.store.finishDelivery(
+            claim: claim, raw: words.heard, final: words.text,
+            usedSnippets: words.usedSnippets)
         }
     } catch {
       problem = .speech(DictationSession.Problem(error))

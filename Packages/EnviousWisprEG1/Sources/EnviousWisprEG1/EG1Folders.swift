@@ -18,6 +18,8 @@ struct EG1Folders: Sendable {
   let key: String
   /// Tells a try going on now from one that the app was closed in.
   let launch = UUID()
+  /// False where the copy is only read, as in the keyboard: only the app may call it bad.
+  var ownsMarks = true
 
   typealias State = EG1Condition
 

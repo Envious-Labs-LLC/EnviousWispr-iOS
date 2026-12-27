@@ -40,7 +40,7 @@ extension DictationSession {
     Announcement.languageChosen.post()
   }
 
-  /// Only the app has a model to polish with on the iPhone.
+  /// The model on this iPhone, where this process may run it.
   convenience init(
     microphone: any Microphone, owner: DictationActorKind,
     onDevice: (any OnDevicePolishing)? = nil, limits: Limits = Limits()

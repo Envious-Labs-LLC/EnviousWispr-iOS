@@ -162,6 +162,13 @@ public actor DictationJournal {
     }
   }
 
+  /// Returns once everything asked for before it is on disk.
+  nonisolated func flushed() async {
+    await withCheckedContinuation { continuation in
+      inOrder { _ in continuation.resume() }
+    }
+  }
+
   /// Nil when another keyboard took the recording over, and offers its words.
   func keep(_ words: Transcript, onClipboard: Bool) -> WaitingText? {
     defer {

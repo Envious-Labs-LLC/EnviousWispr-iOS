@@ -48,6 +48,7 @@ enum OutsideNote: Equatable {
     return live
   }
 
+  @ObservationIgnored private let eg1 = KeyboardEG1.make()
   @ObservationIgnored private var microphone: WebMicrophone?
   /// The keyboard on screen.
   @ObservationIgnored private weak var keyboard: KeyboardViewController?
@@ -455,6 +456,7 @@ enum OutsideNote: Equatable {
   private func endRecording() {
     keyboard = nil
     field = nil
+    session?.stopPolishingOnThisPhone()
     session?.finish(atOnce: true)
   }
 
@@ -531,7 +533,7 @@ enum OutsideNote: Equatable {
 
   private func prepareToRecord(in view: UIView) {
     let microphone = WebMicrophone(host: view)
-    let session = DictationSession(microphone: microphone, owner: .keyboard)
+    let session = DictationSession(microphone: microphone, owner: .keyboard, onDevice: eg1)
     session.deliver = { [weak self] in self?.typeIntoField($0) ?? false }
     session.startedListening = { [weak self] in self?.tapAsItListens() }
     session.hasRoomToRecord = { [weak self] in self?.hasRoomToRecord() ?? true }
@@ -559,6 +561,11 @@ enum OutsideNote: Equatable {
         watch = isBusy ? watch ?? KeyboardMemory.Watch() : nil
       }
     }
+  }
+
+  /// iOS is short of memory: the model goes at once.
+  func memoryWarning() {
+    eg1?.memoryWarning()
   }
 
   /// A soft tap, so a person can talk without looking. The web view records in a process of its

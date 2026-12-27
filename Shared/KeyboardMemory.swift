@@ -58,6 +58,11 @@ struct KeyboardMemory: Equatable {
     deinit { timer.cancel() }
   }
 
+  /// One reading now, for a top that twice a second could miss, as while a model is loaded.
+  static func readNow() {
+    queue.sync { read(isOpening: false) }
+  }
+
   private static func read(isOpening: Bool) {
     guard let inUse = footprint else { return }
     let earlier = recorded
@@ -70,7 +75,7 @@ struct KeyboardMemory: Equatable {
   }
 
   /// What iOS counts against this process's limit.
-  private static var footprint: Int? {
+  static var footprint: Int? {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(
       MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)

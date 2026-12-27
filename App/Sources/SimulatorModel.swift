@@ -49,7 +49,8 @@
       if asked.bool(forKey: "modelHoldCheck") {
         environment.beforeCheck = { try? await Task.sleep(for: .seconds(600)) }
       }
-      return ModelDownload(model: model, environment: environment)
+      let root = model == StandIn.model ? nil : model.home(sharedIn: appGroup)
+      return ModelDownload(model: model, root: root, environment: environment)
     }
 
     static func engine() -> any EG1Running {

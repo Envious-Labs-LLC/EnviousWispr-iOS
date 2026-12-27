@@ -51,6 +51,49 @@ public struct Model: Sendable, Equatable {
     URL.applicationSupportDirectory.appending(path: "Models/\(folder)", directoryHint: .isDirectory)
   }
 
+  /// Where `root` lies when the keyboard reads the model too: in the folder the app and the
+  /// keyboard share.
+  public func root(in shared: URL) -> URL {
+    shared.appending(path: "Models/\(folder)", directoryHint: .isDirectory)
+  }
+
+  /// For the app, before anything looks for the model: moves what an earlier build downloaded
+  /// into the shared folder and says where the model is from now on. It is a rename on one disk,
+  /// so nothing is downloaded or copied again. When it cannot be done, the model stays where it
+  /// was and the app works as before.
+  public func home(sharedIn appGroup: String) -> URL {
+    guard
+      let shared = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: appGroup)
+    else { return root }
+    return Self.move(root, to: root(in: shared))
+  }
+
+  static func move(_ old: URL, to new: URL) -> URL {
+    let files = FileManager.default
+    if !files.fileExists(atPath: old.path) { return leftOutOfBackups(new) }
+    do {
+      try files.createDirectory(
+        at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+      // Both only after a return to an earlier build, which downloaded it again. The newer
+      // download wins.
+      if files.fileExists(atPath: new.path) { try files.removeItem(at: new) }
+      try files.moveItem(at: old, to: new)
+    } catch {
+      return old
+    }
+    return leftOutOfBackups(new)
+  }
+
+  private static func leftOutOfBackups(_ folder: URL) -> URL {
+    var url = folder
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    // Nothing is there before the first download, which leaves it out itself.
+    try? url.setResourceValues(values)
+    return folder
+  }
+
   /// EG-1 Micro, the same files the Android app downloads.
   public static let eg1Micro = Model(
     folder: "eg1-micro",

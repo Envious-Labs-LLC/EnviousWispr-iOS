@@ -543,12 +543,13 @@ if g3_errors:
 else:
     pass_gate("G3", "zero simulator-only symbols or strings in App, Keyboard, and Widgets")
 
-# --- G4: Extension isolation (no EG-1 / MNN linkage or embedding) ---
+# --- G4: What each extension carries of EG-1 ---
+# The keyboard polishes with EG-1 and uses the app's one MNN.framework. The widgets carry neither.
 g4_errors = []
 g4_nm_forbidden = ["EnviousWisprEG1", "EG1Engine", "EG1Polish", "EG1Choice", "CEG1", "MNN"]
-for label, ext_bundle, ext_bin in [
-    ("EnviousWisprKeyboard.appex", kb_bundle, kb_bin),
-    ("EnviousWisprWidgets.appex", widgets_bundle, widgets_bin),
+for label, ext_bundle, ext_bin, may_polish in [
+    ("EnviousWisprKeyboard.appex", kb_bundle, kb_bin, True),
+    ("EnviousWisprWidgets.appex", widgets_bundle, widgets_bin, False),
 ]:
     if not os.path.isdir(ext_bundle) or not os.path.isfile(ext_bin):
         g4_errors.append(f"missing extension bundle or binary for {label}")
@@ -556,14 +557,20 @@ for label, ext_bundle, ext_bin in [
     ot_res = run_cmd(["otool", "-L", ext_bin])
     if ot_res.returncode != 0:
         g4_errors.append(f"otool -L failed on {label}: {ot_res.stderr.strip()}")
+    elif may_polish:
+        if "@rpath/MNN.framework/MNN" not in ot_res.stdout:
+            g4_errors.append(f"{label} does not link @rpath/MNN.framework/MNN")
+        load_res = run_cmd(["otool", "-l", ext_bin])
+        if "@executable_path/../../Frameworks" not in load_res.stdout:
+            g4_errors.append(f"{label} has no runpath to the app's Frameworks")
     else:
         for line in ot_res.stdout.splitlines()[1:]:
             if "MNN" in line or "EnviousWisprEG1" in line:
                 g4_errors.append(f"{label} links forbidden library: {line.strip()}")
-    nm_res = run_cmd(["xcrun", "nm", ext_bin])
-    for tok in g4_nm_forbidden:
-        if tok in nm_res.stdout:
-            g4_errors.append(f"{label} symbol table references {tok}")
+        nm_res = run_cmd(["xcrun", "nm", ext_bin])
+        for tok in g4_nm_forbidden:
+            if tok in nm_res.stdout:
+                g4_errors.append(f"{label} symbol table references {tok}")
     mnn_files = []
     for root, dirs, files in os.walk(ext_bundle, followlinks=False):
         for entry in dirs + files:
@@ -584,7 +591,7 @@ else:
 if g4_errors:
     fail_gate("G4", "; ".join(g4_errors))
 else:
-    pass_gate("G4", "Keyboard and Widgets isolated from MNN/EG-1; App links @rpath/MNN.framework/MNN")
+    pass_gate("G4", "App and Keyboard link the one @rpath/MNN.framework/MNN; no extension embeds it; Widgets carry no EG-1")
 
 # --- G5: Privacy manifests (PrivacyInfo.xcprivacy) & Required-Reason API coverage ---
 g5_errors = []

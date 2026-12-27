@@ -33,6 +33,14 @@ public final class EG1Polish: EG1Running {
     self.init(engine: EG1Engine(folders: folders) { MNNModel(config: $0, prepared: $1) })
   }
 
+  /// For the keyboard: reads the model and the copy the app made, and changes neither.
+  convenience init(readingFrom cacheRoot: URL, budget: Duration) {
+    var folders = EG1Folders(cacheRoot: cacheRoot, key: MNNModel.key)
+    folders.ownsMarks = false
+    self.init(
+      engine: EG1Engine(folders: folders) { MNNModel(config: $0, prepared: $1) }, budget: budget)
+  }
+
   init(engine: EG1Engine, budget: Duration = .seconds(9)) {
     self.engine = engine
     self.budget = budget

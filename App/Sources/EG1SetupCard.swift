@@ -147,16 +147,16 @@ enum EG1Words {
     }
   }
 
-  /// Where it polishes, which is everywhere but the keyboard's own microphone.
+  /// Where it polishes. The keyboard needs room for it that not every iPhone gives.
   static var whereItPolishes: String {
     UIDevice.hasActionButton
       ? String(
         localized:
-          "It polishes what you dictate in the app, or with the Action button, Control Center or Shortcuts. The keyboard's own microphone types tidied text."
+          "It polishes what you dictate in the app, or with the Action button, Control Center or Shortcuts. The keyboard's own microphone does too on iPhones with room for it, and types tidied words on the others."
       )
       : String(
         localized:
-          "It polishes what you dictate in the app, or with Control Center or Shortcuts. The keyboard's own microphone types tidied text."
+          "It polishes what you dictate in the app, or with Control Center or Shortcuts. The keyboard's own microphone does too on iPhones with room for it, and types tidied words on the others."
       )
   }
 }

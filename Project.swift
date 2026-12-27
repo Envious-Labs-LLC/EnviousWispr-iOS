@@ -102,8 +102,15 @@ let project = Project(
       dependencies: [
         .package(product: "EnviousWisprCore"),
         .package(product: "EnviousWisprDictation"),
+        .package(product: "EnviousWisprEG1"),
         .package(product: "EnviousWisprKeyboardKit"),
-      ]
+        .package(product: "EnviousWisprModels"),
+      ],
+      // The engine is the app's one copy, loaded only when a dictation is polished.
+      settings: .settings(base: [
+        "OTHER_LDFLAGS": ["$(inherited)", "-Wl,-delay_framework,MNN"],
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "x86_64",
+      ])
     ),
     .target(
       name: "EnviousWisprWidgets",

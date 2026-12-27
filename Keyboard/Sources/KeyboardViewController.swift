@@ -141,6 +141,7 @@ final class KeyboardViewController: UIInputViewController {
 
   override func didReceiveMemoryWarning() {
     super.didReceiveMemoryWarning()
+    KeyboardDictation.shared.memoryWarning()
     makeRoom()
   }
 

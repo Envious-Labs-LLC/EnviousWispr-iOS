@@ -13,7 +13,7 @@ extension ModelDownload {
     #if targetEnvironment(simulator)
       SimulatorModel.download()
     #else
-      ModelDownload(model: .eg1Micro)
+      ModelDownload(model: .eg1Micro, root: Model.eg1Micro.home(sharedIn: appGroup))
     #endif
   }()
 

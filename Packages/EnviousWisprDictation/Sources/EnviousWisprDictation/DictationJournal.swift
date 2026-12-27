@@ -66,6 +66,8 @@ public actor DictationJournal {
   private var current: DictationClaim?
   private var unsavedAudio = Data()
   private var hasPurged = false
+  /// Whether the last draft is where a later process would find the words.
+  private var isDraftKept = false
 
   public init(
     store: DictationStore, owner: DictationActorKind, onChange: (@Sendable () -> Void)? = nil
@@ -153,12 +155,26 @@ public actor DictationJournal {
   /// instead: a keyboard may be on screen, and would offer the draft next to the words before it.
   nonisolated func saveDraft(_ draft: Transcript) {
     inOrder { journal in
-      guard let current = journal.current else { return }
+      journal.isDraftKept = false
+      guard let current = journal.current else {
+        // The app's recording is all it keeps here, so a draft has nothing to add.
+        journal.isDraftKept = journal.owner.kind == .app
+        return
+      }
       if journal.owner.kind == .app {
         try? journal.store.heartbeat(claim: current)
+        journal.isDraftKept = true
       } else {
-        try? journal.store.saveText(raw: draft.heard, final: draft.text, claim: current)
+        journal.isDraftKept =
+          (try? journal.store.saveText(raw: draft.heard, final: draft.text, claim: current)) != nil
       }
+    }
+  }
+
+  /// Returns once the last draft has been written. False when it could not be.
+  nonisolated func flushedDraft() async -> Bool {
+    await withCheckedContinuation { continuation in
+      inOrder { journal in continuation.resume(returning: journal.isDraftKept) }
     }
   }
 

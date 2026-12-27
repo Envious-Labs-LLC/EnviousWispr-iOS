@@ -276,6 +276,13 @@ import Observation
     polishing?.cancel()
   }
 
+  /// For a keyboard that left the screen: the model on this iPhone stops at once, or does not
+  /// load, and the words stay as the cleanup left them. A company's polish goes on.
+  public func stopPolishingOnThisPhone() {
+    guard case .onDevice = polishChoice else { return }
+    stopPolishing()
+  }
+
   /// Puts the limit message away. Not while recording or writing, when it is still news.
   public func forgetTimeLimit() {
     if !isBusy { timeLimit = nil }
@@ -623,6 +630,14 @@ import Observation
     // A keyboard closed from here on leaves these words, not a recording to begin again with.
     journal?.saveDraft(words)
     phase = .polishing
+    if case .onDevice = polishChoice {
+      // On disk before a model is loaded here: iOS may close a keyboard that polishes, without a
+      // word, and these must be there when it next opens.
+      let current = run
+      let isKept = await journal?.flushedDraft() ?? true
+      // Not saved, or cancelled or stopped while it saved: then no model is loaded.
+      guard isKept, current == run, !gaveUpPolish else { return (words, nil) }
+    }
     let polishing = Task { await work() }
     self.polishing = polishing
     let result = await polishing.value

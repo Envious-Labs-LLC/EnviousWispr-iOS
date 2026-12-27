@@ -9,6 +9,9 @@ final class KeyboardViewController: UIInputViewController {
     host: self, style: KeyboardStyle(accent: Palette.accent, onAccent: Palette.onAccent))
   private let strip = DictationStrip()
   private let dictation = KeyboardDictation.shared
+  private let learning = KeyboardLearning()
+  /// The strip shows the pill about a learned word, so its buttons are for that.
+  private var showsPill = false
   var currentDocumentIdentifier: UUID? { keys.currentDocumentIdentifier }
   /// Someone without Full Access tapped the microphone.
   private var explainsFullAccess = false
@@ -29,6 +32,7 @@ final class KeyboardViewController: UIInputViewController {
     }
     strip.onClose = nil
     strip.onInsert = nil
+    strip.onUndo = nil
     dictation.left(self)
   }
 
@@ -62,7 +66,12 @@ final class KeyboardViewController: UIInputViewController {
     }
     keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
     strip.level = { [dictation] in dictation.session?.level ?? 0 }
-    strip.onClose = { [weak self] in self?.closeStrip() }
+    strip.onClose = { [weak self] in
+      guard let self else { return }
+      if showsPill { learning.dismiss() } else { closeStrip() }
+    }
+    strip.onUndo = { [weak self] in self?.learning.undo() }
+    keys.keepsAsTyped = { [weak self] word in self?.learning.keeps(word) == true }
     strip.onLanguage = { [weak self] in
       guard let self else { return }
       dictation.touched(self)
@@ -108,6 +117,7 @@ final class KeyboardViewController: UIInputViewController {
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
     keys.disappeared()
+    learning.end()
     dictation.disappeared(self)
     dictation.left(self)
   }
@@ -126,6 +136,7 @@ final class KeyboardViewController: UIInputViewController {
     super.textDidChange(textInput)
     keys.textChanged()
     dictation.fieldReported(in: self)
+    watchForFixes(byKey: isReportOfOwnTyping)
   }
 
   override func didReceiveMemoryWarning() {
@@ -164,6 +175,10 @@ final class KeyboardViewController: UIInputViewController {
       hasSelection: text.hasSelection)
   }
 
+  private func watchForFixes(byKey: Bool) {
+    learning.look(fieldReading, box: keys.boxNow, byKey: byKey)
+  }
+
   override func updateProperties() {
     super.updateProperties()
     let phase = dictation.session?.phase ?? .idle
@@ -177,6 +192,12 @@ final class KeyboardViewController: UIInputViewController {
         polishProblem: dictation.session?.polishProblem, timeLimit: dictation.session?.timeLimit,
         outside: dictation.note)
     state?.language = dictation.languageSwitch
+    // Dictation comes first. The pill about a learned word waits for it.
+    showsPill = state == nil && learning.pill != nil
+    if state == nil, let pill = learning.pill {
+      state = DictationStrip.State(
+        message: pill.message, offersUndo: pill.offersUndo, isSpoken: false)
+    }
     // The last word is still being recorded for a moment after Finish, and the lips still hear it.
     if state?.lips == .writing, dictation.session?.isMicrophoneOn == true {
       state?.lips = .listening
@@ -184,12 +205,19 @@ final class KeyboardViewController: UIInputViewController {
     strip.show(state)
     keys.stripContent = state == nil ? nil : strip
     keys.undoChip = dictation.undoChip
+    learning.onScreen(showsPill)
   }
 
   func insert(_ text: String) {
     KeyboardState.noteTypingDictation()
     let typed = keys.insert(
-      { InsertionSpacing.text(written(text, after: $0), after: $0) },
+      {
+        let words = written(text, after: $0)
+        learning.willType(
+          words, before: $0 ?? "", after: keys.typedText.after, in: fieldReading,
+          hasFullAccess: hasFullAccess)
+        return InsertionSpacing.text(words, after: $0)
+      },
       spacing: Self.spacesNextWord)
     UIAccessibility.announce(text)
     Announcement.keyboardChanged.post()
@@ -271,6 +299,7 @@ final class KeyboardViewController: UIInputViewController {
 
   /// Typing on puts a message away, so the suggestions come back.
   private func typed() {
+    watchForFixes(byKey: true)
     dictation.forgetOffer()
     dictation.touched(self)
     dictation.messageSeen()

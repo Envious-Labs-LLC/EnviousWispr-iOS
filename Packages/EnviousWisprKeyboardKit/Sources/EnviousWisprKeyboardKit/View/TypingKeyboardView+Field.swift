@@ -24,7 +24,26 @@ public struct CursorText: Equatable, Sendable {
   public let hasSelection: Bool
 }
 
+/// The whole box as the keys read it now, our own typing in it. For watching what becomes of
+/// dictated words. Only `TypingKeyboardView.boxNow` makes one, so what iOS last reported, which
+/// lacks our typing, cannot stand in for it.
+public struct BoxText: Equatable, Sendable {
+  public let before: String
+  public let selected: String
+  public let after: String
+
+  public var whole: String { before + selected + after }
+}
+
 extension TypingKeyboardView {
+  public var boxNow: BoxText {
+    let text = typedText
+    return BoxText(
+      before: text.before,
+      selected: text.hasSelection ? routedTarget.document.selectedText ?? "" : "",
+      after: text.after)
+  }
+
   /// What iOS last reported around the cursor, never the keys' own copy of their typing.
   public var reportedText: CursorText {
     reported { cursorText(before: routedTarget.document.documentContextBeforeInput) }

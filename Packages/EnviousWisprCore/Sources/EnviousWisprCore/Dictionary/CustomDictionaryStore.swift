@@ -7,6 +7,8 @@ public struct CustomWordRecord: Identifiable, Codable, Equatable, Hashable, Send
   public let caseSensitive: Bool
   public let createdAt: Date
   public let updatedAt: Date
+  /// True for a word learned from the person's own corrections. Absent for one they added.
+  public let learned: Bool?
 
   public init(
     id: UUID = UUID(),
@@ -14,7 +16,8 @@ public struct CustomWordRecord: Identifiable, Codable, Equatable, Hashable, Send
     aliases: [String] = [],
     caseSensitive: Bool = false,
     createdAt: Date,
-    updatedAt: Date
+    updatedAt: Date,
+    learned: Bool? = nil
   ) {
     self.id = id
     self.word = word
@@ -22,6 +25,7 @@ public struct CustomWordRecord: Identifiable, Codable, Equatable, Hashable, Send
     self.caseSensitive = caseSensitive
     self.createdAt = createdAt
     self.updatedAt = updatedAt
+    self.learned = learned
   }
 
   public var cleanupEntry: CustomWordEntry {
@@ -128,7 +132,8 @@ public final class CustomDictionaryStore: Sendable {
   public func add(
     word: String,
     aliases: [String] = [],
-    caseSensitive: Bool = false
+    caseSensitive: Bool = false,
+    learned: Bool? = nil
   ) throws -> CustomWordRecord {
     let normalized = try Self.normalize(word: word, aliases: aliases)
 
@@ -147,7 +152,8 @@ public final class CustomDictionaryStore: Sendable {
         aliases: normalized.aliases,
         caseSensitive: caseSensitive,
         createdAt: timestamp,
-        updatedAt: timestamp
+        updatedAt: timestamp,
+        learned: learned
       )
       file.words.append(record)
       try saveFile(file)
@@ -177,7 +183,8 @@ public final class CustomDictionaryStore: Sendable {
           aliases: normalized.aliases,
           caseSensitive: caseSensitive,
           createdAt: existing.createdAt,
-          updatedAt: timestamp
+          updatedAt: timestamp,
+          learned: existing.learned
         )
         file.words[index] = updated
         result = updated
@@ -225,7 +232,8 @@ public final class CustomDictionaryStore: Sendable {
         aliases: normalized.aliases,
         caseSensitive: caseSensitive,
         createdAt: existing.createdAt,
-        updatedAt: now()
+        updatedAt: now(),
+        learned: existing.learned
       )
       file.words[index] = updated
       try saveFile(file)

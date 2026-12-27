@@ -97,9 +97,16 @@ struct HelpView: View {
         )
       }
       topic("What you type", symbol: "character.cursor.ibeam") {
-        Text("The keyboard does not save or send what you type.")
+        Text(
+          "The keyboard does not save or send what you type, apart from the words it learns, below."
+        )
         Text(
           "As your dictated words are typed, the keyboard reads the text around the cursor, to spell names the way they are written there and to lay out a letter's greeting and sign-off. What it reads stays on this iPhone. It is not saved, and it is not sent to a company that polishes."
+        )
+      }
+      topic("Words it learns", symbol: "character.book.closed") {
+        Text(
+          "With Full Access, when you correct a name the keyboard typed from your voice, it saves your spelling, and what was heard, on this iPhone and shows you, with Undo. After two Undos of the same fix it is not learned again. You can delete a word in Dictionary. If a company polishes your text, the dictionary entries that match a dictation go with it, with the spellings saved under \u{201C}Heard as\u{201D}."
         )
       }
       topic("Your dictations", symbol: "text.bubble") {
@@ -124,7 +131,7 @@ struct HelpView: View {
       }
       topic("Full Access", symbol: "lock.open") {
         Text(
-          "iOS needs Allow Full Access before a keyboard can record, vibrate the keys, save your dictations for the app or use AI polish. It is never used to send what you type. Typing works without it, and so does Dictate in the app."
+          "iOS needs Allow Full Access before a keyboard can record, vibrate the keys, save your dictations for the app or use AI polish. It is never used to send what you type, except that a word the keyboard learns goes, like any dictionary word, with a matching dictation to a company that polishes. Typing works without it, and so does Dictate in the app."
         )
       }
       topic("Envious Labs", symbol: "building.2") {

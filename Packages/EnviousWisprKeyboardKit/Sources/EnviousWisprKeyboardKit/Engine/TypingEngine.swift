@@ -29,6 +29,8 @@ final class TypingEngine {
   let autocorrect: AutocorrectEngine
   /// What the person switched on for typing, on the app's Typing page.
   var options = TypingOptions()
+  /// Asked before autocorrect changes a finished word.
+  var keepsAsTyped: ((String) -> Bool)?
 
   // MARK: - Keys
 

@@ -7,10 +7,10 @@ public enum SnippetText {
 
   public static let closing: Set<Character> = [")", "]", "}", "\"", "'", "\u{201D}", "\u{2019}"]
 
-  public static let sentenceEnding: Set<Character> = [".", "!", "?"]
+  public static let sentenceEnding: Set<Character> = [".", "!", "?", "。", "！", "？", "؟"]
 
   public static let trailing: Set<Character> =
-    sentenceEnding.union(closing).union([",", ";", ":"])
+    sentenceEnding.union(closing).union([",", ";", ":", "、", "，", "；", "：", "،", "؛"])
 
   public static func normalize(_ token: String) -> String {
     var trimmed = Substring(token.lowercased()).trimmingWhitespace()

@@ -83,11 +83,10 @@ public struct SpeechCleanup: Sendable {
 
   /// The engine punctuates by itself. Turning the word "period" into a mark would also change
   /// "the grace period".
-  private static func tidying(_ locale: Locale, protectedSentinels: [String] = []) -> TextCleanupOptions {
+  private static func tidying(_ locale: Locale) -> TextCleanupOptions {
     TextCleanupOptions(
       language: locale.identifier,
-      spokenPunctuation: false,
-      protectedSentinels: protectedSentinels
+      spokenPunctuation: false
     )
   }
 
@@ -98,10 +97,9 @@ public struct SpeechCleanup: Sendable {
     }
     let words = ownWords()
     let expansion = SnippetExpander().expand(heard, using: snippets(), values: now())
-    let sentinels = expansion.records.map(\.sentinel)
     let input = expansion.text
     let tidied = TextCleanup(
-      dictionary: words, options: Self.tidying(locale, protectedSentinels: sentinels)
+      dictionary: words, options: Self.tidying(locale)
     ).clean(input)
     let maskedText: String
     if isOn() {
@@ -109,7 +107,7 @@ public struct SpeechCleanup: Sendable {
     } else {
       let asHeard = TextCleanupOptions(
         language: locale.identifier, removeFillers: false, spokenPunctuation: false,
-        normalizeText: false, protectedSentinels: sentinels)
+        normalizeText: false)
       maskedText = TextCleanup(dictionary: words, options: asHeard).clean(input)
     }
     guard expansion.didFire else {
@@ -126,7 +124,7 @@ public struct SpeechCleanup: Sendable {
       tidied: tidied,
       maskedText: maskedText,
       snippetRecords: expansion.records,
-      skipsPolish: expansion.isWholeDictation || expansion.containsOnlySnippets,
+      skipsPolish: expansion.containsOnlySnippets,
       snippets: deterministic.snippets
     )
   }

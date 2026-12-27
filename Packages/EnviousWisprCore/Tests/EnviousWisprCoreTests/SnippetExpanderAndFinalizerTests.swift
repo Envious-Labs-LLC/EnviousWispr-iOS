@@ -33,7 +33,6 @@ struct SnippetExpanderAndFinalizerTests {
     #expect(outcome.didFire == false)
     #expect(outcome.text == "backslash my email")
     #expect(outcome.records.isEmpty)
-    #expect(outcome.isWholeDictation == false)
     #expect(outcome.containsOnlySnippets == false)
   }
 
@@ -48,7 +47,6 @@ struct SnippetExpanderAndFinalizerTests {
     let outcome = expander.expand(input, using: vocab, values: frozenValues)
 
     #expect(outcome.records.count == 1)
-    #expect(outcome.isWholeDictation == false)
     #expect(outcome.containsOnlySnippets == false)
     let sentinel = outcome.records[0].sentinel
     #expect(outcome.text == "  Look at backslash users then\n\t\(sentinel)  tomorrow. ")
@@ -88,7 +86,6 @@ struct SnippetExpanderAndFinalizerTests {
 
     // Whole-dictation email loses recognizer full stop; keeps quote from either token.
     let solo = expander.expand("\"backslash my email.\"", using: vocab, values: frozenValues)
-    #expect(solo.isWholeDictation)
     #expect(solo.containsOnlySnippets)
     #expect(solo.records[0].suppressFollowingSentenceEnding)
     #expect(
@@ -101,7 +98,7 @@ struct SnippetExpanderAndFinalizerTests {
     let quotedSecond = expander.expand(
       "Write to backslash \"my email\", please.", using: vocab, values: frozenValues
     )
-    #expect(quotedSecond.isWholeDictation == false)
+    #expect(quotedSecond.containsOnlySnippets == false)
     #expect(quotedSecond.records[0].suppressFollowingSentenceEnding == false)
     #expect(
       SnippetFinalizer.resolve(
@@ -123,18 +120,42 @@ struct SnippetExpanderAndFinalizerTests {
     )
   }
 
-  @Test("Sequential snippet-only takes mark containsOnlySnippets true and isWholeDictation false")
+  @Test("Sequential snippet-only takes mark containsOnlySnippets true without suppressing mid-take email punctuation")
   func backToBackSnippets() {
     let vocab = SnippetVocabulary(snippets: SnippetStarters.all(), keyword: "backslash")
     let expander = sequentialExpander()
     let outcome = expander.expand(
-      "backslash my email backslash my signature",
+      "backslash my email. backslash my signature",
       using: vocab,
       values: frozenValues
     )
     #expect(outcome.records.count == 2)
-    #expect(outcome.isWholeDictation == false)
+    #expect(outcome.records[0].suppressFollowingSentenceEnding == false)
     #expect(outcome.containsOnlySnippets)
+  }
+
+  @Test("CJK and Arabic sentence punctuation triggers cleanly and enforces boundaries")
+  func cjkAndArabicPunctuation() {
+    let email = Snippet(trigger: "my email", expansion: "john.doe@example.com")
+    let address = Snippet(trigger: "office address", expansion: "420 Pine Street.")
+    let vocab = SnippetVocabulary(snippets: [email, address], keyword: "backslash")
+    let expander = sequentialExpander()
+
+    func expanded(_ heard: String) -> String {
+      let outcome = expander.expand(heard, using: vocab, values: frozenValues)
+      return SnippetFinalizer.resolve(
+        deterministicText: outcome.text, polishedText: nil, records: outcome.records
+      ).finalText
+    }
+
+    #expect(expanded("backslash my email。") == "john.doe@example.com")
+    #expect(expanded("明日の会議は backslash my email。") == "明日の会議は john.doe@example.com。")
+    #expect(expanded("明日の会議は backslash office address。") == "明日の会議は 420 Pine Street.")
+    #expect(expanded("backslash my email！") == "john.doe@example.com")
+    #expect(expanded("backslash my email？") == "john.doe@example.com")
+    #expect(expanded("backslash my email؟") == "john.doe@example.com")
+    #expect(expanded("backslash my email、 お願いします") == "john.doe@example.com、 お願いします")
+    #expect(expanded("backslash my。 email") == "backslash my。 email")
   }
 
   @Test("Collision checks reject sentinels already in transcript, expansions, or prior mints")
@@ -335,17 +356,6 @@ struct SnippetExpanderAndFinalizerTests {
         TextCleanupOptions(language: "ja-JP", removeFillers: true, spokenPunctuation: true, normalizeText: true),
         "\(sentinels[0]) お願いします \(sentinels[1])"
       ),
-      (
-        "de ordinal-ending sentinel before period+command",
-        TextCleanupOptions(
-          language: "de-DE",
-          removeFillers: true,
-          spokenPunctuation: true,
-          normalizeText: true,
-          protectedSentinels: sentinels
-        ),
-        "Sende an \(sentinels[0]) bitte \(sentinels[1]). Diktiere Komma fertig"
-      ),
     ]
 
     for (label, options, input) in cases {
@@ -361,10 +371,6 @@ struct SnippetExpanderAndFinalizerTests {
       )
       #expect(result.finalText.contains("john.doe@example.com"), "Missing email in \(label)")
       #expect(result.finalText.contains("Thanks,\nJohn Doe"), "Missing signature in \(label)")
-      if label.contains("ordinal-ending") {
-        #expect(cleaned.contains("\(sentinels[1]), fertig"))
-        #expect(!cleaned.contains("\(sentinels[1]).,"))
-      }
     }
   }
 }

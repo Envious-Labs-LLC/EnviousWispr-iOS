@@ -21,20 +21,17 @@ public struct SnippetExpansionOutcome: Sendable, Equatable {
   public let text: String
   public let records: [SnippetExpansionRecord]
   public let usedPlaceholders: Set<SnippetPlaceholder>
-  public let isWholeDictation: Bool
   public let containsOnlySnippets: Bool
 
   public init(
     text: String,
     records: [SnippetExpansionRecord],
     usedPlaceholders: Set<SnippetPlaceholder>,
-    isWholeDictation: Bool,
     containsOnlySnippets: Bool
   ) {
     self.text = text
     self.records = records
     self.usedPlaceholders = usedPlaceholders
-    self.isWholeDictation = isWholeDictation
     self.containsOnlySnippets = containsOnlySnippets
   }
 
@@ -71,7 +68,6 @@ public struct SnippetExpander: Sendable {
         text: text,
         records: [],
         usedPlaceholders: [],
-        isWholeDictation: false,
         containsOnlySnippets: false
       )
     }
@@ -159,8 +155,6 @@ public struct SnippetExpander: Sendable {
       cursor += consumedTokens
     }
 
-    let isWholeDictation =
-      records.count == 1 && !wordIndices.isEmpty && matchedWordCount == wordIndices.count
     let containsOnlySnippets =
       !records.isEmpty && !wordIndices.isEmpty && matchedWordCount == wordIndices.count
 
@@ -168,7 +162,6 @@ public struct SnippetExpander: Sendable {
       text: out,
       records: records,
       usedPlaceholders: usedPlaceholders,
-      isWholeDictation: isWholeDictation,
       containsOnlySnippets: containsOnlySnippets
     )
   }

@@ -5,3 +5,4 @@ Public documentation for EnviousWispr for iPhone lives in this directory, includ
 Private planning notes and internal session scratchpads live under `docs/internal/`, which is gitignored and excluded from the public repository.
 
 First commit attribution test line.
+Second clean commit line.

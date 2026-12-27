@@ -72,9 +72,9 @@ import Observation
   /// already on its way must not bring them back.
   @ObservationIgnored private var used: Set<UUID> = []
 
-  /// Puts the text (and snippet edge presence) where the person is writing.
+  /// Puts the text, snippet edge presence, and Casual delivery state where the person is writing.
   /// False when that place is gone: the words wait.
-  @ObservationIgnored public var deliver: ((String, SnippetPresence) -> Bool)?
+  @ObservationIgnored public var deliver: ((String, SnippetPresence, CasualDelivery?) -> Bool)?
   /// Asked about words `deliver` did not take: whether they are on the clipboard, and so somewhere
   /// else as well.
   @ObservationIgnored public var isOnClipboard: (() -> Bool)?
@@ -570,7 +570,7 @@ import Observation
       case .success(let cleaned):
         let (words, problem) = await polished(cleaned)
         guard current == run else { return }
-        if !isLeftover, deliver?(words.text, words.snippets) == true {
+        if !isLeftover, deliver?(words.text, words.snippets, words.casual) == true {
           journal?.delivered(words)
           makeWay(for: startedAt, nowhereElseToo: false)
           polishProblem = problem
@@ -647,7 +647,8 @@ import Observation
       fallbackReason: resolved.fallbackReason)
     return (
       Transcript(
-        heard: words.heard, text: resolved.text, snippets: resolved.snippets),
+        heard: words.heard, text: resolved.text, snippets: resolved.snippets,
+        casual: resolved.casual),
       PolishProblem(source: source, result: result)
     )
   }

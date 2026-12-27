@@ -16,18 +16,31 @@ public struct TextCleanupOptions: Equatable, Sendable {
   public let removeFillers: Bool
   public let spokenPunctuation: Bool
   public let normalizeText: Bool
+  public let spokenEmoji: Bool
   public let language: String
 
   public init(
     language: String,
     removeFillers: Bool = true,
     spokenPunctuation: Bool = false,
-    normalizeText: Bool = true
+    normalizeText: Bool = true,
+    spokenEmoji: Bool = false
   ) {
     self.language = language
     self.removeFillers = removeFillers
     self.spokenPunctuation = spokenPunctuation
     self.normalizeText = normalizeText
+    self.spokenEmoji = spokenEmoji
+  }
+}
+
+public struct TextCleanupResult: Equatable, Sendable {
+  public let text: String
+  public let spokenFinalFullStop: Bool
+
+  public init(text: String, spokenFinalFullStop: Bool = false) {
+    self.text = text
+    self.spokenFinalFullStop = spokenFinalFullStop
   }
 }
 
@@ -79,11 +92,27 @@ public struct TextCleanup: Sendable {
 
   /// Lets go of what cleaning keeps for the next text, over 1 MB. That text then takes longer,
   /// unless something was cleaned before it.
-  public static func rest() { forgetPatterns() }
+  public static func rest() {
+    forgetPatterns()
+    SpokenEmojiFormatter.forgetCache()
+  }
+
+  /// Built-in default start word for languages whose spoken punctuation uses one (`de`, `fr`, `es`,
+  /// `it`, `pl`, `pt`, `ru`). Nil for English (bare commands) and unsupported languages.
+  public static func defaultSpokenPunctuationStartWord(for language: String) -> String? {
+    SpokenPunctuationRules.defaultStartWord(for: language)
+  }
 
   public func clean(_ raw: String) -> String {
+    cleanReportingFinalFullStop(raw).text
+  }
+
+  public func cleanReportingFinalFullStop(
+    _ raw: String,
+    protectedSentinels: [String] = []
+  ) -> TextCleanupResult {
     if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return ""
+      return TextCleanupResult(text: "")
     }
 
     var text = raw
@@ -142,6 +171,10 @@ public struct TextCleanup: Sendable {
       )
     }
 
+    if options.spokenEmoji, isEnglishRoute {
+      text = SpokenEmojiFormatter().format(text, protectedSentinels: protectedSentinels)
+    }
+
     let finalize: (String) -> String = { input in
       var out = Self.restoreLeadingCapital(in: input, like: raw)
       if !protectedValues.isEmpty {
@@ -158,18 +191,23 @@ public struct TextCleanup: Sendable {
     let normalizer = InverseTextNormalizer(
       loadOrdinaryEnglishWords: loadOrdinaryEnglishWords
     )
+    var spokenFinalFullStop = false
     if isEnglishRoute {
       if options.normalizeText {
-        return normalizer.normalize(
+        let result = normalizer.normalizeReportingFinalFullStop(
           text,
-          spokenPunctuation: options.spokenPunctuation,
+          spokenPunctuation: InverseTextNormalizer.bareEnglishSettings(
+            enabled: options.spokenPunctuation),
           restoreSentinels: finalize
         )
+        return TextCleanupResult(text: result.text, spokenFinalFullStop: result.spokenFinalFullStop)
       } else if options.spokenPunctuation {
-        return normalizer.normalizeSpokenPunctuationOnly(
+        let result = normalizer.normalizeSpokenPunctuationOnlyReportingFinalFullStop(
           text,
+          englishPeriodWord: true,
           restoreSentinels: finalize
         )
+        return TextCleanupResult(text: result.text, spokenFinalFullStop: result.spokenFinalFullStop)
       }
     } else {
       if options.normalizeText {
@@ -185,15 +223,18 @@ public struct TextCleanup: Sendable {
         let startWord = SpokenPunctuationRules.defaultStartWord(for: baseLanguage),
         !startWord.isEmpty
       {
-        let sentinels = protectedValues.indices.map { "\(sentinelPrefix)\($0)\(sentinelSuffix)" }
-        text =
-          normalizer.applyStartWordPunctuation(
-            text,
-            language: baseLanguage,
-            startWord: startWord,
-            englishPeriodWord: true,
-            protectedSentinels: sentinels
-          ).text
+        let wordSentinels = protectedValues.indices.map {
+          "\(sentinelPrefix)\($0)\(sentinelSuffix)"
+        }
+        let punctResult = normalizer.applyStartWordPunctuation(
+          text,
+          language: baseLanguage,
+          startWord: startWord,
+          englishPeriodWord: true,
+          protectedSentinels: wordSentinels + protectedSentinels
+        )
+        text = punctResult.text
+        spokenFinalFullStop = punctResult.spokenFinalFullStop
         text =
           normalizer
           .capitalizingSentenceStarts(text)
@@ -201,7 +242,7 @@ public struct TextCleanup: Sendable {
       }
     }
 
-    return finalize(text)
+    return TextCleanupResult(text: finalize(text), spokenFinalFullStop: spokenFinalFullStop)
   }
 
   private static func restoreLeadingCapital(in text: String, like heard: String) -> String {

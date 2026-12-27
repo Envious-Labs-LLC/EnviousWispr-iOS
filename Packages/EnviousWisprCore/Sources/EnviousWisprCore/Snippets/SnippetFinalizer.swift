@@ -41,18 +41,21 @@ public enum SnippetFinalizer {
   public static func resolve(
     deterministicText: String,
     polishedText: String?,
-    records: [SnippetExpansionRecord]
+    records: [SnippetExpansionRecord],
+    transformBeforeUnmasking: (String) -> String = { $0 }
   ) -> SnippetFinalizationResult {
     guard !records.isEmpty else {
       return SnippetFinalizationResult(
-        text: deterministicText,
-        polishedText: polishedText,
+        text: transformBeforeUnmasking(deterministicText),
+        polishedText: polishedText.map(transformBeforeUnmasking),
         rejectedPolish: false,
         snippets: .none
       )
     }
 
-    let deterministic = substituting(records, into: deterministicText)
+    let deterministic = substituting(
+      records, into: deterministicText, transformBeforeUnmasking: transformBeforeUnmasking
+    )
     guard let polished = polishedText else {
       return SnippetFinalizationResult(
         text: deterministic.text,
@@ -79,7 +82,9 @@ public enum SnippetFinalizer {
       )
     }
 
-    let substituted = substituting(records, into: polished)
+    let substituted = substituting(
+      records, into: polished, transformBeforeUnmasking: transformBeforeUnmasking
+    )
     return SnippetFinalizationResult(
       text: deterministic.text,
       polishedText: substituted.text,
@@ -116,17 +121,21 @@ public enum SnippetFinalizer {
 
   private static func substituting(
     _ records: [SnippetExpansionRecord],
-    into text: String
+    into text: String,
+    transformBeforeUnmasking: (String) -> String
   ) -> (text: String, snippets: SnippetPresence) {
     var out = text
     let present = records.filter { !$0.sentinel.isEmpty && out.contains($0.sentinel) }
-    guard !present.isEmpty else { return (out, .none) }
 
-    // Strip any suppressed sentence stop right after each sentinel before checking whether the
-    // final text starts or ends directly on a snippet edge.
+    // Strip any suppressed sentence stop right after each sentinel BEFORE running pre-unmasking
+    // transforms (such as Casual ending removal) and BEFORE the empty-sentinel early return so a
+    // take-back that drops the only snippet still receives the post-polish transform.
     for record in present where record.suppressFollowingSentenceEnding {
       out = removingSentenceEndingsAfter(record.sentinel, in: out)
     }
+    out = transformBeforeUnmasking(out)
+    guard !present.isEmpty else { return (out, .none) }
+
     let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
     let atStart = present.contains { trimmed.hasPrefix($0.sentinel) }
     let atEnd = present.contains { trimmed.hasSuffix($0.sentinel) }

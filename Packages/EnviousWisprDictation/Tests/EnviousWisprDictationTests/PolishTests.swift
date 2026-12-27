@@ -83,7 +83,7 @@ final class StuckPolisher: TextPolishing {
       microphone: microphone,
       speech: FakeSpeech(.success("We all met tuesday."), .success("Again and again and again.")),
       polisher: polisher, journal: journal, pause: pause)
-    session.deliver = { [weak self] text, _ in
+    session.deliver = { [weak self] text, _, _ in
       guard let self, hasField else { return false }
       typed.append(text)
       return true
@@ -109,7 +109,7 @@ final class StuckPolisher: TextPolishing {
     session = DictationSession(
       microphone: microphone, speech: FakeSpeech(.success(heard)),
       cleanup: SpeechCleanup(isOn: { false }), polisher: polisher, journal: journal)
-    session.deliver = { [weak self] text, _ in
+    session.deliver = { [weak self] text, _, _ in
       self?.typed.append(text)
       return true
     }

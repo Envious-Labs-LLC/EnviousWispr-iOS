@@ -58,6 +58,7 @@ final class KeyboardViewController: UIInputViewController {
       guard let self else { return }
       dictation.used(self)
       dictation.forgetOffer()
+      dictation.forgetPendingFullStop()
       dictation.touched(self)
     }
     keys.onUndo = { [weak self] in
@@ -209,24 +210,32 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   /// `locale` is the language the words were dictated in, nil where that is not known.
-  func insert(_ text: String, dictatedIn locale: Locale?, snippets: SnippetPresence = .none) {
+  @discardableResult
+  func insert(
+    _ text: String, dictatedIn locale: Locale?, snippets: SnippetPresence = .none,
+    joinMark: Character? = nil
+  ) -> HostInsertion? {
     KeyboardState.noteTypingDictation()
     let typed = keys.insert(
-      {
-        let words = written(text, after: $0, dictatedIn: locale, snippets: snippets)
+      { before in
+        let effectiveBefore = joinMark.map { (before ?? "") + String($0) } ?? before
+        let words = written(text, after: effectiveBefore, dictatedIn: locale, snippets: snippets)
         if snippets.any {
           learning.end()
         } else {
           learning.willType(
-            words, before: $0 ?? "", after: keys.typedText.after, in: fieldReading,
+            words, before: effectiveBefore ?? "", after: keys.typedText.after, in: fieldReading,
             hasFullAccess: hasFullAccess)
         }
-        return InsertionSpacing.text(words, after: $0)
+        let spaced = InsertionSpacing.text(words, after: effectiveBefore)
+        if let joinMark { return String(joinMark) + spaced }
+        return spaced
       },
       spacing: Self.spacesNextWord)
     UIAccessibility.announce(text)
     Announcement.keyboardChanged.post()
     if let typed { dictation.offerUndo(of: typed, in: self) }
+    return typed
   }
 
   /// The words as the text around the cursor asks for them: a name already there, a letter's
@@ -316,6 +325,7 @@ final class KeyboardViewController: UIInputViewController {
   private func typed() {
     watchForFixes(byKey: true)
     dictation.forgetOffer()
+    dictation.forgetPendingFullStop()
     dictation.touched(self)
     dictation.messageSeen()
     guard explainsFullAccess else { return }

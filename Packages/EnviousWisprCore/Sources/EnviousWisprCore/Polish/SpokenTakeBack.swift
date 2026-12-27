@@ -24,38 +24,141 @@ public enum SpokenTakeBack {
   private static let negations: Set = ["not", "no", "never", "nothing", "nobody", "without"]
 
   public static func explains(_ answer: String, of dictation: String) -> Bool {
-    let answered = words(in: answer)
-    // Phrases that only take back, then words that do so after a pause: "actually" in the middle
-    // of a clause is ordinary speech.
+    explanationMatch(for: answer, in: dictation) != nil
+  }
+
+  /// Removes any retracted clause before a spoken take-back cue that `answer` confirms, leaving
+  /// surviving emoji outside the retracted stretch intact for `EmojiRestorer`.
+  public static func removingRetractedSpan(
+    from dictation: String, explainedBy answer: String
+  ) -> String {
+    guard let match = explanationMatch(for: answer, in: dictation) else { return dictation }
+    let prefix = dictation[..<match.cutStart]
+    let suffix = dictation[match.cueEnd...]
+    if prefix.isEmpty {
+      let trimmed = suffix.drop { $0.isWhitespace || ",.;:".contains($0) }
+      return String(trimmed)
+    }
+    if !prefix.last!.isWhitespace, let next = suffix.first, !next.isWhitespace {
+      return String(prefix) + " " + String(suffix)
+    }
+    return String(prefix) + String(suffix)
+  }
+
+  private static func explanationMatch(
+    for answer: String, in dictation: String
+  ) -> (cutStart: String.Index, cueEnd: String.Index)? {
     let cue =
       #/(?i)\b(?:never ?mind|scratch that|no,? wait|wait,? no|make (?:that|it)|forget (?:that|it)|or rather|maybe better)\b|(?:^|[.!?,;:])\s*(?:actually|i mean|sorry)\b|(?:^|[.!?,;:])\s*no(?=[,.])/#
-    return dictation.matches(of: cue).contains { found in
-      let before = String(dictation[..<found.range.lowerBound])
+    let sentenceBreak = #/[.!?。！？](?:\s+|$)/#
+    let answered = words(in: answer)
+    for found in dictation.matches(of: cue) {
+      let beforeSlice = dictation[..<found.range.lowerBound]
       let after = words(in: String(dictation[found.range.upperBound...]))
       let kept = answered.count - after.count
       guard !after.isEmpty, kept >= 0, Array(answered.suffix(after.count)) == after else {
-        return false
+        continue
       }
-      // The cut reaches back no further than the sentence being taken back: every sentence
-      // before it is something else the person said, and stays.
-      var sentences = before.split(separator: #/[.!?。！？](?:\s+|$)/#).map { words(in: String($0)) }
-      // A cue that opens its sentence starts with the mark that ended the one it takes back.
-      sentences.removeAll(where: \.isEmpty)
-      let taken = sentences.popLast() ?? []
-      let earlier = sentences.flatMap { $0 }
+
+      // Split `beforeSlice` into sentences while retaining each sentence's end-of-punctuation index
+      // and each emitted word's end index in the original substring.
+      var sentenceEntries:
+        [(words: [(word: String, end: String.Index)], endWithPunctuation: String.Index)] = []
+      var cursor = beforeSlice.startIndex
+      let breaks = beforeSlice.matches(of: sentenceBreak)
+      for sep in breaks {
+        let segment = beforeSlice[cursor..<sep.range.lowerBound]
+        let parsed = wordsWithEndings(in: segment)
+        if !parsed.isEmpty {
+          let punctEnd =
+            beforeSlice[sep.range.lowerBound..<sep.range.upperBound]
+            .firstIndex(where: { !$0.isWhitespace })
+            .map { beforeSlice.index(after: $0) } ?? sep.range.lowerBound
+          sentenceEntries.append((parsed, punctEnd))
+        }
+        cursor = sep.range.upperBound
+      }
+      if cursor < beforeSlice.endIndex {
+        let segment = beforeSlice[cursor..<beforeSlice.endIndex]
+        let parsed = wordsWithEndings(in: segment)
+        if !parsed.isEmpty {
+          sentenceEntries.append((parsed, beforeSlice.endIndex))
+        }
+      }
+
+      let takenEntry = sentenceEntries.popLast()
+      let earlier = sentenceEntries.flatMap(\.words)
+      let taken = takenEntry?.words ?? []
       let head = earlier + taken
       guard kept >= earlier.count, kept <= head.count,
-        answered.prefix(kept) == head.prefix(kept)
-      else { return false }
-      // Cutting part of a sentence must not cut its "not": that would turn it round.
-      return kept == earlier.count
-        || !head.dropFirst(kept).contains { negations.contains($0) || $0.hasSuffix("n't") }
+        answered.prefix(kept).elementsEqual(head.prefix(kept).map(\.word))
+      else { continue }
+
+      let keepsNegationFree =
+        kept == earlier.count
+        || !head.dropFirst(kept).contains {
+          negations.contains($0.word) || $0.word.hasSuffix("n't")
+        }
+      guard keepsNegationFree else { continue }
+
+      let cutStart: String.Index =
+        if kept == 0 {
+          dictation.startIndex
+        } else if kept == earlier.count {
+          sentenceEntries.last?.endWithPunctuation ?? head[kept - 1].end
+        } else {
+          head[kept - 1].end
+        }
+      return (cutStart, found.range.upperBound)
     }
+    return nil
   }
 
-  /// The words, lowercased, with every number in digits: "three thousand five hundred", "3,500"
-  /// and "3500" read the same, and so do "eight fifty" and "8:50".
-  private static func words(in text: String) -> [String] {
+  /// Tokenizes `segment` into whitespace chunks while folding numbers cleanly across adjacent
+  /// chunks so each normalized word records the original `String.Index` right after the token
+  /// that completed it. Produces the exact same word list as `words(in:)`.
+  private static func wordsWithEndings(
+    in segment: Substring
+  ) -> [(word: String, end: String.Index)] {
+    var result: [(word: String, end: String.Index)] = []
+    var number = Number()
+    var numberEnd: String.Index? = nil
+    var index = segment.startIndex
+
+    while index < segment.endIndex {
+      if segment[index].isWhitespace {
+        index = segment.index(after: index)
+        continue
+      }
+      let start = index
+      while index < segment.endIndex, !segment[index].isWhitespace {
+        index = segment.index(after: index)
+      }
+      let chunk = segment[start..<index]
+      for word in rawTokens(in: String(chunk)) where !ignored.contains(word) {
+        if let value = values[word] ?? Int(word.replacing(#/(\d)(?:st|nd|rd|th)$/#) { $0.1 }) {
+          number.add(value)
+          numberEnd = index
+        } else if let scale = scales[word], !number.isEmpty {
+          number.scale(by: scale)
+          numberEnd = index
+        } else {
+          if let digits = number.take(), let nEnd = numberEnd {
+            result.append((digits, nEnd))
+            numberEnd = nil
+          }
+          result.append((word, index))
+        }
+      }
+    }
+    if let digits = number.take(), let nEnd = numberEnd {
+      result.append((digits, nEnd))
+    }
+    return result
+  }
+
+  /// Splits `text` cleanly into normalized raw tokens (matching `words(in:)`).
+  private static func rawTokens(in text: String) -> [String] {
     var written = text.lowercased().replacingOccurrences(of: "’", with: "'")
     // Signs that change what a number means are words: "-5" is not "5", nor "1/2" "12".
     written = written.replacing(#/(^|[^\p{L}\p{N}])[-−](?=[$£€₹¥]?\.?\p{N})/#) { "\($0.1) minus " }
@@ -63,13 +166,18 @@ public enum SpokenTakeBack {
     for (sign, word) in signs {
       written = written.replacingOccurrences(of: sign, with: " \(word) ")
     }
-    let spoken =
+    return
       written
       .replacing(#/(\d),(\d{3})/#) { "\($0.1)\($0.2)" }
       // "1.50" is one number, not "1" and "50".
       .matches(of: #/\p{N}+\.\p{N}+|[\p{L}\p{M}\p{N}]+(?:'[\p{L}\p{M}\p{N}]+)*/#)
       .map { String($0.output) }
-      .filter { !ignored.contains($0) }
+  }
+
+  /// The words, lowercased, with every number in digits: "three thousand five hundred", "3,500"
+  /// and "3500" read the same, and so do "eight fifty" and "8:50".
+  private static func words(in text: String) -> [String] {
+    let spoken = rawTokens(in: text).filter { !ignored.contains($0) }
     var words: [String] = []
     var number = Number()
     for word in spoken {

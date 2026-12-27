@@ -32,7 +32,7 @@ extension PolishedDictationTests {
     let session = DictationSession(
       microphone: microphone, speech: FakeSpeech(.success("We all met tuesday.")),
       polisher: polisher, onDevice: onDevice, journal: journal)
-    session.deliver = { [weak self] text, _ in
+    session.deliver = { [weak self] text, _, _ in
       self?.typed.append(text)
       return true
     }

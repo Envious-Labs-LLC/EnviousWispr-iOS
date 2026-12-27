@@ -718,4 +718,75 @@ struct TextCleanupTests {
       }
     }
   #endif
+
+  // MARK: - 7. Writing Options PR A Regressions
+
+  @Test("Non-English start-word punctuation keeps external EWSNIP sentinels untouched")
+  func nonEnglishStartWordKeepsProtectedSentinels() {
+    let snip = "EWSNIP00000000000000000000000000000001"
+    let cleanup = TextCleanup(
+      options: TextCleanupOptions(
+        language: "de-DE", removeFillers: true, spokenPunctuation: true, normalizeText: true))
+    let result = cleanup.cleanReportingFinalFullStop(
+      "Hallo Diktiere Punkt \(snip) bis morgen",
+      protectedSentinels: [snip]
+    )
+    #expect(result.text == "Hallo. \(snip) bis morgen")
+    #expect(result.spokenFinalFullStop == false)
+  }
+
+  @Test("normalizeSpokenPunctuationOnlyReportingFinalFullStop reports final spoken period")
+  func normalizeSpokenPunctuationOnlyReportsFinalFullStop() {
+    let cleanup = TextCleanup(
+      options: TextCleanupOptions(
+        language: "en-US",
+        removeFillers: true,
+        spokenPunctuation: true,
+        normalizeText: false,
+        spokenEmoji: false
+      )
+    )
+    let spoken = cleanup.cleanReportingFinalFullStop("hello comma twenty three period")
+    #expect(spoken.text == "hello, twenty three.")
+    #expect(spoken.spokenFinalFullStop == true)
+
+    let natural = cleanup.cleanReportingFinalFullStop("hello comma twenty three.")
+    #expect(natural.text == "hello, twenty three.")
+    #expect(natural.spokenFinalFullStop == false)
+  }
+
+  @Test("All new writing options off + American English matches baseline fixtures byte-for-byte")
+  func allNewOptionsOffMatchesBaselineByteForByte() {
+    let fixtures: [(String, String)] = [
+      ("um hello uhh twenty three period", "hello 23 period"),
+      ("Meet at 7:15 a.m. on Monday.", "Meet at 7:15 a.m. on Monday."),
+      ("Um, thumbs up emoji.", "Thumbs up emoji."),
+      ("She went to the ER last night.", "She went to the ER last night."),
+      ("We left. um, then it rained.", "We left. Then it rained."),
+      ("It costs twenty five dollars and fifty cents.", "It costs $25.50."),
+      ("The grace period expires.", "The grace period expires."),
+      ("visit example dot com slash blog", "visit example.com/blog"),
+      ("It is ten to four in the afternoon.", "It is ten to four in the afternoon."),
+      ("We count five mm.", "We count 5 mm."),
+    ]
+    let off = TextCleanup(
+      options: TextCleanupOptions(
+        language: "en-US",
+        removeFillers: true,
+        spokenPunctuation: false,
+        normalizeText: true,
+        spokenEmoji: false
+      )
+    )
+    let legacy = TextCleanup(options: TextCleanupOptions(language: "en-US"))
+
+    for (heard, expected) in fixtures {
+      let offResult = off.cleanReportingFinalFullStop(heard)
+      let casualBypassed = CasualEnding.removingFinalFullStop(
+        offResult.text, language: "en-US", spokenFinalFullStop: offResult.spokenFinalFullStop)
+      #expect(offResult.text == expected)
+      #expect(offResult.text == legacy.clean(heard))
+      _ = casualBypassed  // Casual mode is off, so offResult.text stays byte-for-byte.
+    }
+  }
 }

@@ -78,6 +78,9 @@ enum OutsideNote: Equatable {
   @ObservationIgnored private var offer: TakeBack? {
     didSet { if !isTakingBack { undoChip = offer == nil ? .hidden : .offered } }
   }
+  /// The period Casual mode left off the previous keyboard dictation in the same field. Held in
+  /// memory only so the next microphone dictation can restore it; cleared on typing or cursor move.
+  @ObservationIgnored private var pendingFullStop: PendingFullStop?
   /// What the strip's first slot shows of it.
   private(set) var undoChip = UndoChip.hidden
   @ObservationIgnored private var isTakingBack = false
@@ -95,8 +98,11 @@ enum OutsideNote: Equatable {
   func appeared(in keyboard: KeyboardViewController) {
     // A recording never carries over from another keyboard, however that one went away.
     if self.keyboard !== keyboard { endRecording() }
-    // Nor does Undo.
-    if watched !== keyboard { forgetOffer() }
+    // Nor does Undo or a pending Casual period.
+    if watched !== keyboard {
+      forgetOffer()
+      forgetPendingFullStop()
+    }
     self.keyboard = keyboard
     guard keyboard.hasFullAccess else { return }
     KeyboardSetup.markDone()
@@ -132,6 +138,7 @@ enum OutsideNote: Equatable {
   func disappeared(_ keyboard: KeyboardViewController) {
     guard watched === keyboard else { return }
     forgetOffer()
+    forgetPendingFullStop()
     watch.disappeared()
     watched = nil
     noteScreen()
@@ -166,6 +173,11 @@ enum OutsideNote: Equatable {
     }
     // The cursor moved, the text changed or another box is open.
     if !isAsking, !isOwnEcho, let offer, !offer.fits(keyboard.reportedReading) { forgetOffer() }
+    if !isAsking, !isOwnEcho, let pending = pendingFullStop,
+      !pending.fits(keyboard.reportedReading)
+    {
+      forgetPendingFullStop()
+    }
     answerWait?.heard(at: .now)
     updateNote()
   }
@@ -193,6 +205,7 @@ enum OutsideNote: Equatable {
     left(keyboard)
     guard watched === keyboard else { return }
     forgetOffer()
+    forgetPendingFullStop()
     appIsActive = false
     // Still up, but over nothing that can be seen.
     KeyboardState.note(.gone)
@@ -315,6 +328,7 @@ enum OutsideNote: Equatable {
     // Asked before the words are typed, which settles their record.
     let locale = locale(ofRecord: words.id)
     session.insertAppWords(words) { text, snippets in
+      forgetPendingFullStop()
       keyboard.withReportedField { keyboard.insert(text, dictatedIn: locale, snippets: snippets) }
       Announcement.wordsInserted.post()
     }
@@ -335,6 +349,10 @@ enum OutsideNote: Equatable {
     offer = nil
   }
 
+  func forgetPendingFullStop() {
+    pendingFullStop = nil
+  }
+
   /// One tap on Undo. The keys stop taking touches until it is over. A tap that cannot be honoured
   /// says so and takes the button away: it never just does nothing.
   func takeBack(in keyboard: KeyboardViewController) {
@@ -344,6 +362,7 @@ enum OutsideNote: Equatable {
     // A keyboard that is not watched has no say in the offer: it may be another keyboard's.
     guard watched === keyboard else { return }
     guard offer != nil else { return refuseUndo() }
+    forgetPendingFullStop()
     touched(keyboard)
     undoWaits = true
     keyboard.hold(true)
@@ -529,6 +548,7 @@ enum OutsideNote: Equatable {
   func insertWaitingText(in keyboard: KeyboardViewController) {
     used(keyboard)
     session?.insertWaitingText { text, snippets in
+      forgetPendingFullStop()
       // Words that waited can be in any language, so their capitals stay.
       keyboard.insert(text, dictatedIn: nil, snippets: snippets)
       // The app's card says where its words are. Words a keyboard made say nothing about those.
@@ -539,8 +559,8 @@ enum OutsideNote: Equatable {
   private func prepareToRecord(in view: UIView) {
     let microphone = WebMicrophone(host: view)
     let session = DictationSession(microphone: microphone, owner: .keyboard, onDevice: eg1)
-    session.deliver = { [weak self] text, snippets in
-      self?.typeIntoField(text, snippets: snippets) ?? false
+    session.deliver = { [weak self] text, snippets, casual in
+      self?.typeIntoField(text, snippets: snippets, casual: casual) ?? false
     }
     session.startedListening = { [weak self] in self?.tapAsItListens() }
     session.hasRoomToRecord = { [weak self] in self?.hasRoomToRecord() ?? true }
@@ -570,8 +590,9 @@ enum OutsideNote: Equatable {
     }
   }
 
-  /// iOS is short of memory: the model goes at once.
+  /// iOS is short of memory: the model and cached cleanup data go at once.
   func memoryWarning() {
+    TextCleanup.rest()
     eg1?.memoryWarning()
   }
 
@@ -604,11 +625,22 @@ enum OutsideNote: Equatable {
   }
 
   /// False when the field the recording began in is gone, or Undo is at work in it.
-  private func typeIntoField(_ text: String, snippets: SnippetPresence) -> Bool {
+  private func typeIntoField(
+    _ text: String, snippets: SnippetPresence, casual: CasualDelivery?
+  ) -> Bool {
     guard !isTakingBack, let keyboard, let field, keyboard.currentDocumentIdentifier == field else {
       return false
     }
-    keyboard.insert(text, dictatedIn: session?.locale, snippets: snippets)
+    let joinMark = pendingFullStop?.joinMark(
+      for: text, in: keyboard.typedReading, snippets: snippets, casualModeOn: casual != nil)
+    forgetPendingFullStop()
+    let typed = keyboard.insert(
+      text, dictatedIn: session?.locale, snippets: snippets, joinMark: joinMark)
+    if let mark = casual?.leftOffMark, let typed {
+      pendingFullStop = PendingFullStop(
+        mark: mark, field: field, before: typed.before, words: typed.words, after: typed.after,
+        separator: typed.separator)
+    }
     return true
   }
 

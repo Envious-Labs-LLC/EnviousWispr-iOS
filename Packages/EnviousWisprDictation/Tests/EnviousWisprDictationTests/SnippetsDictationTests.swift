@@ -187,7 +187,7 @@ private final class SuspendingKeyboardEG1: OnDevicePolishing {
     )
 
     var delivered: [(String, SnippetPresence)] = []
-    session.deliver = { text, snippets in
+    session.deliver = { text, snippets, _ in
       guard deliverImmediately else { return false }
       delivered.append((text, snippets))
       return true
@@ -546,7 +546,7 @@ private final class SuspendingKeyboardEG1: OnDevicePolishing {
       journal: journal
     )
     var delivered: [(String, SnippetPresence)] = []
-    session.deliver = { text, snippets in
+    session.deliver = { text, snippets, _ in
       delivered.append((text, snippets))
       return true
     }
@@ -586,7 +586,7 @@ private final class SuspendingKeyboardEG1: OnDevicePolishing {
       polisher: CapturingCloudPolisher(),
       journal: appJournal
     )
-    appSession.deliver = { _, _ in false }
+    appSession.deliver = { _, _, _ in false }
     appSession.start(locale: Locale(identifier: "en_US"))
     appMic.speak()
     appSession.finish()
@@ -735,7 +735,7 @@ private final class SuspendingKeyboardEG1: OnDevicePolishing {
       journal: DictationJournal(store: DictationStore(rootURL: blockedStoreFile), owner: .keyboard)
     )
     var blockedDelivered: [(String, SnippetPresence)] = []
-    blockedSession.deliver = { text, snippets in
+    blockedSession.deliver = { text, snippets, _ in
       blockedDelivered.append((text, snippets))
       return true
     }
@@ -764,7 +764,7 @@ private final class SuspendingKeyboardEG1: OnDevicePolishing {
       journal: journal
     )
     var delivered: [(String, SnippetPresence)] = []
-    session.deliver = { text, snippets in
+    session.deliver = { text, snippets, _ in
       delivered.append((text, snippets))
       return true
     }

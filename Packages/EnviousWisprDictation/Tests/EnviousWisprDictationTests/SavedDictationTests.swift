@@ -32,7 +32,7 @@ import Testing
       session = DictationSession(
         microphone: microphone, speech: speech, journal: journal,
         pause: { [pause] in try await pause($0) })
-      session.deliver = { [weak self] text, _ in
+      session.deliver = { [weak self] text, _, _ in
         guard let self, hasField else { return false }
         typed.append(text)
         return true

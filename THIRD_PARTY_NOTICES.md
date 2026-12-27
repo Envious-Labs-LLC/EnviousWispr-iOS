@@ -534,7 +534,8 @@ SOFTWARE.
 ## Unicode emoji data
 
 Emoji names, keywords and order (`emoji-index-en.txt`) come from Unicode's `emoji-test.txt` 18.0 and
-CLDR 49, with chat words from Hex.
+CLDR 49, with chat words from Hex. Spoken-emoji phrases (`emoji-dictionary.json`) come from Unicode
+CLDR English annotations (`common/annotations/en.xml`) with Envious Labs chat synonyms.
 
 ```text
 UNICODE LICENSE V3

@@ -40,7 +40,10 @@ import Testing
       CustomWordEntry(word: "Zephyrly"), CustomWordEntry(word: "flex"),
     ]
     let words = await SpeechCleanup { own }.clean(heard, locale: Locale(identifier: "en_US"))
-    #expect(words == Transcript(heard: heard, text: written, tidied: written))
+    #expect(words.heard == heard)
+    #expect(words.text == written)
+    #expect(words.tidied == written)
+    #expect(words.maskedText == written)
   }
 
   @Test(arguments: ["Please send this to Christine.", "Daniel is here.", "March is cold."])
@@ -122,5 +125,35 @@ import Testing
     session.finish()
     microphone.send(.stopped)
     #expect(await eventually { session.phase == .failed(.nothingHeard) })
+  }
+
+  @Test("All new writing options off + en-US produces byte-for-byte baseline output")
+  func allNewOptionsOffMatchesBaselineByteForByte() async {
+    let settings = CleanupSettings(
+      isOn: true, spokenEmoji: false, spokenPunctuation: false, casualMode: false)
+    let off = SpeechCleanup(settings: { settings })
+    let locale = Locale(identifier: "en_US")
+    let baselineCleanup = TextCleanup(
+      options: TextCleanupOptions(
+        language: locale.identifier,
+        removeFillers: true,
+        spokenPunctuation: false,
+        normalizeText: true,
+        spokenEmoji: false))
+    let fixtures: [(String, String)] = [
+      ("I said, um, hello.", "I said, hello."),
+      ("Um, thumbs up emoji.", "Thumbs up emoji."),
+      ("Meet at three thirty pm.", "Meet at 3:30 PM."),
+      ("It costs twenty five dollars.", "It costs $25."),
+      ("The grace period expires.", "The grace period expires."),
+      ("New line.", "New line."),
+    ]
+    for (heard, expected) in fixtures {
+      let offTranscript = await off.clean(heard, locale: locale)
+      let baselineText = baselineCleanup.clean(heard)
+      #expect(offTranscript.text == expected)
+      #expect(offTranscript.text == baselineText)
+      #expect(offTranscript.casual == nil)
+    }
   }
 }

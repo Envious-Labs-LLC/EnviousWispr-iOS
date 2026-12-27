@@ -1,4 +1,5 @@
 import AppIntents
+import EnviousWisprCore
 import EnviousWisprModels
 import SwiftUI
 #if targetEnvironment(simulator) && DEBUG
@@ -24,7 +25,12 @@ import SwiftUI
   var body: some Scene {
     WindowGroup {
       // A download that an earlier run left goes on by itself.
-      AppView().task { await ModelDownload.eg1.open() }
+      AppView().task {
+        _ = try? await Task.detached(priority: .utility) {
+          try SnippetStore(appGroup: appGroup)?.loadOrSeedStarters()
+        }.value
+        await ModelDownload.eg1.open()
+      }
     }
     // iOS runs this when it wakes the app for the download.
     .backgroundTask(

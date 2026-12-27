@@ -2,11 +2,10 @@ import Foundation
 
 /// A dictation that takes words back ("lunch there, never mind, tacos") comes out far shorter when
 /// it is edited right, so the checks on short answers would throw a good one away. This says when a
-/// short answer is that edit, and not one that was cut off or made up.
+/// short answer is that edit and nothing else: the dictation with one stretch cut out, the stretch
+/// that ends at a take-back phrase. So everything said after the phrase is in the answer, to the
+/// end, and nothing in the answer was made up, moved or changed.
 public enum TakeBack {
-  /// Longer dictations keep most of their words when edited, so a short answer is not trusted.
-  private static let longest = 40
-
   private static let values: [String: Int] = [
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
     "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
@@ -16,47 +15,37 @@ public enum TakeBack {
     "eighth": 8, "ninth": 9, "tenth": 10, "eleventh": 11, "twelfth": 12,
   ]
   private static let scales = ["hundred": 100, "thousand": 1_000, "million": 1_000_000]
-  /// Hesitations, which an edit drops.
-  private static let fillers: Set = ["um", "uh", "oh", "no", "wait"]
+  /// Hesitations and articles, which an edit may drop or add.
+  private static let ignored: Set = ["um", "uh", "oh", "a", "an", "the"]
+  private static let negations: Set = ["not", "no", "never", "nothing", "nobody", "without"]
 
   public static func explains(_ answer: String, of dictation: String) -> Bool {
-    // A finished answer ends its sentence. One that was cut off does not.
-    let closers = CharacterSet(charactersIn: "\"'”’)]").union(.whitespacesAndNewlines)
-    guard let end = answer.trimmingCharacters(in: closers).last, ".!?。！？".contains(end),
-      words(in: dictation).count <= longest
-    else { return false }
-    let sentences = dictation.matches(of: #/[^.!?。！？]+(?:[.!?。！？](?!\s|$)[^.!?。！？]*)*/#)
-      .map { String($0.output) }
-    let cue =
-      #/(?i)\b(?:never ?mind|scratch that|no,? wait|wait,? no|make (?:that|it)|forget (?:that|it)|or rather|maybe better|actually|i mean|sorry)\b|[,;] no(?:,? wait)?\b|^no(?:,? wait)?\b/#
-    guard let index = sentences.lastIndex(where: { $0.contains(cue) }),
-      let found = sentences[index].ranges(of: cue).last
-    else { return false }
     let answered = words(in: answer)
-    let answeredSet = Set(answered)
-    // Nothing made up: every word was said, but for an article.
-    let said = Set(words(in: dictation))
-    let articles: Set = ["a", "an", "the"]
-    guard answered.allSatisfy({ said.contains($0) || articles.contains($0) }) else { return false }
-    // A cue that opens its sentence takes back the sentence before it. Every earlier sentence is
-    // something else the person said, and stays.
-    let opens = words(in: String(sentences[index][..<found.lowerBound]))
-      .allSatisfy(fillers.contains)
-    let earlier = sentences.prefix(max(opens ? index - 1 : index, 0))
-    guard earlier.allSatisfy({ words(in: $0).allSatisfy(answeredSet.contains) }) else {
-      return false
-    }
-    // What replaced the words taken back is all still there, in its order: a lost "not" or a
-    // number that changed is not this edit.
-    var after = words(in: String(sentences[index][found.upperBound...]))
-    for sentence in sentences.dropFirst(index + 1) { after += words(in: sentence) }
-    after.removeAll(where: fillers.contains)
-    guard !after.isEmpty else { return false }
-    var rest = answered[...]
-    return after.allSatisfy { word in
-      guard let at = rest.firstIndex(of: word) else { return false }
-      rest = rest[(at + 1)...]
-      return true
+    // Phrases that only take back, then words that do so after a pause: "actually" in the middle
+    // of a clause is ordinary speech.
+    let cue =
+      #/(?i)\b(?:never ?mind|scratch that|no,? wait|wait,? no|make (?:that|it)|forget (?:that|it)|or rather|maybe better)\b|(?:^|[.!?,;:])\s*(?:actually|i mean|sorry)\b|(?:^|[.!?,;:])\s*no(?=[,.])/#
+    return dictation.matches(of: cue).contains { found in
+      let before = String(dictation[..<found.range.lowerBound])
+      let after = words(in: String(dictation[found.range.upperBound...]))
+      let kept = answered.count - after.count
+      guard !after.isEmpty, kept >= 0, Array(answered.suffix(after.count)) == after else {
+        return false
+      }
+      // The cut reaches back no further than the sentence being taken back: every sentence
+      // before it is something else the person said, and stays.
+      var sentences = before.split(separator: #/[.!?。！？](?:\s+|$)/#).map { words(in: String($0)) }
+      // A cue that opens its sentence starts with the mark that ended the one it takes back.
+      sentences.removeAll(where: \.isEmpty)
+      let taken = sentences.popLast() ?? []
+      let earlier = sentences.flatMap { $0 }
+      let head = earlier + taken
+      guard kept >= earlier.count, kept <= head.count,
+        answered.prefix(kept) == head.prefix(kept)
+      else { return false }
+      // Cutting part of a sentence must not cut its "not": that would turn it round.
+      return kept == earlier.count
+        || !head.dropFirst(kept).contains { negations.contains($0) || $0.hasSuffix("n't") }
     }
   }
 
@@ -66,8 +55,10 @@ public enum TakeBack {
     let spoken = text.lowercased()
       .replacingOccurrences(of: "’", with: "'")
       .replacing(#/(\d),(\d{3})/#) { "\($0.1)\($0.2)" }
-      .matches(of: #/[\p{L}\p{M}\p{N}]+(?:'[\p{L}\p{M}\p{N}]+)*/#)
+      // "1.50" is one number, not "1" and "50".
+      .matches(of: #/\p{N}+\.\p{N}+|[\p{L}\p{M}\p{N}]+(?:'[\p{L}\p{M}\p{N}]+)*/#)
       .map { String($0.output) }
+      .filter { !ignored.contains($0) }
     var words: [String] = []
     var number = Number()
     for word in spoken {

@@ -10,8 +10,10 @@ struct TakeBackTests {
     (lunch, "Let's get tacos."),
     ("Let's have lunch at the Italian place. Never mind, let's get tacos.", "Let's get tacos."),
     ("Let's have lunch at the Italian place never mind let's get tacos", "Let's get tacos."),
-    ("We should meet at the library on Monday, actually, at the pool.", "Meet at the pool."),
+    ("We should meet at the library on Monday, actually, at the pool.", "We should meet at the pool."),
+    ("Let's meet on Tuesday at the office by the river. No, Wednesday.", "Let's meet on Wednesday."),
     ("Ask Peter from the front desk to review it, I mean Paula.", "Ask Paula."),
+    ("The ticket at the door costs $150, make that $1.50.", "The ticket at the door costs $1.50."),
     ("Send the whole report to the team on the tenth, no, the twelfth.", "Send the twelfth."),
     (
       "The budget is three thousand, make that three thousand five hundred.",
@@ -61,6 +63,18 @@ struct TakeBackTests {
     (
       "Send a reminder to everyone in the office before lunch, never mind, do not call Ana.",
       "Do call Ana."
+    ),
+    // The "no" that replaced is lost.
+    (
+      "Please tell the customers that they can request a refund anytime, never mind, no refunds are allowed.",
+      "Refunds are allowed."
+    ),
+    // The old price, out of the parts of the new one.
+    ("The price on the draft invoice for the customer is $150, make that $1.50.", "The price is $150."),
+    // Words said later must not stand in for an earlier instruction that is gone.
+    (
+      "Email Sam the invoice. Print the revised receipt and the corrected invoice and leave them on the desk, never mind, email Sam the receipt and email Ana the invoice.",
+      "Email Sam the receipt and email Ana the invoice."
     ),
     // The old amount.
     ("The budget is three thousand, make that three thousand five hundred.", "The budget is 3000."),

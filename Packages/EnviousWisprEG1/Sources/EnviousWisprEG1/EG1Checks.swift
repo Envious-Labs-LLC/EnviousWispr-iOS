@@ -1,7 +1,8 @@
 import EnviousWisprCore
 import Foundation
 
-/// Whether an answer may replace what was dictated. These are the Mac app's checks on EG-1.
+/// Whether an answer may replace what was dictated. These are the Mac app's checks on EG-1,
+/// but for a short answer to words taken back.
 enum EG1Checks {
   /// The answer to type, or nil when the words stay as they were.
   static func checked(_ answer: String, of text: String) -> String? {
@@ -13,7 +14,9 @@ enum EG1Checks {
       .strippingLLMPreamble(dictation: text)
     guard !polished.isEmpty, polished.count <= max(text.count * 3, 200) else { return nil }
     let words = text.split(whereSeparator: \.isWhitespace).count
-    if words >= 10, polished.split(whereSeparator: \.isWhitespace).count < (words * 2 + 4) / 5 {
+    if words >= 10, polished.split(whereSeparator: \.isWhitespace).count < (words * 2 + 4) / 5,
+      !SpokenTakeBack.explains(polished, of: text)
+    {
       return nil
     }
     // A question that comes back as a statement was answered, not edited.

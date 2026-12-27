@@ -12,11 +12,8 @@ final class KeyboardViewController: UIInputViewController {
   var currentDocumentIdentifier: UUID? { keys.currentDocumentIdentifier }
   /// Someone without Full Access tapped the microphone.
   private var explainsFullAccess = false
-  private lazy var height: NSLayoutConstraint = {
-    let height = view.heightAnchor.constraint(equalToConstant: keys.preferredHeight)
-    height.priority = .init(999)
-    return height
-  }()
+  /// What follows the keyboard's preferred height, from `holdToBottom(of:)`.
+  private var heights: [NSLayoutConstraint] = []
 
   /// When its app is closed for good, a keyboard is told nothing before it goes.
   isolated deinit {
@@ -49,15 +46,7 @@ final class KeyboardViewController: UIInputViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    keys.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(keys)
-    NSLayoutConstraint.activate([
-      keys.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      keys.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      keys.topAnchor.constraint(equalTo: view.topAnchor),
-      keys.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-      height,
-    ])
+    heights = keys.holdToBottom(of: view)
     keys.onMicrophoneTap = { [weak self] in self?.microphoneTapped() }
     keys.onMicrophoneHoldEnd = { [weak self] in self?.dictation.session?.finish() }
     keys.onEdit = { [weak self] in self?.typed() }
@@ -297,8 +286,10 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   private func updateHeight() {
-    guard height.constant != keys.preferredHeight else { return }
-    height.constant = keys.preferredHeight
+    let wanted = keys.preferredHeight
+    for height in heights where height.constant != wanted {
+      height.constant = wanted
+    }
   }
 
   @objc private func hostResigned() { dictation.appResigned(self) }

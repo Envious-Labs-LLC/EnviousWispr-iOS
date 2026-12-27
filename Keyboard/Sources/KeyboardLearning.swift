@@ -1,4 +1,5 @@
 import EnviousWisprCore
+import EnviousWisprDictation
 import Observation
 import UIKit
 

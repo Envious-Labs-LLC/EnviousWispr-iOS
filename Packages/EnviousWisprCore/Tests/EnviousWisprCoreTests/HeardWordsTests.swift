@@ -52,3 +52,10 @@ struct HeardWordsTests {
     #expect(dropped("嗯我们明天见", "我们明天见。") == ["嗯"])
   }
 }
+
+extension HeardWordsTests {
+  @Test("Temporary CI proof failure")
+  func ciProofFailure() {
+    #expect(Bool(false), "ci proof failure")
+  }
+}

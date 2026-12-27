@@ -4,6 +4,16 @@ import Foundation
 /// exclamation marks, ellipses, abbreviations, non-English digit ordinals, closing quotes/brackets,
 /// and any final period explicitly spoken via a punctuation command.
 public enum CasualEnding {
+  public struct Result: Sendable, Equatable {
+    public let text: String
+    public let leftOffMark: Character?
+
+    public init(text: String, leftOffMark: Character?) {
+      self.text = text
+      self.leftOffMark = leftOffMark
+    }
+  }
+
   static let fullStops: Set<Character> = [".", "\u{3002}", "\u{0964}"]
 
   private static let dottedAbbreviation = try! NSRegularExpression(
@@ -11,29 +21,39 @@ public enum CasualEnding {
 
   private static let leadingOpeners: Set<Character> = ["(", "[", "\"", "'", "\u{201C}", "\u{2018}"]
 
-  public static func removingFinalFullStop(
-    _ text: String, language: String?, spokenFinalFullStop: Bool
-  ) -> String {
-    guard !spokenFinalFullStop,
+  public static func applying(
+    _ text: String, language: String?, spokenFinalFullStop: Bool, isOn: Bool = true
+  ) -> Result {
+    guard isOn, !spokenFinalFullStop,
       let lastIndex = text.lastIndex(where: { !$0.isWhitespace }),
       fullStops.contains(text[lastIndex])
-    else { return text }
+    else { return Result(text: text, leftOffMark: nil) }
 
     let before = text[..<lastIndex]
     let mark = text[lastIndex]
-    if before.last == "." { return text }
+    if before.last == "." { return Result(text: text, leftOffMark: nil) }
     if mark == "." {
       if let previous = before.last, previous.isNumber,
         LanguageNormalizer.baseCode(language) != "en"
       {
-        return text
+        return Result(text: text, leftOffMark: nil)
       }
-      if isDottedAbbreviation(finalWord(of: text[...lastIndex])) { return text }
+      if isDottedAbbreviation(finalWord(of: text[...lastIndex])) {
+        return Result(text: text, leftOffMark: nil)
+      }
     }
 
     let remaining = String(before) + String(text[text.index(after: lastIndex)...])
-    guard remaining.contains(where: { !$0.isWhitespace }) else { return text }
-    return remaining
+    guard remaining.contains(where: { !$0.isWhitespace }) else {
+      return Result(text: text, leftOffMark: nil)
+    }
+    return Result(text: remaining, leftOffMark: mark)
+  }
+
+  public static func removingFinalFullStop(
+    _ text: String, language: String?, spokenFinalFullStop: Bool
+  ) -> String {
+    applying(text, language: language, spokenFinalFullStop: spokenFinalFullStop).text
   }
 
   private static func finalWord(of text: Substring) -> Substring {
@@ -58,15 +78,5 @@ public struct CasualDelivery: Sendable, Equatable {
 
   public init(leftOffMark: Character?) {
     self.leftOffMark = leftOffMark
-  }
-
-  public static func between(
-    before: String, after: String, casualMode: Bool
-  ) -> CasualDelivery? {
-    guard casualMode else { return nil }
-    if after.count < before.count {
-      return CasualDelivery(leftOffMark: before.last(where: { !$0.isWhitespace }))
-    }
-    return CasualDelivery(leftOffMark: nil)
   }
 }

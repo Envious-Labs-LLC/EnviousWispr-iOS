@@ -38,23 +38,41 @@ public struct SnippetFinalizationResult: Sendable, Equatable {
 
 /// Validates and restores snippet sentinels after cleanup and optional AI polish.
 public enum SnippetFinalizer {
+  public static func acceptsPolished(
+    _ polished: String,
+    deterministicText: String,
+    records: [SnippetExpansionRecord]
+  ) -> Bool {
+    guard !records.isEmpty else { return true }
+    let keptAllInOrder = preservesSentinelsInOrder(
+      polished, records: records, allowMissing: false
+    )
+    if keptAllInOrder { return true }
+    return preservesSentinelsInOrder(polished, records: records, allowMissing: true)
+      && SpokenTakeBack.explains(polished, of: deterministicText)
+  }
+
+  public static func finalize(
+    _ text: String,
+    records: [SnippetExpansionRecord],
+    transformBeforeUnmasking: (String) -> String = { $0 }
+  ) -> (text: String, snippets: SnippetPresence) {
+    guard !records.isEmpty else {
+      return (transformBeforeUnmasking(text), .none)
+    }
+    return substituting(
+      records, into: text, transformBeforeUnmasking: transformBeforeUnmasking
+    )
+  }
+
   public static func resolve(
     deterministicText: String,
     polishedText: String?,
     records: [SnippetExpansionRecord],
     transformBeforeUnmasking: (String) -> String = { $0 }
   ) -> SnippetFinalizationResult {
-    guard !records.isEmpty else {
-      return SnippetFinalizationResult(
-        text: transformBeforeUnmasking(deterministicText),
-        polishedText: polishedText.map(transformBeforeUnmasking),
-        rejectedPolish: false,
-        snippets: .none
-      )
-    }
-
-    let deterministic = substituting(
-      records, into: deterministicText, transformBeforeUnmasking: transformBeforeUnmasking
+    let deterministic = finalize(
+      deterministicText, records: records, transformBeforeUnmasking: transformBeforeUnmasking
     )
     guard let polished = polishedText else {
       return SnippetFinalizationResult(
@@ -65,15 +83,7 @@ public enum SnippetFinalizer {
       )
     }
 
-    let keptAllInOrder = preservesSentinelsInOrder(
-      polished, records: records, allowMissing: false
-    )
-    let allowedTakeBackOmission =
-      !keptAllInOrder
-      && preservesSentinelsInOrder(polished, records: records, allowMissing: true)
-      && SpokenTakeBack.explains(polished, of: deterministicText)
-
-    guard keptAllInOrder || allowedTakeBackOmission else {
+    guard acceptsPolished(polished, deterministicText: deterministicText, records: records) else {
       return SnippetFinalizationResult(
         text: deterministic.text,
         polishedText: nil,
@@ -82,8 +92,8 @@ public enum SnippetFinalizer {
       )
     }
 
-    let substituted = substituting(
-      records, into: polished, transformBeforeUnmasking: transformBeforeUnmasking
+    let substituted = finalize(
+      polished, records: records, transformBeforeUnmasking: transformBeforeUnmasking
     )
     return SnippetFinalizationResult(
       text: deterministic.text,

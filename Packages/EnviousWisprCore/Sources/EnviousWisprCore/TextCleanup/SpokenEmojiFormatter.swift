@@ -2,8 +2,8 @@ import Foundation
 
 /// Deterministic spoken-emoji conversion (`"thumbs up emoji"` -> `"👍"`).
 ///
-/// Loaded lazily on first `"emoji"` / `"emoticon"` trigger match and released by `TextCleanup.rest()`
-/// so idle keyboard memory stays untouched (zero ICU multi-regex heap overhead).
+/// Loaded lazily on first `"emoji"` / `"emoticon"` trigger match inside an autoreleasepool and
+/// released by `TextCleanup.rest()` so idle keyboard memory stays untouched.
 package struct SpokenEmojiFormatter: Sendable {
   package struct Entry: Decodable, Equatable, Sendable {
     package let phrase: String
@@ -17,15 +17,8 @@ package struct SpokenEmojiFormatter: Sendable {
     }
   }
 
-  private struct Surface: Sendable {
-    let text: String
-    let entry: Entry
-  }
-
   private struct DictionaryData: Sendable {
-    let canonical: [String: Surface]
-    let synonyms: [String: Surface]
-    let phonetic: [String: [Surface]]
+    let table: [String: String]
     let longest: Int
   }
 
@@ -40,12 +33,15 @@ package struct SpokenEmojiFormatter: Sendable {
       lock.lock()
       defer { lock.unlock() }
       if let cached { return cached }
-      guard let url = Bundle.module.url(forResource: "emoji-dictionary", withExtension: "json"),
-        let data = try? Data(contentsOf: url),
-        let entries = try? JSONDecoder().decode([Entry].self, from: data),
-        !entries.isEmpty
-      else { return nil }
-      let built = SpokenEmojiFormatter.buildDictionary(from: entries)
+      let built: DictionaryData? = autoreleasepool {
+        guard
+          let url = Bundle.module.url(forResource: "emoji-dictionary", withExtension: "json"),
+          let data = try? Data(contentsOf: url),
+          let entries = try? JSONDecoder().decode([Entry].self, from: data),
+          !entries.isEmpty
+        else { return nil }
+        return SpokenEmojiFormatter.buildDictionary(from: entries)
+      }
       cached = built
       return built
     }
@@ -54,12 +50,9 @@ package struct SpokenEmojiFormatter: Sendable {
   }
 
   private static let triggerPattern = #"\b(?:emoji|emoticon)\b"#
-  private static let tokenPattern = #"[\p{L}\p{N}'-]+"#
-  private static let spaceSeparatorPattern = #"[\s,.!?:—–-]+"#
-  private static let phoneticMaxLevenshtein = 2
-  private static let phoneticMaxLookbackTokens = 4
-  private static let phoneticLookbackUTF16 = 80
-  private static let ambiguityMargin = 0.05
+  private static let tokenPattern = "[\\p{L}\\p{N}]+(?:['\u{2019}-][\\p{L}\\p{N}]+)*"
+  private static let horizontalSeparatorPattern = #"[ \t-]+"#
+  private static let dictionaryPunctuationPattern = "[:.,!()\"]"
 
   /// Literal-discussion nouns after `"emoji"`/`"emoticon"` that suppress glyph conversion.
   private static let discussionNouns: Set<String> = [
@@ -132,80 +125,41 @@ package struct SpokenEmojiFormatter: Sendable {
       let preceding = tokens[windowStart..<tokenCursor].filter {
         $0.result.range.location >= cursor
       }
-      guard !preceding.isEmpty else { continue }
+      guard let lastToken = preceding.last else { continue }
 
-      var chosen: Surface? = nil
+      let lastEnd = lastToken.result.range.location + lastToken.result.range.length
+      let gap = ns.substring(with: NSRange(location: lastEnd, length: trigRange.location - lastEnd))
+      guard Self.isAllowedTriggerGap(gap) else { continue }
+
+      var chosenEmoji: String? = nil
       var chosenStart = trigRange.location
 
-      for pool in [data.canonical, data.synonyms] {
-        let maxSpan = min(data.longest, preceding.count)
-        for size in stride(from: maxSpan, through: 1, by: -1) {
-          let span = preceding.suffix(size)
-          guard let firstToken = span.first else { continue }
-          let start = firstToken.result.range.location
-          let raw = ns.substring(with: NSRange(location: start, length: trigRange.location - start))
-          guard !Self.containsProtectedSentinel(raw, extra: protectedSentinels) else { continue }
-          let normalized = Self.normalizePhrase(raw)
-          if let hit = pool[normalized] {
-            chosen = hit
-            chosenStart = start
-            break
-          }
+      let maxSpan = min(data.longest, preceding.count)
+      for size in stride(from: maxSpan, through: 1, by: -1) {
+        let span = preceding.suffix(size)
+        guard let firstToken = span.first else { continue }
+        let start = firstToken.result.range.location
+        let sentinelWindow = ns.substring(
+          with: NSRange(location: start, length: trigRange.location - start))
+        guard !Self.containsProtectedSentinel(sentinelWindow, extra: protectedSentinels) else {
+          continue
         }
-        if chosen != nil { break }
-      }
-
-      if chosen == nil {
-        let minLocation = max(cursor, trigRange.location - Self.phoneticLookbackUTF16)
-        let tail = Array(
-          preceding.filter { $0.result.range.location >= minLocation }
-            .suffix(Self.phoneticMaxLookbackTokens))
-        for size in stride(from: tail.count, through: 1, by: -1) {
-          let span = tail.suffix(size)
-          guard let firstToken = span.first else { continue }
-          let start = firstToken.result.range.location
-          let raw = ns.substring(with: NSRange(location: start, length: trigRange.location - start))
-          guard !Self.containsProtectedSentinel(raw, extra: protectedSentinels) else { continue }
-
-          let phrase = span.map { $0.whole.lowercased() }.joined(separator: " ")
-          let lettersOnly = String(phrase.filter(\.isLetter))
-          guard !lettersOnly.isEmpty, phrase.count >= 2 else { continue }
-          let code = WordCorrector.soundexCode(lettersOnly)
-          guard let candidates = data.phonetic[code], !candidates.isEmpty else { continue }
-
-          // Group by canonical glyph phrase so synonym surfaces do not compete against themselves.
-          var bestPerPhrase: [String: (surface: Surface, similarity: Double)] = [:]
-          for candidate in candidates {
-            let sim = WordCorrector.levenshteinSimilarity(phrase, candidate.text)
-            let key = candidate.entry.phrase
-            if let existing = bestPerPhrase[key], existing.similarity >= sim { continue }
-            bestPerPhrase[key] = (candidate, sim)
-          }
-
-          let ranked = bestPerPhrase.values.sorted {
-            $0.similarity != $1.similarity
-              ? $0.similarity > $1.similarity
-              : $0.surface.entry.phrase < $1.surface.entry.phrase
-          }
-          guard let best = ranked.first else { continue }
-          let second = ranked.count > 1 ? ranked[1].similarity : 0.0
-          let distance = WordCorrector.levenshteinDistance(phrase, best.surface.text)
-          guard best.similarity - second >= Self.ambiguityMargin,
-            distance <= Self.phoneticMaxLevenshtein
-          else { continue }
-
-          chosen = best.surface
+        let raw = ns.substring(with: NSRange(location: start, length: lastEnd - start))
+        guard !raw.contains("\n"), !raw.contains("\r") else { continue }
+        let normalized = Self.normalizeLookupKey(raw)
+        if let emoji = data.table[normalized] {
+          chosenEmoji = emoji
           chosenStart = start
           break
         }
       }
 
-      guard let selected = chosen else { continue }
+      guard let emoji = chosenEmoji else { continue }
       output += ns.substring(with: NSRange(location: cursor, length: chosenStart - cursor))
       if let prev = output.last, !prev.isWhitespace, !Self.noSpaceAfter.contains(prev) {
         output.append(" ")
       }
-      output += selected.entry.emoji
+      output += emoji
       let triggerEnd = trigRange.location + trigRange.length
       if triggerEnd < length {
         let rest = ns.substring(
@@ -220,6 +174,20 @@ package struct SpokenEmojiFormatter: Sendable {
     if cursor == 0 { return text }
     output += ns.substring(with: NSRange(location: cursor, length: length - cursor))
     return output
+  }
+
+  private static func isAllowedTriggerGap(_ gap: String) -> Bool {
+    guard !gap.isEmpty else { return false }
+    var sawPunct = false
+    for s in gap.unicodeScalars {
+      if s == " " || s == "\t" { continue }
+      if !sawPunct, s == "," || s == "-" || s == "\u{2013}" || s == "\u{2014}" {
+        sawPunct = true
+        continue
+      }
+      return false
+    }
+    return true
   }
 
   private static func containsProtectedSentinel(_ text: String, extra: [String]) -> Bool {
@@ -241,49 +209,51 @@ package struct SpokenEmojiFormatter: Sendable {
     return discussionNouns.contains(match.whole.lowercased())
   }
 
-  private static func normalizePhrase(_ text: String) -> String {
-    reSub(spaceSeparatorPattern, text.lowercased(), caseInsensitive: false) { _ in " " }
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+  private static func normalizeLookupKey(_ text: String) -> String {
+    let standardized = text.lowercased()
+      .replacingOccurrences(of: "\u{2019}", with: "'")
+      .replacingOccurrences(of: "\u{2018}", with: "'")
+      .replacingOccurrences(of: "\u{201C}", with: "\"")
+      .replacingOccurrences(of: "\u{201D}", with: "\"")
+    return reSub(horizontalSeparatorPattern, standardized, caseInsensitive: false) { _ in " " }
+      .trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+  }
+
+  private static func relaxedLookupKey(_ text: String) -> String {
+    let withoutPunct = reSub(
+      dictionaryPunctuationPattern, normalizeLookupKey(text), caseInsensitive: false
+    ) { _ in " " }
+    return normalizeLookupKey(withoutPunct)
   }
 
   private static func buildDictionary(from entries: [Entry]) -> DictionaryData {
-    var canonical: [String: Surface] = [:]
-    var synonyms: [String: Surface] = [:]
-    var phonetic: [String: [Surface]] = [:]
+    var table: [String: String] = [:]
     var longest = 1
 
-    for entry in entries {
-      let phraseNorm = normalizePhrase(entry.phrase)
-      guard !phraseNorm.isEmpty else { continue }
-      let phraseWords = phraseNorm.split(separator: " ").count
-      longest = max(longest, phraseWords)
-      let phraseSurface = Surface(text: phraseNorm, entry: entry)
-      if canonical[phraseNorm] == nil { canonical[phraseNorm] = phraseSurface }
-
-      for syn in entry.synonyms {
-        let synNorm = normalizePhrase(syn)
-        guard !synNorm.isEmpty else { continue }
-        longest = max(longest, synNorm.split(separator: " ").count)
-        let synSurface = Surface(text: synNorm, entry: entry)
-        if synonyms[synNorm] == nil { synonyms[synNorm] = synSurface }
+    func insert(_ raw: String, emoji: String) {
+      let tokenCount = reMatches(tokenPattern, raw).count
+      longest = max(longest, tokenCount)
+      let exactKey = normalizeLookupKey(raw)
+      if !exactKey.isEmpty, table[exactKey] == nil {
+        table[exactKey] = emoji
       }
-
-      for rawSurface in [entry.phrase] + entry.synonyms {
-        let lower = rawSurface.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !lower.isEmpty else { continue }
-        var forms = [lower]
-        forms.append(contentsOf: lower.split(separator: " ").map(String.init))
-        for form in forms {
-          let letters = String(form.filter(\.isLetter))
-          guard !letters.isEmpty else { continue }
-          let code = WordCorrector.soundexCode(letters)
-          phonetic[code, default: []].append(Surface(text: form, entry: entry))
-        }
+      let relaxedKey = relaxedLookupKey(raw)
+      if !relaxedKey.isEmpty, relaxedKey != exactKey, table[relaxedKey] == nil {
+        table[relaxedKey] = emoji
       }
     }
 
-    return DictionaryData(
-      canonical: canonical, synonyms: synonyms, phonetic: phonetic, longest: longest
-    )
+    // Insert all canonical names before synonyms so canonical wins on equal-span collisions while
+    // longest-to-shortest span scanning still lets multi-word synonyms beat shorter canonicals.
+    for entry in entries {
+      insert(entry.phrase, emoji: entry.emoji)
+    }
+    for entry in entries {
+      for syn in entry.synonyms {
+        insert(syn, emoji: entry.emoji)
+      }
+    }
+
+    return DictionaryData(table: table, longest: longest)
   }
 }

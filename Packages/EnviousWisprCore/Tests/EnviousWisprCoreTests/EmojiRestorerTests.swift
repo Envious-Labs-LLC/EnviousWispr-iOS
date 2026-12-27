@@ -167,5 +167,21 @@ struct EmojiRestorerTests {
     #expect(wholeRestored.text.contains("👍"))
     #expect(wholeRestored.text.contains("🌮"))
     #expect(!wholeRestored.text.contains("🍕"))
+
+    // Retracting a sentence after an earlier standalone emoji sentence preserves that standalone emoji.
+    let standaloneMid = SpokenTakeBack.removingRetractedSpan(
+      from: "Good news! 🎉! Let's order pizza. Actually, let's get tacos tonight.",
+      explainedBy: "Good news! Let's get tacos tonight."
+    )
+    let standaloneMidRestored = restorer.restore(
+      polished: "Good news! Let's get tacos tonight.", prePolish: standaloneMid)
+    #expect(standaloneMidRestored.text.contains("🎉"))
+    #expect(!standaloneMidRestored.text.contains("pizza"))
+
+    let standaloneLeading = SpokenTakeBack.removingRetractedSpan(
+      from: "🎉! Let's order pizza. Actually, let's get tacos tonight.",
+      explainedBy: "Let's get tacos tonight."
+    )
+    #expect(standaloneLeading.contains("🎉"))
   }
 }

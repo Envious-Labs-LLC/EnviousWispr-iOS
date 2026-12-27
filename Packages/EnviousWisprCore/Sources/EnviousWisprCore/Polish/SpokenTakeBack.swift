@@ -60,21 +60,16 @@ public enum SpokenTakeBack {
         continue
       }
 
-      // Split `beforeSlice` into sentences while retaining each sentence's end-of-punctuation index
-      // and each emitted word's end index in the original substring.
-      var sentenceEntries:
-        [(words: [(word: String, end: String.Index)], endWithPunctuation: String.Index)] = []
+      // Split `beforeSlice` into sentences while retaining each sentence's start index in the
+      // original substring and each emitted word's end index.
+      var sentenceEntries: [(start: String.Index, words: [(word: String, end: String.Index)])] = []
       var cursor = beforeSlice.startIndex
       let breaks = beforeSlice.matches(of: sentenceBreak)
       for sep in breaks {
         let segment = beforeSlice[cursor..<sep.range.lowerBound]
         let parsed = wordsWithEndings(in: segment)
         if !parsed.isEmpty {
-          let punctEnd =
-            beforeSlice[sep.range.lowerBound..<sep.range.upperBound]
-            .firstIndex(where: { !$0.isWhitespace })
-            .map { beforeSlice.index(after: $0) } ?? sep.range.lowerBound
-          sentenceEntries.append((parsed, punctEnd))
+          sentenceEntries.append((cursor, parsed))
         }
         cursor = sep.range.upperBound
       }
@@ -82,7 +77,7 @@ public enum SpokenTakeBack {
         let segment = beforeSlice[cursor..<beforeSlice.endIndex]
         let parsed = wordsWithEndings(in: segment)
         if !parsed.isEmpty {
-          sentenceEntries.append((parsed, beforeSlice.endIndex))
+          sentenceEntries.append((cursor, parsed))
         }
       }
 
@@ -102,10 +97,10 @@ public enum SpokenTakeBack {
       guard keepsNegationFree else { continue }
 
       let cutStart: String.Index =
-        if kept == 0 {
+        if kept == earlier.count, let takenStart = takenEntry?.start {
+          takenStart
+        } else if kept == 0 {
           dictation.startIndex
-        } else if kept == earlier.count {
-          sentenceEntries.last?.endWithPunctuation ?? head[kept - 1].end
         } else {
           head[kept - 1].end
         }

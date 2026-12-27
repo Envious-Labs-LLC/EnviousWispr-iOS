@@ -35,25 +35,32 @@ struct SpokenEmojiFormatterTests {
     #expect(formatter.format("Use the wave emoticon symbol") == "Use the wave emoticon symbol")
   }
 
-  @Test("Phonetic fallback converts close mishearings and declines ambiguous/distant candidates")
-  func phoneticFallbackWithAmbiguityAndDistanceGuards() {
-    let custom = SpokenEmojiFormatter(entries: [
-      SpokenEmojiFormatter.Entry(phrase: "sad face", emoji: "😢", synonyms: ["sad"]),
-      SpokenEmojiFormatter.Entry(phrase: "fire", emoji: "🔥", synonyms: []),
-      SpokenEmojiFormatter.Entry(phrase: "smile", emoji: "😊", synonyms: ["grin"]),
-    ])
+  @Test("Longer aliases beat shorter canonicals and sentence breaks stay intact")
+  func longestSpanBeatsCanonicalAndPreservesBoundaries() {
+    let formatter = SpokenEmojiFormatter()
 
-    // "sod" -> Soundex S300 matching synonym "sad" within exact Levenshtein 1.
-    #expect(custom.format("I feel sod emoji") == "I feel 😢")
-    // Far mishearing exceeds exact Levenshtein <= 2 budget.
-    #expect(custom.format("zzzzzz emoji") == "zzzzzz emoji")
+    // Multi-word aliases beat shorter canonical names when longest-span runs first.
+    #expect(formatter.format("rocket ship emoji") == "🚀")
+    #expect(formatter.format("birthday cake emoji") == "🎂")
+    #expect(formatter.format("crescent moon emoji") == "🌙")
+    #expect(formatter.format("glass of milk emoji") == "🥛")
+    #expect(formatter.format("rolling eyes emoji") == "🙄")
+    #expect(formatter.format("starry eyes emoji") == "🤩")
 
-    // Ambiguous Soundex tie (margin < 0.05) declines conversion.
-    let ambiguous = SpokenEmojiFormatter(entries: [
-      SpokenEmojiFormatter.Entry(phrase: "cat", emoji: "🐱"),
-      SpokenEmojiFormatter.Entry(phrase: "cot", emoji: "🛏️"),
-    ])
-    #expect(ambiguous.format("cit emoji") == "cit emoji")
+    // Sentence punctuation and line breaks are never erased between phrase and trigger.
+    #expect(
+      formatter.format("I like pizza. Emoji reactions are fun.")
+        == "I like pizza. Emoji reactions are fun.")
+    #expect(
+      formatter.format("I like pizza!\nEmoji reactions are fun.")
+        == "I like pizza!\nEmoji reactions are fun.")
+    #expect(formatter.format("Wait. Thumbs up emoji") == "Wait. 👍")
+    #expect(formatter.format("Mrs Claus emoji") == "🤶")
+
+    // Ordinary words never trigger false phonetic or short-alias rewrites.
+    #expect(formatter.format("Send a custom emoji") == "Send a custom emoji")
+    #expect(formatter.format("No emoji") == "No emoji")
+    #expect(formatter.format("No, emoji.") == "No, emoji.")
   }
 
   @Test("Spacing around quotes, parentheses, punctuation, and multiple triggers")

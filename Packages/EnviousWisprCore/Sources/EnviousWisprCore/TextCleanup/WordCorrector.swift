@@ -2467,36 +2467,15 @@ package struct WordCorrector: Sendable {
 
   // MARK: - Levenshtein
 
-  static func levenshteinDistance(_ a: String, _ b: String) -> Int {
-    var scratch = LevenshteinScratch()
-    return levenshteinDistance(Array(a), Array(b), scratch: &scratch)
-  }
-
-  static func levenshteinSimilarity(_ a: String, _ b: String) -> Double {
-    let charsA = Array(a)
-    let charsB = Array(b)
-    var scratch = LevenshteinScratch()
-    return levenshteinSimilarity(charsA, charsB, scratch: &scratch)
-  }
-
-  static func levenshteinSimilarity(
-    _ a: [Character], _ b: [Character], scratch: inout LevenshteinScratch
-  ) -> Double {
-    let maxLen = max(a.count, b.count)
-    if maxLen == 0 { return 1.0 }
-    let dist = levenshteinDistance(a, b, scratch: &scratch)
-    return 1.0 - Double(dist) / Double(maxLen)
-  }
-
   /// Two-row form of the full-grid recurrence: row `i` depends only on row `i - 1`, so the
   /// final distance is the same integer. A non-empty candidate against an empty target still
   /// traps on the inner `1...n` range, exactly as the full grid did.
-  private static func levenshteinDistance(
+  private static func levenshteinSimilarity(
     _ a: [Character], _ b: [Character], scratch: inout LevenshteinScratch
-  ) -> Int {
+  ) -> Double {
     let m = a.count
     let n = b.count
-    if m == 0 { return n }
+    if m == 0 { return n == 0 ? 1.0 : 0.0 }
     // Taken out of the scratch so each row stays uniquely referenced while written.
     var previous = scratch.previous
     var current = scratch.current
@@ -2520,7 +2499,7 @@ package struct WordCorrector: Sendable {
     let dist = previous[n]
     scratch.previous = previous
     scratch.current = current
-    return dist
+    return 1.0 - Double(dist) / Double(max(m, n))
   }
 
   // MARK: - Bigram Dice

@@ -95,17 +95,22 @@ struct CasualEndingTests {
         == "Hallo.")
   }
 
-  @Test("CasualDelivery captures leftOffMark iff Casual mode removed a mark")
-  func casualDeliveryBetween() {
+  @Test("CasualEnding.applying returns updated text and exact leftOffMark iff a period was removed")
+  func casualApplyingOutcome() {
     #expect(
-      CasualDelivery.between(before: "Hi.", after: "Hi", casualMode: true)
-        == CasualDelivery(leftOffMark: "."))
+      CasualEnding.applying("Hi.", language: "en-US", spokenFinalFullStop: false, isOn: true)
+        == CasualEnding.Result(text: "Hi", leftOffMark: "."))
     #expect(
-      CasualDelivery.between(before: "また。", after: "また", casualMode: true)
-        == CasualDelivery(leftOffMark: "。"))
+      CasualEnding.applying("また。", language: "ja-JP", spokenFinalFullStop: false, isOn: true)
+        == CasualEnding.Result(text: "また", leftOffMark: "。"))
     #expect(
-      CasualDelivery.between(before: "Hi?", after: "Hi?", casualMode: true)
-        == CasualDelivery(leftOffMark: nil))
-    #expect(CasualDelivery.between(before: "Hi.", after: "Hi.", casualMode: false) == nil)
+      CasualEnding.applying("Hi?", language: "en-US", spokenFinalFullStop: false, isOn: true)
+        == CasualEnding.Result(text: "Hi?", leftOffMark: nil))
+    #expect(
+      CasualEnding.applying("Hi.", language: "en-US", spokenFinalFullStop: true, isOn: true)
+        == CasualEnding.Result(text: "Hi.", leftOffMark: nil))
+    #expect(
+      CasualEnding.applying("Hi.", language: "en-US", spokenFinalFullStop: false, isOn: false)
+        == CasualEnding.Result(text: "Hi.", leftOffMark: nil))
   }
 }

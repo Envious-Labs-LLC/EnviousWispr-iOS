@@ -258,45 +258,39 @@ struct SnippetExpanderAndFinalizerTests {
     #expect(singleTakenBack.finalText == "Call Maya instead.")
 
     // Case 6b + Casual mode: transformBeforeUnmasking still runs when no sentinels remain.
-    var casualBefore = ""
-    var casualAfter = ""
+    var casualOutcome: CasualEnding.Result?
     let casualTakenBack = SnippetFinalizer.resolve(
       deterministicText: "Send it to \(s1), never mind, call Maya instead.",
       polishedText: "Call Maya instead.",
       records: [rec1]
     ) { input in
-      casualBefore = input
-      casualAfter = CasualEnding.removingFinalFullStop(
-        input, language: "en-US", spokenFinalFullStop: false)
-      return casualAfter
+      let outcome = CasualEnding.applying(
+        input, language: "en-US", spokenFinalFullStop: false, isOn: true)
+      casualOutcome = outcome
+      return outcome.text
     }
     #expect(casualTakenBack.rejectedPolish == false)
     #expect(casualTakenBack.snippets == .none)
     #expect(casualTakenBack.finalText == "Call Maya instead")
-    #expect(
-      CasualDelivery.between(before: casualBefore, after: casualAfter, casualMode: true)
-        == CasualDelivery(leftOffMark: "."))
+    #expect(casualOutcome?.leftOffMark == ".")
 
     // Sentence-ending snippet keeps its own period even in Casual mode and records nil leftOffMark.
     let signatureRec = SnippetExpansionRecord(
       sentinel: s1, expansion: "Best,\nAlex.", suppressFollowingSentenceEnding: true)
-    var sigBefore = ""
-    var sigAfter = ""
+    var sigOutcome: CasualEnding.Result?
     let signatureCasual = SnippetFinalizer.resolve(
       deterministicText: "Hi \(s1).",
       polishedText: nil,
       records: [signatureRec]
     ) { input in
-      sigBefore = input
-      sigAfter = CasualEnding.removingFinalFullStop(
-        input, language: "en-US", spokenFinalFullStop: false)
-      return sigAfter
+      let outcome = CasualEnding.applying(
+        input, language: "en-US", spokenFinalFullStop: false, isOn: true)
+      sigOutcome = outcome
+      return outcome.text
     }
     #expect(signatureCasual.finalText == "Hi Best,\nAlex.")
     #expect(signatureCasual.snippets == SnippetPresence(any: true, atStart: false, atEnd: true))
-    #expect(
-      CasualDelivery.between(before: sigBefore, after: sigAfter, casualMode: true)
-        == CasualDelivery(leftOffMark: nil))
+    #expect(sigOutcome?.leftOffMark == nil)
 
     // Case 6e: first snippet taken back, second kept in order -> accepts omission, expands remaining.
     let firstTakenBack = SnippetFinalizer.resolve(

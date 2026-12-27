@@ -47,38 +47,44 @@ struct Transcript: Sendable, Equatable {
       polishedWithEmoji = result.text
     }
 
-    guard !snippetRecords.isEmpty else {
-      let finalText =
-        casualMode
-        ? CasualEnding.removingFinalFullStop(
-          polishedWithEmoji, language: language, spokenFinalFullStop: spokenFinalFullStop)
-        : polishedWithEmoji
-      let resolvedCasual = CasualDelivery.between(
-        before: polishedWithEmoji, after: finalText, casualMode: casualMode)
-      return (finalText, .none, resolvedCasual, true, result.fallbackReason)
+    guard
+      snippetRecords.isEmpty
+        || SnippetFinalizer.acceptsPolished(
+          polishedWithEmoji, deterministicText: maskedText, records: snippetRecords)
+    else {
+      return (text, snippets, casual, false, .outputRejected)
     }
 
-    var beforeCasual = polishedWithEmoji
-    var afterCasual = polishedWithEmoji
-    let finalized = SnippetFinalizer.resolve(
-      deterministicText: maskedText,
-      polishedText: polishedWithEmoji,
-      records: snippetRecords
-    ) { input in
-      beforeCasual = input
-      guard casualMode else { return input }
-      afterCasual = CasualEnding.removingFinalFullStop(
-        input, language: language, spokenFinalFullStop: spokenFinalFullStop)
-      return afterCasual
-    }
-    if finalized.rejectedPolish {
-      return (finalized.finalText, finalized.snippets, casual, false, .outputRejected)
-    }
-    let resolvedCasual = CasualDelivery.between(
-      before: beforeCasual, after: afterCasual, casualMode: casualMode)
-    return (
-      finalized.finalText, finalized.snippets, resolvedCasual, true, result.fallbackReason
+    let finalized = Self.finalize(
+      polishedWithEmoji,
+      records: snippetRecords,
+      language: language,
+      spokenFinalFullStop: spokenFinalFullStop,
+      casualMode: casualMode
     )
+    return (
+      finalized.text, finalized.snippets, finalized.casual, true, result.fallbackReason
+    )
+  }
+
+  static func finalize(
+    _ candidate: String,
+    records: [SnippetExpansionRecord],
+    language: String,
+    spokenFinalFullStop: Bool,
+    casualMode: Bool
+  ) -> (text: String, snippets: SnippetPresence, casual: CasualDelivery?) {
+    var leftOffMark: Character?
+    let applyCasual: (String) -> String = { input in
+      let outcome = CasualEnding.applying(
+        input, language: language, spokenFinalFullStop: spokenFinalFullStop, isOn: casualMode)
+      leftOffMark = outcome.leftOffMark
+      return outcome.text
+    }
+    let finalized = SnippetFinalizer.finalize(
+      candidate, records: records, transformBeforeUnmasking: applyCasual)
+    let casual = casualMode ? CasualDelivery(leftOffMark: leftOffMark) : nil
+    return (finalized.text, finalized.snippets, casual)
   }
 }
 
@@ -180,50 +186,26 @@ public struct SpeechCleanup: Sendable {
         ).cleanReportingFinalFullStop(input, protectedSentinels: sentinels).text
     }
 
-    var beforeCasual = active.text
-    var afterCasual = active.text
-    let applyCasual: (String) -> String = { candidate in
-      beforeCasual = candidate
-      guard current.casualMode else { return candidate }
-      afterCasual = CasualEnding.removingFinalFullStop(
-        candidate,
-        language: locale.identifier,
-        spokenFinalFullStop: active.spokenFinalFullStop
-      )
-      return afterCasual
-    }
-
-    let finalText: String
-    let resolvedSnippets: SnippetPresence
-    if expansion.didFire {
-      let deterministic = SnippetFinalizer.resolve(
-        deterministicText: active.text,
-        polishedText: nil,
-        records: expansion.records,
-        transformBeforeUnmasking: applyCasual
-      )
-      finalText = deterministic.finalText
-      resolvedSnippets = deterministic.snippets
-    } else {
-      finalText = applyCasual(active.text)
-      resolvedSnippets = .none
-    }
-
-    let casual = CasualDelivery.between(
-      before: beforeCasual, after: afterCasual, casualMode: current.casualMode)
+    let finalized = Transcript.finalize(
+      active.text,
+      records: expansion.records,
+      language: locale.identifier,
+      spokenFinalFullStop: active.spokenFinalFullStop,
+      casualMode: current.casualMode
+    )
 
     return Transcript(
       heard: heard,
-      text: finalText,
+      text: finalized.text,
       tidied: tidied,
       maskedText: active.text,
       snippetRecords: expansion.records,
       skipsPolish: expansion.containsOnlySnippets,
-      snippets: resolvedSnippets,
+      snippets: finalized.snippets,
       language: locale.identifier,
       spokenFinalFullStop: active.spokenFinalFullStop,
       casualMode: current.casualMode,
-      casual: casual
+      casual: finalized.casual
     )
   }
 }

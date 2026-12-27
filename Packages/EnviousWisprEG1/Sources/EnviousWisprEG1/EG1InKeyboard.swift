@@ -79,6 +79,12 @@ public final class EG1InKeyboard: OnDevicePolishing {
     return result
   }
 
+  /// The keyboard is leaving the screen.
+  public func left() {
+    running.withLock { $0 }?.stop()
+    mark.leave()
+  }
+
   /// A memory warning ends the polish and lets go of the model.
   public func memoryWarning() {
     running.withLock { $0 }?.stop()

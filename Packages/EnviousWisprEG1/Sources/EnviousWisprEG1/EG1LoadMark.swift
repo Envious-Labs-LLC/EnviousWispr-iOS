@@ -1,12 +1,17 @@
 import Foundation
 
-/// Written before the keyboard loads the model and taken away after. A mark whose writer is gone
-/// says that iOS closed the keyboard at it. After the second time, EG-1 stays off in the keyboard
-/// for that build of the app.
+/// Written before the keyboard loads the model, and taken away after it or when the keyboard leaves
+/// the screen. A mark another process left behind says that iOS closed that keyboard at it. After the
+/// second time, EG-1 stays off in the keyboard for that build of the app.
+///
+/// Nothing is locked: iOS ends a process it suspends while it holds a lock on a shared file.
 struct EG1LoadMark: Sendable {
   let folder: URL
   let build: String
+  /// Tells this keyboard's own marks from those of one that is gone.
+  var process = Self.thisProcess
 
+  private static let thisProcess = UUID().uuidString
   private static let most = 2
 
   private struct Deaths: Codable {
@@ -14,20 +19,20 @@ struct EG1LoadMark: Sendable {
     var count: Int
   }
 
-  /// Locked for as long as its writer lives and polishes, so a keyboard in another app's process
-  /// cannot take a polish going on for one that died.
   struct Held {
-    fileprivate let file: CInt
-    fileprivate let path: String
+    fileprivate let mark: EG1LoadMark
+    fileprivate let text: String
 
+    /// Only its own: a later polish may have written another.
     func release() {
-      unlink(path)
-      close(file)
+      if mark.written == text { try? FileManager.default.removeItem(at: mark.loading) }
     }
   }
 
-  private var loading: String { folder.appending(path: "loading").path }
+  private var loading: URL { folder.appending(path: "loading") }
   private var deaths: URL { folder.appending(path: "deaths.json") }
+  private var written: String? { try? String(contentsOf: loading, encoding: .utf8) }
+  private var isOurs: Bool { written?.hasPrefix(process + " ") == true }
 
   private var count: Int {
     guard let data = try? Data(contentsOf: deaths),
@@ -43,26 +48,26 @@ struct EG1LoadMark: Sendable {
   }
 
   func settle() {
-    let file = open(loading, O_RDWR)
-    guard file >= 0 else { return }
-    defer { close(file) }
-    guard flock(file, LOCK_EX | LOCK_NB) == 0 else { return }
+    guard FileManager.default.fileExists(atPath: loading.path), !isOurs else { return }
     let new = Deaths(build: build, count: count + 1)
     try? JSONEncoder().encode(new).write(to: deaths, options: .atomic)
-    unlink(loading)
+    try? FileManager.default.removeItem(at: loading)
   }
 
-  /// Nil when the mark cannot be written, or another keyboard is polishing: then there is no
+  /// The keyboard is leaving the screen: whatever iOS does to it now is not for the model.
+  func leave() {
+    if isOurs { try? FileManager.default.removeItem(at: loading) }
+  }
+
+  /// Nil when the mark cannot be written, or a polish of this keyboard holds it: then there is no
   /// polish here.
   func hold() -> Held? {
     settle()
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let file = open(loading, O_RDWR | O_CREAT | O_EXCL, 0o600)
-    guard file >= 0 else { return nil }
-    guard flock(file, LOCK_EX | LOCK_NB) == 0 else {
-      close(file)
+    let text = "\(process) \(UUID().uuidString)"
+    guard (try? Data(text.utf8).write(to: loading, options: .withoutOverwriting)) != nil else {
       return nil
     }
-    return Held(file: file, path: loading)
+    return Held(mark: self, text: text)
   }
 }

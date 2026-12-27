@@ -39,6 +39,17 @@ extension PolishedDictationTests {
     return session
   }
 
+  @Test func wordsThatCannotBeSavedAreNotGivenToAModelHere() async throws {
+    // A file where the store's folder should be: nothing can be saved.
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try Data().write(to: file)
+    journal = DictationJournal(store: DictationStore(rootURL: file), owner: .keyboard)
+    session = session(onDevice: FakeOnDevice())
+    dictate()
+    #expect(await eventually { self.session.phase == .idle })
+    #expect(typed == ["We all met tuesday."])
+  }
+
   @Test(arguments: [("Polished here.", "Polished here."), (nil, "We all met tuesday.")])
   func aChosenModelPolishesAndTheCompanyIsNotAsked(answer: String?, expected: String) async {
     session = session(onDevice: FakeOnDevice(answer: answer))

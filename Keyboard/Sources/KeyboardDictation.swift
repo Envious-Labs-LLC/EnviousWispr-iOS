@@ -457,6 +457,7 @@ enum OutsideNote: Equatable {
     keyboard = nil
     field = nil
     session?.stopPolishingOnThisPhone()
+    eg1?.left()
     session?.finish(atOnce: true)
   }
 

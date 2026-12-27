@@ -51,25 +51,45 @@ struct KeyboardTests {
     #expect(engine.log.withLock { $0 }.isEmpty)
   }
 
-  @Test @MainActor func aSecondDeathTurnsItOffForThatBuild() throws {
+  /// The mark as another keyboard, one that is gone by now, would have written it.
+  private func mark(of process: String = UUID().uuidString) -> EG1LoadMark {
+    EG1LoadMark(folder: folder, build: "7", process: process)
+  }
+
+  @Test @MainActor func aSecondDeathTurnsItOffForThatBuild() {
     let engine = Engine()
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     for deaths in 1...2 {
-      // What a dead keyboard leaves: a mark nobody holds.
-      try Data().write(to: folder.appending(path: "loading"))
+      // A keyboard that is closed at it never takes its mark away.
+      #expect(mark().hold() != nil)
       #expect(keyboard(engine).isChosen == (deaths < 2))
     }
     #expect(!keyboard(engine).isChosen)
     #expect(keyboard(engine, build: "8").isChosen)
   }
 
-  @Test func aPolishGoingOnElsewhereIsNotADeath() throws {
-    let mark = EG1LoadMark(folder: folder, build: "7")
-    let held = try #require(mark.hold())
-    #expect(!mark.isOff)
-    #expect(mark.hold() == nil)
-    held.release()
-    #expect(mark.hold() != nil)
+  @Test func aKeyboardThatLeftTheScreenNeverCountsAsADeath() {
+    for _ in 1...20 {
+      let gone = mark()
+      #expect(gone.hold() != nil)
+      // It leaves in mid polish, and iOS closes it before the polish can end.
+      gone.leave()
+      #expect(!mark().isOff)
+    }
+    #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "deaths.json").path))
+  }
+
+  @Test func aPolishEndingLateLeavesTheNextOnesMark() throws {
+    let own = mark()
+    let first = try #require(own.hold())
+    // Its own mark is not a death, and there is one polish at a time.
+    #expect(!own.isOff)
+    #expect(own.hold() == nil)
+    own.leave()
+    let second = try #require(own.hold())
+    first.release()
+    #expect(own.hold() == nil)
+    second.release()
+    #expect(own.hold() != nil)
   }
 
   @Test(arguments: [(30, 3.2), (150, 4.0), (900, 9.0), (3000, 9.0)])

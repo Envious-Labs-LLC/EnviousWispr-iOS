@@ -15,6 +15,10 @@ public enum TakeBack {
     "eighth": 8, "ninth": 9, "tenth": 10, "eleventh": 11, "twelfth": 12,
   ]
   private static let scales = ["hundred": 100, "thousand": 1_000, "million": 1_000_000]
+  private static let signs = [
+    ("%", "percent"), ("$", "dollarsign"), ("£", "poundsign"), ("€", "eurosign"),
+    ("₹", "rupeesign"), ("¥", "yensign"), ("+", "plus"), ("/", "slash"),
+  ]
   /// Hesitations and articles, which an edit may drop or add.
   private static let ignored: Set = ["um", "uh", "oh", "a", "an", "the"]
   private static let negations: Set = ["not", "no", "never", "nothing", "nobody", "without"]
@@ -52,8 +56,15 @@ public enum TakeBack {
   /// The words, lowercased, with every number in digits: "three thousand five hundred", "3,500"
   /// and "3500" read the same, and so do "eight fifty" and "8:50".
   private static func words(in text: String) -> [String] {
-    let spoken = text.lowercased()
-      .replacingOccurrences(of: "’", with: "'")
+    var written = text.lowercased().replacingOccurrences(of: "’", with: "'")
+    // Signs that change what a number means are words: "-5" is not "5", nor "1/2" "12".
+    written = written.replacing(#/(^|[^\p{L}\p{N}])[-−](?=[$£€₹¥]?\.?\p{N})/#) { "\($0.1) minus " }
+    written = written.replacing(#/(^|[^\p{N}])\.(\p{N})/#) { "\($0.1) 0.\($0.2)" }
+    for (sign, word) in signs {
+      written = written.replacingOccurrences(of: sign, with: " \(word) ")
+    }
+    let spoken =
+      written
       .replacing(#/(\d),(\d{3})/#) { "\($0.1)\($0.2)" }
       // "1.50" is one number, not "1" and "50".
       .matches(of: #/\p{N}+\.\p{N}+|[\p{L}\p{M}\p{N}]+(?:'[\p{L}\p{M}\p{N}]+)*/#)

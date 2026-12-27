@@ -80,6 +80,20 @@ struct TakeBackTests {
       "The price on the draft invoice for the customer is $150, make that $1.50.",
       "The price is $150."
     ),
+    // A sign, a unit or a currency changed or lost.
+    (
+      "Set the freezer by the loading dock to 5 degrees, scratch that, set it to -5 degrees.",
+      "Set it to 5 degrees."
+    ),
+    (
+      "The deposit for the hall is 500 dollars, make that 50% of the total.",
+      "The deposit for the hall is 50 of the total."
+    ),
+    ("The ticket at the door costs $150, make that £150.", "The ticket at the door costs $150."),
+    (
+      "Order the large frames for the front window today, make that 1/2.",
+      "Order the large frames for the front window today 12."
+    ),
     // Words said later must not stand in for an earlier instruction that is gone.
     (
       "Email Sam the invoice. Print the revised receipt and the corrected invoice and leave them on the desk, never mind, email Sam the receipt and email Ana the invoice.",
@@ -95,6 +109,13 @@ struct TakeBackTests {
   ])
   func anythingElseThatIsShortIsNot(dictation: String, answer: String) {
     #expect(!TakeBack.explains(answer, of: dictation))
+  }
+
+  @Test func aSignedNumberKeptAsSaidIsAccepted() {
+    #expect(
+      TakeBack.explains(
+        "Set it to -5 degrees.",
+        of: "Set the freezer to 5 degrees, scratch that, set it to -5 degrees."))
   }
 
   @Test func theCloudCheckKeepsTheEditAndStillRefusesACutOffAnswer() {

@@ -457,11 +457,11 @@ private struct EG1Block: View {
         UIDevice.hasActionButton
           ? String(
             localized:
-              "It polishes what you dictate in the app, or with the Action button, Control Center or Shortcuts, and in the keyboard on iPhones with enough memory. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
+              "It polishes what you dictate in the app, or with the Action button, Control Center or Shortcuts, and in the keyboard on iPhones with room for it. With EG-1, the keyboard's microphone stops using your \(keyInUse) key, and on other iPhones it types tidied words."
           )
           : String(
             localized:
-              "It polishes what you dictate in the app, or with Control Center or Shortcuts, and in the keyboard on iPhones with enough memory. With EG-1, the keyboard's microphone stops using your \(keyInUse) key."
+              "It polishes what you dictate in the app, or with Control Center or Shortcuts, and in the keyboard on iPhones with room for it. With EG-1, the keyboard's microphone stops using your \(keyInUse) key, and on other iPhones it types tidied words."
           ))
     }
   }
@@ -472,7 +472,7 @@ private struct EG1Block: View {
     let installed = ModelDownload.size(download.model.installedBytes)
     return String(
       localized:
-        "\(downloaded) on Wi-Fi, \(installed) on your iPhone. Works everywhere, and in the keyboard's microphone on iPhones with enough memory."
+        "\(downloaded) on Wi-Fi, \(installed) on your iPhone. Works everywhere. The keyboard polishes on iPhones with room for it and types tidied words on the others."
     )
   }
 

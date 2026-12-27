@@ -1,0 +1,862 @@
+#!/usr/bin/env bash
+# scripts/githooks/pre-push: run fast local checks on the exact commits being pushed.
+#
+# Git runs this before every `git push` from any checkout whose `core.hooksPath` points at
+# scripts/githooks. For each branch commit being pushed it makes a detached worktree of THAT
+# commit, so uncommitted and untracked files in the pushing checkout can never skew checks.
+#
+# Checks run on each pushed commit snapshot:
+#   1. scripts/ci/check-hygiene.sh across the pushed commit range (private paths, AI
+#      attribution trailers, literal U+2014/U+2013 in public/GitHub docs).
+#   2. xcrun swift-format lint --strict (using scripts/xcode-env.sh) when Swift files or
+#      .swift-format changed.
+#   3. scripts/test-what-changed.sh when scripts/what-changed.sh or scripts/test-what-changed.sh
+#      changed.
+#   4. scripts/githooks/pre-push --self-test (and install.sh --self-test if changed) when
+#      scripts/githooks/ changed.
+#
+# Verdicts:
+#   FAIL ...................... blocks push
+#   COULD NOT RUN ............. warns and allows push (CI remains authority)
+#   hook fault / interrupted .. blocks push with rollback instructions
+#
+# Usage:
+#   (git) pre-push <remote-name> <remote-url>
+#   pre-push --self-test
+#
+# Rollback: scripts/githooks/install.sh --uninstall
+# Portability: macOS /bin/bash 3.2 and Linux bash 5.
+set -Eeuo pipefail
+
+ZERO_SHA=0000000000000000000000000000000000000000
+ROLLBACK="scripts/githooks/install.sh --uninstall"
+
+REPO=""
+WORK=""
+SNAPSHOTS=()
+CHILD=""
+SNAP_DIR=""
+CLEANUP_ERROR=""
+FETCH_SECONDS=15
+STOP_GRACE=2
+HYGIENE_SECONDS=60
+FORMAT_SECONDS=60
+CHECK_SECONDS=60
+SELFTEST_SECONDS=120
+FAILED_LABEL=""
+MAIN_STATE=""
+MAIN_SHA=""
+PROCESS_TREE_INCOMPLETE=""
+
+tree_pids() {
+  local children rc child
+  if children="$(pgrep -P "$1")"; then rc=0; else rc=$?; fi
+  if [ "$rc" -gt 1 ]; then return 1; fi
+  for child in $children; do
+    tree_pids "$child" || return 1
+  done
+  echo "$1"
+}
+
+stop_tree_bounded() {
+  local pids pid alive start
+  if ! pids="$(tree_pids "$1")"; then
+    PROCESS_TREE_INCOMPLETE="could not list the child processes of $1"
+    pids="$1"
+  fi
+  for pid in $pids; do
+    kill -TERM "$pid" 2> /dev/null || true
+  done
+  start=$SECONDS
+  while :; do
+    alive=""
+    for pid in $pids; do
+      if kill -0 "$pid" 2> /dev/null; then alive="$alive $pid"; fi
+    done
+    if [ -z "$alive" ]; then return 0; fi
+    if [ $((SECONDS - start)) -ge "$2" ]; then break; fi
+    sleep 0.1
+  done
+  for pid in $alive; do
+    kill -KILL "$pid" 2> /dev/null || true
+  done
+  sleep 0.1
+  for pid in $alive; do
+    if kill -0 "$pid" 2> /dev/null; then
+      PROCESS_TREE_INCOMPLETE="could not stop process $pid"
+    fi
+  done
+  return 0
+}
+
+REGISTRATION=""
+ADMIN_ENTRY=""
+read_registration() {
+  local listing common entry gitdir
+  REGISTRATION=""
+  ADMIN_ENTRY=""
+  listing="$(git -C "$REPO" worktree list --porcelain)" || return 1
+  common="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)" || return 1
+  for entry in "$common"/worktrees/*; do
+    [ -f "$entry/gitdir" ] || continue
+    gitdir="$(cat "$entry/gitdir")" || return 1
+    if [ "$gitdir" = "$1/.git" ]; then ADMIN_ENTRY="$entry"; fi
+  done
+  case $'\n'"$listing"$'\n' in
+    (*$'\n'"worktree $1"$'\n'*) REGISTRATION="registered" ;;
+    (*) if [ -n "$ADMIN_ENTRY" ]; then REGISTRATION="registered"; else REGISTRATION="absent"; fi ;;
+  esac
+}
+
+unregister_exact() {
+  read_registration "$1" || return 1
+  if [ -n "$ADMIN_ENTRY" ]; then rm -rf "$ADMIN_ENTRY" || return 1; fi
+  read_registration "$1" || return 1
+  [ "$REGISTRATION" = "absent" ]
+}
+
+remove_snapshot() {
+  local snap="$1"
+  read_registration "$snap" || return 1
+  if [ "$REGISTRATION" = "registered" ]; then
+    if [ -d "$snap" ]; then
+      git -C "$REPO" worktree remove --force "$snap" > /dev/null 2>&1 || true
+    fi
+    read_registration "$snap" || return 1
+    if [ "$REGISTRATION" = "registered" ]; then unregister_exact "$snap" || return 1; fi
+  fi
+  if [ -e "$snap" ]; then rm -rf "$snap" || return 1; fi
+  read_registration "$snap" || return 1
+  [ "$REGISTRATION" = "absent" ] && [ ! -e "$snap" ]
+}
+
+cleanup() {
+  local snap failed=""
+  for snap in ${SNAPSHOTS[@]+"${SNAPSHOTS[@]}"}; do
+    remove_snapshot "$snap" || failed="$failed $snap"
+  done
+  SNAPSHOTS=()
+  if [ -n "$failed" ]; then
+    CLEANUP_ERROR="could not remove snapshot(s):$failed; kept $WORK"
+    WORK=""
+    return 1
+  fi
+  if [ -n "$WORK" ]; then rm -rf "$WORK" || { CLEANUP_ERROR="could not remove $WORK"; WORK=""; return 1; }; fi
+  WORK=""
+  return 0
+}
+
+hook_fault() {
+  trap - ERR INT TERM
+  echo "==> pre-push: BLOCKED (hook fault: $1)" >&2
+  echo "    The gate itself failed, so this push was not judged. Rollback: $ROLLBACK" >&2
+  if ! cleanup; then echo "    Cleanup also failed: $CLEANUP_ERROR" >&2; fi
+  exit 1
+}
+
+on_signal() {
+  trap - ERR INT TERM
+  if [ -n "$CHILD" ]; then
+    stop_tree_bounded "$CHILD" "$STOP_GRACE"
+    if ! kill -0 "$CHILD" 2> /dev/null; then wait "$CHILD" 2> /dev/null || true; fi
+  fi
+  echo "==> pre-push: BLOCKED (interrupted)" >&2
+  if [ -n "$PROCESS_TREE_INCOMPLETE" ]; then echo "    Cleanup incomplete: $PROCESS_TREE_INCOMPLETE" >&2; fi
+  if ! cleanup; then echo "    Cleanup also failed: $CLEANUP_ERROR" >&2; fi
+  exit 130
+}
+
+run_bounded() {
+  local limit="$1" start rc
+  shift
+  "$@" &
+  CHILD=$!
+  start=$SECONDS
+  while kill -0 "$CHILD" 2> /dev/null; do
+    if [ $((SECONDS - start)) -ge "$limit" ]; then
+      stop_tree_bounded "$CHILD" "$STOP_GRACE"
+      if [ -n "$PROCESS_TREE_INCOMPLETE" ]; then
+        echo "==> pre-push: WARNING: $PROCESS_TREE_INCOMPLETE after a deadline" >&2
+      fi
+      if ! kill -0 "$CHILD" 2> /dev/null; then wait "$CHILD" 2> /dev/null || true; fi
+      CHILD=""
+      return 124
+    fi
+    sleep 0.1
+  done
+  if wait "$CHILD"; then rc=0; else rc=$?; fi
+  CHILD=""
+  return "$rc"
+}
+
+fetch_main() {
+  local rc
+  [ -z "$MAIN_STATE" ] || return 0
+  if run_bounded "$FETCH_SECONDS" env GIT_TERMINAL_PROMPT=0 \
+    git -C "$REPO" fetch --quiet --no-tags origin "+refs/heads/main:refs/remotes/origin/main" \
+    > "$WORK/fetch.out" 2>&1; then rc=0; else rc=$?; fi
+  case "$rc" in
+    0) ;;
+    124) MAIN_STATE="git fetch origin main took longer than $FETCH_SECONDS s"; return 0 ;;
+    *) MAIN_STATE="git fetch origin main failed (exit $rc): $(head -c 300 "$WORK/fetch.out" | tr '\n' ' ')"; return 0 ;;
+  esac
+  if MAIN_SHA="$(git -C "$REPO" rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')"; then
+    MAIN_STATE="ok"
+  else
+    MAIN_STATE="git fetch origin main left no refs/remotes/origin/main"
+  fi
+}
+
+CHECK_REPO=""
+CHECK_TREE=""
+CHECK_SHA=""
+CHECK_REMOTE_REF=""
+CHECK_REMOTE_SHA=""
+HYGIENE_BASE=""
+DIFF_BASE=""
+DIFF_KNOWN=0
+CHANGED_FILES=()
+resolve_diff_context() {
+  CHECK_REPO="$REPO"
+  CHECK_TREE="$1"
+  CHECK_SHA="$2"
+  CHECK_REMOTE_REF="$3"
+  CHECK_REMOTE_SHA="$4"
+  HYGIENE_BASE=""
+  DIFF_BASE=""
+  DIFF_KNOWN=0
+  CHANGED_FILES=()
+  fetch_main
+
+  if [ "$CHECK_REMOTE_REF" = "refs/heads/main" ] && [ "$CHECK_REMOTE_SHA" != "$ZERO_SHA" ] \
+    && git -C "$CHECK_REPO" rev-parse --verify --quiet "$CHECK_REMOTE_SHA^{commit}" > /dev/null 2>&1; then
+    HYGIENE_BASE="$CHECK_REMOTE_SHA"
+  elif [ "$MAIN_STATE" = "ok" ] \
+    && git -C "$CHECK_REPO" merge-base "$MAIN_SHA" "$CHECK_SHA" > /dev/null 2>&1; then
+    HYGIENE_BASE="$MAIN_SHA"
+  elif [ -n "$CHECK_REMOTE_SHA" ] && [ "$CHECK_REMOTE_SHA" != "$ZERO_SHA" ] \
+    && git -C "$CHECK_REPO" rev-parse --verify --quiet "$CHECK_REMOTE_SHA^{commit}" > /dev/null 2>&1; then
+    HYGIENE_BASE="$CHECK_REMOTE_SHA"
+  else
+    HYGIENE_BASE="$ZERO_SHA"
+  fi
+
+  if [ "$MAIN_STATE" = "ok" ] \
+    && DIFF_BASE="$(git -C "$CHECK_REPO" merge-base "$MAIN_SHA" "$CHECK_SHA" 2> /dev/null)" \
+    && [ -n "$DIFF_BASE" ]; then
+    DIFF_KNOWN=1
+  elif [ -n "$CHECK_REMOTE_SHA" ] && [ "$CHECK_REMOTE_SHA" != "$ZERO_SHA" ] \
+    && DIFF_BASE="$(git -C "$CHECK_REPO" merge-base "$CHECK_REMOTE_SHA" "$CHECK_SHA" 2> /dev/null)" \
+    && [ -n "$DIFF_BASE" ]; then
+    DIFF_KNOWN=1
+  fi
+
+  if [ "$DIFF_KNOWN" -eq 1 ]; then
+    local f
+    while IFS= read -r -d '' f; do
+      CHANGED_FILES+=("$f")
+    done < <(git -C "$CHECK_TREE" diff --name-only --no-renames -z "$DIFF_BASE" "$CHECK_SHA")
+  fi
+}
+
+check_hygiene() {
+  local runner rc
+  runner="$CHECK_TREE/scripts/ci/check-hygiene.sh"
+  if [ ! -f "$runner" ]; then
+    echo "==> hygiene: COULD NOT RUN (${CHECK_SHA:0:12} has no scripts/ci/check-hygiene.sh; CI will check)" >&2
+    return 3
+  fi
+  if run_bounded "$HYGIENE_SECONDS" "$BASH" "$runner" --tree "$CHECK_TREE" --base "$HYGIENE_BASE" --head "$CHECK_SHA" >&2; then
+    rc=0
+  else
+    rc=$?
+  fi
+  case "$rc" in
+    0) return 0 ;;
+    124) echo "==> hygiene: COULD NOT RUN (took longer than $HYGIENE_SECONDS s; CI will check)" >&2; return 3 ;;
+    1 | 2) FAILED_LABEL="hygiene"; return 1 ;;
+    *) echo "==> hygiene: check-hygiene.sh exited $rc" >&2; return 4 ;;
+  esac
+}
+
+check_swift_format() {
+  local swift_changed=0 format_config_changed=0 f target rc
+  local targets=()
+
+  if [ "$DIFF_KNOWN" -eq 1 ]; then
+    for f in ${CHANGED_FILES[@]+"${CHANGED_FILES[@]}"}; do
+      case "$f" in
+        .swift-format) format_config_changed=1 ;;
+        *.swift) swift_changed=1 ;;
+      esac
+    done
+    if [ "$swift_changed" -eq 0 ] && [ "$format_config_changed" -eq 0 ]; then
+      return 0
+    fi
+  fi
+
+  if [ "$DIFF_KNOWN" -eq 0 ] || [ "$format_config_changed" -eq 1 ]; then
+    for target in App Keyboard Shared Widgets UITests Packages Project.swift Tuist.swift; do
+      if [ -e "$CHECK_TREE/$target" ]; then
+        targets+=("$target")
+      fi
+    done
+    if [ ${#targets[@]} -eq 0 ]; then
+      while IFS= read -r -d '' f; do
+        [ -f "$CHECK_TREE/$f" ] && targets+=("$f")
+      done < <(git -C "$CHECK_TREE" ls-files -z '*.swift')
+    fi
+  else
+    for f in ${CHANGED_FILES[@]+"${CHANGED_FILES[@]}"}; do
+      case "$f" in
+        *.swift)
+          [ -f "$CHECK_TREE/$f" ] && targets+=("$f")
+          ;;
+      esac
+    done
+  fi
+
+  if [ ${#targets[@]} -eq 0 ]; then
+    return 0
+  fi
+
+  if ! command -v xcrun > /dev/null 2>&1; then
+    echo "==> swift-format: COULD NOT RUN (no xcrun on PATH; CI will check)" >&2
+    return 3
+  fi
+
+  # Source scripts/xcode-env.sh inside the check subshell so pinned Xcode selection applies
+  # without killing the hook if this Mac lacks the pinned toolchain.
+  # shellcheck disable=SC2016
+  if run_bounded "$FORMAT_SECONDS" "$BASH" -c '
+    set -euo pipefail
+    tree="$1"; shift
+    cd "$tree"
+    if [ -f scripts/xcode-env.sh ]; then
+      . scripts/xcode-env.sh
+    fi
+    echo "__EW_XCODE_ENV_OK__"
+    xcrun swift-format lint --recursive --strict -- "$@"
+  ' _ "$CHECK_TREE" "${targets[@]}" > "$WORK/swift-format.out" 2>&1; then
+    rc=0
+  else
+    rc=$?
+  fi
+
+  if [ "$rc" -eq 124 ]; then
+    grep -v '^__EW_XCODE_ENV_OK__$' "$WORK/swift-format.out" >&2 || true
+    echo "==> swift-format: COULD NOT RUN (took longer than $FORMAT_SECONDS s; CI will check)" >&2
+    return 3
+  fi
+  if ! grep -qx '__EW_XCODE_ENV_OK__' "$WORK/swift-format.out"; then
+    cat "$WORK/swift-format.out" >&2 || true
+    echo "==> swift-format: COULD NOT RUN (scripts/xcode-env.sh did not pass; CI will check)" >&2
+    return 3
+  fi
+  if grep -q 'unable to find utility "swift-format"' "$WORK/swift-format.out"; then
+    grep -v '^__EW_XCODE_ENV_OK__$' "$WORK/swift-format.out" >&2 || true
+    echo "==> swift-format: COULD NOT RUN (xcrun swift-format unavailable; CI will check)" >&2
+    return 3
+  fi
+  grep -v '^__EW_XCODE_ENV_OK__$' "$WORK/swift-format.out" >&2 || true
+  if [ "$rc" -eq 0 ]; then
+    echo "==> swift-format: PASS (${#targets[@]} target(s))" >&2
+    return 0
+  fi
+  FAILED_LABEL="swift-format"
+  return 1
+}
+
+check_what_changed() {
+  local run_check=0 f rc test_script
+  test_script="$CHECK_TREE/scripts/test-what-changed.sh"
+
+  if [ "$DIFF_KNOWN" -eq 1 ]; then
+    for f in ${CHANGED_FILES[@]+"${CHANGED_FILES[@]}"}; do
+      case "$f" in
+        scripts/what-changed.sh | scripts/test-what-changed.sh) run_check=1 ;;
+      esac
+    done
+    [ "$run_check" -eq 1 ] || return 0
+  else
+    [ -f "$test_script" ] || return 0
+  fi
+
+  if [ ! -f "$test_script" ]; then
+    echo "==> test-what-changed: COULD NOT RUN (${CHECK_SHA:0:12} has no scripts/test-what-changed.sh; CI will check)" >&2
+    return 3
+  fi
+  if run_bounded "$CHECK_SECONDS" "$BASH" "$test_script" >&2; then
+    rc=0
+  else
+    rc=$?
+  fi
+  case "$rc" in
+    0) return 0 ;;
+    124) echo "==> test-what-changed: COULD NOT RUN (took longer than $CHECK_SECONDS s; CI will check)" >&2; return 3 ;;
+    *) FAILED_LABEL="test-what-changed"; return 1 ;;
+  esac
+}
+
+check_githooks() {
+  local run_pre_push=0 run_install=0 f rc
+
+  if [ "$DIFF_KNOWN" -eq 1 ]; then
+    for f in ${CHANGED_FILES[@]+"${CHANGED_FILES[@]}"}; do
+      case "$f" in
+        scripts/githooks/install.sh) run_pre_push=1; run_install=1 ;;
+        scripts/githooks/*) run_pre_push=1 ;;
+      esac
+    done
+    [ "$run_pre_push" -eq 1 ] || return 0
+  else
+    [ -f "$CHECK_TREE/scripts/githooks/pre-push" ] && run_pre_push=1
+    [ -f "$CHECK_TREE/scripts/githooks/install.sh" ] && run_install=1
+  fi
+
+  if [ "$run_install" -eq 1 ] && [ -f "$CHECK_TREE/scripts/githooks/install.sh" ]; then
+    if run_bounded "$SELFTEST_SECONDS" "$BASH" "$CHECK_TREE/scripts/githooks/install.sh" --self-test >&2; then
+      rc=0
+    else
+      rc=$?
+    fi
+    case "$rc" in
+      0) ;;
+      124) echo "==> githooks install --self-test: COULD NOT RUN (timed out; CI will check)" >&2; return 3 ;;
+      *) FAILED_LABEL="githooks install --self-test"; return 1 ;;
+    esac
+  fi
+
+  if [ "$run_pre_push" -eq 1 ] && [ -f "$CHECK_TREE/scripts/githooks/pre-push" ]; then
+    if run_bounded "$SELFTEST_SECONDS" "$BASH" "$CHECK_TREE/scripts/githooks/pre-push" --self-test >&2; then
+      rc=0
+    else
+      rc=$?
+    fi
+    case "$rc" in
+      0) ;;
+      124) echo "==> githooks pre-push --self-test: COULD NOT RUN (timed out; CI will check)" >&2; return 3 ;;
+      *) FAILED_LABEL="githooks pre-push --self-test"; return 1 ;;
+    esac
+  fi
+  return 0
+}
+
+CHECKS="check_hygiene check_swift_format check_what_changed check_githooks"
+
+ensure_snapshot() {
+  local dir="$WORK/$1" snap
+  for snap in ${SNAPSHOTS[@]+"${SNAPSHOTS[@]}"}; do
+    if [ "$snap" = "$dir" ]; then SNAP_DIR="$dir"; return 0; fi
+  done
+  snapshot "$1"
+}
+
+snapshot() {
+  local sha="$1" dir
+  dir="$WORK/$sha"
+  SNAPSHOTS+=("$dir")
+  git -C "$REPO" worktree add --detach --quiet "$dir" "$sha" > /dev/null 2>&1 \
+    || hook_fault "cannot create a snapshot of $sha"
+  [ "$(git -C "$dir" rev-parse HEAD)" = "$sha" ] || hook_fault "snapshot of $sha is at the wrong commit"
+  SNAP_DIR="$dir"
+}
+
+main() {
+  local local_ref local_sha remote_ref remote_sha seen="" sha tree check rc tip
+  local blocked=0 warned=0 checked=0 failed="" key
+
+  command -v pgrep > /dev/null 2>&1 || hook_fault "missing tool: pgrep"
+  git rev-parse --show-toplevel > /dev/null || hook_fault "not inside a git checkout"
+  REPO="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
+  [ -n "$REPO" ] && [ -d "$REPO" ] || hook_fault "cannot resolve the repository's main worktree"
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_PREFIX
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/ew-pre-push.XXXXXX")" || hook_fault "cannot create a temp directory"
+  WORK="$(cd -- "$WORK" && pwd -P)" || hook_fault "cannot resolve the temp directory"
+
+  while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -n "$local_ref" ] || continue
+    if [ "$local_sha" = "$ZERO_SHA" ]; then
+      echo "==> pre-push: skip $remote_ref (deletion)" >&2
+      continue
+    fi
+    case "$remote_ref" in
+      refs/tags/*)
+        echo "==> pre-push: skip $remote_ref (tag)" >&2
+        continue
+        ;;
+    esac
+    if tip="$(git -C "$REPO" rev-parse --verify --quiet "$local_sha^{commit}")" && [ ${#tip} -eq 40 ]; then :; else
+      echo "==> pre-push: BLOCKED ($remote_ref: ${local_sha:0:12} is not a commit this repository can read)" >&2
+      blocked=$((blocked + 1))
+      failed="${failed:+$failed, }unreadable commit for $remote_ref"
+      continue
+    fi
+    ensure_snapshot "$tip"
+    tree="$SNAP_DIR"
+    key="$tip|$remote_ref|$remote_sha"
+    case " $seen " in *" $key "*) continue ;; esac
+    seen="$seen $key"
+
+    echo "==> pre-push: checking ${tip:0:12} ($local_ref -> $remote_ref)" >&2
+    checked=$((checked + 1))
+    resolve_diff_context "$tree" "$tip" "$remote_ref" "$remote_sha"
+    for check in $CHECKS; do
+      FAILED_LABEL=""
+      if "$check"; then
+        rc=0
+      else
+        rc=$?
+      fi
+      case "$rc" in
+        0) ;;
+        1)
+          blocked=$((blocked + 1))
+          [ -n "$FAILED_LABEL" ] || FAILED_LABEL="$check"
+          case ", $failed, " in *", $FAILED_LABEL, "*) ;; *) failed="${failed:+$failed, }$FAILED_LABEL" ;; esac
+          ;;
+        3) warned=$((warned + 1)) ;;
+        *) hook_fault "$check returned $rc for $tip" ;;
+      esac
+    done
+  done
+
+  if ! cleanup; then
+    trap - ERR
+    echo "==> pre-push: WARNING: $CLEANUP_ERROR. This is about the hook's temp copy, not your code; the verdict below stands." >&2
+    echo "    Remove it with: git worktree remove --force <path> for each snapshot inside it, then delete the directory." >&2
+    warned=$((warned + 1))
+  fi
+  if [ "$blocked" -gt 0 ]; then
+    echo "==> pre-push: BLOCKED ($blocked failing check(s) across $checked commit(s): $failed; fix them, or see above)" >&2
+    exit 1
+  fi
+  if [ "$warned" -gt 0 ]; then
+    echo "==> pre-push: OK with $warned warning(s) ($checked commit(s); CI will check what could not run here)" >&2
+  else
+    echo "==> pre-push: OK ($checked commit(s) checked)" >&2
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Self-test: drives real `git push` calls against a temporary bare remote.
+# Runs cleanly on both macOS and Linux (ubuntu-latest).
+# ---------------------------------------------------------------------------
+# shellcheck disable=SC2016
+self_test() {
+  local hook real_hygiene real_xcode_env tmp repo remote fails=0 cases=0 rc sha_good sha_bad pid leftovers_before
+  set +e
+  hook="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
+  real_hygiene="$(cd "$(dirname "$0")/.." && pwd -P)/ci/check-hygiene.sh"
+  real_xcode_env="$(cd "$(dirname "$0")/.." && pwd -P)/xcode-env.sh"
+  leftovers_before="$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'ew-pre-push.*' | wc -l | tr -d ' ')"
+  tmp="$(mktemp -d)" || { echo "self-test: cannot create temporary directory" >&2; exit 2; }
+  tmp="$(cd -- "$tmp" && pwd -P)" || { rm -rf "$tmp"; echo "self-test: cannot resolve temporary directory" >&2; exit 2; }
+  remote="$tmp/remote.git"
+  repo="$tmp/repo"
+  : > "$tmp/global-config"
+  export GIT_CONFIG_GLOBAL="$tmp/global-config" GIT_CONFIG_NOSYSTEM=1
+
+  check() {
+    cases=$((cases + 1))
+    if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: got [$2] want [$3]"; fails=$((fails + 1)); fi
+  }
+  push() { git -C "$repo" push "$@" > "$tmp/push.out" 2>&1; }
+  inject() {
+    awk -v old="$1" -v new="$2" '$0 == old { print new; n++; next } { print } END { exit (n == 1 ? 0 : 1) }' \
+      "$hook" > "$tmp/hooks/pre-push"
+    chmod +x "$tmp/hooks/pre-push"
+  }
+
+  # Deterministic toolchain stubs on PATH so swift-format trigger tests work identically on macOS and Linux CI.
+  mkdir -p "$tmp/bin" "$tmp/hooks"
+  cat > "$tmp/bin/xcodebuild" << 'XCODEBUILD'
+#!/usr/bin/env bash
+echo "Xcode 27.2"
+echo "Build version ${SELFTEST_XCODE_BUILD:-27B52}"
+XCODEBUILD
+  cat > "$tmp/bin/xcrun" << 'XCRUN'
+#!/usr/bin/env bash
+if [ "${1:-}" = "swift-format" ]; then
+  echo "stub xcrun $*" >> "$SELFTEST_TRACE"
+  if [ -e "FORMAT_FAIL" ] || [ "${SELFTEST_FORMAT_FAIL:-0}" = "1" ]; then
+    echo "stub swift-format error" >&2
+    exit 1
+  fi
+  exit 0
+fi
+exit 0
+XCRUN
+  chmod +x "$tmp/bin/xcodebuild" "$tmp/bin/xcrun"
+  export PATH="$tmp/bin:$PATH"
+  export SELFTEST_TRACE="$tmp/trace.log"
+
+  git init --quiet --bare "$remote"
+  git init --quiet -b main "$repo"
+  git -C "$repo" config user.email "self-test@example.invalid"
+  git -C "$repo" config user.name "self-test"
+  mkdir -p "$repo/scripts/ci" "$repo/scripts/githooks" "$repo/App/Sources" "$repo/docs"
+  cp "$real_hygiene" "$repo/scripts/ci/check-hygiene.sh"
+  cp "$real_xcode_env" "$repo/scripts/xcode-env.sh"
+  chmod +x "$repo/scripts/ci/check-hygiene.sh"
+  cat > "$repo/scripts/test-what-changed.sh" << 'TWC'
+#!/usr/bin/env bash
+echo "stub test-what-changed" >> "$SELFTEST_TRACE"
+[ ! -e "$(dirname "$0")/../TWC_FAIL" ]
+TWC
+  cat > "$repo/scripts/what-changed.sh" << 'WC'
+#!/usr/bin/env bash
+echo "shared=false"
+WC
+  cat > "$repo/scripts/githooks/pre-push" << 'GHSTUB'
+#!/usr/bin/env bash
+echo "stub githooks-pre-push $*" >> "$SELFTEST_TRACE"
+[ ! -e "$(dirname "$0")/../../HOOK_STUB_FAIL" ]
+GHSTUB
+  cat > "$repo/scripts/githooks/install.sh" << 'INSTSTUB'
+#!/usr/bin/env bash
+echo "stub githooks-install $*" >> "$SELFTEST_TRACE"
+[ ! -e "$(dirname "$0")/../../INSTALL_STUB_FAIL" ]
+INSTSTUB
+  chmod +x "$repo/scripts/test-what-changed.sh" "$repo/scripts/what-changed.sh" \
+    "$repo/scripts/githooks/pre-push" "$repo/scripts/githooks/install.sh"
+
+  printf '{"indentation":{"spaces":2}}\n' > "$repo/.swift-format"
+  printf '# Clean README\n' > "$repo/README.md"
+  printf '# Docs\n' > "$repo/docs/guide.md"
+  printf 'let ok = 1\n' > "$repo/App/Sources/Ok.swift"
+  git -C "$repo" add -A
+  git -C "$repo" commit --quiet -m "Initial clean commit"
+  git -C "$repo" remote add origin "$remote"
+  cp "$hook" "$tmp/hooks/pre-push"
+  chmod +x "$tmp/hooks/pre-push"
+  git -C "$repo" config core.hooksPath "$tmp/hooks"
+
+  # 1. Clean initial push to main passes and skips path-gated swift-format/what-changed/githooks on subsequent docs-only push
+  push -u origin main; rc=$?
+  sha_good="$(git -C "$repo" rev-parse HEAD)"
+  check "clean initial push passes" "$rc" "0"
+
+  : > "$SELFTEST_TRACE"
+  printf 'Updated docs\n' >> "$repo/README.md"
+  git -C "$repo" commit --quiet -am "Clean README update"
+  push origin main; rc=$?
+  sha_good="$(git -C "$repo" rev-parse HEAD)"
+  check "docs-only push passes without invoking swift-format, test-what-changed, or githooks self-test" \
+    "$rc|$(wc -l < "$SELFTEST_TRACE" | tr -d ' ')" "0|0"
+
+  # 2. Attribution violation in first commit of two-commit branch push blocks
+  git -C "$repo" checkout --quiet -b bad-attr main
+  printf 'a\n' > "$repo/docs/a.md"; git -C "$repo" add docs/a.md
+  git -C "$repo" commit --quiet -m "Commit 1" -m "Co-Authored-By: Claude <noreply@anthropic.com>"
+  printf 'b\n' > "$repo/docs/b.md"; git -C "$repo" add docs/b.md
+  git -C "$repo" commit --quiet -m "Commit 2 clean"
+  sha_bad="$(git -C "$repo" rev-parse HEAD)"
+  push origin bad-attr; rc=$?
+  check "two-commit push with AI trailer in first commit blocks" \
+    "$rc|$(grep -c 'BLOCKED (1 failing' "$tmp/push.out")|$(grep -c 'Co-Authored-By: Claude' "$tmp/push.out")" "1|1|1"
+
+  # 3. Em-dash in README committed blocks; dirty uncommitted em-dash does not skew clean branch push
+  git -C "$repo" checkout --quiet -b bad-dash main
+  python3 -c "import pathlib; pathlib.Path(r'$repo/README.md').write_text('bad \u2014 dash\n', encoding='utf-8')"
+  git -C "$repo" commit --quiet -am "Em dash in README"
+  push origin bad-dash; rc=$?
+  check "committed em-dash in README blocks push" "$rc" "1"
+
+  git -C "$repo" checkout --quiet -b dirty-clean main
+  python3 -c "import pathlib; pathlib.Path(r'$repo/README.md').write_text('dirty \u2014 dash\n', encoding='utf-8')"
+  printf 'private\n' > "$repo/CLAUDE.md"
+  push origin dirty-clean; rc=$?
+  check "uncommitted dirty dash and untracked CLAUDE.md do not skew clean commit push" "$rc" "0"
+  rm -f "$repo/CLAUDE.md"
+  git -C "$repo" checkout --quiet -- README.md
+
+  # 4. Non-HEAD branch checked at ITS commit, not working tree HEAD
+  push origin "$sha_bad:refs/heads/bad-nonhead"; rc=$?
+  check "non-HEAD ref is checked at its own commit" "$rc" "1"
+
+  # 5. Deletion and tag skipped; tag pushed to branch checked
+  push origin :dirty-clean; rc=$?
+  check "deletion is skipped and allowed" "$rc|$(grep -c '(deletion)' "$tmp/push.out")" "0|1"
+  git -C "$repo" tag v-bad "$sha_bad"
+  push origin v-bad; rc=$?
+  check "tag push is skipped and allowed" "$rc|$(grep -c '(tag)' "$tmp/push.out")" "0|1"
+  push origin refs/tags/v-bad:refs/heads/from-tag; rc=$?
+  check "tag pushed to a branch is checked and blocked when bad" "$rc|$(grep -c '(tag)' "$tmp/push.out")" "1|0"
+
+  # 6. Swift change runs xcode-env + swift-format on changed file, blocks on failure
+  : > "$SELFTEST_TRACE"
+  git -C "$repo" checkout --quiet -b swift-branch main
+  printf 'let x = 2\n' > "$repo/App/Sources/Ok.swift"
+  git -C "$repo" commit --quiet -am "Edit Swift file"
+  push origin swift-branch; rc=$?
+  check "Swift change invokes xcrun swift-format --strict and passes" \
+    "$rc|$(grep -c 'stub xcrun swift-format lint --recursive --strict -- App/Sources/Ok.swift' "$SELFTEST_TRACE")" "0|1"
+  touch "$repo/FORMAT_FAIL"
+  git -C "$repo" add FORMAT_FAIL; git -C "$repo" commit --quiet -m "Trigger format fail"
+  push origin swift-branch; rc=$?
+  check "swift-format failure blocks push" "$rc|$(grep -c 'BLOCKED .*: swift-format;' "$tmp/push.out")" "1|1"
+  git -C "$repo" checkout --quiet main
+
+  # 7. .swift-format change triggers swift-format across project dirs
+  : > "$SELFTEST_TRACE"
+  git -C "$repo" checkout --quiet -b format-cfg main
+  printf '{"indentation":{"spaces":4}}\n' > "$repo/.swift-format"
+  git -C "$repo" commit --quiet -am "Update .swift-format"
+  push origin format-cfg; rc=$?
+  check ".swift-format change invokes xcrun swift-format on project targets" \
+    "$rc|$(grep -c 'stub xcrun swift-format lint --recursive --strict -- App' "$SELFTEST_TRACE")" "0|1"
+
+  # 8. what-changed change triggers test-what-changed.sh
+  : > "$SELFTEST_TRACE"
+  git -C "$repo" checkout --quiet -b wc-branch main
+  printf '# edit\n' >> "$repo/scripts/what-changed.sh"
+  git -C "$repo" commit --quiet -am "Edit what-changed"
+  push origin wc-branch; rc=$?
+  check "what-changed edit runs scripts/test-what-changed.sh" "$rc|$(grep -c 'stub test-what-changed' "$SELFTEST_TRACE")" "0|1"
+  touch "$repo/TWC_FAIL"; git -C "$repo" add TWC_FAIL; git -C "$repo" commit --quiet -m "Break test-what-changed"
+  push origin wc-branch; rc=$?
+  check "failing test-what-changed blocks push" "$rc|$(grep -c 'test-what-changed' "$tmp/push.out")" "1|1"
+
+  # 9. scripts/githooks/ change runs pre-push --self-test (and install.sh --self-test if install.sh changed)
+  : > "$SELFTEST_TRACE"
+  git -C "$repo" checkout --quiet -b gh-branch main
+  printf '# edit\n' >> "$repo/scripts/githooks/pre-push"
+  git -C "$repo" commit --quiet -am "Edit pre-push"
+  push origin gh-branch; rc=$?
+  check "githooks edit runs pre-push --self-test" "$rc|$(grep -c 'stub githooks-pre-push --self-test' "$SELFTEST_TRACE")" "0|1"
+  printf '# edit\n' >> "$repo/scripts/githooks/install.sh"
+  git -C "$repo" commit --quiet -am "Edit install.sh"
+  : > "$SELFTEST_TRACE"
+  push origin gh-branch; rc=$?
+  check "install.sh edit runs both install.sh --self-test and pre-push --self-test" \
+    "$rc|$(grep -c 'stub githooks-install --self-test' "$SELFTEST_TRACE")|$(grep -c 'stub githooks-pre-push --self-test' "$SELFTEST_TRACE")" "0|1|1"
+  touch "$repo/HOOK_STUB_FAIL"; git -C "$repo" add HOOK_STUB_FAIL; git -C "$repo" commit --quiet -m "Fail hook selftest"
+  push origin gh-branch; rc=$?
+  check "failing githooks self-test blocks push" "$rc" "1"
+
+  # 10. Inherited git env vars cleared before snapshot checks
+  git -C "$repo" checkout --quiet main
+  local out
+  out="$(cd "$repo" && printf 'refs/heads/main %s refs/heads/main %s\n' "$sha_good" "$ZERO_SHA" \
+    | GIT_INDEX_FILE="$tmp/not-an-index" "$BASH" "$hook" origin "$remote" 2>&1)"; rc=$?
+  check "inherited GIT_INDEX_FILE is cleared cleanly" "$rc|$(printf '%s' "$out" | grep -c 'pre-push: OK')" "0|1"
+
+  # 11. Orphan commit missing check-hygiene.sh warns COULD NOT RUN and allows push
+  git -C "$repo" checkout --quiet --orphan bare-branch
+  git -C "$repo" rm --quiet -r --cached . > /dev/null
+  printf 'x\n' > "$repo/only-file"; git -C "$repo" add only-file
+  git -C "$repo" commit --quiet -m "orphan"
+  push origin bare-branch; rc=$?
+  check "missing check-hygiene.sh warns COULD NOT RUN and allows" "$rc|$(grep -c 'COULD NOT RUN' "$tmp/push.out")" "0|1"
+  git -C "$repo" checkout --quiet -f main; git -C "$repo" clean --quiet -fd
+
+  # 12. Hook fault blocks with rollback notice
+  if ! inject '    checked=$((checked + 1))' '    checked=$((checked + 1)); false'; then
+    check "fault injection copy made" "no" "yes"
+  else
+    printf 'f12\n' > "$repo/f12"; git -C "$repo" add f12; git -C "$repo" commit --quiet -m "f12"
+    push origin main; rc=$?
+    check "hook fault blocks push and names rollback" \
+      "$rc|$(grep -c 'hook fault' "$tmp/push.out")|$(grep -c "$ROLLBACK" "$tmp/push.out")" "1|1|1"
+  fi
+  cp "$hook" "$tmp/hooks/pre-push"; chmod +x "$tmp/hooks/pre-push"
+
+  # 13. Interruption stops running check and child, blocks push, leaves no snapshot
+  cat > "$repo/scripts/ci/check-hygiene.sh" << 'SLOWHYG'
+#!/usr/bin/env bash
+sleep 30 &
+echo "$!" > "$SELFTEST_SLOW_PID.child"
+echo "$$" > "$SELFTEST_SLOW_PID"
+wait
+SLOWHYG
+  chmod +x "$repo/scripts/ci/check-hygiene.sh"
+  git -C "$repo" commit --quiet -am "slow hygiene for interrupt"
+  printf 'refs/heads/main %s refs/heads/main %s\n' "$(git -C "$repo" rev-parse HEAD)" "$ZERO_SHA" > "$tmp/stdin"
+  (cd "$repo" && SELFTEST_SLOW_PID="$tmp/slow.pid" exec "$BASH" "$hook" origin "$remote" < "$tmp/stdin" > "$tmp/int.out" 2>&1) &
+  pid=$!
+  local waited=0
+  while [ ! -s "$tmp/slow.pid" ] && [ "$waited" -lt 100 ]; do sleep 0.1; waited=$((waited + 1)); done
+  kill -TERM "$pid" 2> /dev/null
+  if wait "$pid"; then rc=0; else rc=$?; fi
+  local slow slow_child
+  slow="$(cat "$tmp/slow.pid" 2> /dev/null)"
+  slow_child="$(cat "$tmp/slow.pid.child" 2> /dev/null)"
+  sleep 0.2
+  check "interruption exits 130, stops child tree, leaves no snapshot" \
+    "$rc|$(grep -c 'BLOCKED (interrupted)' "$tmp/int.out")|$([ -n "$slow" ] && kill -0 "$slow" 2> /dev/null && echo running || echo stopped)|$([ -n "$slow_child" ] && kill -0 "$slow_child" 2> /dev/null && echo running || echo stopped)|$(git -C "$repo" worktree list --porcelain | grep -c 'ew-pre-push')" \
+    "130|1|stopped|stopped|0"
+  [ -n "$slow" ] && kill "$slow" 2> /dev/null
+  [ -n "$slow_child" ] && kill "$slow_child" 2> /dev/null
+  git -C "$repo" reset --quiet --hard HEAD~1
+
+  # 14. Temp path with spaces passes cleanly and leaves nothing behind
+  mkdir -p "$tmp/with space"
+  TMPDIR="$tmp/with space" push origin main; rc=$?
+  check "temp path with spaces passes cleanly" "$rc|$(find "$tmp/with space" -mindepth 1 | wc -l | tr -d ' ')" "0|0"
+
+  # 15. Cleanup failure warns, preserves verdict, names kept temp dir
+  if ! inject '  local snap="$1"' '  local snap="$1"; return 1'; then
+    check "cleanup failure copy made" "no" "yes"
+  else
+    printf 'f15\n' > "$repo/f15"; git -C "$repo" add f15; git -C "$repo" commit --quiet -m "f15"
+    push origin main; rc=$?
+    local kept
+    kept="$(sed -n 's/.*kept \(.*ew-pre-push\.[A-Za-z0-9]*\).*/\1/p' "$tmp/push.out" | head -1)"
+    check "cleanup failure warns, keeps passing verdict, names kept dir" \
+      "$rc|$(grep -c 'WARNING: could not remove snapshot' "$tmp/push.out")|$([ -n "$kept" ] && [ -d "$kept" ] && echo kept || echo missing)" \
+      "0|1|kept"
+    if [ -n "$kept" ]; then
+      for snap in "$kept"/*; do git -C "$repo" worktree remove --force "$snap" > /dev/null 2>&1; done
+      rm -rf "$kept"
+    fi
+  fi
+  cp "$hook" "$tmp/hooks/pre-push"; chmod +x "$tmp/hooks/pre-push"
+
+  # 16. Fetch timeout stops TERM-ignoring transport cleanly and falls back to full checks
+  cat > "$tmp/bin/git-remote-sleepy" << EOF
+#!/bin/sh
+trap '' TERM
+echo \$\$ > '$tmp/sleepy.pid'
+sleep 30 &
+echo \$! > '$tmp/sleepy.child'
+wait
+EOF
+  chmod +x "$tmp/bin/git-remote-sleepy"
+  git -C "$repo" remote set-url origin "sleepy::x"
+  if ! inject 'FETCH_SECONDS=15' 'FETCH_SECONDS=1'; then
+    check "short fetch timeout copy made" "no" "yes"
+  else
+    : > "$SELFTEST_TRACE"
+    git -C "$repo" push "$remote" main:sleep-test > "$tmp/push.out" 2>&1; rc=$?
+    local sleepy sleepy_child
+    sleepy="$(cat "$tmp/sleepy.pid" 2> /dev/null)"
+    sleepy_child="$(cat "$tmp/sleepy.child" 2> /dev/null)"
+    check "fetch timeout falls back cleanly and stops sleepy transport" \
+      "$rc|$([ -n "$sleepy" ] && kill -0 "$sleepy" 2> /dev/null && echo running || echo stopped)|$([ -n "$sleepy_child" ] && kill -0 "$sleepy_child" 2> /dev/null && echo running || echo stopped)" \
+      "0|stopped|stopped"
+    [ -n "$sleepy" ] && kill -KILL "$sleepy" 2> /dev/null
+    [ -n "$sleepy_child" ] && kill -KILL "$sleepy_child" 2> /dev/null
+  fi
+  cp "$hook" "$tmp/hooks/pre-push"; chmod +x "$tmp/hooks/pre-push"
+  git -C "$repo" remote set-url origin "$remote"
+
+  # 17. Zero leftover snapshots or temp directories
+  check "no snapshot worktree left registered" "$(git -C "$repo" worktree list | grep -c 'ew-pre-push' || true)" "0"
+  check "no hook temp directory left behind" "$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'ew-pre-push.*' | wc -l | tr -d ' ')" "$leftovers_before"
+
+  rm -rf "$tmp"
+  echo "self-test: $cases cases, $fails failure(s)"
+  [ "$fails" -eq 0 ]
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+  self_test
+  exit $?
+fi
+
+HOOK_DEPTH="${BASH_SUBSHELL:-0}"
+# shellcheck disable=SC2154
+trap 'ew_rc=$?; if [ "${BASH_SUBSHELL:-0}" -gt "$HOOK_DEPTH" ]; then exit "$ew_rc"; fi; hook_fault "unexpected error at line $LINENO"' ERR
+trap on_signal INT TERM
+main "$@"

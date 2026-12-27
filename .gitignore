@@ -28,8 +28,6 @@ build/
 *.swp
 *.swo
 *~
-**/__pycache__/
-**/*.pyc
 .venv/
 venv/
 
@@ -69,3 +67,8 @@ logs/*.log
 
 # The on-device polish engine, built by scripts/build-mnn.sh
 Packages/EnviousWisprEG1/Frameworks/
+
+# Python bytecode is never tracked, even below any future path re-inclusion rules.
+# Last match wins, so this stays at the bottom of the file.
+**/__pycache__/
+**/*.pyc

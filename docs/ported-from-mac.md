@@ -48,7 +48,7 @@ All source commit SHAs below were read from `/Users/m4pro_sv/Developer/EnviousLa
 
 ## Intentionally Excluded from iPhone V1 `EnviousWisprCore` (`PR B`)
 
-To keep `EnviousWisprCore` zero-dependency, `UIKit`-free, and well under the iOS keyboard extension memory ceiling (`<= 35 MB` idle, `<= 55 MB` peak):
+To keep `EnviousWisprCore` zero-dependency, `UIKit`-free, and well within our internal non-EG-1 keyboard extension footprint target (`<= 35 MB` idle, `<= 55 MB` peak, while dynamic per-device OS headroom is checked at runtime via `os_proc_available_memory()`):
 
 - **PhoneNumberKit and locale grammar packs:** `InverseTextNormalizer+Language.swift`, `LanguagePhoneMetadata.swift`, `LanguagePhonePrefixPass.swift`, `LanguagePhonePrefixRules.swift`, `LanguageClockIdiomPass.swift`, `LanguageNumber*.swift`, `LanguageOrdinalPass.swift`, `LanguageRuleSet.swift`, `LanguageRuleRegistry.swift`, `Generated/*.swift`, and the `PhoneNumberKit` package dependency. Non-English normalization uses `InverseTextNormalizer.neutralSubset` plus `SpokenPunctuationRules` start-word punctuation.
 - **Large static resource tables:** `british-spelling.json`, `emoji-dictionary.json`, `Resources/Packs/*.json`, and `given-names.txt`.

@@ -20,6 +20,7 @@ all="shared keys app"
 expect "$all"
 expect "" README.md SECURITY.md LICENSE .gitignore docs/ported-from-mac.md assets/app-icon/AppIcon.svg
 expect "" scripts/archive.sh scripts/test-archive.sh
+expect "" .github/pull_request_template.md .github/CODEOWNERS
 expect "shared" .swift-format
 expect "app" THIRD_PARTY_NOTICES.md
 expect "app" mise.toml
@@ -36,9 +37,11 @@ for package in Core Dictation KeyboardKit; do
 done
 # Anything no line names, the checks' own files included.
 for file in Packages/New/Tests/a.swift scripts/what-changed.sh .github/workflows/ci.yml \
+  scripts/githooks/pre-push scripts/githooks/install.sh scripts/ci/check-hygiene.sh \
   New.swift README.md.swift docsnew/a.md assets; do
   expect "$all" "$file"
 done
+expect "$all" .github/pull_request_template.md .github/workflows/ci.yml
 expect "shared app" README.md App/Sources/RootView.swift docs/README.md
 expect "$all" README.md New.swift
 
@@ -49,7 +52,7 @@ if ! grep -qx 'keys=true' <<<"$(printf 'README.md\nNew.swift' | scripts/what-cha
 fi
 
 # A build that starts to read a file of the first line would slip through unchecked.
-if grep -nE '"(\./)?(docs|assets)/|"(\./)?(README\.md|SECURITY\.md|LICENSE|\.gitignore)"' \
+if grep -nE '"(\./)?(docs|assets)/|"(\./)?(README\.md|SECURITY\.md|LICENSE|\.gitignore)"|"(\./)?\.github/(pull_request_template\.md|CODEOWNERS)"' \
   Project.swift Packages/*/Package.swift; then
   echo "error: a build reads a file that what-changed.sh says no check reads" >&2
   failed=1

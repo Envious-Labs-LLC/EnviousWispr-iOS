@@ -1,0 +1,23 @@
+# EnviousWispr-iOS CODEOWNERS
+#
+# GitHub automatically requests review from listed owners when a pull request
+# modifies matching paths.
+
+* @saurabhav88
+
+# Tuist project manifests
+Project.swift @saurabhav88
+Tuist.swift @saurabhav88
+
+# Core iOS targets and shared modules
+/App/ @saurabhav88
+/Keyboard/ @saurabhav88
+/Widgets/ @saurabhav88
+/Shared/ @saurabhav88
+/Packages/ @saurabhav88
+/UITests/ @saurabhav88
+/Pictures/ @saurabhav88
+
+# Build, test, hook, and CI automation
+/scripts/ @saurabhav88
+/.github/workflows/ @saurabhav88

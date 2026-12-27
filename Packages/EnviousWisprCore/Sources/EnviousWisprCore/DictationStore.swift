@@ -232,7 +232,8 @@ public final class DictationStore: Sendable {
   }
 
   public func saveText(
-    raw: String, final: String, claim: DictationClaim, isOnClipboard: Bool = false
+    raw: String, final: String, claim: DictationClaim, isOnClipboard: Bool = false,
+    snippets: SnippetPresence = .none
   ) throws {
     try mutateRecord(claim: claim) { [self] record in
       switch record.state {
@@ -245,6 +246,7 @@ public final class DictationStore: Sendable {
         record.heartbeatAt = currentNow
         record.updatedAt = currentNow
         record.isOnClipboard = isOnClipboard ? true : nil
+        record.snippets = snippets.any ? snippets : nil
       case .recording, .delivering, .delivered:
         throw DictationStoreError.invalidStateTransition(
           recordID: record.id,
@@ -255,11 +257,14 @@ public final class DictationStore: Sendable {
     }
   }
 
-  public func updateFinalText(_ final: String, claim: DictationClaim) throws {
+  public func updateFinalText(
+    _ final: String, snippets: SnippetPresence? = nil, claim: DictationClaim
+  ) throws {
     try mutateRecord(claim: claim) { [self] record in
       switch record.state {
       case .ready, .delivered:
         record.finalText = final
+        if let snippets { record.snippets = snippets }
         record.updatedAt = now()
       case .recording, .captured, .delivering, .failed:
         throw DictationStoreError.invalidStateTransition(
@@ -295,7 +300,9 @@ public final class DictationStore: Sendable {
     )
   }
 
-  public func finishDelivery(claim: DictationClaim, raw: String, final: String) throws {
+  public func finishDelivery(
+    claim: DictationClaim, raw: String, final: String, snippets: SnippetPresence = .none
+  ) throws {
     try finishDeliveryLocked(
       claim: claim,
       allowedStates: [.captured, .failed, .ready],
@@ -304,6 +311,7 @@ public final class DictationStore: Sendable {
       record.rawText = raw
       record.finalText = final
       record.failureReason = nil
+      record.snippets = snippets.any ? snippets : nil
     }
   }
 

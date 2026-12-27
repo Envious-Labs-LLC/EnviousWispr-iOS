@@ -1,14 +1,38 @@
 import EnviousWisprCore
 import SwiftUI
 
-/// The Dictionary tab: its title and its wall. A switch between kinds of entry would go here.
+/// The Dictionary tab: its title, its wall, and the switch between words and snippets.
 struct DictionaryView: View {
+  private enum EntryKind: String, CaseIterable, Hashable {
+    case words
+    case snippets
+  }
+
+  @State private var entryKind: EntryKind = .words
+
   var body: some View {
-    WordList()
-      .scrollContentBackground(.hidden)
-      .background(Wall())
-      .navigationTitle("Dictionary")
-      .toolbarTitleDisplayMode(.inlineLarge)
+    VStack(spacing: 0) {
+      Picker("Dictionary entries", selection: $entryKind) {
+        Text("Words").tag(EntryKind.words)
+        Text("Snippets").tag(EntryKind.snippets)
+      }
+      .pickerStyle(.segmented)
+      .labelsHidden()
+      .padding(.horizontal, 16)
+      .padding(.top, 8)
+      .padding(.bottom, 4)
+
+      switch entryKind {
+      case .words:
+        WordList()
+      case .snippets:
+        SnippetsList()
+      }
+    }
+    .scrollContentBackground(.hidden)
+    .background(Wall())
+    .navigationTitle("Dictionary")
+    .toolbarTitleDisplayMode(.inlineLarge)
   }
 }
 

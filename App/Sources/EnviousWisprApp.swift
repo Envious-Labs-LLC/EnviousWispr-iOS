@@ -1,4 +1,5 @@
 import AppIntents
+import EnviousWisprCore
 import EnviousWisprModels
 import SwiftUI
 #if targetEnvironment(simulator) && DEBUG
@@ -19,6 +20,9 @@ import SwiftUI
     AppDictation.shared.prepare()
     OnDevicePolish.start()
     AppTabs.setTitleLetters()
+    Task.detached(priority: .utility) {
+      _ = try? SnippetStore(appGroup: appGroup)?.loadOrSeedStarters()
+    }
   }
 
   var body: some Scene {

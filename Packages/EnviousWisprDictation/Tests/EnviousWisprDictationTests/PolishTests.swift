@@ -83,7 +83,7 @@ final class StuckPolisher: TextPolishing {
       microphone: microphone,
       speech: FakeSpeech(.success("We all met tuesday."), .success("Again and again and again.")),
       polisher: polisher, journal: journal, pause: pause)
-    session.deliver = { [weak self] text in
+    session.deliver = { [weak self] text, _ in
       guard let self, hasField else { return false }
       typed.append(text)
       return true
@@ -109,7 +109,7 @@ final class StuckPolisher: TextPolishing {
     session = DictationSession(
       microphone: microphone, speech: FakeSpeech(.success(heard)),
       cleanup: SpeechCleanup(isOn: { false }), polisher: polisher, journal: journal)
-    session.deliver = { [weak self] text in
+    session.deliver = { [weak self] text, _ in
       self?.typed.append(text)
       return true
     }
@@ -189,7 +189,7 @@ final class StuckPolisher: TextPolishing {
     #expect(await eventually { self.session.waitingText == "We all met tuesday." })
     #expect(session.polishProblem == nil, "nothing has been typed yet")
     await session.recover()
-    session.insertWaitingText { typed.append($0) }
+    session.insertWaitingText { text, _ in typed.append(text) }
     #expect(typed == ["We all met tuesday."])
     #expect(session.polishProblem?.reason == .timedOut)
   }
@@ -203,7 +203,7 @@ final class StuckPolisher: TextPolishing {
     polisher.succeed("Again and again.", time: 1)
     #expect(await eventually { self.session.waitingText == "Again and again." })
     await session.recover()
-    session.insertWaitingText { typed.append($0) }
+    session.insertWaitingText { text, _ in typed.append(text) }
     #expect(typed == ["Again and again."])
     #expect(session.polishProblem == nil, "the older words' reason is not said about these")
   }
@@ -246,7 +246,7 @@ final class StuckPolisher: TextPolishing {
     dictate()
     polisher.succeed("Again and again.", time: 1)
     #expect(await eventually { self.session.waitingText == "Again and again." })
-    session.insertWaitingText { typed.append($0) }
+    session.insertWaitingText { text, _ in typed.append(text) }
     #expect(session.polishProblem == nil)
   }
 

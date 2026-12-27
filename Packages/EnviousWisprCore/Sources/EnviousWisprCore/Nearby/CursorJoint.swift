@@ -20,24 +20,28 @@ public enum CursorJoint {
 
   /// `before` is nil where iOS did not report it, and then nothing changes. `spellings` are the
   /// words written the person's way, which keep their capital. `language` is the one dictated,
-  /// as "en"; capitals are only decided for English.
+  /// as "en"; capitals are only decided for English. `keepStart` and `keepEnd` protect the edges
+  /// of a saved snippet from lowercasing, first-word deduplication, and touching-full-stop removal.
   public static func text(
-    _ words: String, before: String?, after: String, spellings: [String], language: String?
+    _ words: String, before: String?, after: String, spellings: [String], language: String?,
+    keepStart: Bool = false, keepEnd: Bool = false
   ) -> String {
     guard let before, let anchor = anchor(of: before), !isInsideWord(before, after) else {
       return words
     }
     var words = words
-    if language == "en", continues(before, anchor: anchor),
-      mayLower(words, before: before, spellings: spellings), let first = words.first
-    {
-      words = first.lowercased() + words.dropFirst()
-    }
-    if let left = completeLastWord(of: before), let shorter = dropping(left, from: words) {
-      words = shorter
+    if !keepStart {
+      if language == "en", continues(before, anchor: anchor),
+        mayLower(words, before: before, spellings: spellings), let first = words.first
+      {
+        words = first.lowercased() + words.dropFirst()
+      }
+      if let left = completeLastWord(of: before), let shorter = dropping(left, from: words) {
+        words = shorter
+      }
     }
     // Only where ours would touch a full stop that is already there.
-    if after.first == ".", words.last == "." { words.removeLast() }
+    if !keepEnd, after.first == ".", words.last == "." { words.removeLast() }
     return words
   }
 

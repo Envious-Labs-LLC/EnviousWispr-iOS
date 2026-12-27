@@ -314,8 +314,8 @@ enum OutsideNote: Equatable {
     else { return }
     // Asked before the words are typed, which settles their record.
     let locale = locale(ofRecord: words.id)
-    session.insertAppWords(words) { text in
-      keyboard.withReportedField { keyboard.insert(text, dictatedIn: locale) }
+    session.insertAppWords(words) { text, snippets in
+      keyboard.withReportedField { keyboard.insert(text, dictatedIn: locale, snippets: snippets) }
       Announcement.wordsInserted.post()
     }
   }
@@ -528,9 +528,9 @@ enum OutsideNote: Equatable {
 
   func insertWaitingText(in keyboard: KeyboardViewController) {
     used(keyboard)
-    session?.insertWaitingText {
+    session?.insertWaitingText { text, snippets in
       // Words that waited can be in any language, so their capitals stay.
-      keyboard.insert($0, dictatedIn: nil)
+      keyboard.insert(text, dictatedIn: nil, snippets: snippets)
       // The app's card says where its words are. Words a keyboard made say nothing about those.
       if session?.offersWordsOfTheApp == true { Announcement.wordsInserted.post() }
     }
@@ -539,7 +539,9 @@ enum OutsideNote: Equatable {
   private func prepareToRecord(in view: UIView) {
     let microphone = WebMicrophone(host: view)
     let session = DictationSession(microphone: microphone, owner: .keyboard, onDevice: eg1)
-    session.deliver = { [weak self] in self?.typeIntoField($0) ?? false }
+    session.deliver = { [weak self] text, snippets in
+      self?.typeIntoField(text, snippets: snippets) ?? false
+    }
     session.startedListening = { [weak self] in self?.tapAsItListens() }
     session.hasRoomToRecord = { [weak self] in self?.hasRoomToRecord() ?? true }
     session.isMicrophoneAllowed = { MicrophonePermission.isAllowed }
@@ -602,11 +604,11 @@ enum OutsideNote: Equatable {
   }
 
   /// False when the field the recording began in is gone, or Undo is at work in it.
-  private func typeIntoField(_ text: String) -> Bool {
+  private func typeIntoField(_ text: String, snippets: SnippetPresence) -> Bool {
     guard !isTakingBack, let keyboard, let field, keyboard.currentDocumentIdentifier == field else {
       return false
     }
-    keyboard.insert(text, dictatedIn: session?.locale)
+    keyboard.insert(text, dictatedIn: session?.locale, snippets: snippets)
     return true
   }
 

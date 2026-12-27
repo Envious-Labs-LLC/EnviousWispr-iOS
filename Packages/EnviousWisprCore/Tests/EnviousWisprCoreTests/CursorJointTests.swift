@@ -7,10 +7,11 @@ import Testing
 struct CursorJointTests {
   private func joint(
     _ words: String, after before: String?, then after: String = "", spellings: [String] = [],
-    language: String? = "en"
+    language: String? = "en", keepStart: Bool = false, keepEnd: Bool = false
   ) -> String {
     CursorJoint.text(
-      words, before: before, after: after, spellings: spellings, language: language)
+      words, before: before, after: after, spellings: spellings, language: language,
+      keepStart: keepStart, keepEnd: keepEnd)
   }
 
   @Test(
@@ -123,5 +124,38 @@ struct CursorJointTests {
     ] {
       #expect(abs(model.keepProbability(left: left, words: words) - expected) < 0.000_01)
     }
+  }
+
+  @Test(
+    "Snippet boundaries stay intact across CursorJoint lowercase, duplicate-word, and full-stop rules"
+  )
+  func snippetEdgesProtected() {
+    // 1. "I will bring " then a snippet starting with a capital keeps its capital.
+    #expect(joint("Milk and bread", after: "I will bring ") == "milk and bread")
+    #expect(joint("Milk and bread", after: "I will bring ", keepStart: true) == "Milk and bread")
+
+    // 2. "send it to the " then a snippet starting with "The" keeps "The".
+    #expect(joint("The Riverdale Team", after: "send it to the ") == "Riverdale Team")
+    #expect(
+      joint("The Riverdale Team", after: "send it to the ", keepStart: true)
+        == "The Riverdale Team")
+
+    // 3. A snippet ending in a full stop in front of an existing one keeps its full stop.
+    #expect(
+      joint("420 Pine Street, Suite 3B.", after: "Meet at ", then: ".")
+        == "420 Pine Street, Suite 3B")
+    #expect(
+      joint("420 Pine Street, Suite 3B.", after: "Meet at ", then: ".", keepEnd: true)
+        == "420 Pine Street, Suite 3B.")
+
+    // 4. Protecting start does not disable end repair, and protecting end does not disable start lowering.
+    #expect(
+      joint(
+        "Milk and bread today.", after: "I will bring ", then: ".", keepStart: true, keepEnd: false)
+        == "Milk and bread today")
+    #expect(
+      joint(
+        "Meet at 420 Pine Street.", after: "We should ", then: ".", keepStart: false, keepEnd: true)
+        == "meet at 420 Pine Street.")
   }
 }

@@ -166,7 +166,9 @@ public actor DictationJournal {
         journal.isDraftKept = true
       } else {
         journal.isDraftKept =
-          (try? journal.store.saveText(raw: draft.heard, final: draft.text, claim: current)) != nil
+          (try? journal.store.saveText(
+            raw: draft.heard, final: draft.text, claim: current,
+            snippets: draft.snippets)) != nil
       }
     }
   }
@@ -190,7 +192,8 @@ public actor DictationJournal {
     kept.claim = current
     do {
       try store.saveText(
-        raw: words.heard, final: words.text, claim: current, isOnClipboard: onClipboard)
+        raw: words.heard, final: words.text, claim: current, isOnClipboard: onClipboard,
+        snippets: words.snippets)
       makeWay(for: current.recordID, nowhereElseToo: !onClipboard)
       kept.isSaved = true
       kept.startedAt = (try? store.record(id: current.recordID))?.createdAt
@@ -230,7 +233,8 @@ public actor DictationJournal {
     let words = Transcript(record)
     return
       (try? store.finishDelivery(
-        claim: DictationClaim(record), raw: words.heard, final: words.text)) != nil
+        claim: DictationClaim(record), raw: words.heard, final: words.text,
+        snippets: words.snippets)) != nil
   }
 
   nonisolated func fail(_ reason: String) {
@@ -382,7 +386,8 @@ public actor DictationJournal {
     inOrder { journal in
       guard let claim = text.claim else { return }
       _ = try? journal.store.finishDelivery(
-        claim: claim, raw: text.words.heard, final: text.words.text)
+        claim: claim, raw: text.words.heard, final: text.words.text,
+        snippets: text.words.snippets)
     }
   }
 
@@ -402,7 +407,9 @@ public actor DictationJournal {
   /// they go.
   private func file(_ words: Transcript, claim: DictationClaim) {
     do {
-      try store.finishDelivery(claim: claim, raw: words.heard, final: words.text)
+      try store.finishDelivery(
+        claim: claim, raw: words.heard, final: words.text,
+        snippets: words.snippets)
     } catch DictationStoreError.invalidStateTransition(_, .delivered, _) {
       // Another process has put them away meanwhile: the history has them.
     } catch {
@@ -434,6 +441,6 @@ extension DictationClaim {
 extension Transcript {
   fileprivate init(_ record: DictationRecord) {
     let text = record.finalText ?? ""
-    self.init(heard: record.rawText ?? text, text: text)
+    self.init(heard: record.rawText ?? text, text: text, snippets: record.snippets ?? .none)
   }
 }

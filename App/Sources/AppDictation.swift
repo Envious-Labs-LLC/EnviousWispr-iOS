@@ -63,8 +63,8 @@ import UniformTypeIdentifiers
     #endif
     session = DictationSession(
       microphone: microphone, owner: .app, onDevice: OnDevicePolish.choice, limits: limits)
-    session.deliver = { [weak self] in
-      self?.take($0)
+    session.deliver = { [weak self] text, _ in
+      self?.take(text)
       // They also wait for the keyboard.
       return false
     }

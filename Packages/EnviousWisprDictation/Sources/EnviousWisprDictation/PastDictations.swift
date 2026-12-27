@@ -19,6 +19,14 @@ import Observation
     public let id: UUID
     public let current: String
     public let new: String
+    public let snippets: SnippetPresence
+
+    public init(id: UUID, current: String, new: String, snippets: SnippetPresence = .none) {
+      self.id = id
+      self.current = current
+      self.new = new
+      self.snippets = snippets
+    }
   }
 
   /// What came of writing a dictation again.
@@ -90,32 +98,40 @@ import Observation
     let locale = Locale(identifier: item.record.language)
     let words = await cleanup.clean(heard, locale: locale)
     var text = words.text
+    var snippets = words.snippets
     let limit = { @Sendable [pause] in try await pause(DictationSession.Limits().polish) }
     let choice: PolishChoice =
-      AIPolish.isLongEnough(words.tidied, locale: locale)
+      words.shouldPolish(locale: locale)
       ? PolishChoice(onDevice, polisher) : .off
     switch choice {
     case .off: break
     case .onDevice(let onDevice):
-      let result = await onDevice.polish(text, locale: locale, orGiveUpAfter: limit)
+      let resolved = words.resolvingPolish(
+        await onDevice.polish(words.textForPolish, locale: locale, orGiveUpAfter: limit))
       // The words stay as they are.
-      guard result.didPolish else {
+      guard resolved.didPolish else {
+        let result = CloudPolishResult(
+          text: resolved.text, didPolish: false, fallbackReason: resolved.fallbackReason)
         return PolishProblem(source: .thisIPhone, result: result).map { .problem(.polish($0)) }
           ?? .same
       }
-      text = result.text
+      text = resolved.text
+      snippets = resolved.snippets
     case .cloud(let polisher, let model):
-      let result = await polisher.polish(
-        text, with: model, locale: locale, orGiveUpAfter: limit)
-      guard result.didPolish else {
-        return result.fallbackReason.map {
+      let resolved = words.resolvingPolish(
+        await polisher.polish(
+          words.textForPolish, with: model, locale: locale, orGiveUpAfter: limit))
+      guard resolved.didPolish else {
+        return resolved.fallbackReason.map {
           .problem(.polish(PolishProblem(provider: model.provider, reason: $0)))
         } ?? .same
       }
-      text = result.text
+      text = resolved.text
+      snippets = resolved.snippets
     }
     guard !text.isEmpty, text != item.displayText else { return .same }
-    return .newVersion(NewVersion(id: item.id, current: item.displayText, new: text))
+    return .newVersion(
+      NewVersion(id: item.id, current: item.displayText, new: text, snippets: snippets))
   }
 
   /// Puts the new words in the place of the ones they were compared with.
@@ -163,7 +179,9 @@ import Observation
         words.text.isEmpty
         ? .speech(.nothingHeard)
         : saving {
-          try history.store.finishDelivery(claim: claim, raw: words.heard, final: words.text)
+          try history.store.finishDelivery(
+            claim: claim, raw: words.heard, final: words.text,
+            snippets: words.snippets)
         }
     } catch {
       problem = .speech(DictationSession.Problem(error))
@@ -183,7 +201,9 @@ import Observation
       let claim = try history.store.claim(id: version.id, owner: history.owner)
       let record = try history.store.record(id: version.id)
       hasChanged = (record?.finalText ?? record?.rawText ?? "") != version.current
-      if !hasChanged { try history.store.updateFinalText(version.new, claim: claim) }
+      if !hasChanged {
+        try history.store.updateFinalText(version.new, snippets: version.snippets, claim: claim)
+      }
     }
     return problem ?? (hasChanged ? .changed : nil)
   }

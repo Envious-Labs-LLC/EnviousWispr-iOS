@@ -284,4 +284,41 @@ struct DictationStoreRegressionTests {
       unlocked = true
     }
   }
+
+  @Test("DictationRecord decodes legacy JSON with snippets nil and round-trips snippets")
+  func dictationRecordSnippetsSerialization() throws {
+    let legacyJSON = """
+      {
+        "schemaVersion": 1,
+        "id": "11111111-2222-3333-4444-555555555555",
+        "createdAt": 800000000,
+        "updatedAt": 800000000,
+        "heartbeatAt": 800000000,
+        "owner": { "kind": "keyboard", "instanceID": "kb-1" },
+        "claimNumber": 1,
+        "state": "delivered",
+        "language": "en_US",
+        "rawText": "hello",
+        "finalText": "Hello.",
+        "audioByteCount": 0
+      }
+      """
+    let decoded = try JSONDecoder().decode(DictationRecord.self, from: Data(legacyJSON.utf8))
+    #expect(decoded.snippets == nil)
+
+    let edge = SnippetPresence(any: true, atStart: true, atEnd: false)
+    try withTemporaryStoreDirectory { rootURL in
+      let store = DictationStore(rootURL: rootURL, staleAfter: 10)
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+      let c1 = try store.begin(owner: owner, language: "en_US")
+      try store.finishCapture(claim: c1)
+      try store.saveText(raw: "r", final: "f", claim: c1, snippets: edge)
+      #expect(try store.record(id: c1.recordID)?.snippets == edge)
+
+      let c2 = try store.begin(owner: owner, language: "en_US")
+      try store.finishCapture(claim: c2)
+      try store.finishDelivery(claim: c2, raw: "r2", final: "f2", snippets: edge)
+      #expect(try store.record(id: c2.recordID)?.snippets == edge)
+    }
+  }
 }

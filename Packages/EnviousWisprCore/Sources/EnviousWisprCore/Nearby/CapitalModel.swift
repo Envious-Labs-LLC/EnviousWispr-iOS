@@ -9,7 +9,7 @@ import Foundation
 /// scale, an unused cut-off and one signed weight for each bucket.
 struct CapitalModel: Sendable {
   static let shared: CapitalModel? = Bundle.module
-    .url(forResource: "capital-model-en", withExtension: "bin")
+    .url(forResource: "capital-model-en", withExtension: "weights")
     .flatMap { CapitalModel(contentsOf: $0) }
 
   private static let header = 8 + 3 + 16

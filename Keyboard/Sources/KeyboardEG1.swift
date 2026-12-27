@@ -25,7 +25,8 @@ enum KeyboardEG1 {
   private static var room: Int {
     #if targetEnvironment(simulator)
       // The Simulator holds no keyboard to a limit, so a check states one.
-      let limit = UserDefaults(suiteName: appGroup)?.integer(forKey: "simulatorKeyboardLimitMB") ?? 0
+      let settings = UserDefaults(suiteName: appGroup)
+      let limit = settings?.integer(forKey: "simulatorKeyboardLimitMB") ?? 0
       return limit > 0 ? (limit << 20) - (KeyboardMemory.footprint ?? 0) : 0
     #else
       return Int(os_proc_available_memory())

@@ -46,13 +46,19 @@ struct EG1SetupCard: View {
         .foregroundStyle(Color(Palette.text))
         .accessibilityIdentifier("EG-1 offer")
         if choice.choice == nil {
-          Button("Not now", systemImage: "xmark") { Self.dismiss() }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .font(.footnote.weight(.bold))
-            .foregroundStyle(Color(Palette.secondaryText))
-            .frame(width: 44, height: 44)
-            .padding(.trailing, -12)
+          Button {
+            Self.dismiss()
+          } label: {
+            // Inside the label, or only the cross itself takes a tap.
+            Label("Not now", systemImage: "xmark")
+              .labelStyle(.iconOnly)
+              .frame(width: 44, height: 44)
+              .contentShape(.rect)
+          }
+          .buttonStyle(.borderless)
+          .font(.footnote.weight(.bold))
+          .foregroundStyle(Color(Palette.secondaryText))
+          .padding(.trailing, -12)
         } else {
           Image(systemName: "chevron.right")
             .font(.footnote.weight(.semibold))
@@ -141,16 +147,16 @@ enum EG1Words {
     }
   }
 
-  /// Where it polishes, which is everywhere but the keyboard's own microphone.
+  /// Where it polishes. The keyboard needs room for it that not every iPhone gives.
   static var whereItPolishes: String {
     UIDevice.hasActionButton
       ? String(
         localized:
-          "It polishes what you dictate in the app, or with the Action button, Control Center or Shortcuts. The keyboard's own microphone types tidied text."
+          "It polishes what you dictate in the app, or with the Action button, Control Center or Shortcuts. The keyboard's own microphone does too on iPhones with room for it, and types tidied words on the others."
       )
       : String(
         localized:
-          "It polishes what you dictate in the app, or with Control Center or Shortcuts. The keyboard's own microphone types tidied text."
+          "It polishes what you dictate in the app, or with Control Center or Shortcuts. The keyboard's own microphone does too on iPhones with room for it, and types tidied words on the others."
       )
   }
 }

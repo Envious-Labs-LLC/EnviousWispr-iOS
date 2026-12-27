@@ -330,7 +330,7 @@ mutate_g4a() {
   local _dir="$1"
   local clone="$2"
   local app_bundle="$clone/Products/Applications/EnviousWispr.app"
-  local fw_dir="$app_bundle/PlugIns/EnviousWisprWidgets.appex/Frameworks"
+  local fw_dir="$app_bundle/PlugIns/EnviousWisprKeyboard.appex/Frameworks"
   mkdir -p "$fw_dir"
   cp -c -R "$app_bundle/Frameworks/MNN.framework" "$fw_dir/MNN.framework"
 }
@@ -338,11 +338,11 @@ mutate_g4a() {
 mutate_g4b() {
   local _dir="$1"
   local clone="$2"
-  local kb_bin="$clone/Products/Applications/EnviousWispr.app/PlugIns/EnviousWisprKeyboard.appex/EnviousWisprKeyboard"
-  codesign --remove-signature "$kb_bin" >/dev/null 2>&1 || true
+  local widgets_bin="$clone/Products/Applications/EnviousWispr.app/PlugIns/EnviousWisprWidgets.appex/EnviousWisprWidgets"
+  codesign --remove-signature "$widgets_bin" >/dev/null 2>&1 || true
   local target_lib="@rpath/MNN.framework/MNN"
   local old_lib
-  old_lib=$(python3 - "$kb_bin" "$target_lib" <<'PY'
+  old_lib=$(python3 - "$widgets_bin" "$target_lib" <<'PY'
 import subprocess, sys
 bin_path, target = sys.argv[1], sys.argv[2]
 out = subprocess.check_output(["otool", "-L", bin_path], text=True)
@@ -363,8 +363,8 @@ else:
     raise SystemExit("no linked dylib long enough to rewrite")
 PY
 )
-  xcrun install_name_tool -change "$old_lib" "$target_lib" "$kb_bin"
-  otool -L "$kb_bin" | grep -Fq -- "$target_lib"
+  xcrun install_name_tool -change "$old_lib" "$target_lib" "$widgets_bin"
+  otool -L "$widgets_bin" | grep -Fq -- "$target_lib"
 }
 
 mutate_g5a() {

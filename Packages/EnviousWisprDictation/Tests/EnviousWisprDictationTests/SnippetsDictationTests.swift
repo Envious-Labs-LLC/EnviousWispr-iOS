@@ -1,5 +1,6 @@
 import EnviousWisprCore
 import Foundation
+import Observation
 import Synchronization
 import Testing
 
@@ -53,6 +54,45 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
   func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
     prompts.withLock { $0.append(text) }
     return handler(text, locale)
+  }
+}
+
+/// Observable gate flipped once on-device polish has actually been entered.
+@Observable @MainActor private final class EG1EntryGate {
+  var didEnter = false
+}
+
+/// On-device stub capturing the exact disk draft at entry before suspending on an answer stream.
+private final class SuspendingKeyboardEG1: OnDevicePolishing {
+  @MainActor var isChosen: Bool { true }
+  private let store: DictationStore
+  private let gate: EG1EntryGate
+  private let entry = Mutex<(prompt: String, draft: DictationRecord?)?>(nil)
+  private let answers = AsyncStream.makeStream(of: CloudPolishResult.self)
+
+  init(store: DictationStore, gate: EG1EntryGate) {
+    self.store = store
+    self.gate = gate
+  }
+
+  var captured: (prompt: String, draft: DictationRecord?)? { entry.withLock { $0 } }
+
+  func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
+    // Capture disk state at the instant EG-1 starts, before awaiting anything.
+    let draftAtEntry = try? store.records().first
+    entry.withLock { $0 = (text, draftAtEntry) }
+    var iterator = answers.stream.makeAsyncIterator()
+    Task { @MainActor [gate] in gate.didEnter = true }
+    return await iterator.next()
+      ?? CloudPolishResult(text: text, didPolish: false, fallbackReason: .cancelled)
+  }
+
+  func resume(_ result: CloudPolishResult) {
+    answers.continuation.yield(result)
+  }
+
+  func finish() {
+    answers.continuation.finish()
   }
 }
 
@@ -635,5 +675,124 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     #expect(
       try store.record(id: failedClaim.recordID)?.snippets
         == SnippetPresence(any: true, atStart: true, atEnd: true))
+  }
+
+  @Test(
+    "Keyboard EG-1 receives masked text, resolves snippets on cancellation/rejection, and flushes draft first"
+  )
+  func keyboardEG1MaskedInputDraftFlushAndSentinelResolution() async throws {
+    let mixed = "Please send the signed copy to backslash my email."
+
+    // 1. Silent cancellation (no room / load mark off): EG-1 still sees EWSNIP, delivers unmasked text.
+    let cancelled = try await runSession(
+      heard: mixed,
+      owner: .keyboard,
+      mode: .onDevice { masked, _ in
+        CloudPolishResult(text: masked, didPolish: false, fallbackReason: .cancelled)
+      }
+    )
+    #expect(cancelled.prompts.count == 1)
+    #expect(cancelled.prompts[0].contains("EWSNIP"))
+    #expect(!cancelled.prompts[0].contains("alex.rivera@example.com"))
+    #expect(cancelled.text == "Please send the signed copy to alex.rivera@example.com.")
+    #expect(!cancelled.text.contains("EWSNIP"))
+    #expect(cancelled.snippets == SnippetPresence(any: true, atStart: false, atEnd: false))
+    #expect(cancelled.problem == nil)
+
+    // 2. Dropped sentinel without take-back cue: falls back cleanly without leaking raw sentinel.
+    let rejected = try await runSession(
+      heard: mixed,
+      owner: .keyboard,
+      mode: .onDevice { _, _ in
+        CloudPolishResult(text: "Please send the signed copy.", didPolish: true)
+      }
+    )
+    #expect(rejected.prompts.count == 1)
+    #expect(rejected.prompts[0].contains("EWSNIP"))
+    #expect(rejected.text == "Please send the signed copy to alex.rivera@example.com.")
+    #expect(!rejected.text.contains("EWSNIP"))
+    #expect(rejected.snippets == SnippetPresence(any: true, atStart: false, atEnd: false))
+    #expect(rejected.problem == nil)
+
+    // 3. Failed draft flush blocks loading keyboard EG-1 while still delivering unmasked snippet text.
+    let blockedStoreFile = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try Data().write(to: blockedStoreFile)
+    defer { try? FileManager.default.removeItem(at: blockedStoreFile) }
+
+    let vocab = vocabulary
+    let clock = frozenClock
+    let cleanup = SpeechCleanup(
+      ownWords: { [] }, isOn: { true }, snippets: { vocab }, now: { clock })
+
+    let blockedMic = FakeMicrophone()
+    let blockedEG1 = CapturingOnDevicePolisher()
+    let blockedSession = DictationSession(
+      microphone: blockedMic,
+      speech: FakeSpeech(.success(mixed)),
+      cleanup: cleanup,
+      polisher: nil,
+      onDevice: blockedEG1,
+      journal: DictationJournal(store: DictationStore(rootURL: blockedStoreFile), owner: .keyboard)
+    )
+    var blockedDelivered: [(String, SnippetPresence)] = []
+    blockedSession.deliver = { text, snippets in
+      blockedDelivered.append((text, snippets))
+      return true
+    }
+    blockedSession.start(locale: Locale(identifier: "en_US"))
+    blockedMic.speak()
+    blockedSession.finish()
+    blockedMic.send(.stopped)
+    #expect(await eventually { blockedSession.phase == .idle })
+    #expect(blockedEG1.sentPrompts.isEmpty)
+    #expect(blockedDelivered.first?.0 == "Please send the signed copy to alex.rivera@example.com.")
+    #expect(blockedDelivered.first?.1 == SnippetPresence(any: true, atStart: false, atEnd: false))
+
+    // 4. Draft is flushed with unmasked text and SnippetPresence BEFORE keyboard EG-1 runs.
+    let store = DictationStore(rootURL: folder, staleAfter: 0)
+    let journal = DictationJournal(store: store, owner: .keyboard)
+    let mic = FakeMicrophone()
+    let gate = EG1EntryGate()
+    let suspendingEG1 = SuspendingKeyboardEG1(store: store, gate: gate)
+    defer { suspendingEG1.finish() }
+    let session = DictationSession(
+      microphone: mic,
+      speech: FakeSpeech(.success("Um, please send this draft to backslash my email.")),
+      cleanup: cleanup,
+      polisher: nil,
+      onDevice: suspendingEG1,
+      journal: journal
+    )
+    var delivered: [(String, SnippetPresence)] = []
+    session.deliver = { text, snippets in
+      delivered.append((text, snippets))
+      return true
+    }
+
+    session.start(locale: Locale(identifier: "en_US"))
+    mic.speak()
+    session.finish()
+    mic.send(.stopped)
+    try #require(
+      await eventually(within: .seconds(5)) { session.phase == .polishing && gate.didEnter })
+
+    let captured = try #require(suspendingEG1.captured)
+    #expect(captured.prompt.contains("EWSNIP"))
+    #expect(!captured.prompt.contains("alex.rivera@example.com"))
+
+    let draft = try #require(captured.draft)
+    #expect(draft.finalText == "Please send this draft to alex.rivera@example.com.")
+    #expect(draft.finalText?.contains("EWSNIP") == false)
+    #expect(draft.snippets == SnippetPresence(any: true, atStart: false, atEnd: false))
+
+    suspendingEG1.resume(
+      CloudPolishResult(
+        text: captured.prompt.replacingOccurrences(of: "draft", with: "updated draft"),
+        didPolish: true
+      )
+    )
+    try #require(await eventually(within: .seconds(5)) { session.phase == .idle })
+    #expect(delivered.first?.0 == "Please send this updated draft to alex.rivera@example.com.")
+    #expect(delivered.first?.1 == SnippetPresence(any: true, atStart: false, atEnd: false))
   }
 }

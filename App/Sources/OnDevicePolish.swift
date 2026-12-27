@@ -24,8 +24,8 @@ import UIKit
   }
 }
 
-/// EG-1 in the app. Only the app links the model's engine and its download: the keyboard has no
-/// memory for it. Nothing of the engine runs at launch.
+/// EG-1 in the app. Only the app downloads the model and makes its copy: the keyboard reads both,
+/// where there is room. Nothing of the engine runs at launch.
 @MainActor enum OnDevicePolish {
   static let choice = EG1Choice(
     engine: engine(), files: EG1Download(), settings: PolishSettings(appGroup: appGroup),

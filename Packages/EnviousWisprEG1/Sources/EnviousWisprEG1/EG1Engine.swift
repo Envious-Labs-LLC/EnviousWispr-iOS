@@ -120,7 +120,7 @@ actor EG1Engine {
     unload()
     loaded = loader(folder.appending(path: "config.json"), folders.prepared(for: folder))
     guard loaded != nil else {
-      folders.unmark(for: folder)
+      if folders.ownsMarks { folders.unmark(for: folder) }
       return false
     }
     loadedFrom = folder

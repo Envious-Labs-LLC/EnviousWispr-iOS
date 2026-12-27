@@ -22,6 +22,8 @@ struct EG1SetupCard: View {
   private let choice = OnDevicePolish.choice
   private let download = ModelDownload.eg1
 
+  @Environment(\.dynamicTypeSize) private var textSize
+
   var body: some View {
     if ModelOffer.isOn, !isDismissed,
       choice.choice != nil
@@ -30,7 +32,7 @@ struct EG1SetupCard: View {
       HStack(spacing: 4) {
         Button(action: openPolish) {
           HStack(spacing: CardSymbol.gap) {
-            EG1Mark()
+            if !textSize.isAccessibilitySize { EG1Mark() }
             VStack(alignment: .leading, spacing: 3) {
               Text(title).font(.headline)
               note.font(.subheadline).foregroundStyle(Color(Palette.secondaryText))

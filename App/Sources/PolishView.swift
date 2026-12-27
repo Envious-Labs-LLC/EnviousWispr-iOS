@@ -447,6 +447,7 @@ private struct EG1Block: View {
 
   private var introduction: some View {
     Text("Turns loose speech into clean writing. Free, on your iPhone, no key or account.")
+      .fixedSize(horizontal: false, vertical: true)
   }
 
   /// What changes for someone whose own key polishes now.

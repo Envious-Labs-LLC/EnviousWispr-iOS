@@ -159,7 +159,7 @@ public actor DictationJournal {
       } else {
         try? journal.store.saveText(
           raw: draft.heard, final: draft.text, claim: current,
-          usedSnippets: draft.usedSnippets)
+          snippets: draft.snippets)
       }
     }
   }
@@ -177,7 +177,7 @@ public actor DictationJournal {
     do {
       try store.saveText(
         raw: words.heard, final: words.text, claim: current, isOnClipboard: onClipboard,
-        usedSnippets: words.usedSnippets)
+        snippets: words.snippets)
       makeWay(for: current.recordID, nowhereElseToo: !onClipboard)
       kept.isSaved = true
       kept.startedAt = (try? store.record(id: current.recordID))?.createdAt
@@ -218,7 +218,7 @@ public actor DictationJournal {
     return
       (try? store.finishDelivery(
         claim: DictationClaim(record), raw: words.heard, final: words.text,
-        usedSnippets: words.usedSnippets)) != nil
+        snippets: words.snippets)) != nil
   }
 
   nonisolated func fail(_ reason: String) {
@@ -371,7 +371,7 @@ public actor DictationJournal {
       guard let claim = text.claim else { return }
       _ = try? journal.store.finishDelivery(
         claim: claim, raw: text.words.heard, final: text.words.text,
-        usedSnippets: text.words.usedSnippets)
+        snippets: text.words.snippets)
     }
   }
 
@@ -393,7 +393,7 @@ public actor DictationJournal {
     do {
       try store.finishDelivery(
         claim: claim, raw: words.heard, final: words.text,
-        usedSnippets: words.usedSnippets)
+        snippets: words.snippets)
     } catch DictationStoreError.invalidStateTransition(_, .delivered, _) {
       // Another process has put them away meanwhile: the history has them.
     } catch {
@@ -425,6 +425,6 @@ extension DictationClaim {
 extension Transcript {
   fileprivate init(_ record: DictationRecord) {
     let text = record.finalText ?? ""
-    self.init(heard: record.rawText ?? text, text: text, usedSnippets: record.usedSnippets == true)
+    self.init(heard: record.rawText ?? text, text: text, snippets: record.snippets ?? .none)
   }
 }

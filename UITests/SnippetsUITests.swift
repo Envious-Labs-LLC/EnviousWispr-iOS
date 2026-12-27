@@ -31,7 +31,7 @@ import XCTest
     let snippetsSegment = app.buttons["Snippets"]
     XCTAssertTrue(snippetsSegment.appears(within: 10))
     snippetsSegment.tap()
-    XCTAssertTrue(app.buttons["Add snippet"].appears(within: 10))
+    XCTAssertTrue(app.buttons["Add snippet"].firstMatch.appears(within: 10))
     XCTAssertTrue(rowContaining("Keyword").appears(within: 10))
     XCTAssertTrue(rowContaining("backslash").appears(within: 5))
     capture("01-two-examples")
@@ -54,7 +54,7 @@ import XCTest
     }
 
     // 4. Add sheet with a multi-paragraph long snippet + duplicate error ("already have those words").
-    app.buttons["Add snippet"].tap()
+    app.buttons["Add snippet"].firstMatch.tap()
     let triggerField = app.textFields["snippet trigger"]
     XCTAssertTrue(triggerField.appears(within: 10))
     triggerField.tap()
@@ -164,10 +164,11 @@ import XCTest
     let snippetsSegment = app.buttons["Snippets"]
     XCTAssertTrue(snippetsSegment.appears(within: 10))
     snippetsSegment.tap()
-    XCTAssertTrue(app.buttons["Add snippet"].appears(within: 10))
+    XCTAssertTrue(app.buttons["Add snippet"].firstMatch.appears(within: 10))
     ensureSnippet(trigger: "my email", expansion: "alex.rivera@example.com")
     ensureSnippet(trigger: "my signature", expansion: "Thanks,\nAlex Rivera")
     ensureSnippet(trigger: "status stamp", expansion: "Logged {{date}} at {{time}}")
+    ensureSnippet(trigger: "blue folder", expansion: "The blue folder.")
 
     // 2. App dictation path with scripted utterances across core snippet scenarios.
     let appPhrases = [
@@ -219,7 +220,8 @@ import XCTest
     app.launchArguments = [
       "-firstRun", "finished",
       "-simulatorSpeech",
-      ["Backslash my email.", "Send it to backslash my email."].joined(separator: "|||"),
+      ["Backslash my email.", "Send it to backslash my email.", "Backslash blue folder."].joined(
+        separator: "|||"),
     ]
     reopen(app)
     app.launchArguments = []
@@ -244,7 +246,8 @@ import XCTest
     XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 15))
     app.buttons["Finish dictation"].tap()
     waitUntil("mixed snippet sentence typed into keyboard field") {
-      (practice.value as? String ?? "").contains("Send it to alex.rivera@example.com.")
+      (practice.value as? String ?? "").contains(
+        "alex.rivera@example.com send it to alex.rivera@example.com.")
     }
 
     // Edit directly inside the inserted snippet output; KeyboardLearning must not learn or show pill.
@@ -260,6 +263,26 @@ import XCTest
       NSPredicate(format: "label CONTAINS[c] %@", "added to dictionary")
     ).firstMatch
     XCTAssertFalse(learnedPill.waitForExistence(timeout: 3))
+
+    // Typing "send it to the " before a snippet starting with "The" keeps both its capital and "The".
+    for key in [
+      "s", "e", "n", "d", "Space", "i", "t", "Space", "t", "o", "Space", "t", "h", "e", "Space",
+    ] {
+      if app.keys[key].exists {
+        app.keys[key].tap()
+      } else if app.keys[key.uppercased()].exists {
+        app.keys[key.uppercased()].tap()
+      } else {
+        app.keys[key.lowercased()].tap()
+      }
+    }
+    XCTAssertTrue(startMic.appears(within: 10))
+    startMic.tap()
+    XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 15))
+    app.buttons["Finish dictation"].tap()
+    waitUntil("snippet starting with The after the keeps capital and The") {
+      (practice.value as? String ?? "").contains("it to the The blue folder.")
+    }
   }
 
   private func ensureSnippet(trigger: String, expansion: String) {
@@ -275,7 +298,7 @@ import XCTest
       }
       return
     }
-    app.buttons["Add snippet"].tap()
+    app.buttons["Add snippet"].firstMatch.tap()
     let triggerField = app.textFields["snippet trigger"]
     XCTAssertTrue(triggerField.appears(within: 10))
     triggerField.tap()

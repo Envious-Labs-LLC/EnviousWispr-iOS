@@ -285,8 +285,8 @@ struct DictationStoreRegressionTests {
     }
   }
 
-  @Test("DictationRecord decodes legacy JSON with usedSnippets nil and round-trips usedSnippets")
-  func dictationRecordUsedSnippetsSerialization() throws {
+  @Test("DictationRecord decodes legacy JSON with snippets nil and round-trips snippets")
+  func dictationRecordSnippetsSerialization() throws {
     let legacyJSON = """
       {
         "schemaVersion": 1,
@@ -304,20 +304,21 @@ struct DictationStoreRegressionTests {
       }
       """
     let decoded = try JSONDecoder().decode(DictationRecord.self, from: Data(legacyJSON.utf8))
-    #expect(decoded.usedSnippets == nil)
+    #expect(decoded.snippets == nil)
 
+    let edge = SnippetPresence(any: true, atStart: true, atEnd: false)
     try withTemporaryStoreDirectory { rootURL in
       let store = DictationStore(rootURL: rootURL, staleAfter: 10)
       let owner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
       let c1 = try store.begin(owner: owner, language: "en_US")
       try store.finishCapture(claim: c1)
-      try store.saveText(raw: "r", final: "f", claim: c1, usedSnippets: true)
-      #expect(try store.record(id: c1.recordID)?.usedSnippets == true)
+      try store.saveText(raw: "r", final: "f", claim: c1, snippets: edge)
+      #expect(try store.record(id: c1.recordID)?.snippets == edge)
 
       let c2 = try store.begin(owner: owner, language: "en_US")
       try store.finishCapture(claim: c2)
-      try store.finishDelivery(claim: c2, raw: "r2", final: "f2", usedSnippets: true)
-      #expect(try store.record(id: c2.recordID)?.usedSnippets == true)
+      try store.finishDelivery(claim: c2, raw: "r2", final: "f2", snippets: edge)
+      #expect(try store.record(id: c2.recordID)?.snippets == edge)
     }
   }
 }

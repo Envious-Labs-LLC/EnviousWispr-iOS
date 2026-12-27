@@ -66,10 +66,12 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     trigger: "office address", expansion: "420 Pine Street, Suite 3B.")
   private let statusStamp = Snippet(
     trigger: "status stamp", expansion: "Logged {{date}} at {{time}}")
+  private let riverdaleTeam = Snippet(
+    trigger: "riverdale team", expansion: "The Riverdale Team")
 
   private var vocabulary: SnippetVocabulary {
     SnippetVocabulary(
-      snippets: [email, signature, officeAddress, statusStamp],
+      snippets: [email, signature, officeAddress, statusStamp, riverdaleTeam],
       keyword: "backslash"
     )
   }
@@ -94,7 +96,7 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
 
   private struct RunOutput {
     let text: String
-    let usedSnippets: Bool
+    let snippets: SnippetPresence
     let prompts: [String]
     let problem: PolishProblem?
     let record: DictationRecord?
@@ -144,10 +146,10 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
       journal: journal
     )
 
-    var delivered: [(String, Bool)] = []
-    session.deliver = { text, usedSnippets in
+    var delivered: [(String, SnippetPresence)] = []
+    session.deliver = { text, snippets in
       guard deliverImmediately else { return false }
-      delivered.append((text, usedSnippets))
+      delivered.append((text, snippets))
       return true
     }
 
@@ -159,8 +161,8 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
 
     var problem = session.polishProblem
     if !deliverImmediately {
-      session.insertWaitingText { text, usedSnippets in
-        delivered.append((text, usedSnippets))
+      session.insertWaitingText { text, snippets in
+        delivered.append((text, snippets))
       }
       problem = session.polishProblem
     }
@@ -170,12 +172,13 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
       #expect(!prompt.contains("alex.rivera@example.com"))
       #expect(!prompt.contains("Alex Rivera"))
       #expect(!prompt.contains("420 Pine Street"))
+      #expect(!prompt.contains("The Riverdale Team"))
       #expect(!prompt.contains(expectedStamp))
     }
     let latestRecord = try store.records().first
     return RunOutput(
       text: output.0,
-      usedSnippets: output.1,
+      snippets: output.1,
       prompts: prompts,
       problem: problem,
       record: latestRecord
@@ -194,10 +197,13 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     ]
     for owner in [DictationActorKind.keyboard, .app] {
       for (heard, expected) in cases {
-        for mode in [PolishMode.off, .onDevice({ t, _ in .init(text: t, didPolish: true) }), .cloud({ t, _ in .init(text: t, didPolish: true) })] {
+        for mode in [
+          PolishMode.off, .onDevice({ t, _ in .init(text: t, didPolish: true) }),
+          .cloud({ t, _ in .init(text: t, didPolish: true) }),
+        ] {
           let run = try await runSession(heard: heard, owner: owner, mode: mode)
           #expect(run.text == expected)
-          #expect(run.usedSnippets == true)
+          #expect(run.snippets == SnippetPresence(any: true, atStart: true, atEnd: true))
           #expect(run.prompts.isEmpty)
         }
       }
@@ -209,42 +215,54 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     let echo: @Sendable (String, Locale) -> CloudPolishResult = { text, _ in
       CloudPolishResult(text: text, didPolish: true)
     }
-    let cases: [(String, String)] = [
+    let cases: [(String, String, SnippetPresence)] = [
       (
         "Backslash my email is where you can send the draft invoices.",
-        "alex.rivera@example.com is where you can send the draft invoices."
+        "alex.rivera@example.com is where you can send the draft invoices.",
+        SnippetPresence(any: true, atStart: true, atEnd: false)
       ),
       (
         "Backslash office address. Call Maya when you arrive.",
-        "420 Pine Street, Suite 3B. Call Maya when you arrive."
+        "420 Pine Street, Suite 3B. Call Maya when you arrive.",
+        SnippetPresence(any: true, atStart: true, atEnd: false)
       ),
       (
         "Um, please send the draft contract to backslash my email before five pm today.",
-        "Please send the draft contract to alex.rivera@example.com before 5:00 PM today."
+        "Please send the draft contract to alex.rivera@example.com before 5:00 PM today.",
+        SnippetPresence(any: true, atStart: false, atEnd: false)
       ),
       (
         "Please send the signed copy to backslash my email.",
-        "Please send the signed copy to alex.rivera@example.com."
+        "Please send the signed copy to alex.rivera@example.com.",
+        SnippetPresence(any: true, atStart: false, atEnd: false)
       ),
       (
         "Everything looks ready for Monday. Backslash my signature.",
-        "Everything looks ready for Monday. Thanks,\nAlex Rivera."
+        "Everything looks ready for Monday. Thanks,\nAlex Rivera.",
+        SnippetPresence(any: true, atStart: false, atEnd: false)
+      ),
+      (
+        "Meet the Riverdale team tomorrow at backslash office address.",
+        "Meet the Riverdale team tomorrow at 420 Pine Street, Suite 3B.",
+        SnippetPresence(any: true, atStart: false, atEnd: true)
       ),
       (
         "Send the invoice to backslash my email and close with backslash my signature.",
-        "Send the invoice to alex.rivera@example.com and close with Thanks,\nAlex Rivera."
+        "Send the invoice to alex.rivera@example.com and close with Thanks,\nAlex Rivera.",
+        SnippetPresence(any: true, atStart: false, atEnd: false)
       ),
       (
         "Update for the Riverdale checklist, backslash status stamp, please confirm.",
-        "Update for the Riverdale checklist, \(expectedStamp), please confirm."
+        "Update for the Riverdale checklist, \(expectedStamp), please confirm.",
+        SnippetPresence(any: true, atStart: false, atEnd: false)
       ),
     ]
-    for (heard, expected) in cases {
+    for (heard, expected, expectedPresence) in cases {
       for owner in [DictationActorKind.keyboard, .app] {
         for mode in [PolishMode.off, .onDevice(echo), .cloud(echo)] {
           let run = try await runSession(heard: heard, owner: owner, mode: mode)
           #expect(run.text == expected)
-          #expect(run.usedSnippets == true)
+          #expect(run.snippets == expectedPresence)
           switch mode {
           case .off: #expect(run.prompts.isEmpty)
           case .onDevice, .cloud: #expect(run.prompts.count == 1)
@@ -258,11 +276,10 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
 
   @Test("Case 6a/6b/6c/6e and Case 6d strict rejection under SpokenTakeBack and Sentinel Invariant")
   func takeBackAndSentinelGuards() async throws {
-    // 6a: Correction before snippet -> keeps kept snippet.
     let heard6a = "Email the invoice to Sam at the office, never mind, send it to backslash my email."
     let off6a = try await runSession(heard: heard6a, mode: .off)
     #expect(off6a.text == "Email the invoice to Sam at the office, never mind, send it to alex.rivera@example.com.")
-    #expect(off6a.usedSnippets == true)
+    #expect(off6a.snippets.any)
 
     let cutAfterNeverMind: @Sendable (String, Locale) -> CloudPolishResult = { masked, _ in
       guard let range = masked.range(of: "never mind, ") else {
@@ -278,20 +295,20 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
       for mode in [PolishMode.onDevice(cutAfterNeverMind), .cloud(cutAfterNeverMind)] {
         let on6a = try await runSession(heard: heard6a, owner: owner, mode: mode)
         #expect(on6a.text == "Send it to alex.rivera@example.com.")
-        #expect(on6a.usedSnippets == true)
+        #expect(on6a.snippets.any)
       }
     }
 
-    // 6b: Snippet before "never mind" (taking back the snippet itself) -> accepts omission cleanly & clears usedSnippets.
+    // 6b: Snippet before "never mind" (taking back the snippet itself) -> clears SnippetPresence.
     let heard6b = "Send it to backslash my email, never mind, call Maya instead."
     let off6b = try await runSession(heard: heard6b, mode: .off)
     #expect(off6b.text == "Send it to alex.rivera@example.com, never mind, call Maya instead.")
-    #expect(off6b.usedSnippets == true)
+    #expect(off6b.snippets.any)
     for owner in [DictationActorKind.keyboard, .app] {
       for mode in [PolishMode.onDevice(cutAfterNeverMind), .cloud(cutAfterNeverMind)] {
         let on6b = try await runSession(heard: heard6b, owner: owner, mode: mode)
         #expect(on6b.text == "Call Maya instead.")
-        #expect(on6b.usedSnippets == false)
+        #expect(on6b.snippets == .none)
       }
     }
 
@@ -305,13 +322,13 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     }
     let on6c = try await runSession(heard: heard6c, mode: .cloud(edit6c))
     #expect(on6c.text == "Send the invoice to alex.rivera@example.com. Meet on Tuesday.")
-    #expect(on6c.usedSnippets == true)
+    #expect(on6c.snippets.any)
 
     // 6e: Two snippets, first taken back, second kept -> accepts omission + expands second.
     let heard6e = "Send it to backslash my email, never mind, send it to backslash my signature."
     let on6e = try await runSession(heard: heard6e, mode: .onDevice(cutAfterNeverMind))
     #expect(on6e.text == "Send it to Thanks,\nAlex Rivera.")
-    #expect(on6e.usedSnippets == true)
+    #expect(on6e.snippets.any)
 
     // 6d: Missing sentinel WITHOUT take-back, doubled sentinel, and reordered sentinels all reject & fall back.
     let heard5a = "Send the invoice to backslash my email and close with backslash my signature."
@@ -337,11 +354,11 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
       #expect(
         run.text
           == "Send the invoice to alex.rivera@example.com and close with Thanks,\nAlex Rivera.")
-      #expect(run.usedSnippets == true)
+      #expect(run.snippets.any)
     }
   }
 
-  // MARK: - Case 8 (Japanese & Thai) & Case 9 (False Positives)
+  // MARK: - Case 8 (Japanese & Thai), Case 9 (False Positives), & PR 216 CursorJoint Matrix
 
   @Test("Cases 8a–8d: Japanese and Thai expansion, length threshold exclusion, and unspaced boundary")
   func japaneseAndThaiBehavior() async throws {
@@ -349,7 +366,6 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
       CloudPolishResult(text: t, didPolish: true)
     }
 
-    // 8a: Long spaced Japanese -> hits polish with sentinel masked.
     let jaLong = try await runSession(
       heard: "明日の会議の資料は backslash my email まで送ってください。",
       locale: "ja_JP",
@@ -357,9 +373,8 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     )
     #expect(jaLong.text == "明日の会議の資料は alex.rivera@example.com まで送ってください。")
     #expect(jaLong.prompts.count == 1)
-    #expect(jaLong.usedSnippets == true)
+    #expect(jaLong.snippets.any)
 
-    // 8b: Short spaced Japanese -> 3 chars without sentinel (< 10), skips polish cleanly!
     let jaShort = try await runSession(
       heard: "送って backslash my email",
       locale: "ja_JP",
@@ -367,9 +382,8 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     )
     #expect(jaShort.text == "送って alex.rivera@example.com")
     #expect(jaShort.prompts.isEmpty)
-    #expect(jaShort.usedSnippets == true)
+    #expect(jaShort.snippets.any)
 
-    // 8c: Spaced Thai -> hits polish cleanly with masked sentinel.
     let thLong = try await runSession(
       heard: "กรุณาส่งเอกสารฉบับร่างมาที่ backslash my email ภายในวันพรุ่งนี้นะครับ",
       locale: "th_TH",
@@ -377,18 +391,17 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     )
     #expect(thLong.text == "กรุณาส่งเอกสารฉบับร่างมาที่ alex.rivera@example.com ภายในวันพรุ่งนี้นะครับ")
     #expect(thLong.prompts.count == 1)
-    #expect(thLong.usedSnippets == true)
+    #expect(thLong.snippets.any)
 
-    // 8d: Unspaced CJK / Thai around keyword -> stays literal (whitespace tokenizer parity).
     let unspacedJa = try await runSession(
       heard: "資料はbackslash my emailまで", locale: "ja_JP", mode: .off)
     #expect(unspacedJa.text == "資料はbackslash my emailまで")
-    #expect(unspacedJa.usedSnippets == false)
+    #expect(unspacedJa.snippets == .none)
 
     let unspacedTh = try await runSession(
       heard: "ส่งที่backslash my emailนะ", locale: "th_TH", mode: .off)
     #expect(unspacedTh.text == "ส่งที่backslash my emailนะ")
-    #expect(unspacedTh.usedSnippets == false)
+    #expect(unspacedTh.snippets == .none)
   }
 
   @Test("Cases 9a–9f: words that sound like a snippet or keyword never expand")
@@ -404,8 +417,62 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     for heard in inputs {
       let run = try await runSession(heard: heard, mode: .off)
       #expect(run.text == heard)
-      #expect(run.usedSnippets == false)
+      #expect(run.snippets == .none)
     }
+  }
+
+  @Test("PR 216 CursorJoint leaves snippet capitals, first words, and trailing full stops untouched")
+  func cursorJointMatrixPreservation() async throws {
+    // 1. "I will bring " then a snippet starting with a capital.
+    let bring = try await runSession(heard: "Backslash my signature.")
+    #expect(bring.snippets.atStart == true)
+    #expect(
+      CursorJoint.text(
+        bring.text, before: "I will bring ", after: "", spellings: [], language: "en",
+        keepStart: bring.snippets.atStart, keepEnd: bring.snippets.atEnd) == "Thanks,\nAlex Rivera")
+    #expect(
+      CursorJoint.text(
+        "Milk and bread", before: "I will bring ", after: "", spellings: [], language: "en",
+        keepStart: true, keepEnd: false) == "Milk and bread")
+    #expect(
+      CursorJoint.text(
+        "Milk and bread", before: "I will bring ", after: "", spellings: [], language: "en",
+        keepStart: false, keepEnd: false) == "milk and bread")
+
+    // 2. "send it to the " then a snippet starting with "The".
+    let sendThe = try await runSession(heard: "Backslash riverdale team.")
+    #expect(sendThe.snippets.atStart == true)
+    #expect(
+      CursorJoint.text(
+        sendThe.text, before: "send it to the ", after: "", spellings: [], language: "en",
+        keepStart: sendThe.snippets.atStart, keepEnd: sendThe.snippets.atEnd)
+        == "The Riverdale Team")
+
+    // 3. A snippet ending in a full stop in front of an existing one.
+    let stopBeforeStop = try await runSession(heard: "Meet at backslash office address.")
+    #expect(stopBeforeStop.snippets == SnippetPresence(any: true, atStart: false, atEnd: true))
+    #expect(
+      CursorJoint.text(
+        stopBeforeStop.text, before: "We should ", after: ".", spellings: [], language: "en",
+        keepStart: stopBeforeStop.snippets.atStart, keepEnd: stopBeforeStop.snippets.atEnd)
+        == "meet at 420 Pine Street, Suite 3B.")
+
+    // 4. Snippet at start + prose at end keeps snippet capital and trims touching duplicate period.
+    let startThenProse = try await runSession(heard: "Backslash riverdale team is ready.")
+    #expect(startThenProse.snippets == SnippetPresence(any: true, atStart: true, atEnd: false))
+    #expect(
+      CursorJoint.text(
+        startThenProse.text, before: "send it to the ", after: ".", spellings: [], language: "en",
+        keepStart: startThenProse.snippets.atStart, keepEnd: startThenProse.snippets.atEnd)
+        == "The Riverdale Team is ready")
+
+    // 5. Ordinary non-snippet dictation still applies CursorJoint normally.
+    let plain = try await runSession(heard: "The blue folder.")
+    #expect(plain.snippets == .none)
+    #expect(
+      CursorJoint.text(
+        plain.text, before: "I will bring ", after: ".", spellings: [], language: "en",
+        keepStart: plain.snippets.atStart, keepEnd: plain.snippets.atEnd) == "the blue folder")
   }
 
   // MARK: - Journal Draft Recovery, Cleanup-Off, App->Keyboard Handoff, PastDictations
@@ -430,9 +497,9 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
       polisher: polisher,
       journal: journal
     )
-    var delivered: [(String, Bool)] = []
-    session.deliver = { text, used in
-      delivered.append((text, used))
+    var delivered: [(String, SnippetPresence)] = []
+    session.deliver = { text, snippets in
+      delivered.append((text, snippets))
       return true
     }
 
@@ -442,21 +509,19 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     mic.send(.stopped)
     #expect(await eventually { session.phase == .polishing })
 
-    // Keyboard closed mid-polish -> recovered draft must already hold expanded text and usedSnippets.
     await journal.settled()
     let draft = try #require(try store.records().first)
     #expect(draft.finalText == "Um, please send this draft to alex.rivera@example.com.")
     #expect(draft.finalText?.contains("EWSNIP") == false)
-    #expect(draft.usedSnippets == true)
+    #expect(draft.snippets == SnippetPresence(any: true, atStart: false, atEnd: false))
 
-    // Timed-out / failed polish falls back cleanly preserving cleanup-off phrasing + expansion.
     polisher.fail(.timedOut, keeping: polisher.texts[0])
     #expect(await eventually { session.phase == .idle })
     #expect(delivered.first?.0 == "Um, please send this draft to alex.rivera@example.com.")
-    #expect(delivered.first?.1 == true)
+    #expect(delivered.first?.1 == SnippetPresence(any: true, atStart: false, atEnd: false))
   }
 
-  @Test("App-to-keyboard recovery preserves usedSnippets across insertAppWords and PastDictations honors snippets")
+  @Test("App-to-keyboard recovery preserves SnippetPresence across insertAppWords and PastDictations honors snippets")
   func crossProcessHandoffAndPastDictations() async throws {
     let store = DictationStore(rootURL: folder, staleAfter: 0)
     let appJournal = DictationJournal(store: store, owner: .app)
@@ -478,25 +543,23 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     appMic.send(.stopped)
     #expect(await eventually { appSession.phase == .idle })
 
-    // Keyboard recovers app words and receives usedSnippets == true.
     let kbJournal = DictationJournal(store: store, owner: .keyboard)
     let kbSession = DictationSession(
       microphone: FakeMicrophone(), speech: FakeSpeech([]), cleanup: cleanup, journal: kbJournal)
     await kbSession.recover()
     let appWords = try #require(kbSession.appWords)
-    var typed: [(String, Bool)] = []
-    #expect(kbSession.insertAppWords(appWords) { text, used in typed.append((text, used)) })
+    var typed: [(String, SnippetPresence)] = []
+    #expect(kbSession.insertAppWords(appWords) { text, snippets in typed.append((text, snippets)) })
     #expect(typed.first?.0 == "alex.rivera@example.com")
-    #expect(typed.first?.1 == true)
+    #expect(typed.first?.1 == SnippetPresence(any: true, atStart: true, atEnd: true))
 
-    // PastDictations writeAgain skips polish for whole-snippet and masks mixed dictations.
     let claimMixed = try store.begin(owner: DictationOwner(kind: .app), language: "en_US")
     try store.finishCapture(claim: claimMixed)
     try store.finishDelivery(
       claim: claimMixed,
       raw: "Um, send this invoice to backslash my email tomorrow morning.",
       final: "Old text",
-      usedSnippets: true
+      snippets: SnippetPresence(any: true, atStart: false, atEnd: false)
     )
 
     let cloud = CapturingCloudPolisher { masked, _ in
@@ -523,7 +586,6 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     #expect(updated.displayText.contains("alex.rivera@example.com"))
     #expect(!updated.displayText.contains("EWSNIP"))
 
-    // Lowercased/corrupted sentinel from polish in PastDictations.writeAgain rejects and keeps saved text.
     let mutatingCloud = CapturingCloudPolisher { masked, _ in
       CloudPolishResult(text: masked.lowercased(), didPolish: true)
     }
@@ -535,7 +597,6 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     #expect(rejectErr == .polish(PolishProblem(provider: .claude, reason: .outputRejected)))
     #expect(mutatingPast.all?.first { $0.id == claimMixed.recordID }?.displayText == updated.displayText)
 
-    // tryAgain on a failed recording uses snippets and sets usedSnippets on delivered record.
     let failedClaim = try store.begin(owner: DictationOwner(kind: .keyboard), language: "en_US")
     try store.appendAudio(Data(count: 64_000), claim: failedClaim)
     try store.finishCapture(claim: failedClaim)
@@ -550,6 +611,8 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     let retryItem = try #require(retryPast.all?.first { $0.id == failedClaim.recordID })
     #expect(await retryPast.tryAgain(retryItem) == nil)
     #expect(try store.record(id: failedClaim.recordID)?.finalText == "Thanks,\nAlex Rivera")
-    #expect(try store.record(id: failedClaim.recordID)?.usedSnippets == true)
+    #expect(
+      try store.record(id: failedClaim.recordID)?.snippets
+        == SnippetPresence(any: true, atStart: true, atEnd: true))
   }
 }

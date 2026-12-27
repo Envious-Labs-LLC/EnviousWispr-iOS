@@ -144,7 +144,7 @@ import Observation
         : saving {
           try history.store.finishDelivery(
             claim: claim, raw: words.heard, final: words.text,
-            usedSnippets: words.usedSnippets)
+            snippets: words.snippets)
         }
     } catch {
       problem = .speech(DictationSession.Problem(error))

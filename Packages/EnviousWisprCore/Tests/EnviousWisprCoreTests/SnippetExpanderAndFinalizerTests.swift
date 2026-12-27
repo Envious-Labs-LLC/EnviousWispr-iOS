@@ -209,7 +209,7 @@ struct SnippetExpanderAndFinalizerTests {
       records: [recA, recB]
     )
     #expect(dropped.rejectedPolish)
-    #expect(dropped.appliedSnippets)
+    #expect(dropped.snippets == SnippetPresence(any: true, atStart: false, atEnd: false))
     #expect(dropped.finalText == "Ship from Warehouse A to Customer B.")
   }
 
@@ -220,14 +220,14 @@ struct SnippetExpanderAndFinalizerTests {
     let rec1 = SnippetExpansionRecord(sentinel: s1, expansion: "alex.rivera@example.com")
     let rec2 = SnippetExpansionRecord(sentinel: s2, expansion: "Thanks,\nAlex Rivera")
 
-    // Case 6b: single snippet taken back ("Call Maya instead.") -> accepts omission, appliedSnippets == false.
+    // Case 6b: single snippet taken back ("Call Maya instead.") -> accepts omission, snippets == .none.
     let singleTakenBack = SnippetFinalizer.resolve(
       deterministicText: "Send it to \(s1), never mind, call Maya instead.",
       polishedText: "Call Maya instead.",
       records: [rec1]
     )
     #expect(singleTakenBack.rejectedPolish == false)
-    #expect(singleTakenBack.appliedSnippets == false)
+    #expect(singleTakenBack.snippets == .none)
     #expect(singleTakenBack.finalText == "Call Maya instead.")
 
     // Case 6e: first snippet taken back, second kept in order -> accepts omission, expands remaining.
@@ -237,8 +237,26 @@ struct SnippetExpanderAndFinalizerTests {
       records: [rec1, rec2]
     )
     #expect(firstTakenBack.rejectedPolish == false)
-    #expect(firstTakenBack.appliedSnippets == true)
+    #expect(firstTakenBack.snippets == SnippetPresence(any: true, atStart: false, atEnd: false))
     #expect(firstTakenBack.finalText == "Send it to Thanks,\nAlex Rivera.")
+
+    // Edge matrix: start-only, end-only (sentence-ending snippet), and whole-dictation snippet.
+    let recAddr = SnippetExpansionRecord(
+      sentinel: s1, expansion: "420 Pine Street, Suite 3B.", suppressFollowingSentenceEnding: true)
+    let startOnly = SnippetFinalizer.resolve(
+      deterministicText: "\(s1) is next.",
+      polishedText: nil,
+      records: [rec1]
+    )
+    #expect(startOnly.snippets == SnippetPresence(any: true, atStart: true, atEnd: false))
+
+    let endWithSuppressedStop = SnippetFinalizer.resolve(
+      deterministicText: "Meet at \(s1).",
+      polishedText: nil,
+      records: [recAddr]
+    )
+    #expect(endWithSuppressedStop.snippets == SnippetPresence(any: true, atStart: false, atEnd: true))
+    #expect(endWithSuppressedStop.finalText == "Meet at 420 Pine Street, Suite 3B.")
 
     // Missing sentinel WITHOUT take-back cue -> MUST reject and restore snippet.
     let droppedWithoutCue = SnippetFinalizer.resolve(
@@ -247,7 +265,7 @@ struct SnippetExpanderAndFinalizerTests {
       records: [rec1]
     )
     #expect(droppedWithoutCue.rejectedPolish)
-    #expect(droppedWithoutCue.appliedSnippets)
+    #expect(droppedWithoutCue.snippets.any)
     #expect(droppedWithoutCue.finalText == "Send it to alex.rivera@example.com and call Maya instead.")
 
     // Doubled remaining sentinel WITH take-back cue -> MUST reject.
@@ -257,7 +275,7 @@ struct SnippetExpanderAndFinalizerTests {
       records: [rec1, rec2]
     )
     #expect(doubledWithCue.rejectedPolish)
-    #expect(doubledWithCue.appliedSnippets)
+    #expect(doubledWithCue.snippets.any)
 
     // Reordered sentinels WITH take-back cue -> MUST reject.
     let reorderedWithCue = SnippetFinalizer.resolve(

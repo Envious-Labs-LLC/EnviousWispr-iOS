@@ -233,7 +233,7 @@ public final class DictationStore: Sendable {
 
   public func saveText(
     raw: String, final: String, claim: DictationClaim, isOnClipboard: Bool = false,
-    usedSnippets: Bool = false
+    snippets: SnippetPresence = .none
   ) throws {
     try mutateRecord(claim: claim) { [self] record in
       switch record.state {
@@ -246,7 +246,7 @@ public final class DictationStore: Sendable {
         record.heartbeatAt = currentNow
         record.updatedAt = currentNow
         record.isOnClipboard = isOnClipboard ? true : nil
-        record.usedSnippets = usedSnippets ? true : nil
+        record.snippets = snippets.any ? snippets : nil
       case .recording, .delivering, .delivered:
         throw DictationStoreError.invalidStateTransition(
           recordID: record.id,
@@ -298,7 +298,7 @@ public final class DictationStore: Sendable {
   }
 
   public func finishDelivery(
-    claim: DictationClaim, raw: String, final: String, usedSnippets: Bool = false
+    claim: DictationClaim, raw: String, final: String, snippets: SnippetPresence = .none
   ) throws {
     try finishDeliveryLocked(
       claim: claim,
@@ -308,7 +308,7 @@ public final class DictationStore: Sendable {
       record.rawText = raw
       record.finalText = final
       record.failureReason = nil
-      record.usedSnippets = usedSnippets ? true : nil
+      record.snippets = snippets.any ? snippets : nil
     }
   }
 

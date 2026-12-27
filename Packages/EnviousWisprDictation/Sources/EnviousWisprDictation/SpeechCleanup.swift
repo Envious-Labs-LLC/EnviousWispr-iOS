@@ -13,7 +13,7 @@ struct Transcript: Sendable, Equatable {
   var maskedText = ""
   var snippetRecords: [SnippetExpansionRecord] = []
   var skipsPolish = false
-  var usedSnippets = false
+  var snippets: SnippetPresence = .none
 
   var textForPolish: String { snippetRecords.isEmpty ? text : maskedText }
 
@@ -24,10 +24,10 @@ struct Transcript: Sendable, Equatable {
   }
 
   func resolvingPolish(_ result: CloudPolishResult) -> (
-    text: String, usedSnippets: Bool, didPolish: Bool, fallbackReason: CloudPolishFallbackReason?
+    text: String, snippets: SnippetPresence, didPolish: Bool, fallbackReason: CloudPolishFallbackReason?
   ) {
     guard !snippetRecords.isEmpty else {
-      return (result.text, usedSnippets, result.didPolish, result.fallbackReason)
+      return (result.text, snippets, result.didPolish, result.fallbackReason)
     }
     let finalized = SnippetFinalizer.resolve(
       deterministicText: maskedText,
@@ -35,10 +35,10 @@ struct Transcript: Sendable, Equatable {
       records: snippetRecords
     )
     if result.didPolish, finalized.rejectedPolish {
-      return (finalized.finalText, finalized.appliedSnippets, false, .outputRejected)
+      return (finalized.finalText, finalized.snippets, false, .outputRejected)
     }
     return (
-      finalized.finalText, finalized.appliedSnippets, result.didPolish, result.fallbackReason
+      finalized.finalText, finalized.snippets, result.didPolish, result.fallbackReason
     )
   }
 }
@@ -127,7 +127,7 @@ public struct SpeechCleanup: Sendable {
       maskedText: maskedText,
       snippetRecords: expansion.records,
       skipsPolish: expansion.isWholeDictation || expansion.containsOnlySnippets,
-      usedSnippets: deterministic.appliedSnippets
+      snippets: deterministic.snippets
     )
   }
 }

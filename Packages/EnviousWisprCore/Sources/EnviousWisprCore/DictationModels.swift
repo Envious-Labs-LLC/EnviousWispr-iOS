@@ -59,8 +59,8 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
   public var audioByteCount: Int
   /// The app copied these words to the clipboard, so they are somewhere else as well.
   public var isOnClipboard: Bool?
-  /// Whether at least one voice snippet expanded into this dictation.
-  public var usedSnippets: Bool?
+  /// Edges where at least one voice snippet expanded into this dictation.
+  public var snippets: SnippetPresence?
 
   public init(
     schemaVersion: Int = DictationRecord.currentSchemaVersion,
@@ -77,7 +77,7 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
     failureReason: String? = nil,
     audioByteCount: Int = 0,
     isOnClipboard: Bool? = nil,
-    usedSnippets: Bool? = nil
+    snippets: SnippetPresence? = nil
   ) {
     self.schemaVersion = schemaVersion
     self.id = id
@@ -93,7 +93,7 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
     self.failureReason = failureReason
     self.audioByteCount = audioByteCount
     self.isOnClipboard = isOnClipboard
-    self.usedSnippets = usedSnippets
+    self.snippets = snippets
   }
 }
 

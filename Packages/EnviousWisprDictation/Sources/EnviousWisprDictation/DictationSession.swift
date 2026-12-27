@@ -72,9 +72,9 @@ import Observation
   /// already on its way must not bring them back.
   @ObservationIgnored private var used: Set<UUID> = []
 
-  /// Puts the text (and whether a voice snippet expanded into it) where the person is writing.
+  /// Puts the text (and snippet edge presence) where the person is writing.
   /// False when that place is gone: the words wait.
-  @ObservationIgnored public var deliver: ((String, Bool) -> Bool)?
+  @ObservationIgnored public var deliver: ((String, SnippetPresence) -> Bool)?
   /// Asked about words `deliver` did not take: whether they are on the clipboard, and so somewhere
   /// else as well.
   @ObservationIgnored public var isOnClipboard: (() -> Bool)?
@@ -305,13 +305,13 @@ import Observation
   /// Types the app's words, once. Only their record is settled: any other words still wait. False
   /// when they are no longer waiting.
   @discardableResult
-  public func insertAppWords(_ words: AppWords, _ type: (String, Bool) -> Void) -> Bool {
+  public func insertAppWords(_ words: AppWords, _ type: (String, SnippetPresence) -> Void) -> Bool {
     guard !isBusy, let index = waiting.firstIndex(where: { $0.claim?.recordID == words.id })
     else { return false }
     // Marked before they are typed, so that nothing offers them again meanwhile.
     used.insert(words.id)
     let text = waiting.remove(at: index)
-    type(text.words.text, text.words.usedSnippets)
+    type(text.words.text, text.words.snippets)
     journal?.typedByThemselves(text)
     makeWay(for: words.startedAt, nowhereElseToo: false)
     return true
@@ -359,10 +359,10 @@ import Observation
   }
 
   /// They stop being offered only after `type` has put them in a field.
-  public func insertWaitingText(_ type: (String, Bool) -> Void) {
+  public func insertWaitingText(_ type: (String, SnippetPresence) -> Void) {
     guard let newest = waiting.last else { return }
     if let id = newest.claim?.recordID { used.insert(id) }
-    type(newest.words.text, newest.words.usedSnippets)
+    type(newest.words.text, newest.words.snippets)
     if let typed = takeNewest() { journal?.settle(typed) }
     polishProblem = newest.polishProblem
   }
@@ -563,7 +563,7 @@ import Observation
       case .success(let cleaned):
         let (words, problem) = await polished(cleaned)
         guard current == run else { return }
-        if !isLeftover, deliver?(words.text, words.usedSnippets) == true {
+        if !isLeftover, deliver?(words.text, words.snippets) == true {
           journal?.delivered(words)
           makeWay(for: startedAt, nowhereElseToo: false)
           polishProblem = problem
@@ -632,7 +632,7 @@ import Observation
       fallbackReason: resolved.fallbackReason)
     return (
       Transcript(
-        heard: words.heard, text: resolved.text, usedSnippets: resolved.usedSnippets),
+        heard: words.heard, text: resolved.text, snippets: resolved.snippets),
       PolishProblem(source: source, result: result)
     )
   }

@@ -1,3 +1,4 @@
+import EnviousWisprCore
 import EnviousWisprDictation
 import EnviousWisprKeyboardKit
 import Observation
@@ -310,8 +311,10 @@ enum OutsideNote: Equatable {
     guard verdict == .type, appIsActive, !undoWaits, watched === keyboard,
       keyboard.currentDocumentIdentifier != nil
     else { return }
-    session.insertAppWords(words) { text, usedSnippets in
-      keyboard.withReportedField { keyboard.insert(text, usedSnippets: usedSnippets) }
+    // Asked before the words are typed, which settles their record.
+    let locale = locale(ofRecord: words.id)
+    session.insertAppWords(words) { text, snippets in
+      keyboard.withReportedField { keyboard.insert(text, dictatedIn: locale, snippets: snippets) }
       Announcement.wordsInserted.post()
     }
   }
@@ -522,8 +525,9 @@ enum OutsideNote: Equatable {
 
   func insertWaitingText(in keyboard: KeyboardViewController) {
     used(keyboard)
-    session?.insertWaitingText { text, usedSnippets in
-      keyboard.insert(text, usedSnippets: usedSnippets)
+    session?.insertWaitingText { text, snippets in
+      // Words that waited can be in any language, so their capitals stay.
+      keyboard.insert(text, dictatedIn: nil, snippets: snippets)
       // The app's card says where its words are. Words a keyboard made say nothing about those.
       if session?.offersWordsOfTheApp == true { Announcement.wordsInserted.post() }
     }
@@ -532,8 +536,8 @@ enum OutsideNote: Equatable {
   private func prepareToRecord(in view: UIView) {
     let microphone = WebMicrophone(host: view)
     let session = DictationSession(microphone: microphone, owner: .keyboard)
-    session.deliver = { [weak self] text, usedSnippets in
-      self?.typeIntoField(text, usedSnippets: usedSnippets) ?? false
+    session.deliver = { [weak self] text, snippets in
+      self?.typeIntoField(text, snippets: snippets) ?? false
     }
     session.startedListening = { [weak self] in self?.tapAsItListens() }
     session.hasRoomToRecord = { [weak self] in self?.hasRoomToRecord() ?? true }
@@ -592,11 +596,20 @@ enum OutsideNote: Equatable {
   }
 
   /// False when the field the recording began in is gone, or Undo is at work in it.
-  private func typeIntoField(_ text: String, usedSnippets: Bool) -> Bool {
+  private func typeIntoField(_ text: String, snippets: SnippetPresence) -> Bool {
     guard !isTakingBack, let keyboard, let field, keyboard.currentDocumentIdentifier == field else {
       return false
     }
-    keyboard.insert(text, usedSnippets: usedSnippets)
+    keyboard.insert(text, dictatedIn: session?.locale, snippets: snippets)
     return true
+  }
+
+  /// The language a saved dictation was made in.
+  private func locale(ofRecord id: UUID) -> Locale? {
+    let folder = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: appGroup)
+    guard let folder else { return nil }
+    let store = DictationStore(rootURL: folder.appending(path: "Dictations"))
+    return (try? store.record(id: id)).map { Locale(identifier: $0.language) }
   }
 }

@@ -101,7 +101,7 @@ struct HelpView: View {
           "The keyboard does not save or send what you type, apart from the words it learns, below."
         )
         Text(
-          "As your dictated words are typed, the keyboard reads the text around the cursor, to spell names the way they are written there and to lay out a letter's greeting and sign-off. What it reads stays on this iPhone. It is not saved, and it is not sent to a company that polishes."
+          "As your dictated words are typed, the keyboard reads the text around the cursor, to spell names the way they are written there, to lay out a letter's greeting and sign-off, and to fit the words into a sentence you have started. What it reads stays on this iPhone. It is not saved, and it is not sent to a company that polishes."
         )
       }
       topic("Words it learns", symbol: "character.book.closed") {

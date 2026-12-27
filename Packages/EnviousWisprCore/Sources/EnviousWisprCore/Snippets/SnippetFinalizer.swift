@@ -1,10 +1,25 @@
 import Foundation
 
+/// Which edges of an expansion still belong to a saved snippet so cursor-joint rules leave them untouched.
+public struct SnippetPresence: Codable, Sendable, Equatable, Hashable {
+  public let any: Bool
+  public let atStart: Bool
+  public let atEnd: Bool
+
+  public static let none = SnippetPresence(any: false, atStart: false, atEnd: false)
+
+  public init(any: Bool, atStart: Bool = false, atEnd: Bool = false) {
+    self.any = any
+    self.atStart = any && atStart
+    self.atEnd = any && atEnd
+  }
+}
+
 public struct SnippetFinalizationResult: Sendable, Equatable {
   public let text: String
   public let polishedText: String?
   public let rejectedPolish: Bool
-  public let appliedSnippets: Bool
+  public let snippets: SnippetPresence
 
   public var finalText: String { polishedText ?? text }
 
@@ -12,12 +27,12 @@ public struct SnippetFinalizationResult: Sendable, Equatable {
     text: String,
     polishedText: String?,
     rejectedPolish: Bool,
-    appliedSnippets: Bool = false
+    snippets: SnippetPresence = .none
   ) {
     self.text = text
     self.polishedText = polishedText
     self.rejectedPolish = rejectedPolish
-    self.appliedSnippets = appliedSnippets
+    self.snippets = snippets
   }
 }
 
@@ -33,7 +48,7 @@ public enum SnippetFinalizer {
         text: deterministicText,
         polishedText: polishedText,
         rejectedPolish: false,
-        appliedSnippets: false
+        snippets: .none
       )
     }
 
@@ -43,7 +58,7 @@ public enum SnippetFinalizer {
         text: deterministic.text,
         polishedText: nil,
         rejectedPolish: false,
-        appliedSnippets: deterministic.appliedAny
+        snippets: deterministic.snippets
       )
     }
 
@@ -60,7 +75,7 @@ public enum SnippetFinalizer {
         text: deterministic.text,
         polishedText: nil,
         rejectedPolish: true,
-        appliedSnippets: deterministic.appliedAny
+        snippets: deterministic.snippets
       )
     }
 
@@ -69,7 +84,7 @@ public enum SnippetFinalizer {
       text: deterministic.text,
       polishedText: substituted.text,
       rejectedPolish: false,
-      appliedSnippets: substituted.appliedAny
+      snippets: substituted.snippets
     )
   }
 
@@ -102,17 +117,24 @@ public enum SnippetFinalizer {
   private static func substituting(
     _ records: [SnippetExpansionRecord],
     into text: String
-  ) -> (text: String, appliedAny: Bool) {
+  ) -> (text: String, snippets: SnippetPresence) {
     var out = text
-    var appliedAny = false
-    for record in records where out.contains(record.sentinel) {
-      appliedAny = true
-      if record.suppressFollowingSentenceEnding {
-        out = removingSentenceEndingsAfter(record.sentinel, in: out)
-      }
+    let present = records.filter { !$0.sentinel.isEmpty && out.contains($0.sentinel) }
+    guard !present.isEmpty else { return (out, .none) }
+
+    // Strip any suppressed sentence stop right after each sentinel before checking whether the
+    // final text starts or ends directly on a snippet edge.
+    for record in present where record.suppressFollowingSentenceEnding {
+      out = removingSentenceEndingsAfter(record.sentinel, in: out)
+    }
+    let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+    let atStart = present.contains { trimmed.hasPrefix($0.sentinel) }
+    let atEnd = present.contains { trimmed.hasSuffix($0.sentinel) }
+
+    for record in present {
       out = out.replacingOccurrences(of: record.sentinel, with: record.expansion)
     }
-    return (out, appliedAny)
+    return (out, SnippetPresence(any: true, atStart: atStart, atEnd: atEnd))
   }
 
   private static func removingSentenceEndingsAfter(

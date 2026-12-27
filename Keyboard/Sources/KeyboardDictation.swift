@@ -1,3 +1,4 @@
+import EnviousWisprCore
 import EnviousWisprDictation
 import EnviousWisprKeyboardKit
 import Observation
@@ -311,8 +312,10 @@ enum OutsideNote: Equatable {
     guard verdict == .type, appIsActive, !undoWaits, watched === keyboard,
       keyboard.currentDocumentIdentifier != nil
     else { return }
+    // Asked before the words are typed, which settles their record.
+    let locale = locale(ofRecord: words.id)
     session.insertAppWords(words) { text in
-      keyboard.withReportedField { keyboard.insert(text) }
+      keyboard.withReportedField { keyboard.insert(text, dictatedIn: locale) }
       Announcement.wordsInserted.post()
     }
   }
@@ -526,7 +529,8 @@ enum OutsideNote: Equatable {
   func insertWaitingText(in keyboard: KeyboardViewController) {
     used(keyboard)
     session?.insertWaitingText {
-      keyboard.insert($0)
+      // Words that waited can be in any language, so their capitals stay.
+      keyboard.insert($0, dictatedIn: nil)
       // The app's card says where its words are. Words a keyboard made say nothing about those.
       if session?.offersWordsOfTheApp == true { Announcement.wordsInserted.post() }
     }
@@ -602,7 +606,16 @@ enum OutsideNote: Equatable {
     guard !isTakingBack, let keyboard, let field, keyboard.currentDocumentIdentifier == field else {
       return false
     }
-    keyboard.insert(text)
+    keyboard.insert(text, dictatedIn: session?.locale)
     return true
+  }
+
+  /// The language a saved dictation was made in.
+  private func locale(ofRecord id: UUID) -> Locale? {
+    let folder = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: appGroup)
+    guard let folder else { return nil }
+    let store = DictationStore(rootURL: folder.appending(path: "Dictations"))
+    return (try? store.record(id: id)).map { Locale(identifier: $0.language) }
   }
 }

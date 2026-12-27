@@ -208,11 +208,12 @@ final class KeyboardViewController: UIInputViewController {
     learning.onScreen(showsPill)
   }
 
-  func insert(_ text: String) {
+  /// `locale` is the language the words were dictated in, nil where that is not known.
+  func insert(_ text: String, dictatedIn locale: Locale?) {
     KeyboardState.noteTypingDictation()
     let typed = keys.insert(
       {
-        let words = written(text, after: $0)
+        let words = written(text, after: $0, dictatedIn: locale)
         learning.willType(
           words, before: $0 ?? "", after: keys.typedText.after, in: fieldReading,
           hasFullAccess: hasFullAccess)
@@ -225,9 +226,10 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   /// The words as the text around the cursor asks for them: a name already there, a letter's
-  /// greeting and sign-off. Done here, as they are typed, so that nothing read from the box is
-  /// saved with the dictation or goes to a company that polishes.
-  private func written(_ text: String, after before: String?) -> String {
+  /// greeting and sign-off, a sentence already started. Done here, as they are typed, so that
+  /// nothing read from the box is saved with the dictation or goes to a company that polishes.
+  private func written(_ text: String, after before: String?, dictatedIn locale: Locale?) -> String
+  {
     var written = text
     // All of the field that is read here is what iOS last reported.
     keys.withReportedField {
@@ -238,7 +240,12 @@ final class KeyboardViewController: UIInputViewController {
         in: NearbyWriting.Surroundings(
           before: before ?? "", selected: textDocumentProxy.selectedText ?? "",
           after: field.after, takesLetters: takesLetters),
-        locale: dictation.session?.locale ?? .current)
+        locale: locale ?? dictation.session?.locale ?? .current)
+      written = CursorJoint.text(
+        written, before: before, after: field.after,
+        // The dictionary's words keep their capitals.
+        spellings: CustomDictionaryStore.words(in: appGroup).map(\.word),
+        language: locale?.language.languageCode?.identifier)
     }
     return written
   }

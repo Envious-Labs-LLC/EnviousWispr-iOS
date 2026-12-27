@@ -22,9 +22,13 @@ struct NextStep: View {
       language
     } else if !isKeyboardReady {
       StepRow(symbol: "keyboard", title: Text("Speak in your other apps")) {
-        Button("Turn on the keyboard") { firstRun = .pending }
-          .buttonStyle(.borderless)
-          .fontWeight(.semibold)
+        Button {
+          firstRun = .pending
+        } label: {
+          Text("Turn on the keyboard").tapRoom()
+        }
+        .buttonStyle(.borderless)
+        .fontWeight(.semibold)
       }
       .cardListRow()
     } else {
@@ -49,7 +53,7 @@ struct NextStep: View {
       case .unsupported:
         Text("Speech to text is not available for \(name) yet. Choose the language you speak.")
           .stepNote()
-        NavigationLink("Choose a language", value: HomePlace.languages)
+        NavigationLink(value: HomePlace.languages) { Text("Choose a language").tapRoom() }
           .buttonStyle(.borderless)
           .fontWeight(.semibold)
       case .download:
@@ -66,9 +70,13 @@ struct NextStep: View {
   }
 
   private func action(_ title: LocalizedStringKey) -> some View {
-    Button(title) { Task { await languages.download(languages.current) } }
-      .buttonStyle(.borderless)
-      .fontWeight(.semibold)
+    Button {
+      Task { await languages.download(languages.current) }
+    } label: {
+      Text(title).tapRoom()
+    }
+    .buttonStyle(.borderless)
+    .fontWeight(.semibold)
   }
 }
 
@@ -88,6 +96,13 @@ struct StepRow<Content: View>: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
+  }
+}
+
+extension View {
+  /// At least 44 points to tap around one line of words, without taking more room in the card.
+  fileprivate func tapRoom() -> some View {
+    padding(.vertical, 12).contentShape(.rect).padding(.vertical, -12)
   }
 }
 

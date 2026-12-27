@@ -20,6 +20,8 @@ struct PastDictationView: View {
   /// The words last copied, so that the button is ready again once they change.
   @State private var copied: String?
   @State private var isDeleting = false
+  /// Gone with the page, so leaving it keeps the words as they are.
+  @State private var version: PastDictations.NewVersion?
   @State private var note: String? {
     didSet { if let note { UIAccessibility.announce(note) } }
   }
@@ -63,31 +65,15 @@ struct PastDictationView: View {
   }
 
   @ViewBuilder private func words(of item: DictationHistoryItem) -> some View {
+    // A version of words that have changed since is not offered.
+    let offered = version.flatMap { $0.current == item.displayText ? $0 : nil }
+    if offered != nil { heading("Current") }
     Text(verbatim: item.displayText)
       .font(.dictation(item.displayText, in: textSize))
       .textSelection(.enabled)
       .accessibilityIdentifier("words")
       .padding(.horizontal, 18)
-    ButtonPair {
-      if item.canBeWrittenAgain {
-        again(past.polishes ? "Polish again" : "Write again") {
-          let before = item.displayText
-          let problem = await past.writeAgain(item)
-          let after = past.all?.first { $0.id == id }?.displayText
-          note =
-            problem.map(explanation)
-            ?? (after == before ? String(localized: "The words stay the same.") : nil)
-        }
-        .buttonStyle(.second)
-      }
-    } main: {
-      Button(copied == item.displayText ? "Copied" : "Copy", systemImage: "doc.on.doc") {
-        UIPasteboard.general.string = item.displayText
-        copied = item.displayText
-      }
-      .buttonStyle(.main)
-    }
-    .padding(.top, 8)
+    if let offered { comparison(offered) } else { actions(on: item) }
     progress
     if let note { Text(note).quiet().font(.footnote).padding(.horizontal, 18) }
     if let heard = item.record.rawText, heard != item.displayText {
@@ -103,6 +89,63 @@ struct PastDictationView: View {
       }
       .padding(.top, 8)
     }
+  }
+
+  private func heading(_ title: LocalizedStringKey) -> some View {
+    Text(title)
+      .quiet()
+      .font(.subheadline.weight(.semibold))
+      .accessibilityAddTraits(.isHeader)
+      .padding(.horizontal, 18)
+  }
+
+  @ViewBuilder private func comparison(_ offered: PastDictations.NewVersion) -> some View {
+    heading("New").padding(.top, 8)
+    Text(verbatim: offered.new)
+      .font(.dictation(offered.new, in: textSize))
+      .textSelection(.enabled)
+      .accessibilityIdentifier("new words")
+      .padding(.horizontal, 18)
+    ButtonPair {
+      Button("Keep current") { version = nil }
+        .buttonStyle(.second)
+    } main: {
+      Button("Keep new") {
+        Task {
+          note = await past.keep(offered).map(explanation)
+          version = nil
+        }
+      }
+      .buttonStyle(.main)
+      .disabled(past.writing.contains(id))
+    }
+    .padding(.top, 8)
+  }
+
+  @ViewBuilder private func actions(on item: DictationHistoryItem) -> some View {
+    ButtonPair {
+      if item.canBeWrittenAgain {
+        again(past.polishes ? "Polish again" : "Write again") {
+          switch await past.writeAgain(item) {
+          case .newVersion(let new):
+            version = new
+            UIAccessibility.announce(
+              String(localized: "The new version is ready. Nothing is replaced yet."))
+          case .same: note = String(localized: "The words stay the same.")
+          case .problem(let problem): note = explanation(problem)
+          case nil: break
+          }
+        }
+        .buttonStyle(.second)
+      }
+    } main: {
+      Button(copied == item.displayText ? "Copied" : "Copy", systemImage: "doc.on.doc") {
+        UIPasteboard.general.string = item.displayText
+        copied = item.displayText
+      }
+      .buttonStyle(.main)
+    }
+    .padding(.top, 8)
   }
 
   @ViewBuilder private func recording(of item: DictationHistoryItem) -> some View {
@@ -155,6 +198,7 @@ struct PastDictationView: View {
     switch problem {
     case .polish(let problem): problem.explanation
     case .notSaved: String(localized: "That could not be saved. Your iPhone may be full.")
+    case .changed: String(localized: "These words changed meanwhile, so nothing was replaced.")
     case .speech(.nothingHeard): String(localized: "Nothing was heard in this recording.")
     case .speech(.languageNotReady):
       String(localized: "Download your speech language on Home, then try again.")

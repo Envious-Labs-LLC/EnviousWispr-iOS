@@ -9,7 +9,7 @@ struct AppView: View {
   var body: some View {
     let page = dictation.page
     Group {
-      if firstRun == .finished { HomeView() } else { FirstRunView() }
+      if firstRun == .finished { AppTabs() } else { FirstRunView() }
     }
     // Not while the microphone is on: VoiceOver would go to another button and say its name into
     // the recording. Until then the button it is on still finishes the dictation.
@@ -100,9 +100,9 @@ struct DictatingView: View {
     let isLarge = textSize.isAccessibilitySize
     let width: CGFloat =
       switch page {
-      case .running, .closed: isSideways ? 220 : 300
-      case .words: isSideways ? 120 : isLarge ? 52 : 64
-      case .failed: isLarge ? 110 : 200
+      case .running, .closed: isSideways ? 150 : 180
+      case .words: isSideways ? 100 : isLarge ? 52 : 64
+      case .failed: isLarge ? 90 : 130
       }
     return GlowingLips(mood: mood) { dictation.level }
       .frame(maxWidth: width)
@@ -294,7 +294,7 @@ struct DictatingView: View {
         if session.unfinishedAudio == nil {
           Button("Close", action: dictation.close).buttonStyle(.second)
         } else {
-          Button("Keep in History", action: dictation.close).buttonStyle(.second)
+          Button("Keep for later", action: dictation.close).buttonStyle(.second)
         }
       } main: {
         remedy(for: problem)
@@ -381,7 +381,7 @@ extension DictationSession.Problem {
     case .transcriptionFailed:
       String(
         localized:
-          "Your recording is safe. Try the same words again, or keep it in History for later.")
+          "Your recording is safe. Try the same words again, or keep it for later.")
     }
   }
 }

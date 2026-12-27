@@ -21,7 +21,6 @@ struct HelpView: View {
 
   var body: some View {
     Form {
-      anywhere
       troubles
       privacy
       writing
@@ -50,7 +49,7 @@ struct HelpView: View {
       topic("The microphone key does nothing", symbol: "mic.slash", opensSettings: true) {
         Text("Tap it and read the line above the keys.")
         Text(
-          "If it asks for Full Access, turn on Allow Full Access in Settings. If it asks for the microphone, open EnviousWispr and tap Dictate. If it asks for your language, finish that step on the first page."
+          "If it asks for Full Access, turn on Allow Full Access in Settings. If it asks for the microphone, open EnviousWispr and tap Dictate. If it asks for your language, finish that step on Home."
         )
         Text(
           "If it still cannot record, tap Dictate on that page. Your words are copied, ready to paste."
@@ -58,18 +57,6 @@ struct HelpView: View {
       }
     } header: {
       Text("If something goes wrong").quiet()
-    }
-    .listRowBackground(Color(Palette.surface))
-  }
-
-  /// Nothing is wrong there, so it stands on its own above the troubles.
-  private var anywhere: some View {
-    Section {
-      NavigationLink {
-        AnywhereView()
-      } label: {
-        HelpRow(symbol: "switch.2", title: "Dictate from anywhere")
-      }
     }
     .listRowBackground(Color(Palette.surface))
   }
@@ -106,7 +93,7 @@ struct HelpView: View {
     Section {
       topic("Your audio", symbol: "waveform") {
         Text(
-          "Your audio is turned into text on this iPhone and is never sent anywhere. The recording is deleted once your words are inserted or put away. If they could not be written, it is kept so that you can try again from History. Failed recordings older than seven days are cleared the next time the app looks for them."
+          "Your audio is turned into text on this iPhone and is never sent anywhere. The recording is deleted once your words are inserted or put away. If they could not be written, it is kept so that you can try again from Home. Failed recordings older than seven days are cleared the next time the app looks for them."
         )
       }
       topic("What you type", symbol: "character.cursor.ibeam") {
@@ -117,7 +104,7 @@ struct HelpView: View {
       }
       topic("Your dictations", symbol: "text.bubble") {
         Text(
-          "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary. EnviousWispr asks iOS to leave your recordings out. You can delete dictations in History."
+          "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary. EnviousWispr asks iOS to leave your recordings out. You can delete dictations on Home."
         )
       }
       topic("AI polish", symbol: "sparkles") {
@@ -161,16 +148,6 @@ struct HelpView: View {
   private var about: some View {
     Section {
       link("Source code", to: "https://github.com/Envious-Labs-LLC/EnviousWispr-iOS")
-      NavigationLink {
-        AcknowledgementsView()
-      } label: {
-        // One long word: it shrinks to stay whole.
-        Text("Acknowledgements")
-          .font(.body)
-          .lineLimit(1)
-          .minimumScaleFactor(0.4)
-          .dynamicTypeSize(...largestWholeWord)
-      }
       Button {
         UIPasteboard.general.string = "EnviousWispr \(Self.version)"
         isCopied = true

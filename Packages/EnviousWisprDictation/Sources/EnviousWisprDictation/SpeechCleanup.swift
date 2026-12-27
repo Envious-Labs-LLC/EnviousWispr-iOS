@@ -24,7 +24,8 @@ struct Transcript: Sendable, Equatable {
   }
 
   func resolvingPolish(_ result: CloudPolishResult) -> (
-    text: String, snippets: SnippetPresence, didPolish: Bool, fallbackReason: CloudPolishFallbackReason?
+    text: String, snippets: SnippetPresence, didPolish: Bool,
+    fallbackReason: CloudPolishFallbackReason?
   ) {
     guard !snippetRecords.isEmpty else {
       return (result.text, snippets, result.didPolish, result.fallbackReason)

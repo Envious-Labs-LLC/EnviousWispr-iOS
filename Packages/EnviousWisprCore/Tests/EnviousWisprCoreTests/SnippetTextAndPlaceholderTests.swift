@@ -28,7 +28,8 @@ struct SnippetTextAndPlaceholderTests {
     #expect(SnippetText.droppingSentenceEndings(from: run) == "\u{201D}),")
   }
 
-  @Test("Snippet token collision key detects identical spoken triggers regardless of case/punctuation")
+  @Test(
+    "Snippet token collision key detects identical spoken triggers regardless of case/punctuation")
   func snippetCollisions() {
     let a = Snippet(trigger: "My Email.", expansion: "a@example.com")
     let b = Snippet(trigger: "  my   \"email\" ", expansion: "b@example.com")
@@ -70,7 +71,9 @@ struct SnippetTextAndPlaceholderTests {
     #expect(SnippetStarters.isUneditedExample(freshID) == false)
   }
 
-  @Test("Placeholder resolution formats frozen date and time cleanly and keeps unsupported tokens literal")
+  @Test(
+    "Placeholder resolution formats frozen date and time cleanly and keeps unsupported tokens literal"
+  )
   func placeholderResolution() throws {
     let calendar = Calendar(identifier: .gregorian)
     let timeZone = try #require(TimeZone(identifier: "America/New_York"))
@@ -102,7 +105,8 @@ struct SnippetTextAndPlaceholderTests {
         calendar: values.locale.calendar, timeZone: timeZone))
 
     #expect(
-      resolved == "Sent \(expectedDate) at \(expectedTime) (clip={{clipboard}} {{unknown}} {{unterminated"
+      resolved
+        == "Sent \(expectedDate) at \(expectedTime) (clip={{clipboard}} {{unknown}} {{unterminated"
     )
     #expect(SnippetPlaceholder.placeholders(in: saved) == [.date, .time])
     #expect(SnippetPlaceholder.carriesUnsupportedPlaceholder(saved))

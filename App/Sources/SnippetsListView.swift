@@ -441,7 +441,8 @@ private struct SnippetKeywordView: View {
       problem = String(localized: "Enter the text to paste.")
     } catch SnippetValidationError.duplicateTrigger(let existing) {
       problem = String(
-        localized: "You already have a snippet for those words: \"\(existing)\". Change one of them."
+        localized:
+          "You already have a snippet for those words: \"\(existing)\". Change one of them."
       )
     } catch SnippetValidationError.keywordNotOneWord {
       problem = String(localized: "Choose a single word for the keyword.")

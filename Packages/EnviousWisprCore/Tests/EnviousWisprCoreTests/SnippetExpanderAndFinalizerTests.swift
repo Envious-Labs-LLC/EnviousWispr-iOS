@@ -120,7 +120,9 @@ struct SnippetExpanderAndFinalizerTests {
     )
   }
 
-  @Test("Sequential snippet-only takes mark containsOnlySnippets true without suppressing mid-take email punctuation")
+  @Test(
+    "Sequential snippet-only takes mark containsOnlySnippets true without suppressing mid-take email punctuation"
+  )
   func backToBackSnippets() {
     let vocab = SnippetVocabulary(snippets: SnippetStarters.all(), keyword: "backslash")
     let expander = sequentialExpander()
@@ -183,7 +185,9 @@ struct SnippetExpanderAndFinalizerTests {
     #expect(fallbackOutcome.records[0].sentinel == "EWSNIPfallback0")
   }
 
-  @Test("SnippetFinalizer rejects missing, duplicated, mutated, or swapped sentinels and strips post-polish endings")
+  @Test(
+    "SnippetFinalizer rejects missing, duplicated, mutated, or swapped sentinels and strips post-polish endings"
+  )
   func finalizerInvariant() {
     let recA = SnippetExpansionRecord(
       sentinel: "EWSNIP00000000000000000000000000000001",
@@ -234,7 +238,9 @@ struct SnippetExpanderAndFinalizerTests {
     #expect(dropped.finalText == "Ship from Warehouse A to Customer B.")
   }
 
-  @Test("Case 6b & 6e: omitted sentinel allowed ONLY when SpokenTakeBack explains the cut and remaining stay in order")
+  @Test(
+    "Case 6b & 6e: omitted sentinel allowed ONLY when SpokenTakeBack explains the cut and remaining stay in order"
+  )
   func takeBackOmissionAndStrictRejections() {
     let s1 = "EWSNIP00000000000000000000000000000001"
     let s2 = "EWSNIP00000000000000000000000000000002"
@@ -276,7 +282,8 @@ struct SnippetExpanderAndFinalizerTests {
       polishedText: nil,
       records: [recAddr]
     )
-    #expect(endWithSuppressedStop.snippets == SnippetPresence(any: true, atStart: false, atEnd: true))
+    #expect(
+      endWithSuppressedStop.snippets == SnippetPresence(any: true, atStart: false, atEnd: true))
     #expect(endWithSuppressedStop.finalText == "Meet at 420 Pine Street, Suite 3B.")
 
     // Missing sentinel WITHOUT take-back cue -> MUST reject and restore snippet.
@@ -287,7 +294,8 @@ struct SnippetExpanderAndFinalizerTests {
     )
     #expect(droppedWithoutCue.rejectedPolish)
     #expect(droppedWithoutCue.snippets.any)
-    #expect(droppedWithoutCue.finalText == "Send it to alex.rivera@example.com and call Maya instead.")
+    #expect(
+      droppedWithoutCue.finalText == "Send it to alex.rivera@example.com and call Maya instead.")
 
     // Doubled remaining sentinel WITH take-back cue -> MUST reject.
     let doubledWithCue = SnippetFinalizer.resolve(
@@ -313,10 +321,12 @@ struct SnippetExpanderAndFinalizerTests {
       records: [rec1]
     )
     #expect(earlierDropped.rejectedPolish)
-    #expect(earlierDropped.finalText == "Email alex.rivera@example.com. Text Sam, never mind, text Maya.")
+    #expect(
+      earlierDropped.finalText == "Email alex.rivera@example.com. Text Sam, never mind, text Maya.")
   }
 
-  @Test("Adversarial round-trip through TextCleanup.clean preserves EWSNIP sentinels across languages")
+  @Test(
+    "Adversarial round-trip through TextCleanup.clean preserves EWSNIP sentinels across languages")
   func adversarialTextCleanupPreservation() {
     let sentinels = [
       "EWSNIP0a1b2c3d4e5f67890123456789abcdef",
@@ -338,22 +348,26 @@ struct SnippetExpanderAndFinalizerTests {
     let cases: [(String, TextCleanupOptions, String)] = [
       (
         "en normalize+punct",
-        TextCleanupOptions(language: "en-US", removeFillers: true, spokenPunctuation: true, normalizeText: true),
+        TextCleanupOptions(
+          language: "en-US", removeFillers: true, spokenPunctuation: true, normalizeText: true),
         "um send envious wispr to \(sentinels[0]) period then uh \(sentinels[1])."
       ),
       (
         "de spoken punctuation",
-        TextCleanupOptions(language: "de-DE", removeFillers: true, spokenPunctuation: true, normalizeText: true),
+        TextCleanupOptions(
+          language: "de-DE", removeFillers: true, spokenPunctuation: true, normalizeText: true),
         "Bitte \(sentinels[0]) Diktiere Punkt \(sentinels[1])"
       ),
       (
         "fr spoken punctuation",
-        TextCleanupOptions(language: "fr-FR", removeFillers: true, spokenPunctuation: true, normalizeText: true),
+        TextCleanupOptions(
+          language: "fr-FR", removeFillers: true, spokenPunctuation: true, normalizeText: true),
         "Ecris \(sentinels[0]) Place virgule \(sentinels[1])"
       ),
       (
         "ja normalize",
-        TextCleanupOptions(language: "ja-JP", removeFillers: true, spokenPunctuation: true, normalizeText: true),
+        TextCleanupOptions(
+          language: "ja-JP", removeFillers: true, spokenPunctuation: true, normalizeText: true),
         "\(sentinels[0]) お願いします \(sentinels[1])"
       ),
     ]

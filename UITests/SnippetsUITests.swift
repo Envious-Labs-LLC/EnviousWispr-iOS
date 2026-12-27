@@ -110,7 +110,8 @@ import XCTest
     app.buttons["Save"].tap()
 
     XCTAssertTrue(rowContaining("alex.rivera@example.com").appears(within: 10))
-    XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Example")).count, 1)
+    XCTAssertEqual(
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Example")).count, 1)
 
     reopen(app)
     app.openTab("Dictionary")
@@ -137,7 +138,8 @@ import XCTest
 
     // 7. Deleting all snippets shows empty state and survives restart.
     for trigger in ["weekly note", "my email", "my signature"] {
-      XCTAssertTrue(scrollDownUntilExists(rowContaining(trigger)) || scrollUntilExists(rowContaining(trigger)))
+      XCTAssertTrue(
+        scrollDownUntilExists(rowContaining(trigger)) || scrollUntilExists(rowContaining(trigger)))
       rowContaining(trigger).tap()
       XCTAssertTrue(scrollUntilExists(app.buttons["Delete"]))
       app.buttons["Delete"].tap()
@@ -420,7 +422,9 @@ import XCTest
     app.buttons.containing(NSPredicate(format: "label CONTAINS %@", substring)).firstMatch
   }
 
-  private func scrollUntilExists(_ element: XCUIElement, inside container: XCUIElement? = nil) -> Bool {
+  private func scrollUntilExists(_ element: XCUIElement, inside container: XCUIElement? = nil)
+    -> Bool
+  {
     if element.appears(within: 2) { return true }
     let target = container ?? app
     for _ in 0..<5 {

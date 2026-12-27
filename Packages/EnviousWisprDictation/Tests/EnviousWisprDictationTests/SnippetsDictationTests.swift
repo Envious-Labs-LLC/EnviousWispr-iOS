@@ -276,9 +276,13 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
 
   @Test("Case 6a/6b/6c/6e and Case 6d strict rejection under SpokenTakeBack and Sentinel Invariant")
   func takeBackAndSentinelGuards() async throws {
-    let heard6a = "Email the invoice to Sam at the office, never mind, send it to backslash my email."
+    let heard6a =
+      "Email the invoice to Sam at the office, never mind, send it to backslash my email."
     let off6a = try await runSession(heard: heard6a, mode: .off)
-    #expect(off6a.text == "Email the invoice to Sam at the office, never mind, send it to alex.rivera@example.com.")
+    #expect(
+      off6a.text
+        == "Email the invoice to Sam at the office, never mind, send it to alex.rivera@example.com."
+    )
     #expect(off6a.snippets.any)
 
     let cutAfterNeverMind: @Sendable (String, Locale) -> CloudPolishResult = { masked, _ in
@@ -313,10 +317,12 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     }
 
     // 6c: Snippet in sentence 1, "never mind" in sentence 2.
-    let heard6c = "Send the invoice to backslash my email. Meet on Monday, never mind, meet on Tuesday."
+    let heard6c =
+      "Send the invoice to backslash my email. Meet on Monday, never mind, meet on Tuesday."
     let edit6c: @Sendable (String, Locale) -> CloudPolishResult = { masked, _ in
       CloudPolishResult(
-        text: masked.replacingOccurrences(of: "Meet on Monday, never mind, meet on Tuesday.", with: "Meet on Tuesday."),
+        text: masked.replacingOccurrences(
+          of: "Meet on Monday, never mind, meet on Tuesday.", with: "Meet on Tuesday."),
         didPolish: true
       )
     }
@@ -360,7 +366,8 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
 
   // MARK: - Case 8 (Japanese & Thai), Case 9 (False Positives), & PR 216 CursorJoint Matrix
 
-  @Test("Cases 8a–8d: Japanese and Thai expansion, length threshold exclusion, and unspaced boundary")
+  @Test(
+    "Cases 8a–8d: Japanese and Thai expansion, length threshold exclusion, and unspaced boundary")
   func japaneseAndThaiBehavior() async throws {
     let echo: @Sendable (String, Locale) -> CloudPolishResult = { t, _ in
       CloudPolishResult(text: t, didPolish: true)
@@ -421,7 +428,8 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     }
   }
 
-  @Test("PR 216 CursorJoint leaves snippet capitals, first words, and trailing full stops untouched")
+  @Test(
+    "PR 216 CursorJoint leaves snippet capitals, first words, and trailing full stops untouched")
   func cursorJointMatrixPreservation() async throws {
     // 1. "I will bring " then a snippet starting with a capital.
     let bring = try await runSession(heard: "Backslash my signature.")
@@ -521,7 +529,9 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     #expect(delivered.first?.1 == SnippetPresence(any: true, atStart: false, atEnd: false))
   }
 
-  @Test("App-to-keyboard recovery preserves SnippetPresence across insertAppWords and PastDictations honors snippets")
+  @Test(
+    "App-to-keyboard recovery preserves SnippetPresence across insertAppWords and PastDictations honors snippets"
+  )
   func crossProcessHandoffAndPastDictations() async throws {
     let store = DictationStore(rootURL: folder, staleAfter: 0)
     let appJournal = DictationJournal(store: store, owner: .app)
@@ -605,7 +615,8 @@ private final class CapturingOnDevicePolisher: OnDevicePolishing {
     let rejectErr = await mutatingPast.writeAgain(currentItem)
     #expect(
       rejectErr == .problem(.polish(PolishProblem(provider: .claude, reason: .outputRejected))))
-    #expect(mutatingPast.all?.first { $0.id == claimMixed.recordID }?.displayText == updated.displayText)
+    #expect(
+      mutatingPast.all?.first { $0.id == claimMixed.recordID }?.displayText == updated.displayText)
 
     let failedClaim = try store.begin(owner: DictationOwner(kind: .keyboard), language: "en_US")
     try store.appendAudio(Data(count: 64_000), claim: failedClaim)

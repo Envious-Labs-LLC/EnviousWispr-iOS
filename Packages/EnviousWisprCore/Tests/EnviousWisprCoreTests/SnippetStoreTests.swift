@@ -75,7 +75,8 @@ struct SnippetStoreTests {
     }
   }
 
-  @Test("loadOrSeedStarters persists version 1 JSON schema matching Mac and Android and never re-seeds")
+  @Test(
+    "loadOrSeedStarters persists version 1 JSON schema matching Mac and Android and never re-seeds")
   func seedsTwoStartersWithVersion1SchemaAndNeverReseeds() throws {
     try withTemporaryStoreDirectory { rootURL in
       let clock = TestClock(Date(timeIntervalSinceReferenceDate: 810_000_000))
@@ -133,7 +134,8 @@ struct SnippetStoreTests {
       }
 
       clock.advance(by: 10)
-      let updated = try store.update(id: first.id, trigger: "Work Email", expansion: "me@example.com")
+      let updated = try store.update(
+        id: first.id, trigger: "Work Email", expansion: "me@example.com")
       #expect(updated.createdAt == first.createdAt)
       #expect(updated.trigger == "Work Email")
 
@@ -170,7 +172,9 @@ struct SnippetStoreTests {
       expectStoreError(.unreadable) { _ = try store.readVocabulary() }
       expectStoreError(.unreadable) { _ = try store.loadOrSeedStarters() }
       expectStoreError(.unreadable) { _ = try store.add(trigger: "a", expansion: "b") }
-      expectStoreError(.unreadable) { _ = try store.update(id: UUID(), trigger: "a", expansion: "b") }
+      expectStoreError(.unreadable) {
+        _ = try store.update(id: UUID(), trigger: "a", expansion: "b")
+      }
       expectStoreError(.unreadable) { _ = try store.upsert(Snippet(trigger: "a", expansion: "b")) }
       expectStoreError(.unreadable) { _ = try store.remove(id: UUID()) }
       expectStoreError(.unreadable) { _ = try store.setKeyword("macro") }

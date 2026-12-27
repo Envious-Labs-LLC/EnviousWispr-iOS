@@ -333,7 +333,8 @@ public final class SnippetStore: Sendable {
 
   public static func validateKeyword(_ keyword: String) throws {
     let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-    let stripped = SnippetText.leading.isEmpty
+    let stripped =
+      SnippetText.leading.isEmpty
       ? trimmed
       : stripOuterPunctuation(trimmed)
     let words = stripped.split(whereSeparator: \.isWhitespace)

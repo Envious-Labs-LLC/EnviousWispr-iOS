@@ -21,6 +21,13 @@ struct TakeBackTests {
       "Paint the fence behind the old garage green, scratch that, paint it gray.",
       "Paint it gray."
     ),
+    ("Call the front desk to confirm the appointment, no wait, text Sam.", "Text Sam."),
+    ("Please email it, or rather print it, maybe better upload it.", "Please upload it."),
+    ("The code we use at the back door is four two seven, no wait, four two nine.", "429."),
+    (
+      "The bus to the airport leaves at eight fifteen, scratch that, eight fifty.",
+      "8:50."
+    ),
   ])
   func theEditOfWordsTakenBackIsExplained(dictation: String, answer: String) {
     #expect(TakeBack.explains(answer, of: dictation))
@@ -49,6 +56,18 @@ struct TakeBackTests {
       String(repeating: "The crew will load the van before breakfast. ", count: 6)
         + "Call Sam, never mind, call Ana.",
       "Call Ana."
+    ),
+    // A "not" lost reverses it.
+    (
+      "Send a reminder to everyone in the office before lunch, never mind, do not call Ana.",
+      "Do call Ana."
+    ),
+    // The old amount.
+    ("The budget is three thousand, make that three thousand five hundred.", "The budget is 3000."),
+    // A separate instruction before the corrected one is lost.
+    (
+      "Please call the client to confirm tomorrow's appointment. Text Dave, never mind, text Sam.",
+      "Text Sam."
     ),
   ])
   func anythingElseThatIsShortIsNot(dictation: String, answer: String) {

@@ -42,21 +42,25 @@ final class KeyboardLearning {
     DictionaryLearning(store: $0)
   }
 
-  /// Words of a dictation are about to be typed into this field.
-  func willType(_ words: String, around field: FieldReading, hasFullAccess: Bool) {
+  /// Words of a dictation are about to be typed into this field, between `before` and `after`.
+  func willType(
+    _ words: String, before: String, after: String, in field: FieldReading, hasFullAccess: Bool
+  ) {
     finish()
     watch = nil
     guard hasFullAccess, !field.isPrivate, let document = field.field else { return }
     watch = Watch(
-      finder: CorrectionFinder(dictated: words, before: field.before, after: field.after),
-      document: document, reading: field.before + words + field.after)
+      finder: CorrectionFinder(dictated: words, before: before, after: after),
+      document: document, reading: before + words + after)
   }
 
-  /// A key was used or iOS reported the field. `selected` is what is selected in it, and
-  /// `byKey` that our own keys made the change.
-  func look(_ field: FieldReading, selected: String, byKey: Bool) {
+  /// A key was used or iOS reported the field. `before`, `selected` and `after` are its text as
+  /// the keys read it now, with our own typing in it, and `byKey` that our keys made the change.
+  func look(
+    _ field: FieldReading, before: String, selected: String, after: String, byKey: Bool
+  ) {
     guard var watch else { return }
-    let reading = field.before + selected + field.after
+    let reading = before + selected + after
     // Deleted on the keys, to be typed again.
     if reading.isEmpty, byKey, field.field == watch.document {
       waiting?.cancel()
@@ -82,7 +86,7 @@ final class KeyboardLearning {
       guard !Task.isCancelled, let self else { return }
       read()
       let unfinished = self.watch.map { watch in
-        watch.found.contains { field.before.hasSuffix($0.right) && field.after.isEmpty }
+        watch.found.contains { before.hasSuffix($0.right) && after.isEmpty }
       }
       try? await Task.sleep(for: .seconds(unfinished == true ? Self.longPause : Self.pause))
       guard !Task.isCancelled else { return }

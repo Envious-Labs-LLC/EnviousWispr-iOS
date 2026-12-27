@@ -186,7 +186,11 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   private func watchForFixes(byKey: Bool) {
-    learning.look(fieldReading, selected: textDocumentProxy.selectedText ?? "", byKey: byKey)
+    // Not `fieldReading`'s text: that is what iOS last reported, without our own typing.
+    let text = keys.typedText
+    learning.look(
+      fieldReading, before: text.before, selected: textDocumentProxy.selectedText ?? "",
+      after: text.after, byKey: byKey)
   }
 
   override func updateProperties() {
@@ -223,7 +227,9 @@ final class KeyboardViewController: UIInputViewController {
     let typed = keys.insert(
       {
         let words = written(text, after: $0)
-        learning.willType(words, around: fieldReading, hasFullAccess: hasFullAccess)
+        learning.willType(
+          words, before: $0 ?? "", after: keys.typedText.after, in: fieldReading,
+          hasFullAccess: hasFullAccess)
         return InsertionSpacing.text(words, after: $0)
       },
       spacing: Self.spacesNextWord)

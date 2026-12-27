@@ -46,13 +46,19 @@ struct EG1SetupCard: View {
         .foregroundStyle(Color(Palette.text))
         .accessibilityIdentifier("EG-1 offer")
         if choice.choice == nil {
-          Button("Not now", systemImage: "xmark") { Self.dismiss() }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .font(.footnote.weight(.bold))
-            .foregroundStyle(Color(Palette.secondaryText))
-            .frame(width: 44, height: 44)
-            .padding(.trailing, -12)
+          Button {
+            Self.dismiss()
+          } label: {
+            // Inside the label, or only the cross itself takes a tap.
+            Label("Not now", systemImage: "xmark")
+              .labelStyle(.iconOnly)
+              .frame(width: 44, height: 44)
+              .contentShape(.rect)
+          }
+          .buttonStyle(.borderless)
+          .font(.footnote.weight(.bold))
+          .foregroundStyle(Color(Palette.secondaryText))
+          .padding(.trailing, -12)
         } else {
           Image(systemName: "chevron.right")
             .font(.footnote.weight(.semibold))

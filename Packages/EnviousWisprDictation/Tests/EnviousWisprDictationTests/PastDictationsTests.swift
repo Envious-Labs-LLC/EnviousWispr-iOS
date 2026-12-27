@@ -186,6 +186,23 @@ import Testing
     #expect(past.all?.map(\.displayText) == ["We met."])
   }
 
+  @Test func aNewVersionThatCouldNotBeSavedCanBeKeptLater() async throws {
+    try dictated("um we all met tuesday", "We all met.")
+    let past = await past()
+    let item = try #require(past.all?.first)
+    polisher.succeed("We met on Tuesday.")
+    guard case .newVersion(let version) = await past.writeAgain(item) else {
+      Issue.record("no new version")
+      return
+    }
+    lockFolders(true)
+    #expect(await past.keep(version) == .notSaved)
+    #expect(past.all?.map(\.displayText) == ["We all met."])
+    lockFolders(false)
+    #expect(await past.keep(version) == nil)
+    #expect(past.all?.map(\.displayText) == ["We met on Tuesday."])
+  }
+
   @Test(arguments: [CloudPolishFallbackReason.timedOut, .outputRejected])
   func whenPolishFailsTheWordsStayAsTheyWere(reason: CloudPolishFallbackReason) async throws {
     try dictated("um we all met tuesday", "We met on Tuesday.")

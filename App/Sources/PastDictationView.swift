@@ -112,8 +112,10 @@ struct PastDictationView: View {
     } main: {
       Button("Keep new") {
         Task {
-          note = await past.keep(offered).map(explanation)
-          version = nil
+          let problem = await past.keep(offered)
+          note = problem.map(explanation)
+          // On a full iPhone the new words stay, to be kept once there is room.
+          if problem != .notSaved { version = nil }
         }
       }
       .buttonStyle(.main)

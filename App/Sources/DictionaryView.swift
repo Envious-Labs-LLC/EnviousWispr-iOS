@@ -1,9 +1,20 @@
 import EnviousWisprCore
 import SwiftUI
 
+/// The Dictionary tab: its title and its wall. A switch between kinds of entry would go here.
+struct DictionaryView: View {
+  var body: some View {
+    WordList()
+      .scrollContentBackground(.hidden)
+      .background(Wall())
+      .navigationTitle("Dictionary")
+      .toolbarTitleDisplayMode(.inlineLarge)
+  }
+}
+
 /// The person's own names and words. Each change is saved as it is made, and the next dictation
 /// uses it.
-struct DictionaryView: View {
+private struct WordList: View {
   @State private var words = OwnWordList()
   @State private var newWord = ""
   @State private var problem: String?
@@ -21,10 +32,6 @@ struct DictionaryView: View {
           if isAdding { withAnimation { page.scrollTo("new word", anchor: anchor) } }
         }
     }
-    .scrollContentBackground(.hidden)
-    .background(Wall())
-    .navigationTitle("Dictionary")
-    .navigationBarTitleDisplayMode(.inline)
     // It may have been about a word that was changed or deleted on its page.
     .onChange(of: words.records) { problem = nil }
     // Or iOS brings the keyboard back up when the person returns from a word.
@@ -32,97 +39,125 @@ struct DictionaryView: View {
   }
 
   private var list: some View {
-    Form {
+    List {
+      about
       if words.isUnreadable {
         startOver
       } else {
-        Section {
-          // Side by side, large text leaves no room to see what is typed.
-          let row =
-            textSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-          row {
-            TextField(
-              "Name or word", text: $newWord,
-              // The system's own grey is too pale on the card.
-              prompt: Text("Name or word").foregroundStyle(Color(Palette.secondaryText))
-            )
-            .focused($isAdding)
-            .autocorrectionDisabled()
-            .submitLabel(.done)
-            .onSubmit(add)
-            Button("Add", action: add).disabled(isBlank)
-          }
-          .id("new word")
-          if let problem { Text(problem).foregroundStyle(Color(Palette.problem)) }
-        } header: {
-          about
-        }
-        .listRowBackground(Color(Palette.surface))
-        Section {
-          ForEach(words.records) { record in
-            NavigationLink {
-              WordView(record: record, words: words)
-            } label: {
-              VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                  // Smaller before broken: a hyphen here would look like part of the word. Only one
-                  // too long for the smallest of these wraps, so that none is ever cut off.
-                  ViewThatFits(in: .horizontal) {
-                    wholeWord(record.word, atMost: .accessibility5)
-                    wholeWord(record.word, atMost: .accessibility3)
-                    wholeWord(record.word, atMost: .accessibility1)
-                    wholeWord(record.word, atMost: .xxxLarge)
-                    Text(verbatim: record.word)
-                  }
-                  if record.learned == true {
-                    Image(systemName: "sparkles")
-                      .foregroundStyle(Color(Palette.secondaryText))
-                      .accessibilityLabel("Learned from your edits")
-                  }
+        addRow
+        if words.records.isEmpty { example }
+        ForEach(words.records) { record in
+          NavigationLink {
+            WordView(record: record, words: words)
+          } label: {
+            VStack(alignment: .leading, spacing: 4) {
+              HStack(spacing: 6) {
+                // Smaller before broken: a hyphen here would look like part of the word. Only one
+                // too long for the smallest of these wraps, so that none is ever cut off.
+                ViewThatFits(in: .horizontal) {
+                  wholeWord(record.word, atMost: .accessibility5)
+                  wholeWord(record.word, atMost: .accessibility3)
+                  wholeWord(record.word, atMost: .accessibility1)
+                  wholeWord(record.word, atMost: .xxxLarge)
+                  Text(verbatim: record.word).font(.headline)
                 }
-                if !record.aliases.isEmpty {
-                  Text("Instead of \(record.aliases.formatted(.list(type: .or)))")
-                    .font(.footnote).foregroundStyle(Color(Palette.secondaryText))
+                if record.learned == true {
+                  Image(systemName: "sparkles")
+                    .foregroundStyle(Color(Palette.accent))
+                    .accessibilityLabel("Learned from your correction")
                 }
+              }
+              if !record.aliases.isEmpty {
+                Text("Instead of \(record.aliases.formatted(.list(type: .or)))")
+                  .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
               }
             }
           }
-          .onDelete { rows in problem = words.remove(rows.map { words.records[$0].id }) }
+          .cardListRow()
         }
-        .listRowBackground(Color(Palette.surface))
+        .onDelete { rows in problem = words.remove(rows.map { words.records[$0].id }) }
       }
     }
-    .contentMargins(.top, 8, for: .scrollContent)
+    .listStyle(.plain)
+    .environment(\.defaultMinListRowHeight, 1)
+  }
+
+  private var addRow: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      // Side by side, large text leaves no room to see what is typed.
+      let row =
+        textSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+      row {
+        TextField(
+          "Name or word", text: $newWord,
+          // The system's own grey is too pale on the card.
+          prompt: Text("Name or word").foregroundStyle(Color(Palette.secondaryText))
+        )
+        .focused($isAdding)
+        .autocorrectionDisabled()
+        .submitLabel(.done)
+        .onSubmit(add)
+        .frame(minHeight: 44)
+        Button("Add", action: add)
+          .buttonStyle(.borderedProminent)
+          .buttonBorderShape(.capsule)
+          .tint(Color(Palette.button))
+          .fontWeight(.semibold)
+          .disabled(isBlank)
+      }
+      if let problem { Text(problem).foregroundStyle(Color(Palette.problem)) }
+    }
+    .id("new word")
+    .cardListRow()
+  }
+
+  /// Before the first word: what one does.
+  private var example: some View {
+    VStack(spacing: 10) {
+      if !textSize.isAccessibilitySize {
+        Image(systemName: "character.book.closed")
+          .font(.system(size: 28, weight: .semibold))
+          .foregroundStyle(Color(Palette.accent))
+          .frame(width: 68, height: 68)
+          .background(Color(Palette.tint), in: .circle)
+          .accessibilityHidden(true)
+          .padding(.bottom, 4)
+      }
+      Text("No words yet")
+        .font(.headline(22, like: .title2))
+        .accessibilityAddTraits(.isHeader)
+      Text("Add a name that comes out wrong, such as Siobhan written as Shivon.")
+        .foregroundStyle(Color(Palette.secondaryText))
+    }
+    .multilineTextAlignment(.center)
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, 12)
+    .cardListRow()
   }
 
   private func wholeWord(_ word: String, atMost size: DynamicTypeSize) -> some View {
     // The font is named here, or the row's own ignores the limit.
-    Text(verbatim: word).font(.body).lineLimit(1).dynamicTypeSize(...size)
+    Text(verbatim: word).font(.headline).lineLimit(1).dynamicTypeSize(...size)
   }
 
   private var about: some View {
     Text(
-      "Names and words that EnviousWispr should spell your way, when you speak and when you type."
+      "Names and words spelled your way, when you speak and when you type."
     )
-    .quiet()
-    .font(.body)
-    .textCase(nil)
-    .padding(.bottom, 8)
-    // The largest text needs the width of the cards.
-    .listRowInsets(textSize.isAccessibilitySize ? EdgeInsets() : nil)
+    .foregroundStyle(Color(Palette.secondaryText))
+    .bareListRow()
   }
 
-  private var startOver: some View {
-    Section {
+  @ViewBuilder private var startOver: some View {
+    VStack(alignment: .leading, spacing: 8) {
       Text("Your dictionary could not be read.")
-      Button("Start a new one") { problem = words.startOver() }
-    } header: {
-      about
-    } footer: {
-      Text("The old file is kept on this iPhone.").quiet()
+      Button("Start a new one") { problem = words.startOver() }.buttonStyle(.borderless)
     }
-    .listRowBackground(Color(Palette.surface))
+    .cardListRow()
+    Text("The old file is kept on this iPhone.")
+      .font(.footnote).foregroundStyle(Color(Palette.secondaryText))
+      .bareListRow()
   }
 
   /// The field stays open, because names seldom come alone. With nothing in it, done closes it.

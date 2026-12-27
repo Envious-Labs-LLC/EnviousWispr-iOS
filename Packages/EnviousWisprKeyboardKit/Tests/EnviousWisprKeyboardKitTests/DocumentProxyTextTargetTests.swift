@@ -297,6 +297,26 @@ final class DocumentProxyTextTargetTests: XCTestCase {
     XCTAssertEqual(view.currentDocumentIdentifier, fieldB)
   }
 
+  /// The learning dictionary watches the box. iOS does not report a keyboard's own typing, so
+  /// what it last reported says nothing about what the person has typed since.
+  func testTheWatchedBoxHoldsWhatTheKeysTypedBeforeIOSReportsIt() {
+    let proxy = CountingTextDocumentProxy()
+    proxy.storedDocumentIdentifier = UUID()
+    let host = CountingInputViewController(proxy: proxy, needsInputModeSwitchKey: false)
+    hosts.append(host)
+    let view = TypingKeyboardView(host: host, style: KeyboardStyle())
+    view.feedback.playClick = {}
+    view.textChanged()
+
+    view.insert({ _ in "ask Saurabh" }, spacing: { _, _ in false })
+
+    var whole = ""
+    view.withReportedField { whole = view.boxNow.whole }
+    XCTAssertEqual(view.boxNow.whole, "ask Saurabh")
+    print("BOX reported [\(view.reportedText.before)] within a report [\(whole)]")
+    XCTAssertEqual(view.reportedText.before, "", "iOS has not reported the typing")
+  }
+
   // MARK: - Case 5: Before vs After live proxy read counts (1 letter, 1 space, 1 swipe)
 
   func testBeforeVsAfterLiveProxyReadCountsForLetterSpaceAndSwipe() throws {

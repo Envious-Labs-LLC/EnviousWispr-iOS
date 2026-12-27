@@ -1,5 +1,6 @@
 import EnviousWisprCore
 import EnviousWisprDictation
+import EnviousWisprKeyboardKit
 import Observation
 import UIKit
 
@@ -54,13 +55,11 @@ final class KeyboardLearning {
       document: document, reading: before + words + after)
   }
 
-  /// A key was used or iOS reported the field. `before`, `selected` and `after` are its text as
-  /// the keys read it now, with our own typing in it, and `byKey` that our keys made the change.
-  func look(
-    _ field: FieldReading, before: String, selected: String, after: String, byKey: Bool
-  ) {
+  /// A key was used or iOS reported the field. `box` is its text now, and `byKey` says that our
+  /// keys made the change.
+  func look(_ field: FieldReading, box: BoxText, byKey: Bool) {
     guard var watch else { return }
-    let reading = before + selected + after
+    let reading = box.whole
     // Deleted on the keys, to be typed again.
     if reading.isEmpty, byKey, field.field == watch.document {
       waiting?.cancel()
@@ -86,7 +85,7 @@ final class KeyboardLearning {
       guard !Task.isCancelled, let self else { return }
       read()
       let unfinished = self.watch.map { watch in
-        watch.found.contains { before.hasSuffix($0.right) && after.isEmpty }
+        watch.found.contains { box.before.hasSuffix($0.right) && box.after.isEmpty }
       }
       try? await Task.sleep(for: .seconds(unfinished == true ? Self.longPause : Self.pause))
       guard !Task.isCancelled else { return }

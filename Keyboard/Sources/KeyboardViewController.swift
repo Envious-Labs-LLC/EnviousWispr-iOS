@@ -186,11 +186,7 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   private func watchForFixes(byKey: Bool) {
-    // Not `fieldReading`'s text: that is what iOS last reported, without our own typing.
-    let text = keys.typedText
-    learning.look(
-      fieldReading, before: text.before, selected: textDocumentProxy.selectedText ?? "",
-      after: text.after, byKey: byKey)
+    learning.look(fieldReading, box: keys.boxNow, byKey: byKey)
   }
 
   override func updateProperties() {

@@ -44,6 +44,12 @@ struct ChecksTests {
         == "We will meet on Tuesday to go over the budget.")
   }
 
+  @Test func aShortAnswerToWordsTakenBackIsKept() {
+    let said = "Let's have lunch at the Italian place, never mind, let's get tacos."
+    #expect(EG1Checks.checked("Let's get tacos.", of: said) == "Let's get tacos.")
+    #expect(EG1Checks.checked("Let's get", of: said) == nil)
+  }
+
   @Test(arguments: [
     ("um so we will meet on tuesday to go over the whole budget", ""),
     ("um so we will meet on tuesday to go over the whole budget", "Budget meeting."),

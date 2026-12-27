@@ -41,7 +41,7 @@ extension KeyboardKeyPlaneView {
           element.accessibilityValue = String(localized: "Caps lock")
         }
       }
-      if key.kind == .returnKey, !returnIsEnabled {
+      if key.kind == .returnKey && !returnIsEnabled || key.kind == .emoji && !emojiIsEnabled {
         element.accessibilityTraits.insert(.notEnabled)
       }
     }

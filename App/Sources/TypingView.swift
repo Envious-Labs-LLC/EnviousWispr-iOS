@@ -42,7 +42,9 @@ struct TypingView: View {
           note: "Two quick spaces type a period.")
         choice(
           "Key vibration", \.keyVibration,
-          note: "iOS allows vibration only with Allow Full Access.")
+          note:
+            "iOS does not tell us your iPhone's setting, so choose it here. Vibration needs Allow Full Access."
+        )
       } footer: {
         Text("The keyboard follows these the next time it opens.").quiet()
       }

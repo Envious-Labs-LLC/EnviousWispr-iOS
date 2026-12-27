@@ -1,9 +1,20 @@
 import EnviousWisprCore
 import SwiftUI
 
+/// The Dictionary tab: its title and its wall. A switch between kinds of entry would go here.
+struct DictionaryView: View {
+  var body: some View {
+    WordList()
+      .scrollContentBackground(.hidden)
+      .background(Wall())
+      .navigationTitle("Dictionary")
+      .toolbarTitleDisplayMode(.inlineLarge)
+  }
+}
+
 /// The person's own names and words. Each change is saved as it is made, and the next dictation
 /// uses it.
-struct DictionaryView: View {
+private struct WordList: View {
   @State private var words = OwnWordList()
   @State private var newWord = ""
   @State private var problem: String?
@@ -21,10 +32,6 @@ struct DictionaryView: View {
           if isAdding { withAnimation { page.scrollTo("new word", anchor: anchor) } }
         }
     }
-    .scrollContentBackground(.hidden)
-    .background(Wall())
-    .navigationTitle("Dictionary")
-    .toolbarTitleDisplayMode(.inlineLarge)
     // It may have been about a word that was changed or deleted on its page.
     .onChange(of: words.records) { problem = nil }
     // Or iOS brings the keyboard back up when the person returns from a word.

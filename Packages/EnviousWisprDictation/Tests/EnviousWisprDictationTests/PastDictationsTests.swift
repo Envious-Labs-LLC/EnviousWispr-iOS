@@ -38,6 +38,17 @@ import Testing
     try store.fail(reason: "transcriptionFailed", claim: claim)
   }
 
+  /// Writes again and says yes to the new version. Returns what is wrong.
+  func writeAndKeep(
+    _ item: DictationHistoryItem, in past: PastDictations
+  ) async -> PastDictations.Problem? {
+    switch await past.writeAgain(item) {
+    case .newVersion(let version): await past.keep(version)
+    case .problem(let problem): problem
+    case .same, nil: nil
+    }
+  }
+
   /// Locked folders stand in for an iPhone that is full.
   func lockFolders(_ isLocked: Bool) {
     let folders = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
@@ -82,7 +93,8 @@ import Testing
     let item = try #require(past.all?.first)
     pause.elapse(DictationSession.Limits().polish)
     #expect(
-      await past.writeAgain(item) == .polish(PolishProblem(provider: .claude, reason: .timedOut)))
+      await past.writeAgain(item)
+        == .problem(.polish(PolishProblem(provider: .claude, reason: .timedOut))))
     #expect(past.writing.isEmpty)
     #expect(past.all?.map(\.displayText) == ["We all met tuesday."])
     await stuck.letGo()
@@ -102,7 +114,7 @@ import Testing
     let past = await past(
       ownWords: [CustomWordEntry(word: "EnviousWispr", aliases: ["envious whisper"])])
     let item = try #require(past.all?.first)
-    #expect(await past.writeAgain(item) == nil)
+    #expect(await writeAndKeep(item, in: past) == nil)
     #expect(past.all?.map(\.displayText) == ["I use EnviousWispr daily"])
     #expect(past.all?.map(\.status) == [.delivered])
   }
@@ -115,7 +127,7 @@ import Testing
       cleanup: SpeechCleanup(isOn: { false }), polisher: polisher)
     await past.refresh()
     let item = try #require(past.all?.first)
-    #expect(await past.writeAgain(item) == nil)
+    #expect(await writeAndKeep(item, in: past) == nil)
     #expect(past.all?.map(\.displayText) == ["um we all met tuesday"])
   }
 
@@ -129,7 +141,7 @@ import Testing
       cleanup: SpeechCleanup(isOn: { isCleanupOn }), polisher: polisher)
     await past.refresh()
     let item = try #require(past.all?.first)
-    #expect(await past.writeAgain(item) == nil)
+    _ = await past.writeAgain(item)
     #expect(polisher.texts.isEmpty)
   }
 
@@ -138,9 +150,57 @@ import Testing
     let past = await past()
     let item = try #require(past.all?.first)
     polisher.succeed("We met on Tuesday.")
-    #expect(await past.writeAgain(item) == nil)
+    #expect(await writeAndKeep(item, in: past) == nil)
     #expect(past.all?.map(\.displayText) == ["We met on Tuesday."])
     #expect(polisher.texts == ["we all met tuesday"])
+  }
+
+  @Test func nothingIsReplacedBeforeTheYes() async throws {
+    try dictated("um we all met tuesday", "We all met.")
+    let past = await past()
+    let item = try #require(past.all?.first)
+    let before = try store.record(id: item.id)
+    polisher.succeed("We met on Tuesday.")
+    let version = PastDictations.NewVersion(
+      id: item.id, current: "We all met.", new: "We met on Tuesday.")
+    #expect(await past.writeAgain(item) == .newVersion(version))
+    #expect(try store.record(id: item.id) == before)
+    #expect(past.all?.map(\.displayText) == ["We all met."])
+    #expect(past.writing.isEmpty)
+    #expect(await past.keep(version) == nil)
+    #expect(past.all?.map(\.displayText) == ["We met on Tuesday."])
+  }
+
+  @Test func aYesToWordsThatChangedSinceReplacesNothing() async throws {
+    try dictated("um we all met tuesday", "We all met.")
+    let past = await past()
+    let item = try #require(past.all?.first)
+    polisher.succeed("We met on Tuesday.")
+    guard case .newVersion(let older) = await past.writeAgain(item) else {
+      Issue.record("no new version")
+      return
+    }
+    polisher.succeed("We met.", time: 1)
+    #expect(await writeAndKeep(item, in: past) == nil)
+    #expect(await past.keep(older) == .changed)
+    #expect(past.all?.map(\.displayText) == ["We met."])
+  }
+
+  @Test func aNewVersionThatCouldNotBeSavedCanBeKeptLater() async throws {
+    try dictated("um we all met tuesday", "We all met.")
+    let past = await past()
+    let item = try #require(past.all?.first)
+    polisher.succeed("We met on Tuesday.")
+    guard case .newVersion(let version) = await past.writeAgain(item) else {
+      Issue.record("no new version")
+      return
+    }
+    lockFolders(true)
+    #expect(await past.keep(version) == .notSaved)
+    #expect(past.all?.map(\.displayText) == ["We all met."])
+    lockFolders(false)
+    #expect(await past.keep(version) == nil)
+    #expect(past.all?.map(\.displayText) == ["We met on Tuesday."])
   }
 
   @Test(arguments: [CloudPolishFallbackReason.timedOut, .outputRejected])
@@ -150,7 +210,7 @@ import Testing
     let item = try #require(past.all?.first)
     polisher.fail(reason, keeping: "we all met tuesday")
     let problem = PolishProblem(provider: .claude, reason: reason)
-    #expect(await past.writeAgain(item) == .polish(problem))
+    #expect(await past.writeAgain(item) == .problem(.polish(problem)))
     #expect(past.all?.map(\.displayText) == ["We met on Tuesday."])
   }
 
@@ -186,7 +246,7 @@ import Testing
     let words = try #require(before?.last)
     lockFolders(true)
     #expect(await past.tryAgain(recording) == .notSaved)
-    #expect(await past.writeAgain(words) == .notSaved)
+    #expect(await writeAndKeep(words, in: past) == .notSaved)
     #expect(await !past.delete([recording.id, words.id]))
     #expect(past.all == before)
   }

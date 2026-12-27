@@ -221,11 +221,11 @@ uninstall() {
 }
 
 self_test() {
-  local tmp fails=0 cases=0 rc repo script n pids
+  local raw_tmp tmp fails=0 cases=0 rc repo script n pids
   set +e
   script="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
-  tmp="$(mktemp -d)" || { echo "self-test: cannot create temporary directory" >&2; exit 2; }
-  tmp="$(cd -- "$tmp" && pwd -P)" || { rm -rf "$tmp"; echo "self-test: cannot resolve temporary directory" >&2; exit 2; }
+  raw_tmp="$(mktemp -d)" || { echo "self-test: cannot create temporary directory" >&2; exit 2; }
+  tmp="$(cd -- "$raw_tmp" && pwd -P)" || { rm -rf "$raw_tmp" 2>/dev/null || true; echo "self-test: cannot resolve temporary directory" >&2; exit 2; }
   # Isolate from the real global and system git configuration.
   : > "$tmp/global-config"
   export GIT_CONFIG_GLOBAL="$tmp/global-config" GIT_CONFIG_NOSYSTEM=1

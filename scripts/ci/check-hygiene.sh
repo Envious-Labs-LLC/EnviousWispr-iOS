@@ -30,8 +30,8 @@ if [ "${1:-}" = "--self-test" ]; then
     exit 2
   fi
   SELF_SCRIPT="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
-  tmp="$(mktemp -d)" || { echo "self-test: cannot create temporary directory" >&2; exit 2; }
-  tmp="$(cd -- "$tmp" && pwd -P)" || { rm -rf "$tmp"; echo "self-test: cannot resolve temporary directory" >&2; exit 2; }
+  raw_tmp="$(mktemp -d)" || { echo "self-test: cannot create temporary directory" >&2; exit 2; }
+  tmp="$(cd -- "$raw_tmp" && pwd -P)" || { rm -rf "$raw_tmp" 2>/dev/null || true; echo "self-test: cannot resolve temporary directory" >&2; exit 2; }
   trap 'rm -rf "$tmp"' EXIT
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 

@@ -63,8 +63,11 @@ public enum Crashes {
       "device": event.context?["device"]?.filter { ["family", "model"].contains($0.key) } ?? [:],
       "os": event.context?["os"]?.filter { ["name", "version", "build"].contains($0.key) } ?? [:],
     ]
-    // Also takes the place of the id that Sentry makes up. PostHog's rows have the same one.
-    event.user = device.map { User(userId: $0) }
+    // Without an address, Sentry's server takes the connection's and adds the city.
+    let user = User()
+    user.ipAddress = "0.0.0.0"
+    user.userId = device
+    event.user = user
     event.tags = ["app": "enviouswispr-ios"].merging(
       device.map { ["analytics.distinct_id": $0] } ?? [:]
     ) { $1 }

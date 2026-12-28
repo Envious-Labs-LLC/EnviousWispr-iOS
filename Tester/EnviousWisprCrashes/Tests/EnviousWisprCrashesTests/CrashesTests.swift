@@ -80,7 +80,7 @@ import Testing
     let sent = "\(event.serialize())"
     #expect(!sent.contains(Self.word))
     #expect(sent.contains("0x100004242") && sent.contains("iPhone16,2"))
-    #expect(event.user?.userId == Self.device)
+    #expect(event.user?.userId == Self.device && event.user?.ipAddress == "0.0.0.0")
     #expect(event.tags?["analytics.distinct_id"] == Self.device)
     #expect(event.exceptions?.first?.type == "EXC_BREAKPOINT")
   }
@@ -94,7 +94,8 @@ import Testing
   ]) func theKindIsTheSystems(type: String, sent: String) {
     let event = Crashes.cut(Self.crash(type: type), device: nil)
     #expect(event?.exceptions?.first?.type == sent)
-    #expect(event?.user == nil)
+    #expect(event?.user?.userId == nil && event?.user?.ipAddress == "0.0.0.0")
+    #expect(event?.tags == ["app": "enviouswispr-ios"])
   }
 
   @Test func whatIsNoCrashStays() {

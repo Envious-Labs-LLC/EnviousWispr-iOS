@@ -2,6 +2,7 @@ import AVFAudio
 import EnviousWisprCore
 import Foundation
 import Speech
+import Synchronization
 
 /// Apple's on-device speech engine. Audio never leaves the device.
 public struct AppleSpeech: SpeechTranscribing {
@@ -9,12 +10,20 @@ public struct AppleSpeech: SpeechTranscribing {
   private static let mostHints = 100
 
   private let ownWords: @Sendable () -> [CustomWordEntry]
+  #if TESTER
+    private final class Used: Sendable { let name = Mutex<String?>(nil) }
+    private let used = Used()
+    public var lastEngine: String? { used.name.withLock { $0 } }
+  #endif
 
   public init(ownWords: @escaping @Sendable () -> [CustomWordEntry] = { [] }) {
     self.ownWords = ownWords
   }
 
   public func transcribe(_ audio: Data, locale: Locale) async throws -> String {
+    #if TESTER
+      used.name.withLock { $0 = nil }
+    #endif
     let engines = await Engine.all(for: locale)
     guard !engines.isEmpty else { throw SpeechFailure.languageNotSupported }
     guard let engine = await Engine.ready(among: engines) else {
@@ -25,6 +34,9 @@ public struct AppleSpeech: SpeechTranscribing {
 
   func write(_ audio: Data, with engine: Engine) async throws -> String {
     guard !audio.isEmpty else { return "" }
+    #if TESTER
+      used.name.withLock { $0 = engine.name }
+    #endif
 
     let analyzer = SpeechAnalyzer(modules: [engine.module])
     // The other engine takes no hints.
@@ -158,6 +170,15 @@ public struct AppleSpeech: SpeechTranscribing {
         installed.contains { $0.bcp47 == locale.bcp47 }
       }
     }
+
+    #if TESTER
+      fileprivate var name: String {
+        switch self {
+        case .speech: "SpeechTranscriber"
+        case .dictation: "DictationTranscriber"
+        }
+      }
+    #endif
 
     var module: any LocaleDependentSpeechModule {
       switch self {

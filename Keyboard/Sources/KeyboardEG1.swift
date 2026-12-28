@@ -18,7 +18,7 @@ enum KeyboardEG1 {
       model: root.appending(path: model.revision, directoryHint: .isDirectory), modelRoot: root,
       state: shared.appending(path: "KeyboardEG1", directoryHint: .isDirectory),
       build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
-      isOn: { PolishSettings(appGroup: appGroup)?.onDevice == .on },
+      choice: { PolishSettings(appGroup: appGroup)?.onDevice },
       room: { room }, answered: { KeyboardMemory.readNow() })
   }
 

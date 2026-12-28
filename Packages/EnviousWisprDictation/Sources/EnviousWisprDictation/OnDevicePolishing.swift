@@ -7,9 +7,17 @@ public protocol OnDevicePolishing: Sendable {
   /// must be quick. A chosen model that cannot polish says so when asked, and no company is asked.
   @MainActor var isChosen: Bool { get }
   func polish(_ text: String, locale: Locale) async -> CloudPolishResult
+  #if TESTER
+    /// What it found when it was last asked whether it is chosen, or to polish.
+    var lastLook: OnDeviceLook? { get }
+  #endif
 }
 
 extension OnDevicePolishing {
+  #if TESTER
+    public var lastLook: OnDeviceLook? { nil }
+  #endif
+
   /// Gives up when the pause ends, and then the text stays as it was.
   public func polish(
     _ text: String, locale: Locale,
@@ -17,6 +25,22 @@ extension OnDevicePolishing {
   ) async -> CloudPolishResult {
     await answer(for: text, orGiveUpAfter: pause) { await polish(text, locale: locale) }
   }
+}
+
+/// Whether EG-1 can polish in this process, and if not, why.
+public enum OnDeviceEligibility: String, Codable, Sendable {
+  case ready
+  /// Not chosen, or chosen and not ready yet.
+  case off, waiting
+  case noRoom
+  /// iOS closed the keyboard at it twice with this build.
+  case stoppedHere
+  /// The app has not made it ready.
+  case notReady
+  /// The dictation was given up before the model was loaded.
+  case cancelled
+  /// No mark could be written, or another polish holds it.
+  case held
 }
 
 /// What polishes a dictation: the model on this iPhone when it is chosen, or else the company the

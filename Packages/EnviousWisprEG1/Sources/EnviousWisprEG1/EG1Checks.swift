@@ -4,29 +4,39 @@ import Foundation
 /// Whether an answer may replace what was dictated. These are the Mac app's checks on EG-1,
 /// but for a short answer to words taken back.
 enum EG1Checks {
+  enum Refusal: String, Error { case empty, tooLong, tooShort, answeredAQuestion, lostASymbol }
+
   /// The answer to type, or nil when the words stay as they were.
   static func checked(_ answer: String, of text: String) -> String? {
+    try? result(answer, of: text).get()
+  }
+
+  /// The answer to type, or why the words stay as they were.
+  static func result(_ answer: String, of text: String) -> Result<String, Refusal> {
     let polished =
       answer.replacingOccurrences(
         of: "</?transcript>", with: "", options: [.regularExpression, .caseInsensitive]
       )
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .strippingLLMPreamble(dictation: text)
-    guard !polished.isEmpty, polished.count <= max(text.count * 3, 200) else { return nil }
+    guard !polished.isEmpty else { return .failure(.empty) }
+    guard polished.count <= max(text.count * 3, 200) else { return .failure(.tooLong) }
     let words = text.split(whereSeparator: \.isWhitespace).count
     if words >= 10, polished.split(whereSeparator: \.isWhitespace).count < (words * 2 + 4) / 5,
       !SpokenTakeBack.explains(polished, of: text)
     {
-      return nil
+      return .failure(.tooShort)
     }
     // A question that comes back as a statement was answered, not edited.
-    if looksLikeQuestion(text), !looksLikeQuestion(polished) { return nil }
+    if looksLikeQuestion(text), !looksLikeQuestion(polished) {
+      return .failure(.answeredAQuestion)
+    }
     // Every dictated /command or \path survives, as often as it was said.
     let kept = symbolTokens(in: polished)
     for (token, count) in symbolTokens(in: text) where kept[token, default: 0] < count {
-      return nil
+      return .failure(.lostASymbol)
     }
-    return polished
+    return .success(polished)
   }
 
   private static func symbolTokens(in text: String) -> [String: Int] {

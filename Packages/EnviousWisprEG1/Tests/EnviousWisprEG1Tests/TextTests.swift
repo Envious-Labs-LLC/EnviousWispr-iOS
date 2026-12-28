@@ -48,6 +48,8 @@ struct ChecksTests {
     let said = "Let's have lunch at the Italian place, never mind, let's get tacos."
     #expect(EG1Checks.checked("Let's get tacos.", of: said) == "Let's get tacos.")
     #expect(EG1Checks.checked("Let's get", of: said) == nil)
+    #expect(EG1Checks.result("Let's get", of: said) == .failure(.tooShort))
+    #expect(EG1Checks.result(" ", of: said) == .failure(.empty))
   }
 
   @Test(arguments: [

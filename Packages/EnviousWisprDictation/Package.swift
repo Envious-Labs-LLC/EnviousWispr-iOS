@@ -1,6 +1,10 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
+// A tester build reports what each dictation became. No other build has that code.
+let tester: [SwiftSetting] =
+  Context.environment["TUIST_TESTER"] == "1" ? [.define("TESTER")] : []
+
 let package = Package(
   name: "EnviousWisprDictation",
   platforms: [.iOS(.v26), .macOS(.v26)],
@@ -9,9 +13,10 @@ let package = Package(
   ],
   dependencies: [.package(path: "../EnviousWisprCore")],
   targets: [
-    .target(name: "EnviousWisprDictation", dependencies: ["EnviousWisprCore"]),
+    .target(
+      name: "EnviousWisprDictation", dependencies: ["EnviousWisprCore"], swiftSettings: tester),
     .testTarget(
       name: "EnviousWisprDictationTests",
-      dependencies: ["EnviousWisprDictation", "EnviousWisprCore"]),
+      dependencies: ["EnviousWisprDictation", "EnviousWisprCore"], swiftSettings: tester),
   ]
 )

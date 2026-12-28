@@ -1,4 +1,5 @@
 import EnviousWisprCore
+import EnviousWisprDictation
 import Foundation
 import Synchronization
 import Testing
@@ -9,7 +10,8 @@ import Testing
 struct KeyboardTests {
   private final class Engine: EG1Running {
     let log = Mutex<[String]>([])
-    let isReady = true
+    let isReady: Bool
+    init(isReady: Bool = true) { self.isReady = isReady }
     var condition: EG1Condition { .ready }
     func use(modelAt folder: URL?) {}
     func prepare() async -> Bool { true }
@@ -26,10 +28,11 @@ struct KeyboardTests {
   private let locale = Locale(identifier: "en-US")
 
   private func keyboard(
-    _ engine: Engine, room: Int = EG1InKeyboard.roomNeeded, build: String = "7"
+    _ engine: Engine, choice: OnDeviceChoice? = .on, room: Int = EG1InKeyboard.roomNeeded,
+    build: String = "7"
   ) -> EG1InKeyboard {
     EG1InKeyboard(
-      model: folder, mark: EG1LoadMark(folder: folder, build: build), isOn: { true },
+      model: folder, mark: EG1LoadMark(folder: folder, build: build), choice: { choice },
       room: { room }, make: { _ in engine })
   }
 
@@ -97,4 +100,43 @@ struct KeyboardTests {
     let budget = EG1InKeyboard.budget(for: String(repeating: "a", count: length))
     #expect(budget == .milliseconds(Int(seconds * 1000)))
   }
+
+  /// Not ready yet, the company chosen before goes on.
+  @Test(arguments: [nil, OnDeviceChoice.waiting])
+  @MainActor func onlyAModelThatIsOnIsChosen(choice: OnDeviceChoice?) {
+    #expect(!keyboard(Engine(), choice: choice).isChosen)
+  }
+
+  #if TESTER
+    @Test @MainActor func itSaysWhyItDidNotPolish() async {
+      let room = EG1InKeyboard.roomNeeded
+      func look(_ eg1: EG1InKeyboard) -> OnDeviceLook? {
+        _ = eg1.isChosen
+        return eg1.lastLook
+      }
+      #expect(look(keyboard(Engine())) == OnDeviceLook(state: .ready, bytesLeft: room))
+      #expect(look(keyboard(Engine(), choice: nil))?.state == .off)
+      #expect(look(keyboard(Engine(), choice: .waiting))?.state == .waiting)
+      #expect(
+        look(keyboard(Engine(), room: room - 1))
+          == OnDeviceLook(state: .noRoom, bytesLeft: room - 1))
+      #expect(look(keyboard(Engine(isReady: false)))?.state == .notReady)
+
+      let own = mark()
+      let held = own.hold()
+      let busy = EG1InKeyboard(
+        model: folder, mark: own, choice: { .on }, room: { room }, make: { _ in Engine() })
+      _ = await busy.polish("um one two three four", locale: locale)
+      #expect(busy.lastLook?.state == .held)
+      held?.release()
+      _ = await busy.polish("um one two three four", locale: locale)
+      #expect(busy.lastLook?.state == .ready)
+
+      for _ in 1...2 {
+        _ = mark().hold()
+        _ = mark().isOff
+      }
+      #expect(look(keyboard(Engine()))?.state == .stoppedHere)
+    }
+  #endif
 }

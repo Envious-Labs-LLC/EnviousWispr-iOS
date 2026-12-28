@@ -7,9 +7,17 @@ public protocol OnDevicePolishing: Sendable {
   /// must be quick. A chosen model that cannot polish says so when asked, and no company is asked.
   @MainActor var isChosen: Bool { get }
   func polish(_ text: String, locale: Locale) async -> CloudPolishResult
+  #if TESTER
+    /// What it found when it was last asked whether it is chosen, or to polish.
+    var lastLook: OnDeviceLook? { get }
+  #endif
 }
 
 extension OnDevicePolishing {
+  #if TESTER
+    public var lastLook: OnDeviceLook? { nil }
+  #endif
+
   /// Gives up when the pause ends, and then the text stays as it was.
   public func polish(
     _ text: String, locale: Locale,

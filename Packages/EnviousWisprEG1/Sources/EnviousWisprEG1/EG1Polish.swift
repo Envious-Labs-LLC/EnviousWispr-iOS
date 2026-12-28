@@ -61,8 +61,11 @@ public final class EG1Polish: EG1Running {
   public func release() async { await engine.release() }
 
   public func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
+    // The last check that turned a part's answer down.
+    var refusal: String?
     func unpolished(_ reason: CloudPolishFallbackReason) -> CloudPolishResult {
-      CloudPolishResult(text: text, didPolish: false, fallbackReason: reason)
+      CloudPolishResult(
+        text: text, didPolish: false, fallbackReason: reason, guardTripped: refusal)
     }
     let stamp = engine.stamp
     let clock = ContinuousClock()
@@ -86,9 +89,12 @@ public final class EG1Polish: EG1Running {
         maxTokens: EG1Prompt.maxTokens(for: part.text), until: deadline, since: stamp)
       switch answer {
       case .finished(let raw):
-        let checked = EG1Checks.checked(raw, of: part.text)
-        if let checked, parts.count == 1 || !EG1Parts.addsLoneListItem(part.text, checked) {
-          answers[index] = checked
+        switch EG1Checks.result(raw, of: part.text) {
+        case .success(let checked)
+        where parts.count > 1 && EG1Parts.addsLoneListItem(part.text, checked):
+          refusal = "loneListItem"
+        case .success(let checked): answers[index] = checked
+        case .failure(let reason): refusal = reason.rawValue
         }
       case .refused: break
       case .timedOut:
@@ -100,6 +106,7 @@ public final class EG1Polish: EG1Running {
       charactersRun += part.text.utf16.count
     }
     guard answers.contains(where: { $0 != nil }) else { return unpolished(.outputRejected) }
-    return CloudPolishResult(text: EG1Parts.join(parts, answers: answers), didPolish: true)
+    return CloudPolishResult(
+      text: EG1Parts.join(parts, answers: answers), didPolish: true, guardTripped: refusal)
   }
 }

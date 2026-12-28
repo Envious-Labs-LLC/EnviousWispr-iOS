@@ -121,6 +121,14 @@ import Observation
   private var ending: Ending?
   @ObservationIgnored private var timers: [Task<Void, Never>] = []
 
+  #if TESTER
+    /// Told what each dictation became. Nothing waits for it, but for the words that must be kept
+    /// before a model loads here.
+    @ObservationIgnored public var report: (@Sendable (DictationReport) async -> Void)?
+    /// The report of the dictation going on. None for a recording of an earlier keyboard or app.
+    @ObservationIgnored private var attempt: DictationReport?
+  #endif
+
   public typealias Pause = @Sendable (Duration) async throws -> Void
 
   private enum Ending { case lastWord, microphone }
@@ -181,12 +189,21 @@ import Observation
     guard !isBusy else { return }
     timeLimit = nil
     endedByLimit = false
+    #if TESTER
+      attempt = DictationReport(startedAt: Date(), language: locale.identifier)
+    #endif
     guard canRecord != false else {
       phase = .failed(.cannotRecord)
+      #if TESTER
+        conclude(.failed) { $0.problem = Problem.cannotRecord.rawValue }
+      #endif
       return
     }
     guard hasRoomToRecord() else {
       phase = .failed(.notEnoughMemory)
+      #if TESTER
+        conclude(.failed) { $0.problem = Problem.notEnoughMemory.rawValue }
+      #endif
       return
     }
     run += 1
@@ -196,6 +213,9 @@ import Observation
     audio = Data()
     isLeftover = false
     polishChoice = PolishChoice(onDevice, polisher)
+    #if TESTER
+      attempt?.eg1AtStart = onDevice?.lastLook
+    #endif
     gaveUpPolish = false
     unfinishedAudio = nil
     polishProblem = nil
@@ -244,6 +264,9 @@ import Observation
 
   /// Throws the recording away. One that failed stays in the history, to be tried again there.
   public func cancel() {
+    #if TESTER
+      conclude(.cancelled)
+    #endif
     run += 1
     stopTimers()
     polishing?.cancel()
@@ -265,6 +288,11 @@ import Observation
     gaveUpPolish = false
     audio = kept
     unfinishedAudio = nil
+    #if TESTER
+      if !isLeftover {
+        attempt = DictationReport(startedAt: startedAt, language: locale.identifier)
+      }
+    #endif
     transcribe()
   }
 
@@ -456,6 +484,9 @@ import Observation
     let current = run
     timeLimit = nil
     phase = .transcribing
+    #if TESTER
+      attempt = nil
+    #endif
     let recording = await journal.takeUp(id)
     guard current == run else { return }
     guard let recording else {
@@ -552,6 +583,14 @@ import Observation
     let recording = audio
     let locale = locale
     audio = Data()
+    #if TESTER
+      let began = ContinuousClock.now
+      let id = attempt?.id
+      note(id) {
+        $0.language = locale.identifier
+        $0.secondsRecorded = SpeechAudio.duration(ofBytes: recording.count)
+      }
+    #endif
     let writing = Task {
       let result: Result<Transcript, any Error>
       do {
@@ -564,6 +603,12 @@ import Observation
       if !isRecording { cleanup.rest() }
       guard current == run else { return }
       stopTimers()
+      #if TESTER
+        note(id) {
+          $0.secondsToWrite = began.duration(to: .now) / .seconds(1)
+          $0.speechEngine = speech.lastEngine
+        }
+      #endif
       switch result {
       case .success(let cleaned) where cleaned.text.isEmpty:
         if isLeftover { cancel() } else { fail(.nothingHeard) }
@@ -575,6 +620,9 @@ import Observation
           makeWay(for: startedAt, nowhereElseToo: false)
           polishProblem = problem
           phase = .idle
+          #if TESTER
+            conclude(.typed, with: words)
+          #endif
         } else {
           // Asked only about words just offered: an older recording's are on no clipboard.
           let onClipboard = !isLeftover && isOnClipboard?() == true
@@ -607,6 +655,14 @@ import Observation
 
   /// The text as it was whenever polish is off or goes wrong.
   private func polished(_ words: Transcript) async -> (Transcript, PolishProblem?) {
+    #if TESTER
+      let id = attempt?.id
+      note(id) {
+        $0.heard = words.heard
+        $0.before = words.text
+      }
+      func skipped(_ reason: DictationReport.Skip) { note(id) { $0.skip = reason } }
+    #endif
     let text = words.textForPolish
     let work: @Sendable () async -> CloudPolishResult
     let source: PolishProblem.Source
@@ -623,9 +679,15 @@ import Observation
       }
       source = .company(model.provider)
     case .cloud, .off:
+      #if TESTER
+        if case .cloud = polishChoice { skipped(.choiceChanged) }
+      #endif
       return (words, nil)
     }
     guard !gaveUpPolish, words.shouldPolish(locale: locale) else {
+      #if TESTER
+        skipped(gaveUpPolish ? .gaveUp : words.skipsPolish ? .onlySnippets : .tooShort)
+      #endif
       return (words, nil)
     }
     // A keyboard closed from here on leaves these words, not a recording to begin again with.
@@ -635,13 +697,39 @@ import Observation
       // On disk before a model is loaded here: iOS may close a keyboard that polishes, without a
       // word, and these must be there when it next opens.
       let current = run
+      #if TESTER
+        // Written beside the draft, so that the words wait for the slower of the two.
+        async let isReported: Void = checkpoint(id)
+      #endif
       let isKept = await journal?.flushedDraft() ?? true
+      #if TESTER
+        await isReported
+      #endif
       // Not saved, or cancelled or stopped while it saved: then no model is loaded.
-      guard isKept, current == run, !gaveUpPolish else { return (words, nil) }
+      guard isKept, current == run, !gaveUpPolish else {
+        #if TESTER
+          skipped(isKept ? .gaveUp : .draftNotSaved)
+        #endif
+        return (words, nil)
+      }
     }
     let polishing = Task { await work() }
     self.polishing = polishing
-    let resolved = words.resolvingPolish(await polishing.value)
+    #if TESTER
+      let began = ContinuousClock.now
+      let isHere = source == .thisIPhone
+      let answer = await polishing.value
+      let resolved = words.resolvingPolish(answer)
+      note(id) {
+        $0.route = isHere ? .eg1 : .ownKey
+        $0.secondsToPolish = began.duration(to: .now) / .seconds(1)
+        if isHere { $0.eg1AtPolish = onDevice?.lastLook }
+        $0.note(
+          answer, accepted: resolved.didPolish, reason: resolved.fallbackReason?.rawValue)
+      }
+    #else
+      let resolved = words.resolvingPolish(await polishing.value)
+    #endif
     let result = CloudPolishResult(
       text: resolved.text, didPolish: resolved.didPolish,
       fallbackReason: resolved.fallbackReason)
@@ -675,6 +763,9 @@ import Observation
       waiting.insert(kept, at: place)
     }
     phase = .idle
+    #if TESTER
+      conclude(.waiting, with: words) { $0.isOnClipboard = onClipboard }
+    #endif
   }
 
   private func fail(_ problem: Problem) {
@@ -685,6 +776,9 @@ import Observation
     audio = Data()
     cleanup.rest()
     phase = .failed(problem)
+    #if TESTER
+      conclude(.failed) { $0.problem = problem.rawValue }
+    #endif
     if unfinishedAudio == nil { journal?.discard() } else { journal?.fail(problem.rawValue) }
   }
 
@@ -743,4 +837,41 @@ import Observation
     for timer in timers { timer.cancel() }
     timers = []
   }
+
+  #if TESTER
+    /// Only while that dictation is the one going on: another may have begun meanwhile.
+    private func note(_ id: UUID?, _ change: (inout DictationReport) -> Void) {
+      guard var noted = attempt, noted.id == id else { return }
+      change(&noted)
+      attempt = noted
+    }
+
+    private func checkpoint(_ id: UUID?) async {
+      note(id) {
+        $0.ending = .polishing
+        $0.endedAt = Date()
+      }
+      guard let attempt, attempt.id == id else { return }
+      await report?(attempt)
+    }
+
+    /// One ending for each dictation. Without a dictation going on, nothing is told.
+    private func conclude(
+      _ ending: DictationReport.Ending, with words: Transcript? = nil,
+      _ change: (inout DictationReport) -> Void = { _ in }
+    ) {
+      guard var ended = attempt else { return }
+      attempt = nil
+      ended.ending = ending
+      ended.endedAt = Date()
+      ended.after = words?.text
+      if words == nil {
+        ended.heard = nil
+        ended.before = nil
+      }
+      change(&ended)
+      guard let report else { return }
+      Task { [ended] in await report(ended) }
+    }
+  #endif
 }

@@ -59,6 +59,9 @@ Environment variables:
 EOF
 }
 
+# The address of a Sentry project (its DSN). With any other, Sentry stays off without a word.
+export CRASHES_URL_PATTERN='^https://[^/@]+@[^/@]+/[0-9]+$'
+
 archive_sign="${ARCHIVE_SIGN:-0}"
 allow_provisioning_updates="${ALLOW_PROVISIONING_UPDATES:-1}"
 verify_signed=0
@@ -1059,8 +1062,10 @@ for label, bundle, bin_path in [
     crash_hits = [tok for tok in g10_crash_tokens if tok.encode() in found]
     hits = [tok for tok in g10_tokens if tok.encode() in found]
     if is_tester and label == "EnviousWispr.app":
-        if "SentrySDK" not in crash_hits or not str(info.get("TesterCrashesURL", "")).startswith("https://"):
+        if "SentrySDK" not in crash_hits:
             g10_errors.append(f"{label} does not report its crashes")
+        if not re.search(os.environ["CRASHES_URL_PATTERN"], str(info.get("TesterCrashesURL", ""))):
+            g10_errors.append(f"{label}: TesterCrashesURL is not the DSN of a Sentry project")
     elif crash_hits:
         g10_errors.append(f"{label} contains crash reporting: {', '.join(crash_hits)}")
     if not is_tester or label == "EnviousWisprWidgets.appex":
@@ -1294,9 +1299,12 @@ fi
 
 build_number=$(resolve_build_number)
 if [ "$kind" = tester ]; then
-  if [[ "${TUIST_TESTER_URL:-}" != https://* ]] || [ -z "${TUIST_TESTER_KEY:-}" ] ||
-    [[ "${TUIST_TESTER_CRASHES_URL:-}" != https://* ]]; then
-    echo "error: --tester needs TUIST_TESTER_URL and TUIST_TESTER_CRASHES_URL (https) and TUIST_TESTER_KEY." >&2
+  if [[ "${TUIST_TESTER_URL:-}" != https://* ]] || [ -z "${TUIST_TESTER_KEY:-}" ]; then
+    echo "error: --tester needs TUIST_TESTER_URL (https) and TUIST_TESTER_KEY." >&2
+    exit 2
+  fi
+  if [[ ! "${TUIST_TESTER_CRASHES_URL:-}" =~ $CRASHES_URL_PATTERN ]]; then
+    echo "error: --tester needs TUIST_TESTER_CRASHES_URL, the DSN of the Sentry project." >&2
     exit 2
   fi
   export TUIST_TESTER=1

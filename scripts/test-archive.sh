@@ -624,6 +624,18 @@ run_negative_case "G10a" "FAIL [G10]" mutate_g10a "TesterKey"
 run_negative_case "G10b" "FAIL [G10]" mutate_g10b "TesterOutbox"
 run_negative_case "G10c" "FAIL [G10]" mutate_g10c "has no tester code"
 run_negative_case "G10d" "FAIL [G10]" mutate_g10d "contains crash reporting"
+
+# A Sentry address without its key: refused before anything is built.
+if out="$(TUIST_TESTER_URL=https://example.com TUIST_TESTER_KEY=k \
+  TUIST_TESTER_CRASHES_URL=https://o1.ingest.us.sentry.io/api/2/envelope/ \
+  "$repo_root/scripts/archive.sh" --tester --build 1 --output "$tmp_root/never.xcarchive" 2>&1)"; then
+  record_fail "CRASHES_URL" "a wrong Sentry address was accepted"
+elif [[ "$out" == *"the DSN of the Sentry project"* ]]; then
+  record_pass "CRASHES_URL" "a wrong Sentry address is refused"
+else
+  record_fail "CRASHES_URL" "failed for another reason: ${out:0:200}"
+fi
+
 check_export "EXPORTa" false true
 check_export "EXPORTb" true mutate_g10a
 check_export "EXPORTc" true mutate_g10b

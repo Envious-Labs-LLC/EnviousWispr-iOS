@@ -61,39 +61,31 @@
       self.language = language
     }
 
-    mutating func note(_ answer: CloudPolishResult, accepted: Bool, reason: String?) {
-      wasAccepted = accepted
+    /// The words were given to nobody.
+    mutating func noteNotGiven(_ reason: Skip? = nil) {
+      skip = reason
+      didRun = false
+    }
+
+    mutating func note(
+      _ answer: CloudPolishResult, from asked: Route, accepted: Bool, reason: String?
+    ) {
       fallbackReason = reason
+      if asked == .eg1, let eg1AtPolish, eg1AtPolish.state != .ready { return noteNotGiven() }
+      route = asked
+      wasAccepted = accepted
       guardTripped = answer.didPolish && !accepted ? "snippets" : answer.guardTripped
-      if answer.didPolish || answer.fallbackReason == .outputRejected {
-        didRun = true
-      } else if let eg1AtPolish, eg1AtPolish.state != .ready {
-        didRun = false
-      }
+      // An answer, or a check that looked at one. Otherwise nobody can say how far it came.
+      if answer.didPolish || answer.guardTripped != nil { didRun = true }
     }
   }
 
-  /// Whether EG-1 could polish in this process, and what iOS still allowed the process then.
+  /// What EG-1 found when it was asked, and the memory iOS still allowed the process then.
   public struct OnDeviceLook: Codable, Equatable, Sendable {
-    public enum State: String, Codable, Sendable {
-      case ready
-      /// Not chosen, or chosen and not ready yet.
-      case off, waiting
-      case noRoom
-      /// iOS closed the keyboard at it twice with this build.
-      case stoppedHere
-      /// The app has not made it ready.
-      case notReady
-      /// The dictation was given up before the model was loaded.
-      case cancelled
-      /// No mark could be written, or another polish holds it.
-      case held
-    }
-
-    public let state: State
+    public let state: OnDeviceEligibility
     public let bytesLeft: Int
 
-    public init(state: State, bytesLeft: Int) {
+    public init(state: OnDeviceEligibility, bytesLeft: Int) {
       self.state = state
       self.bytesLeft = bytesLeft
     }

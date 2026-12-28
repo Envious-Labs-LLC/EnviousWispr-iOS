@@ -27,6 +27,22 @@ extension OnDevicePolishing {
   }
 }
 
+/// Whether EG-1 can polish in this process, and if not, why.
+public enum OnDeviceEligibility: String, Codable, Sendable {
+  case ready
+  /// Not chosen, or chosen and not ready yet.
+  case off, waiting
+  case noRoom
+  /// iOS closed the keyboard at it twice with this build.
+  case stoppedHere
+  /// The app has not made it ready.
+  case notReady
+  /// The dictation was given up before the model was loaded.
+  case cancelled
+  /// No mark could be written, or another polish holds it.
+  case held
+}
+
 /// What polishes a dictation: the model on this iPhone when it is chosen, or else the company the
 /// person chose for their own key. Nothing else gets the words.
 enum PolishChoice {

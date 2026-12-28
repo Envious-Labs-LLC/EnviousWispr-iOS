@@ -66,6 +66,7 @@
       #expect(report.isOnClipboard == true)
       #expect(report.after == "We all met tuesday.")
       #expect(report.route == .none)
+      #expect(report.didRun == false)
       #expect(report.skip == nil)
       // Taken later, or turned down: nothing more is told.
       session.insertWaitingText { _, _ in }
@@ -122,6 +123,38 @@
       #expect(report.heard == nil && report.before == nil && report.after == nil)
     }
 
+    @Test func aModelThatTurnedTheWordsAwayIsNotCountedAsUsed() {
+      func report(_ state: OnDeviceEligibility, _ answer: CloudPolishResult) -> DictationReport {
+        var report = DictationReport(startedAt: Date(), language: "en_US")
+        report.eg1AtPolish = OnDeviceLook(state: state, bytesLeft: 1)
+        report.note(answer, from: .eg1, accepted: answer.didPolish, reason: "cancelled")
+        return report
+      }
+      func unpolished(_ guardTripped: String? = nil) -> CloudPolishResult {
+        CloudPolishResult(
+          text: "", didPolish: false, fallbackReason: .cancelled, guardTripped: guardTripped)
+      }
+      for state in [OnDeviceEligibility.noRoom, .stoppedHere, .cancelled, .held] {
+        #expect(report(state, unpolished()).route == .none)
+        #expect(report(state, unpolished()).didRun == false)
+      }
+      #expect(report(.ready, unpolished()).route == .eg1)
+      // Given to it, and nobody knows how far it came.
+      #expect(report(.ready, unpolished()).didRun == nil)
+      #expect(report(.ready, unpolished("tooShort")).didRun == true)
+    }
+
+    @Test func aCancelledDictationNamesTheLanguageItWasSwitchedTo() async {
+      session = session()
+      let reports = reports(of: session)
+      session.start(locale: Locale(identifier: "en_US"))
+      microphone.speak()
+      session.use(Locale(identifier: "es_ES"))
+      session.cancel()
+      #expect(await eventually { reports.all.count == 1 })
+      #expect(reports.all.first?.language == "es_ES")
+    }
+
     @Test func wordsNothingPolishesSayWhy() async throws {
       session = session(FakeSpeech(.success("Call me.")), onDevice: FakeOnDevice())
       let reports = reports(of: session)
@@ -130,7 +163,7 @@
       let report = try #require(reports.all.first)
       #expect(report.skip == .tooShort)
       #expect(report.route == .none)
-      #expect(report.didRun == nil)
+      #expect(report.didRun == false)
     }
 
     @Test func wordsThatCouldNotBeSavedSaySo() async throws {

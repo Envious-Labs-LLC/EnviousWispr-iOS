@@ -236,6 +236,9 @@ import Observation
   public func use(_ locale: Locale) {
     guard isRecording else { return }
     self.locale = locale
+    #if TESTER
+      attempt?.language = locale.identifier
+    #endif
     journal?.changeLanguage(locale.identifier)
   }
 
@@ -587,7 +590,6 @@ import Observation
       let began = ContinuousClock.now
       let id = attempt?.id
       note(id) {
-        $0.language = locale.identifier
         $0.secondsRecorded = SpeechAudio.duration(ofBytes: recording.count)
       }
     #endif
@@ -661,7 +663,7 @@ import Observation
         $0.heard = words.heard
         $0.before = words.text
       }
-      func skipped(_ reason: DictationReport.Skip) { note(id) { $0.skip = reason } }
+      func skipped(_ reason: DictationReport.Skip?) { note(id) { $0.noteNotGiven(reason) } }
     #endif
     let text = words.textForPolish
     let work: @Sendable () async -> CloudPolishResult
@@ -680,7 +682,7 @@ import Observation
       source = .company(model.provider)
     case .cloud, .off:
       #if TESTER
-        if case .cloud = polishChoice { skipped(.choiceChanged) }
+        if case .cloud = polishChoice { skipped(.choiceChanged) } else { skipped(nil) }
       #endif
       return (words, nil)
     }
@@ -721,11 +723,11 @@ import Observation
       let answer = await polishing.value
       let resolved = words.resolvingPolish(answer)
       note(id) {
-        $0.route = isHere ? .eg1 : .ownKey
         $0.secondsToPolish = began.duration(to: .now) / .seconds(1)
         if isHere { $0.eg1AtPolish = onDevice?.lastLook }
         $0.note(
-          answer, accepted: resolved.didPolish, reason: resolved.fallbackReason?.rawValue)
+          answer, from: isHere ? .eg1 : .ownKey, accepted: resolved.didPolish,
+          reason: resolved.fallbackReason?.rawValue)
       }
     #else
       let resolved = words.resolvingPolish(await polishing.value)

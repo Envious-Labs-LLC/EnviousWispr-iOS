@@ -52,17 +52,14 @@ public final class EG1InKeyboard: OnDevicePolishing {
   /// False keeps today's words: not chosen, no room, not made ready by the app, or turned off here
   /// after iOS closed the keyboard at it twice.
   @MainActor public var isChosen: Bool {
+    let choice = choice()
     let left = room()
-    let found = eligibility(choice(), room: left)
+    let found = eligibility(choice, room: left)
     note(found, room: left)
     return found == .ready
   }
 
-  private enum Eligibility: String {
-    case off, waiting, noRoom, stoppedHere, notReady, ready, cancelled, held
-  }
-
-  private func eligibility(_ choice: OnDeviceChoice?, room: Int) -> Eligibility {
+  private func eligibility(_ choice: OnDeviceChoice?, room: Int) -> OnDeviceEligibility {
     switch choice {
     case nil: return .off
     case .waiting: return .waiting
@@ -74,16 +71,15 @@ public final class EG1InKeyboard: OnDevicePolishing {
     return eg1.isReady ? .ready : .notReady
   }
 
-  private func obstacle(room: Int) -> Eligibility? {
+  private func obstacle(room: Int) -> OnDeviceEligibility? {
     guard room >= Self.roomNeeded else { return .noRoom }
     return mark.isOff ? .stoppedHere : nil
   }
 
   /// Only a tester build keeps it.
-  private func note(_ found: Eligibility, room: Int) {
+  private func note(_ found: OnDeviceEligibility, room: Int) {
     #if TESTER
-      guard let state = OnDeviceLook.State(rawValue: found.rawValue) else { return }
-      look.withLock { $0 = OnDeviceLook(state: state, bytesLeft: room) }
+      look.withLock { $0 = OnDeviceLook(state: found, bytesLeft: room) }
     #endif
   }
 

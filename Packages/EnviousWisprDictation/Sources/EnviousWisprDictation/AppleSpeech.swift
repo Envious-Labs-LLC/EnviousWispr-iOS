@@ -21,6 +21,9 @@ public struct AppleSpeech: SpeechTranscribing {
   }
 
   public func transcribe(_ audio: Data, locale: Locale) async throws -> String {
+    #if TESTER
+      used.name.withLock { $0 = nil }
+    #endif
     let engines = await Engine.all(for: locale)
     guard !engines.isEmpty else { throw SpeechFailure.languageNotSupported }
     guard let engine = await Engine.ready(among: engines) else {

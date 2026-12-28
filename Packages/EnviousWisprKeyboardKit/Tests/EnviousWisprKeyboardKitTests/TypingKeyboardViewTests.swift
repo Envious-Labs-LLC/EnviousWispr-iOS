@@ -198,6 +198,12 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertEqual(spoken(.working), ["Start dictation", "Writing"])
   }
 
+  /// iOS keeps from a keyboard every touch that lands where it draws nothing.
+  func testTheWholeKeyboardIsDrawnSoThatIOSHandsItEveryTouch() {
+    let view = makeKeyboard(FixtureTextTarget())
+    XCTAssertGreaterThan(view.backgroundColor?.cgColor.alpha ?? 0, 0)
+  }
+
   func testTheMicrophoneKeyIsFilledWhenATapStartsOrFinishes() {
     let view = makeKeyboard(FixtureTextTarget())
     let key = view.microphone

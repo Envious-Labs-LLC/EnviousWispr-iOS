@@ -160,7 +160,9 @@ public final class TypingKeyboardView: UIView {
     plane = KeyboardKeyPlaneView(engine: engine)
     feedback = KeyFeedback(isAllowed: hasFullAccess)
     super.init(frame: .zero)
-    backgroundColor = .clear
+    // Clear to the eye. Without it a touch beside the drawn microphone, cross or suggested word,
+    // inside what should take it, never reached the keyboard.
+    backgroundColor = .keyboardTouchFill
     // The keys lie over the strip, so they get its bottom rim while you type.
     for view in [strip, plane, microphone, globe, callout, accentCallout] { addSubview(view) }
     accentCallout.isHidden = true

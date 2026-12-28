@@ -53,6 +53,36 @@ struct ChecksTests {
   }
 
   @Test(arguments: [
+    (
+      "The gate is stuck. Can somebody ring the? Never mind. Have them use the garden door.",
+      "The gate is stuck. Have them use the garden door."
+    ),
+    ("Could you ask Priya about the, never mind, I'll do it.", "I'll do it."),
+    ("Would they bring the actually never mind? I'll pick it up at 4.", "I'll pick it up at 4."),
+    ("Do you still have my? No, I found it in the car.", "I found it in the car."),
+    (
+      "For the party we could hang a few of the no. Let's keep the hall plain.",
+      "Let's keep the hall plain."
+    ),
+  ])
+  func aQuestionBrokenOffAndTakenBackIsKept(text: String, answer: String) {
+    #expect(EG1Checks.checked(answer, of: text) == answer)
+  }
+
+  @Test(arguments: [
+    // A finished question stays: "never mind" may only add to it.
+    ("Is the bakery still open? Never mind, I can see the sign.", "I can see the sign."),
+    ("Can you call me tonight? Never mind, I'll text you.", "I'll text you."),
+    // Answered, though the question broke off.
+    ("Can you ask Priya about the, never mind, I'll do it.", "Sure, I will ask Priya."),
+    // The sentence before it is lost.
+    ("The gate is stuck. Can you ring the, never mind, I'll go.", "I'll go."),
+  ])
+  func aFinishedQuestionIsNotTakenForOneBrokenOff(text: String, answer: String) {
+    #expect(EG1Checks.checked(answer, of: text) == nil)
+  }
+
+  @Test(arguments: [
     ("um so we will meet on tuesday to go over the whole budget", ""),
     ("um so we will meet on tuesday to go over the whole budget", "Budget meeting."),
     ("call me", String(repeating: "Certainly! ", count: 30)),

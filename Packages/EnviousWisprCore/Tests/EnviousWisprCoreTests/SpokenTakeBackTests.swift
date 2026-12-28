@@ -31,6 +31,12 @@ struct SpokenTakeBackTests {
     ),
     ("Call the front desk to confirm the appointment, no wait, text Sam.", "Text Sam."),
     ("Please email it, or rather print it, maybe better upload it.", "Please upload it."),
+    (
+      "Only the parents can sit in the front row tonight, let me rephrase. It is reserved.",
+      "It is reserved."
+    ),
+    ("Bring the folding chairs up from the storage room, or sorry, bring two.", "Bring two."),
+    ("For the party we could hang a few of the no. Keep the hall plain.", "Keep the hall plain."),
     ("The code we use at the back door is four two seven, no wait, four two nine.", "429."),
     (
       "The bus to the airport leaves at eight fifteen, scratch that, eight fifty.",
@@ -109,6 +115,15 @@ struct SpokenTakeBackTests {
   ])
   func anythingElseThatIsShortIsNot(dictation: String, answer: String) {
     #expect(!SpokenTakeBack.explains(answer, of: dictation))
+  }
+
+  @Test func aFinishedSentenceWasNotLeftUnfinished() {
+    let answer = "I can see the sign."
+    let finished = "Is it open? Never mind, " + answer
+    #expect(SpokenTakeBack.explains(answer, of: finished))
+    #expect(!SpokenTakeBack.explains(answer, of: finished, leftUnfinished: true))
+    #expect(
+      SpokenTakeBack.explains(answer, of: "Is the, never mind, " + answer, leftUnfinished: true))
   }
 
   @Test func aSignedNumberKeptAsSaidIsAccepted() {

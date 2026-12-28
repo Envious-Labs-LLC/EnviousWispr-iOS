@@ -23,14 +23,24 @@ public enum SpokenTakeBack {
   private static let ignored: Set = ["um", "uh", "oh", "a", "an", "the"]
   private static let negations: Set = ["not", "no", "never", "nothing", "nobody", "without"]
 
-  public static func explains(_ answer: String, of dictation: String) -> Bool {
+  /// `leftUnfinished` asks for more: that what was taken back broke off, "call the, never mind". A
+  /// finished "Is it open? Never mind, I see the sign." may take nothing back.
+  public static func explains(
+    _ answer: String, of dictation: String, leftUnfinished: Bool = false
+  ) -> Bool {
     let answered = words(in: answer)
     // Phrases that only take back, then words that do so after a pause: "actually" in the middle
-    // of a clause is ordinary speech.
+    // of a clause is ordinary speech. No sentence ends on "the", so a "no" after it takes back too.
     let cue =
-      #/(?i)\b(?:never ?mind|scratch that|no,? wait|wait,? no|make (?:that|it)|forget (?:that|it)|or rather|maybe better)\b|(?:^|[.!?,;:])\s*(?:actually|i mean|sorry)\b|(?:^|[.!?,;:])\s*no(?=[,.])/#
+      #/(?i)\b(?:(?:actually,? )?never ?mind|scratch that|no,? wait|wait,? no|make (?:that|it)|forget (?:that|it)|or,? (?:rather|sorry)|let me rephrase|maybe better)\b|\b(?:the|an?|my|your|our|their)\s+no(?=[,.])|(?:^|[.!?,;:])\s*(?:actually|i mean|sorry)\b|(?:^|[.!?,;:])\s*no(?=[,.])/#
     return dictation.matches(of: cue).contains { found in
       let before = String(dictation[..<found.range.lowerBound])
+      if leftUnfinished,
+        before.firstMatch(of: #/(?i)\b(?:the|an?|my|your|our|their)\W*$/#) == nil,
+        found.output.firstMatch(of: #/(?i)^(?:the|an?|my|your|our|their)\s/#) == nil
+      {
+        return false
+      }
       let after = words(in: String(dictation[found.range.upperBound...]))
       let kept = answered.count - after.count
       guard !after.isEmpty, kept >= 0, Array(answered.suffix(after.count)) == after else {

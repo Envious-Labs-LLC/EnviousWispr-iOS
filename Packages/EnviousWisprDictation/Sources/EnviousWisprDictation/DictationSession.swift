@@ -715,6 +715,9 @@ import Observation
         return (words, nil)
       }
     }
+    #if TESTER
+      note(id) { $0.didRun = nil }
+    #endif
     let polishing = Task { await work() }
     self.polishing = polishing
     #if TESTER
@@ -849,12 +852,12 @@ import Observation
     }
 
     private func checkpoint(_ id: UUID?) async {
-      note(id) {
-        $0.ending = .polishing
-        $0.endedAt = Date()
-      }
-      guard let attempt, attempt.id == id else { return }
-      await report?(attempt)
+      guard var early = attempt, early.id == id else { return }
+      early.ending = .polishing
+      early.endedAt = Date()
+      // Nobody knows yet, and if this is the last that is heard, nobody ever will.
+      early.didRun = nil
+      await report?(early)
     }
 
     /// One ending for each dictation. Without a dictation going on, nothing is told.

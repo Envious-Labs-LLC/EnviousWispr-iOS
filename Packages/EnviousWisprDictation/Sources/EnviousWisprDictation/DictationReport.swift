@@ -47,8 +47,8 @@
     public var eg1AtPolish: OnDeviceLook?
     public var route = Route.none
     public var skip: Skip?
-    /// Missing when nobody can say.
-    public var didRun: Bool?
+    /// Whether a model worked on the words. Missing once they were given to one and nobody can say.
+    public var didRun: Bool? = false
     public var wasAccepted: Bool?
     public var fallbackReason: String?
     /// The check that turned an answer, or a part of one, down.

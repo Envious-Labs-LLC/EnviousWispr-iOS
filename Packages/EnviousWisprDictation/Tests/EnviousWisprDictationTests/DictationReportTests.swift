@@ -41,6 +41,7 @@
       let first = try #require(reports.all.first)
       #expect(first.before == "We all met tuesday.")
       #expect(first.after == nil)
+      #expect(first.didRun == nil)
       let last = try #require(reports.all.last)
       #expect(last.heard == "We all met tuesday.")
       #expect(last.before == "We all met tuesday.")
@@ -121,12 +122,15 @@
       #expect(reports.endings == [.cancelled])
       let report = try #require(reports.all.first)
       #expect(report.heard == nil && report.before == nil && report.after == nil)
+      // It had them already.
+      #expect(report.didRun == nil)
     }
 
     @Test func aModelThatTurnedTheWordsAwayIsNotCountedAsUsed() {
       func report(_ state: OnDeviceEligibility, _ answer: CloudPolishResult) -> DictationReport {
         var report = DictationReport(startedAt: Date(), language: "en_US")
         report.eg1AtPolish = OnDeviceLook(state: state, bytesLeft: 1)
+        report.didRun = nil
         report.note(answer, from: .eg1, accepted: answer.didPolish, reason: "cancelled")
         return report
       }
@@ -153,6 +157,7 @@
       session.cancel()
       #expect(await eventually { reports.all.count == 1 })
       #expect(reports.all.first?.language == "es_ES")
+      #expect(reports.all.first?.didRun == false)
     }
 
     @Test func wordsNothingPolishesSayWhy() async throws {

@@ -62,6 +62,10 @@ jobs:
           esac
       - name: Check the picker
         run: scripts/test-what-changed.sh
+      # They take a second and need nothing installed, so they run on every change.
+      - name: Test the server of tester builds
+        run: node --test
+        working-directory: workers/tester-dictations
       - name: Pick the checks
         id: pick
         shell: bash
@@ -100,7 +104,7 @@ jobs:
         if: needs.changes.outputs.shared != 'false'
         run: >-
           xcrun swift-format lint --recursive --strict
-          App Keyboard Shared Widgets UITests Packages Project.swift Tuist.swift
+          App Keyboard Shared Tester Widgets UITests Packages Project.swift Tuist.swift
       # The polish engine takes minutes to build, so it is built once for each version of the
       # script and of Xcode, and saved at once: a later step that fails keeps it.
       - name: Look for the built polish engine
@@ -165,9 +169,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The App Store's kind, and the one for our testers, which also reports what they dictate.
   app:
     name: App and keyboard
     needs: changes
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [store, tester]
     if: ${{ !cancelled() && needs.changes.result == 'success' }}
     runs-on: ${{ needs.changes.outputs.app == 'false' && 'ubuntu-latest' || 'xcode-27' }}
     # A guard, not the target: a check takes about 4 minutes, and more only on the run after the
@@ -214,9 +223,16 @@ jobs:
       # The store pictures have a UI test target of their own: built here, never run.
       - name: Build the app, the keyboard, the UI tests and the store pictures
         if: needs.changes.outputs.app != 'false'
+        env:
+          KIND: ${{ matrix.kind }}
         run: |
+          schemes=(EnviousWispr EnviousWisprAppStorePictures)
+          if [[ $KIND == tester ]]; then
+            export TUIST_TESTER=1
+            schemes=(EnviousWispr)
+          fi
           tuist generate --no-open
-          for scheme in EnviousWispr EnviousWisprAppStorePictures; do
+          for scheme in "${schemes[@]}"; do
             xcodebuild -workspace EnviousWispr.xcworkspace -scheme "$scheme" \
               -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
               -derivedDataPath .derivedData -quiet build-for-testing

@@ -120,7 +120,13 @@ enum EG1Words {
           "EG-1 is not on this iPhone yet. Until it is, your words are tidied, not polished.")
   }
 
-  static var isOn: String { String(localized: "EG-1 is on and sends nothing.") }
+  static var isOn: String {
+    #if TESTER
+      "EG-1 is on."
+    #else
+      String(localized: "EG-1 is on and sends nothing.")
+    #endif
+  }
 
   /// The two numbers that stand by every Download button.
   @MainActor static func sizes(_ model: Model) -> String {

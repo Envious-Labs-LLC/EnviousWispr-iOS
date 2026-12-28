@@ -75,6 +75,16 @@ import UniformTypeIdentifiers
 
   /// Called as the app launches, for a person or for the Action button.
   func prepare() {
+    #if TESTER
+      TesterReports.watch(session, as: .app) { [weak self] in
+        self?.isFromOutside == true ? "external_intent" : "in_app"
+      }
+      Task {
+        let shown = NotificationCenter.default.notifications(
+          named: UIApplication.didBecomeActiveNotification)
+        for await _ in shown.map({ _ in }) { TesterReports.offer() }
+      }
+    #endif
     // Also notes the iPhone's language for the keyboard.
     Task { await LanguageList.app.refresh() }
     Announcement.languageChosen.whenPosted { LanguageList.app.reread() }

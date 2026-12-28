@@ -34,7 +34,7 @@ struct EG1LoadMark: Sendable {
   private var written: String? { try? String(contentsOf: loading, encoding: .utf8) }
   private var isOurs: Bool { written?.hasPrefix(process + " ") == true }
 
-  private var count: Int {
+  var count: Int {
     guard let data = try? Data(contentsOf: deaths),
       let saved = try? JSONDecoder().decode(Deaths.self, from: data), saved.build == build
     else { return 0 }

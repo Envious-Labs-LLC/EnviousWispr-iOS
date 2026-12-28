@@ -1,0 +1,6 @@
+{
+  "name": "ew-ios-tester-dictations",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" }
+}

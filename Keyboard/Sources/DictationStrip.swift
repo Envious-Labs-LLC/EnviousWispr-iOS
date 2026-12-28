@@ -100,6 +100,12 @@ final class DictationStrip: UIView {
 
   @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
+  /// On an iPhone the keyboard begins a little above this row. A finger there means the button
+  /// under it, as it does over the microphone key.
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    super.hitTest(CGPoint(x: point.x, y: max(point.y, 0)), with: event)
+  }
+
   /// Nil while the strip is away, so that a message which comes back is read again.
   func show(_ state: State?) {
     let reducingMotion = UIAccessibility.isReduceMotionEnabled

@@ -7,10 +7,12 @@ import Testing
 
 /// Answers when the test says so.
 final class FakePolisher: TextPolishing {
+  /// Given the words it was asked about, so that a test can answer before it is asked.
+  private typealias Answer = @Sendable (String) -> CloudPolishResult
   private let chosen: Mutex<CloudPolishModel?>
   private let asked = Mutex<[String]>([])
   /// One for each time it is asked: a cancelled wait ends its stream for good.
-  private let answers = (0..<2).map { _ in AsyncStream.makeStream(of: CloudPolishResult.self) }
+  private let answers = (0..<2).map { _ in AsyncStream.makeStream(of: Answer.self) }
   var texts: [String] { asked.withLock { $0 } }
   var chosenModel: CloudPolishModel? { chosen.withLock { $0 } }
 
@@ -27,17 +29,19 @@ final class FakePolisher: TextPolishing {
       $0.append(text)
       return $0.count - 1
     }
-    for await result in answers[time].stream { return result }
+    for await answer in answers[time].stream { return answer(text) }
     return CloudPolishResult(text: text, didPolish: false, fallbackReason: .cancelled)
   }
 
   func succeed(_ text: String, time: Int = 0) {
-    answers[time].continuation.yield(CloudPolishResult(text: text, didPolish: true))
+    answers[time].continuation.yield { _ in CloudPolishResult(text: text, didPolish: true) }
   }
 
-  func fail(_ reason: CloudPolishFallbackReason, keeping text: String) {
-    answers[0].continuation.yield(
-      CloudPolishResult(text: text, didPolish: false, fallbackReason: reason))
+  /// Hands back the words it was asked about, whenever that is.
+  func fail(_ reason: CloudPolishFallbackReason) {
+    answers[0].continuation.yield {
+      CloudPolishResult(text: $0, didPolish: false, fallbackReason: reason)
+    }
   }
 }
 
@@ -77,6 +81,7 @@ final class StuckPolisher: TextPolishing {
 
   func session(
     _ polisher: any TextPolishing,
+    // test-fixture-timer: the pause the app itself makes
     pause: @escaping DictationSession.Pause = { try await Task.sleep(for: $0) }
   ) -> DictationSession {
     let session = DictationSession(
@@ -171,7 +176,7 @@ final class StuckPolisher: TextPolishing {
   @Test(arguments: [CloudPolishFallbackReason.apiKeyRejected, .modelUnavailable, .badRequest])
   func theWordsAreTypedAnywayWhenPolishFails(reason: CloudPolishFallbackReason) async throws {
     dictate()
-    polisher.fail(reason, keeping: "We all met tuesday.")
+    polisher.fail(reason)
     #expect(await eventually { self.session.phase == .idle })
     #expect(typed == ["We all met tuesday."])
     #expect(session.polishProblem?.reason == reason)
@@ -185,7 +190,7 @@ final class StuckPolisher: TextPolishing {
     dictate()
     #expect(await eventually { self.session.phase == .polishing })
     hasField = false
-    polisher.fail(.timedOut, keeping: "We all met tuesday.")
+    polisher.fail(.timedOut)
     #expect(await eventually { self.session.waitingText == "We all met tuesday." })
     #expect(session.polishProblem == nil, "nothing has been typed yet")
     await session.recover()
@@ -197,7 +202,7 @@ final class StuckPolisher: TextPolishing {
   @Test func theReasonStaysWithTheWordsItIsAbout() async {
     hasField = false
     dictate()
-    polisher.fail(.timedOut, keeping: "We all met tuesday.")
+    polisher.fail(.timedOut)
     #expect(await eventually { self.session.waitingText != nil })
     dictate()
     polisher.succeed("Again and again.", time: 1)
@@ -212,7 +217,7 @@ final class StuckPolisher: TextPolishing {
     journal = DictationJournal(store: store, owner: .app)
     hasField = false
     dictate()
-    polisher.fail(.timedOut, keeping: "We all met tuesday.")
+    polisher.fail(.timedOut)
     #expect(await eventually { self.session.waitingText != nil })
     #expect(session.leaveWaitingTextToTheKeyboard()?.reason == .timedOut)
     dictate()
@@ -239,7 +244,7 @@ final class StuckPolisher: TextPolishing {
   @Test func theReasonGoesWithWordsNobodyWants() async {
     hasField = false
     dictate()
-    polisher.fail(.timedOut, keeping: "We all met tuesday.")
+    polisher.fail(.timedOut)
     #expect(await eventually { self.session.waitingText != nil })
     session.forgetWaitingText()
     #expect(session.polishProblem == nil)

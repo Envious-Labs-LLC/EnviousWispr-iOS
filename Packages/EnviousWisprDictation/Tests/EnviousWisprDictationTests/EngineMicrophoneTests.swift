@@ -44,7 +44,9 @@ import Testing
     try await until { self.ending != nil }
     #expect(ending == .stopped)
     #expect(seconds >= played - 0.01 && seconds < played + 0.5, "\(seconds) of \(played)")
-    guard case .audio(let block) = events[1] else { return #expect(Bool(false)) }
+    guard case .audio(let block) = try #require(events.dropFirst().first) else {
+      return #expect(Bool(false))
+    }
     let heard = tone(in: block)
     #expect(abs(heard.frequency - 1_000) < 30, "\(heard.frequency) Hz")
     #expect(abs(heard.amplitude - 0.5) < 0.05, "half as loud as it can be: \(heard.amplitude)")
@@ -91,8 +93,10 @@ import Testing
     // A block that the first engine was still filling is lost with it.
     #expect(seconds >= all - 0.15 && seconds < all + 0.5, "\(seconds) of \(all)")
     let pieces = events.compactMap { if case .audio(let audio) = $0 { audio } else { nil } }
-    #expect(abs(tone(in: pieces[1]).frequency - 1_000) < 30)
-    #expect(abs(tone(in: pieces[pieces.count - 2]).frequency - 500) < 30)
+    let second = try #require(pieces.dropFirst().first)
+    let lastButOne = try #require(pieces.dropLast().last)
+    #expect(abs(tone(in: second).frequency - 1_000) < 30)
+    #expect(abs(tone(in: lastButOne).frequency - 500) < 30)
   }
 
   @Test func withoutPermissionItSaysSo() async throws {

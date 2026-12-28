@@ -208,7 +208,7 @@ import Testing
     try dictated("um we all met tuesday", "We met on Tuesday.")
     let past = await past()
     let item = try #require(past.all?.first)
-    polisher.fail(reason, keeping: "we all met tuesday")
+    polisher.fail(reason)
     let problem = PolishProblem(provider: .claude, reason: reason)
     #expect(await past.writeAgain(item) == .problem(.polish(problem)))
     #expect(past.all?.map(\.displayText) == ["We met on Tuesday."])

@@ -324,7 +324,7 @@ final class EmojiSuggesterTests: XCTestCase {
     for (index, entry) in library.entries.enumerated() {
       XCTAssertNotNil(renderer.glyph(for: entry.emoji, size: 29, scale: 3), entry.emoji)
       XCTAssertLessThanOrEqual(renderer.cachedBytes, 1 << 20)
-      // The panel draws a screen at a time and its run loop drains between them.
+      // settle: the panel draws a screen at a time and its run loop drains between them.
       if index % 40 == 39 { RunLoop.current.run(until: Date()) }
     }
     let grown = Self.footprint() - before

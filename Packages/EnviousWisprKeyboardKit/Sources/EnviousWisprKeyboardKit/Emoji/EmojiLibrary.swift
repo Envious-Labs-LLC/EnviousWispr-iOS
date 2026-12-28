@@ -1,5 +1,6 @@
 import CoreText
 import Foundation
+import Synchronization
 
 /// The emoji panel's categories, in the order its bar shows them.
 nonisolated enum EmojiCategory: Int, CaseIterable, Sendable {
@@ -64,8 +65,22 @@ nonisolated final class EmojiLibrary: @unchecked Sendable {
   let entries: [EmojiEntry]
   /// Words too common to say anything about an emoji.
   let stopwords: Set<String>
-  /// Every emoji and skin tone variant to its entry.
-  let entryByEmoji: [String: Int]
+  /// Every emoji and skin tone variant to its entry. The words typed never ask for it, so its
+  /// 0.2 MB waits for the first emoji picked, searched or shown in the panel.
+  var entryByEmoji: [String: Int] {
+    madeEntryByEmoji.withLock { made in
+      if let made { return made }
+      var byEmoji: [String: Int] = [:]
+      byEmoji.reserveCapacity(entries.count * 2)
+      for (index, entry) in entries.enumerated() {
+        byEmoji[entry.emoji] = index
+        for tone in entry.tones { byEmoji[tone] = index }
+      }
+      made = byEmoji
+      return byEmoji
+    }
+  }
+  private let madeEntryByEmoji = Mutex<[String: Int]?>(nil)
   /// The longest phrase indexed, in words.
   let longestPhrase: Int
 
@@ -109,13 +124,6 @@ nonisolated final class EmojiLibrary: @unchecked Sendable {
     self.wordLines = wordLines
     self.phraseLines = phraseLines
     self.longestPhrase = longestPhrase
-    var byEmoji: [String: Int] = [:]
-    byEmoji.reserveCapacity(entries.count * 2)
-    for (index, entry) in entries.enumerated() {
-      byEmoji[entry.emoji] = index
-      for tone in entry.tones { byEmoji[tone] = index }
-    }
-    entryByEmoji = byEmoji
   }
 
   // MARK: - Loading

@@ -130,7 +130,7 @@ struct KeyboardLayout: Equatable, Sendable {
     frame.size.width -=
       metrics.appleBar
       ? KeyboardMetrics.microphoneCellWidth
-      : KeyboardMetrics.duoMicrophoneKeyWidth + metrics.side + metrics.gap
+      : KeyboardMetrics.duoMicrophoneCellWidth + metrics.side + metrics.gap
     return frame
   }
 

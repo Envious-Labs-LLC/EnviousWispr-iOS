@@ -34,7 +34,7 @@ final class DictationStrip: UIView {
   private let middle = Middle()
   private var status: UILabel { middle.words }
   private let language = UIButton(configuration: .gray())
-  private let close = UIButton(configuration: .plain())
+  private let close = CloseButton(configuration: .plain())
   private let insert = UIButton(configuration: .filled())
   private var offersUndo = false
   /// What it says now, so that nothing is said twice.
@@ -86,10 +86,9 @@ final class DictationStrip: UIView {
     row.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(row)
     // The strip has no width until the keyboard is laid out.
-    let width = close.widthAnchor.constraint(equalToConstant: 44)
-    width.priority = .required - 1
-    width.isActive = true
     for size in [
+      close.width,
+      close.heightAnchor.constraint(equalTo: row.heightAnchor),
       middle.heightAnchor.constraint(equalTo: row.heightAnchor),
       language.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
       language.heightAnchor.constraint(equalTo: row.heightAnchor),
@@ -100,6 +99,12 @@ final class DictationStrip: UIView {
   }
 
   @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+  /// On an iPhone the keyboard begins a little above this row. A finger there means the button
+  /// under it, as it does over the microphone key.
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    super.hitTest(CGPoint(x: point.x, y: max(point.y, 0)), with: event)
+  }
 
   /// Nil while the strip is away, so that a message which comes back is read again.
   func show(_ state: State?) {
@@ -130,6 +135,7 @@ final class DictationStrip: UIView {
           state.waiting == nil ? state.message : "\(state.message). \(status.text ?? "")")
       }
     }
+    close.isCancel = state.isBusy
     close.accessibilityLabel =
       state.isBusy ? String(localized: "Cancel dictation") : String(localized: "Dismiss")
     // Set only when it changes, or the button would redraw itself every time.
@@ -137,6 +143,39 @@ final class DictationStrip: UIView {
       language.configuration?.title = choice.title
       language.accessibilityLabel = choice.spokenName
     }
+  }
+}
+
+/// The cross. It is a round button like the microphone key across from it while it cancels a
+/// dictation, and a bare cross while it only puts a message away.
+private final class CloseButton: UIButton {
+  var isCancel = false {
+    didSet {
+      guard isCancel != oldValue else { return }
+      // As wide as the microphone key's cell while it cancels, so that both stand as far in.
+      width.constant = isCancel ? 59 : 44
+      setNeedsLayout()
+    }
+  }
+  private(set) lazy var width = widthAnchor.constraint(equalToConstant: 44)
+
+  private let disc = UIView()
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if disc.superview == nil {
+      disc.isUserInteractionEnabled = false
+      // The letter keys' colours.
+      disc.backgroundColor = UIColor {
+        $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : .white
+      }
+      insertSubview(disc, at: 0)
+    }
+    disc.isHidden = !isCancel
+    let size = min(bounds.width, bounds.height, 38)
+    disc.bounds.size = CGSize(width: size, height: size)
+    disc.center = CGPoint(x: bounds.midX, y: bounds.midY)
+    disc.layer.cornerRadius = size / 2
   }
 }
 

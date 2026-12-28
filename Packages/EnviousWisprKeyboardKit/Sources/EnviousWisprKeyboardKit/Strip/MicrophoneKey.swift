@@ -25,23 +25,22 @@ final class MicrophoneKey: UIControl {
   var yieldsTouch: ((CGPoint) -> Bool)?
   var dictation = MicrophoneKeyState.ready { didSet { if dictation != oldValue { refresh() } } }
   var palette = KeyboardPalette(isDark: false) { didSet { if palette != oldValue { refresh() } } }
-  /// The drawn capsule inside the control's larger touch target.
+  /// The drawn circle inside the control's larger touch target.
   var keycapFrame: CGRect = .zero { didSet { if keycapFrame != oldValue { setNeedsLayout() } } }
 
   /// When the press that started dictation began.
   private var holdBegan: TimeInterval?
-  private let capsule = UIView()
-  private let symbol = UIImageView()
+  let disc = UIView()
+  let symbol = UIImageView()
   private let spinner = UIActivityIndicatorView(style: .medium)
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    capsule.isUserInteractionEnabled = false
+    disc.isUserInteractionEnabled = false
     symbol.contentMode = .center
-    symbol.preferredSymbolConfiguration = .init(pointSize: 18, weight: .medium)
     spinner.hidesWhenStopped = true
     spinner.isUserInteractionEnabled = false
-    for view in [capsule, symbol, spinner] { addSubview(view) }
+    for view in [disc, symbol, spinner] { addSubview(view) }
     isAccessibilityElement = true
     accessibilityIdentifier = "microphone"
     addTarget(self, action: #selector(pressed(_:event:)), for: .touchDown)
@@ -107,14 +106,17 @@ final class MicrophoneKey: UIControl {
   }
 
   private func refresh() {
-    symbol.image = UIImage(systemName: isRecording ? "stop.fill" : "mic.fill")
-    symbol.tintColor = isRecording ? palette.onAccent : palette.accent
+    let isFilled = isRecording || dictation == .ready
+    symbol.image = UIImage(systemName: isRecording ? "checkmark" : "mic.fill")
+    symbol.preferredSymbolConfiguration = .init(
+      pointSize: 18, weight: isRecording ? .bold : .medium)
+    symbol.tintColor = isFilled ? palette.onAccent : palette.accent
     symbol.alpha = dictation == .unavailable ? 0.4 : 1
     symbol.isHidden = dictation == .working
-    capsule.backgroundColor =
-      isRecording
+    disc.backgroundColor =
+      isFilled
       ? palette.accent : isHighlighted && !isOff ? palette.pressedFill : palette.chipFill
-    capsule.alpha = isRecording && isHighlighted ? 0.75 : 1
+    disc.alpha = isFilled && isHighlighted ? 0.75 : 1
     spinner.color = palette.textBase
     if dictation == .working { spinner.startAnimating() } else { spinner.stopAnimating() }
     // The tap that starts it quiets VoiceOver, or the microphone would hear it.
@@ -133,9 +135,9 @@ final class MicrophoneKey: UIControl {
   override func layoutSubviews() {
     super.layoutSubviews()
     let center = CGPoint(x: keycapFrame.midX, y: keycapFrame.midY)
-    capsule.bounds.size = keycapFrame.size
-    capsule.center = center
-    capsule.layer.cornerRadius = keycapFrame.height / 2
+    disc.bounds.size = keycapFrame.size
+    disc.center = center
+    disc.layer.cornerRadius = keycapFrame.height / 2
     symbol.bounds.size = keycapFrame.size
     symbol.center = center
     spinner.center = center

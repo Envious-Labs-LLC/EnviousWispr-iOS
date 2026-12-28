@@ -37,7 +37,7 @@ public enum SpokenTakeBack {
     return dictation.matches(of: cue).contains { found in
       // "Actually, never mind": what leads into the phrase is part of it.
       let before = String(dictation[..<found.range.lowerBound])
-        .replacing(#/(?i)(?:\b(?:actually|no|wait|oh|um|uh)\W+)+$/#, with: "")
+        .replacing(#/(?i)(?:\b(?:actually|no|wait|oh|um|uh)\W*)+$/#, with: "")
       if leftUnfinished,
         before.firstMatch(of: #/(?i)\b(?:the|an?|my|your|our|their)\W*$/#) == nil,
         found.output.firstMatch(of: #/(?i)^(?:the|an?|my|your|our|their)\s/#) == nil

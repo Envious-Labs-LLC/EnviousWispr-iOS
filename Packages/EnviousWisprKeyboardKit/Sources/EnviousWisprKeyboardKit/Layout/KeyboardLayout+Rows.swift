@@ -284,17 +284,16 @@ extension KeyboardLayout {
   /// top to bottom, less a dead buffer beside the last suggestion.
   static func microphoneKey(_ page: Page) -> KeyboardKey {
     let m = page.metrics
-    let height = min(KeyboardMetrics.microphoneKeyHeight, m.stripPillHeight)
-    let width =
-      m.appleBar ? KeyboardMetrics.microphoneKeyWidth : KeyboardMetrics.duoMicrophoneKeyWidth
+    let size = m.stripPillHeight
     let end = page.width - page.inset
     let x =
-      m.appleBar ? end - (KeyboardMetrics.microphoneCellWidth + width) / 2 : page.right - width
-    let frame = CGRect(x: x, y: m.stripTextCenter - height / 2, width: width, height: height)
+      m.appleBar ? end - (KeyboardMetrics.microphoneCellWidth + size) / 2 : page.right - size
+    let frame = CGRect(x: x, y: m.stripTextCenter - size / 2, width: size, height: size)
     let hitX =
       m.appleBar
       ? end - KeyboardMetrics.microphoneCellWidth + KeyboardMetrics.microphoneDeadBuffer
-      : frame.minX - max(0, m.gap - KeyboardMetrics.microphoneDeadBuffer)
+      : page.right - KeyboardMetrics.duoMicrophoneCellWidth
+        - max(0, m.gap - KeyboardMetrics.microphoneDeadBuffer)
     let hit = CGRect(x: hitX, y: 0, width: end - hitX, height: m.stripArea - m.rowOneReach)
     return KeyboardKey(
       kind: .microphone, row: -1, frame: frame, hitFrame: hit, label: label(for: .microphone))

@@ -149,9 +149,9 @@ final class KeyboardLayoutTests: XCTestCase {
     }
     let layout = KeyboardLayout(width: 402)
     let microphone = layout.key(.microphone)!
-    XCTAssertEqual(microphone.frame.size, CGSize(width: 48, height: 34))
+    XCTAssertEqual(microphone.frame.size, CGSize(width: 38, height: 38))
     XCTAssertEqual(
-      microphone.frame.minY, 8, accuracy: 0.001, "the 34 pt capsule on the words' line")
+      microphone.frame.minY, 6, accuracy: 0.001, "the 38 pt circle on the words' line")
     XCTAssertEqual(
       microphone.hitFrame.minY, 0, accuracy: 0.001,
       "the room above the capsule still presses the key")
@@ -694,8 +694,8 @@ final class KeyboardLayoutTests: XCTestCase {
       let layout = KeyboardLayout(width: width, orientation: orientation, phoneSize: size)
       let microphone = layout.key(.microphone)!
       XCTAssertEqual(microphone.row, -1)
-      XCTAssertEqual(microphone.frame.width, 48, accuracy: 0.001)
-      XCTAssertEqual(microphone.frame.height, 34, accuracy: 0.001)
+      XCTAssertEqual(microphone.frame.width, 38, accuracy: 0.001)
+      XCTAssertEqual(microphone.frame.height, 38, accuracy: 0.001)
       XCTAssertEqual(microphone.frame.midX, width - 29.5, accuracy: 0.001)
       XCTAssertEqual(microphone.frame.midY, layout.metrics.stripTextCenter, accuracy: 0.001)
       XCTAssertEqual(layout.stripFrame.maxX, width - 59, accuracy: 0.001)
@@ -707,6 +707,22 @@ final class KeyboardLayoutTests: XCTestCase {
         layout.hitTest(CGPoint(x: layout.stripFrame.maxX + 2, y: layout.stripFrame.midY)),
         "dead zone starts no dictation")
       XCTAssertLessThanOrEqual(layout.stripFrame.maxX, microphone.frame.minX)
+    }
+  }
+
+  /// On the Duo the circle ends where the keys do and is as high as the strip's pills. What is
+  /// drawn takes nothing from the 44 pt cell that a finger has for it.
+  func testTheMicrophoneKeyIsACircleWithItsWholeCellToTapOnTheDuo() {
+    for layout in duoLayouts() {
+      let m = layout.metrics
+      let microphone = layout.key(.microphone)!
+      XCTAssertEqual(microphone.frame.width, m.stripPillHeight, accuracy: 0.001, describe(layout))
+      XCTAssertEqual(microphone.frame.height, m.stripPillHeight, accuracy: 0.001, describe(layout))
+      let cell = microphone.frame.maxX - 44
+      XCTAssertEqual(
+        microphone.hitFrame.minX, cell - max(0, m.gap - 4), accuracy: 0.001, describe(layout))
+      XCTAssertGreaterThanOrEqual(
+        microphone.hitFrame.maxX, microphone.frame.maxX, describe(layout))
     }
   }
 

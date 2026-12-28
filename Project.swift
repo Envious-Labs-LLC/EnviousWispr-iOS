@@ -5,6 +5,19 @@ let appGroup = "group.com.enviouswispr.ios"
 let microphoneUse: Plist.Value =
   "EnviousWispr turns what you say into text on this iPhone. Your audio is never sent anywhere."
 
+/// `TUIST_TESTER=1` makes the build for our testers, which sends us what they dictate. An App Store
+/// build has none of that code. `TUIST_TESTER_URL` and `TUIST_TESTER_KEY` say where to.
+let isTester = Environment.tester.getBoolean(default: false)
+let testerSources: [SourceFileGlob] = isTester ? ["Tester/*.swift"] : []
+let testerPlist: [String: Plist.Value] =
+  isTester
+  ? [
+    "TesterReportsURL": .string(Environment.testerUrl.getString(default: "")),
+    "TesterKey": .string(Environment.testerKey.getString(default: "")),
+  ] : [:]
+let testerSettings: SettingsDictionary =
+  isTester ? ["SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) TESTER"] : [:]
+
 let settings: SettingsDictionary = [
   "MARKETING_VERSION": "0.1.0",
   "CURRENT_PROJECT_VERSION": "1",
@@ -21,7 +34,7 @@ let versions: [String: Plist.Value] = [
   "CFBundleShortVersionString": "$(MARKETING_VERSION)",
   "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
   "NSMicrophoneUsageDescription": microphoneUse,
-]
+].merging(testerPlist) { _, new in new }
 
 let project = Project(
   name: "EnviousWispr",
@@ -58,7 +71,8 @@ let project = Project(
           // A dictation started outside the app goes on while another app is on screen.
           "UIBackgroundModes": ["audio"],
         ]) { _, new in new }),
-      sources: ["App/Sources/**", "Shared/**", "Widgets/Shared/**"],
+      sources: .sourceFilesList(
+        globs: ["App/Sources/**", "Shared/**", "Widgets/Shared/**"] + testerSources),
       resources: ["App/Resources/**", "THIRD_PARTY_NOTICES.md"],
       entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
       dependencies: [
@@ -71,10 +85,11 @@ let project = Project(
       ],
       // The model's engine starts up when first used: none of it runs as the app launches. It is
       // built for Apple Silicon only, so the app has no Intel Simulator build.
-      settings: .settings(base: [
-        "OTHER_LDFLAGS": ["$(inherited)", "-Wl,-delay_framework,MNN"],
-        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "x86_64",
-      ])
+      settings: .settings(
+        base: [
+          "OTHER_LDFLAGS": ["$(inherited)", "-Wl,-delay_framework,MNN"],
+          "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "x86_64",
+        ].merging(testerSettings) { _, new in new })
     ),
     .target(
       name: "EnviousWisprKeyboard",
@@ -96,7 +111,7 @@ let project = Project(
             ],
           ],
         ]) { _, new in new }),
-      sources: ["Keyboard/Sources/**", "Shared/**"],
+      sources: .sourceFilesList(globs: ["Keyboard/Sources/**", "Shared/**"] + testerSources),
       resources: ["Keyboard/Resources/**"],
       entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
       dependencies: [
@@ -107,10 +122,11 @@ let project = Project(
         .package(product: "EnviousWisprModels"),
       ],
       // The engine is the app's one copy, loaded only when a dictation is polished.
-      settings: .settings(base: [
-        "OTHER_LDFLAGS": ["$(inherited)", "-Wl,-delay_framework,MNN"],
-        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "x86_64",
-      ])
+      settings: .settings(
+        base: [
+          "OTHER_LDFLAGS": ["$(inherited)", "-Wl,-delay_framework,MNN"],
+          "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "x86_64",
+        ].merging(testerSettings) { _, new in new })
     ),
     .target(
       name: "EnviousWisprWidgets",

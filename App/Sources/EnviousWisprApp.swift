@@ -17,6 +17,9 @@ import SwiftUI
         }
       #endif
     #endif
+    #if !TESTER
+      TesterTraces.remove()
+    #endif
     AppDictation.shared.prepare()
     OnDevicePolish.start()
     AppTabs.setTitleLetters()
@@ -26,6 +29,18 @@ import SwiftUI
   }
 
   var body: some Scene {
+    #if TESTER
+      scene.backgroundTask(
+        .urlSession(matching: { $0.hasPrefix(TesterOutbox.sessionPrefix) })
+      ) { name in
+        await TesterReports.handleBackgroundEvents(session: name)
+      }
+    #else
+      scene
+    #endif
+  }
+
+  private var scene: some Scene {
     WindowGroup {
       // A download that an earlier run left goes on by itself.
       AppView().task { await ModelDownload.eg1.open() }

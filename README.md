@@ -32,6 +32,7 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 - **AI polish is off until you turn it on:** With EG-1, your words stay on your iPhone. With your own key, the text of a dictation goes directly from your iPhone to the company you chose, with up to 50 words from your dictionary that look or sound like something in it (and their "Heard as" spellings), under your own API key and its terms, never through an Envious Labs server. Audio is never sent. The key is kept in the iOS Keychain.
 - **Your history is yours:** It is kept on your iPhone and never sent to Envious Labs. Delete one dictation or all of them at any time. A recording's audio is deleted once the finished dictation is in your history. If something goes wrong, it can stay longer. If you back up your iPhone, the backup includes the text and your dictionary. EnviousWispr asks iOS to leave your recordings out.
 - **No tracking declared:** Both app and keyboard privacy manifests (`PrivacyInfo.xcprivacy`) declare no tracking and no collected data types.
+- **Builds for invited testers are different:** A build we make for people we invite to test sends us the words they dictate, before and after AI polish, with facts about their iPhone, and says so on its Help page. We delete the words after 30 days. Audio is never sent. That code is in `Tester/` and `workers/tester-dictations/`, is left out unless the app is built with `TUIST_TESTER=1`, and `scripts/archive.sh` refuses an App Store archive that contains it.
 - **Privacy Policy:** See the [iPhone section](https://enviouswispr.com/privacy-policy/#iphoneapp) of the EnviousWispr Privacy Policy.
 
 ## Current status (pre-release)
@@ -57,6 +58,8 @@ EnviousWispr for iPhone is in active pre-release development and is **not yet av
 | `Packages/EnviousWisprDictation/` | Dictation session state machine, hidden `WKWebView` microphone capture (`WebMicrophone`), `AppleSpeech`, `SimulatorSpeech`, AI polish, and the history |
 | `Packages/EnviousWisprEG1/` | Runs EG-1 Micro, our own polish model, on the iPhone with [MNN](THIRD_PARTY_NOTICES.md). The app offers it on its AI polish tab |
 | `Packages/EnviousWisprCore/` | Text cleanup and dictionary matching ported from macOS, the durable store shared by the app and the keyboard, and the AI polish connectors |
+| `Tester/` | Only in builds for invited testers: keeps a report of each dictation and sends it to us |
+| `workers/tester-dictations/` | The server those reports go to |
 | `UITests/` | Eight end to end tests on the Simulator: first setup, typing, dictating, keeping and deleting words, VoiceOver and contrast |
 
 ## Build and test

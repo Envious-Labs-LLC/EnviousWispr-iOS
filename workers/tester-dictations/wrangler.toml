@@ -1,0 +1,21 @@
+# Takes the reports of tester builds of the iPhone app. See README.md.
+name = "ew-ios-tester-dictations"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# No logs: a log line keeps the sender's IP address.
+[observability]
+enabled = false
+
+[[r2_buckets]]
+binding = "REPORTS"
+bucket_name = "ew-ios-tester-dictations"
+
+[[ratelimits]]
+name = "PER_DEVICE"
+namespace_id = "2251"
+simple = { limit = 60, period = 60 }
+
+# Secrets, set with `npx wrangler secret put <NAME>` and never in this file:
+#   REPORT_KEY       what a tester build sends. It can only add reports.
+#   POSTHOG_API_KEY  the PostHog project's key for adding events.

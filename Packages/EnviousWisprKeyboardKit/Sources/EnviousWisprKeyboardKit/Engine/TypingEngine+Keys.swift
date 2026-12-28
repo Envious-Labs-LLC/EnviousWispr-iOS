@@ -3,6 +3,9 @@ import UIKit
 /// Which key a touch means, and what the keys show.
 @MainActor
 extension TypingEngine {
+  /// How high the strip's bottom rim is under the suggestions.
+  static let stripRim: CGFloat = 8
+
   /// Whether a finger going down at `point`, in the strip's bottom rim just above row 1 (8 pt
   /// under suggestions, 6 pt under the microphone key), belongs to the keys while you type (a key
   /// is down, or one went down or came up within `stripTouchGuard`).
@@ -10,7 +13,7 @@ extension TypingEngine {
     let strip = layout.stripFrame
     let bar = layout.stripBarFrame
     let inSuggestions = point.x >= strip.minX && point.x < strip.maxX
-    let rimTop = inSuggestions ? strip.maxY - 8 : bar.maxY - 6
+    let rimTop = inSuggestions ? strip.maxY - Self.stripRim : bar.maxY - 6
     guard point.y < layout.touchAreaFrame.minY, point.y >= rimTop,
       point.x >= bar.minX, point.x < bar.maxX
     else { return false }

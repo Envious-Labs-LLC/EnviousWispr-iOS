@@ -3,7 +3,7 @@ import UIKit
 /// The app's colours for the keyboard. The package has none of its own: the rest of it follows
 /// Apple's keyboard, light and dark.
 public struct KeyboardStyle {
-  /// Fills the return key when it acts (send, go, search) and the microphone key while it listens.
+  /// Fills the return key when it acts (send, go, search) and the microphone key.
   public var accent: UIColor
   /// Symbols on the accent.
   public var onAccent: UIColor

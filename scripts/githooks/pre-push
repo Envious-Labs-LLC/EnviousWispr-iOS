@@ -296,7 +296,7 @@ check_swift_format() {
   fi
 
   if [ "$DIFF_KNOWN" -eq 0 ] || [ "$format_config_changed" -eq 1 ]; then
-    for target in App Keyboard Shared Widgets UITests Packages Project.swift Tuist.swift; do
+    for target in App Keyboard Shared Tester Widgets UITests Packages Project.swift Tuist.swift; do
       if [ -e "$CHECK_TREE/$target" ]; then
         targets+=("$target")
       fi

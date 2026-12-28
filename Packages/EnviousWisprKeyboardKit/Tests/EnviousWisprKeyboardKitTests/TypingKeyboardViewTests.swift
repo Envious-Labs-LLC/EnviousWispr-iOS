@@ -198,6 +198,37 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertEqual(spoken(.working), ["Start dictation", "Writing"])
   }
 
+  /// iOS keeps from a keyboard every touch that lands where it draws nothing. The strip draws a
+  /// fill behind the microphone key's room and the words, but not in the rim over row 1, where a
+  /// high tap for P would start a dictation.
+  func testTheStripIsDrawnForItsTouchesDownToTheRimOverRowOne() throws {
+    let view = makeKeyboard(FixtureTextTarget())
+    let layout = view.engine.layout
+    let fill = view.plane.convert(view.stripTouchFill.frame, from: view)
+    XCTAssertGreaterThan(view.stripTouchFill.backgroundColor?.cgColor.alpha ?? 0, 0)
+    XCTAssertFalse(view.stripTouchFill.isUserInteractionEnabled)
+    XCTAssertEqual(fill.minY, 0, accuracy: 0.001)
+    XCTAssertEqual(fill.maxY, layout.stripBarFrame.maxY - 8, accuracy: 0.001)
+    XCTAssertEqual(fill.minX, layout.stripBarFrame.minX, accuracy: 0.001)
+    let microphone = try XCTUnwrap(layout.key(.microphone))
+    XCTAssertGreaterThanOrEqual(fill.maxX, microphone.hitFrame.maxX)
+  }
+
+  func testTheMicrophoneKeyIsFilledWhenATapStartsOrFinishes() {
+    let view = makeKeyboard(FixtureTextTarget())
+    let key = view.microphone
+    for (state, symbol, isFilled) in [
+      (MicrophoneKeyState.ready, "mic.fill", true), (.starting, "checkmark", true),
+      (.listening, "checkmark", true), (.unavailable, "mic.fill", false),
+      (.working, "mic.fill", false),
+    ] {
+      view.microphoneState = state
+      XCTAssertEqual(key.symbol.image, UIImage(systemName: symbol), "\(state)")
+      XCTAssertEqual(key.disc.backgroundColor == key.palette.accent, isFilled, "\(state)")
+      XCTAssertEqual(key.symbol.isHidden, state == .working, "\(state)")
+    }
+  }
+
   func testOnlyTheTapThatStartsARecordingQuietsVoiceOver() {
     let view = makeKeyboard(FixtureTextTarget())
     func quiets(_ state: MicrophoneKeyState) -> Bool {

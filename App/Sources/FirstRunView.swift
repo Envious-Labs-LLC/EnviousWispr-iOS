@@ -418,7 +418,10 @@ struct FirstRunView: View {
         practiceLips(picture)
       case .speak:
         title("Tap the microphone and say something.")
-        secondary("Tap the square when you are done.").padding(.top, lineGap)
+        secondary(
+          "Tap the checkmark when you are done. You can also hold the microphone while you talk."
+        )
+        .padding(.top, lineGap)
         practiceLips(picture)
       default:
         title("Now open it here.")

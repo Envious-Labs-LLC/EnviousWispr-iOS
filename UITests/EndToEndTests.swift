@@ -126,8 +126,13 @@ import notify
     }
     part("cancelling on the keyboard types nothing") {
       showKeyboard()
-      startListening()
-      app.buttons["Cancel dictation"].tap()
+      // Beside both circles, near the corner of what takes the tap: iOS gives a keyboard no touch
+      // where it draws nothing.
+      app.buttons["Start dictation"]
+        .coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.1)).tap()
+      XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 15))
+      app.buttons["Cancel dictation"]
+        .coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: -0.08)).tap()
       // Not `appears`: the second also gives wrong words time to show, before the checks for none.
       XCTAssertTrue(app.buttons["Start dictation"].waitForExistence(timeout: 5))
       XCTAssertFalse(app.staticTexts["Listening"].exists)

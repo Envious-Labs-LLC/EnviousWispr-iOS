@@ -89,29 +89,40 @@ struct HelpView: View {
     return message.url.map { Link("Email us", destination: $0) }
   }
 
+  private static let moreAboutYourKey = String(
+    localized:
+      "The app names the company and asks you once before it sends any text there. \u{201C}Polish again\u{201D} sends an older dictation in the same way. The text in your snippets is not sent. iOS can keep your key after you delete the app, so remove the key first."
+  )
+
   private var privacy: some View {
     Section {
       topic("Your audio", symbol: "waveform") {
         Text(
-          "Your audio is turned into text on this iPhone and is never sent anywhere. The recording is deleted once your words are inserted or put away. If they could not be written, it is kept so that you can try again from Home. Failed recordings older than seven days are cleared the next time the app looks for them."
+          "Your audio is turned into text on this iPhone and is never sent anywhere. The recording is deleted when the finished dictation goes into your history, or when you cancel while recording. If something goes wrong, it can be kept so that you can try again from Home. Failed recordings are cleared once they are seven days old, the next time the app or keyboard cleans up. A recording whose words still wait to be typed, or one that was interrupted, can stay longer."
         )
       }
       topic("What you type", symbol: "character.cursor.ibeam") {
         Text(
-          "The keyboard does not save or send what you type, apart from the words it learns, below."
+          "The keyboard keeps no record of what you type and does not send it to us. What it does save is under \u{201C}Words it learns\u{201D}."
         )
         Text(
-          "As your dictated words are typed, the keyboard reads the text around the cursor, to spell names the way they are written there, to lay out a letter's greeting and sign-off, and to fit the words into a sentence you have started. What it reads stays on this iPhone. It is not saved, and it is not sent to a company that polishes."
+          "It reads the text around the cursor, and any text you have selected, to correct and suggest words, to spell names the way they are written there, to lay out a letter's greeting and sign-off, and to fit your dictated words into your sentence. This happens on this iPhone, and that text is not sent to a company that polishes."
+        )
+        Text(
+          "For suggestions it also uses a word list that iOS gives keyboards, which can include names from your contacts. The app does not ask for access to your contacts."
         )
       }
       topic("Words it learns", symbol: "character.book.closed") {
         Text(
-          "With Full Access, when you correct a name the keyboard typed from your voice, it saves your spelling, and what was heard, on this iPhone and shows you, with Undo. After two Undos of the same fix it is not learned again. You can delete a word in Dictionary. If a company polishes your text, the dictionary entries that match a dictation go with it, with the spellings saved under \u{201C}Heard as\u{201D}."
+          "With Full Access, when you correct a name or similar word the keyboard typed from your voice, it can save your spelling, and what was heard, to your dictionary on this iPhone. It tells you when it does, with Undo. After two Undos of the same fix it is not learned again. You can delete a word in Dictionary. A short note of some corrections and Undos stays on this iPhone until you delete the app."
+        )
+        Text(
+          "If a company polishes your text, the dictionary entries that match a dictation go with it, with the spellings saved under \u{201C}Heard as\u{201D}."
         )
       }
       topic("Your dictations", symbol: "text.bubble") {
         Text(
-          "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary. EnviousWispr asks iOS to leave your recordings out. You can delete dictations on Home."
+          "Your dictations, dictionary and snippets are kept on this iPhone until you delete them in the app or delete the app. If you back up your iPhone, the backup can include their text. EnviousWispr asks iOS to leave your recordings out."
         )
         #if TESTER
           Text(verbatim: TesterWords.dictations)
@@ -123,16 +134,22 @@ struct HelpView: View {
             Text(verbatim: TesterWords.polish)
           #else
             Text(
-              "Off until you choose one. EG-1 is our own model and runs on your iPhone: your words are not sent anywhere."
+              "Off until you choose one. EG-1 is our own model and runs on your iPhone: the words it polishes are not sent anywhere. If a company was already polishing with your own key, it goes on until EG-1 is ready."
             )
           #endif
           Text(EG1Words.whereItPolishes)
           Text(
             "With your own key, \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
           )
+          Text(
+            Self.moreAboutYourKey
+          )
         } else {
           Text(
             "Off until you turn it on with your own key. Then \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
+          )
+          Text(
+            Self.moreAboutYourKey
           )
         }
       }
@@ -153,7 +170,7 @@ struct HelpView: View {
         #else
           if ModelOffer.isOn {
             Text(
-              "The app has no ads and no tracking. If you download EG-1, your iPhone fetches it from our server. Nothing you say or type goes with it. If you email us, we get what you write."
+              "We do not receive what you say or type. The app has no ads and no tracking. If you download EG-1, your iPhone fetches it from our server, which Cloudflare runs. As with any download, your IP address can be seen there. If you email us, we get what you write."
             )
           } else {
             Text(
@@ -161,6 +178,9 @@ struct HelpView: View {
             )
           }
         #endif
+        Text(
+          "Apple can give us reports, such as crashes, if you agreed in iOS to share them with app developers or if you test the app with TestFlight."
+        )
       }
       policy
     } header: {

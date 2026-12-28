@@ -13,6 +13,8 @@ enum TesterTraces {
     if let folder = shared?.appending(path: folderName) {
       try? FileManager.default.removeItem(at: folder)
     }
+    // Crashes that were not sent yet.
+    try? FileManager.default.removeItem(at: .cachesDirectory.appending(path: "io.sentry"))
     let item: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: deviceService,

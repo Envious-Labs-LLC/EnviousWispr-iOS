@@ -17,3 +17,5 @@ for package in Packages/{EnviousWisprDictation,EnviousWisprEG1} Tester/EnviousWi
   echo "== $package, as a tester build"
   TUIST_TESTER=1 xcrun swift test --package-path "$package" --scratch-path .build/packages-tester
 done
+echo "== Tester/EnviousWisprCrashes"
+xcrun swift test --package-path Tester/EnviousWisprCrashes --scratch-path .build/packages-crashes

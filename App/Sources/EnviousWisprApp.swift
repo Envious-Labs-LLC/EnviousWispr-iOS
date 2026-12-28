@@ -17,7 +17,9 @@ import SwiftUI
         }
       #endif
     #endif
-    #if !TESTER
+    #if TESTER
+      TesterCrashes.start()
+    #else
       TesterTraces.remove()
     #endif
     AppDictation.shared.prepare()

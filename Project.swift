@@ -6,18 +6,27 @@ let microphoneUse: Plist.Value =
   "EnviousWispr turns what you say into text on this iPhone. Your audio is never sent anywhere."
 
 /// `TUIST_TESTER=1` makes the build for our testers, which sends us what they dictate. An App Store
-/// build has none of that code. `TUIST_TESTER_URL` and `TUIST_TESTER_KEY` say where to.
+/// build has none of that code. `TUIST_TESTER_URL` and `TUIST_TESTER_KEY` say where to, and
+/// `TUIST_TESTER_CRASHES_URL` where the app's crashes go.
 let isTester = Environment.tester.getBoolean(default: false)
 let testerSources: [SourceFileGlob] = isTester ? ["Tester/*.swift"] : []
+let testerAppSources: [SourceFileGlob] = isTester ? ["Tester/App/*.swift"] : []
 let testerPlist: [String: Plist.Value] =
   isTester
   ? [
     "TesterReportsURL": .string(Environment.testerUrl.getString(default: "")),
     "TesterKey": .string(Environment.testerKey.getString(default: "")),
   ] : [:]
-let testerPackages: [Package] = isTester ? [.local(path: "Tester/EnviousWisprTester")] : []
+let testerAppPlist: [String: Plist.Value] =
+  isTester
+  ? ["TesterCrashesURL": .string(Environment.testerCrashesUrl.getString(default: ""))] : [:]
+let testerPackages: [Package] =
+  isTester
+  ? [.local(path: "Tester/EnviousWisprTester"), .local(path: "Tester/EnviousWisprCrashes")] : []
 let testerProducts: [TargetDependency] =
   isTester ? [.package(product: "EnviousWisprTester")] : []
+let testerAppProducts: [TargetDependency] =
+  isTester ? [.package(product: "EnviousWisprCrashes")] : []
 let testerSettings: SettingsDictionary =
   isTester ? ["SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) TESTER"] : [:]
 
@@ -83,9 +92,10 @@ let project = Project(
           "NSSupportsLiveActivities": true,
           // A dictation started outside the app goes on while another app is on screen.
           "UIBackgroundModes": ["audio"],
-        ]) { _, new in new }),
+        ]) { _, new in new }.merging(testerAppPlist) { _, new in new }),
       sources: .sourceFilesList(
-        globs: ["App/Sources/**", "Shared/**", "Widgets/Shared/**"] + testerSources),
+        globs: ["App/Sources/**", "Shared/**", "Widgets/Shared/**"] + testerSources
+          + testerAppSources),
       resources: resources("App", and: ["THIRD_PARTY_NOTICES.md"]),
       entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
       dependencies: [
@@ -95,7 +105,7 @@ let project = Project(
         .package(product: "EnviousWisprDictation"),
         .package(product: "EnviousWisprEG1"),
         .package(product: "EnviousWisprModels"),
-      ] + testerProducts,
+      ] + testerProducts + testerAppProducts,
       // The model's engine starts up when first used: none of it runs as the app launches. It is
       // built for Apple Silicon only, so the app has no Intel Simulator build.
       settings: .settings(

@@ -47,52 +47,53 @@ struct PictureSpec {
 
 let specs: [PictureSpec] = [
   PictureSpec(
-    index: 1, file: "01-speak-where-you-type.png",
-    largeTop: "Speak where", largeBottom: "you type",
-    small: "Tap the microphone above the keys",
+    index: 1, file: "01-talk-naturally.png",
+    largeTop: "Talk naturally.", largeBottom: "Capture perfectly.",
+    small: "In the apps you already use",
     topCut: 610, proMaxTopCut: 676, scale: 0.93, screenTopY: 918, isDark: false,
     hasLipsBehindScreen: true),
   PictureSpec(
     index: 2, file: "02-polished-eg1.png",
-    largeTop: "Polished on", largeBottom: "your iPhone",
-    small: "By EG-1, with no key and no account",
+    largeTop: "Keep your meaning.", largeBottom: "Lose the clutter.",
+    small: "Polished on your iPhone by EG-1",
     topCut: 470, proMaxTopCut: 470, scale: 0.93, screenTopY: 918, isDark: false,
     hasLipsBehindScreen: true),
   PictureSpec(
-    index: 3, file: "03-full-keyboard.png",
-    largeTop: "A full", largeBottom: "keyboard, too",
-    small: "Autocorrect, suggestions, swipe typing",
-    topCut: 610, proMaxTopCut: 676, scale: 0.93, screenTopY: 918, isDark: true,
-    hasLipsBehindScreen: true),
-  PictureSpec(
-    index: 4, file: "04-voice-stays.png",
-    largeTop: "Your voice stays", largeBottom: "on your iPhone",
-    small: "Your audio is never sent anywhere",
+    index: 3, file: "03-voice-stays.png",
+    largeTop: "Your voice never", largeBottom: "leaves your iPhone",
+    small: "Speech becomes text right here",
     topCut: 250, proMaxTopCut: 274, scale: 0.90, screenTopY: 565, isDark: false,
     hasLipsBehindScreen: false),
   PictureSpec(
-    index: 5, file: "05-lock-screen.png",
-    largeTop: "Start with the", largeBottom: "Action button",
-    small: "Or from Control Center",
+    index: 4, file: "04-dictionary.png",
+    largeTop: "Stop correcting", largeBottom: "the same names",
+    small: "Fix one once and it remembers",
+    topCut: 340, proMaxTopCut: 340, scale: 0.93, screenTopY: 918, isDark: false,
+    hasLipsBehindScreen: true),
+  PictureSpec(
+    index: 5, file: "05-snippets.png",
+    largeTop: "Say a few words.", largeBottom: "Skip the typing.",
+    small: "Your address, a link, a reply",
+    topCut: 340, proMaxTopCut: 340, scale: 0.93, screenTopY: 918, isDark: false,
+    hasLipsBehindScreen: true),
+  PictureSpec(
+    index: 6, file: "06-lock-screen.png",
+    largeTop: "Put your voice", largeBottom: "to work on the go",
+    small: "Start with the Action button",
     topCut: 225, proMaxTopCut: 255, scale: 0.84, screenTopY: 918, isDark: true,
     hasLipsBehindScreen: true),
   PictureSpec(
-    index: 6, file: "06-words-wait.png",
+    index: 7, file: "07-words-wait.png",
     largeTop: "Switch apps.", largeBottom: "Your words wait",
     small: "Tap Insert when you are back",
     topCut: 610, proMaxTopCut: 676, scale: 0.93, screenTopY: 918, isDark: false,
     hasLipsBehindScreen: true),
   PictureSpec(
-    index: 7, file: "07-dictionary.png",
-    largeTop: "Names, spelled", largeBottom: "your way",
-    small: "When you speak and when you type",
-    topCut: 340, proMaxTopCut: 340, scale: 0.93, screenTopY: 918, isDark: false,
+    index: 8, file: "08-full-keyboard.png",
+    largeTop: "A full", largeBottom: "keyboard, too",
+    small: "Swipe, suggestions, autocorrect, emoji",
+    topCut: 610, proMaxTopCut: 676, scale: 0.93, screenTopY: 918, isDark: true,
     hasLipsBehindScreen: true),
-  PictureSpec(
-    index: 8, file: "08-history.png",
-    largeTop: "Find what you", largeBottom: "said before",
-    small: "Search your past dictations",
-    topCut: 150, scale: 0.93, screenTopY: 918, isDark: false, hasLipsBehindScreen: true),
 ]
 
 func fail(_ message: String) -> Never {
@@ -244,7 +245,20 @@ let canvasH = CGFloat(height)
 let unitScale = canvasW / 1206.0
 let rgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 let ciContext = CIContext(options: [.workingColorSpace: rgbSpace])
-let largeFont = loadCustomFont(url: fontURL, size: 142.0 * unitScale)
+// One size for all eight pictures: the largest, up to 142, at which the widest line keeps its margin.
+let largeKern = -4.0 * unitScale
+let largeFont: NSFont = {
+  let full = loadCustomFont(url: fontURL, size: 142.0 * unitScale)
+  let widest =
+    specs.flatMap { [$0.largeTop, $0.largeBottom] }
+    .map {
+      NSAttributedString(string: $0, attributes: [.font: full, .kern: largeKern]).size().width
+    }
+    .max() ?? 0
+  let room = canvasW - 2.0 * 72.0 * unitScale
+  return widest <= room
+    ? full : loadCustomFont(url: fontURL, size: 142.0 * unitScale * room / widest)
+}()
 let smallFont = NSFont.systemFont(ofSize: 54.0 * unitScale, weight: .medium)
 
 for spec in specs {
@@ -265,7 +279,7 @@ for spec in specs {
   ctx.setFillColor(color(0x0D0B14))
   ctx.fill(CGRect(x: 0, y: 0, width: canvasW, height: canvasH))
 
-  // 2. Rainbow glow + 3. Rainbow bars behind screen (omitted on #4)
+  // 2. Rainbow glow + 3. Rainbow bars behind screen (omitted on #3)
   if spec.hasLipsBehindScreen {
     guard
       let barCtx = CGContext(
@@ -340,7 +354,7 @@ for spec in specs {
   let largeAttrs: [NSAttributedString.Key: Any] = [
     .font: largeFont,
     .foregroundColor: NSColor.white,
-    .kern: -4.0 * unitScale,
+    .kern: largeKern,
   ]
   let line1 = NSAttributedString(string: spec.largeTop, attributes: largeAttrs)
   let line2 = NSAttributedString(string: spec.largeBottom, attributes: largeAttrs)

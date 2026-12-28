@@ -250,7 +250,8 @@ import Testing
         await journal.settled()
         settled.signal()
       }
-      settled.wait()
+      // deadline-fallback: a journal that never settles fails here, and does not hang
+      #expect(settled.wait(timeout: .now() + 30) == .success)
       offeredWhileTyping =
         (try? DictationHistory(store: store()).items().filter { $0.status == .readyToInsert }
           .map(\.displayText)) ?? []

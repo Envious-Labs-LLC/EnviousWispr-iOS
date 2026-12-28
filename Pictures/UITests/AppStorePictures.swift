@@ -1,6 +1,6 @@
 import XCTest
 
-/// Generates the eight Direction B App Store screenshots (`store/README.md`) inside an external
+/// Generates the eight Direction B App Store screenshots inside an external
 /// artifact directory supplied via `ENVIOUSWISPR_PICTURES_DIR`. Kept in its own scheme so
 /// GitHub CI app tests neither compile nor run it.
 @MainActor final class AppStorePictures: XCTestCase {
@@ -29,11 +29,10 @@ import XCTest
   private static let eg1Utterance =
     "um can you tell priya the demo moves to thursday, no friday at three please uh bring the printed notes"
 
-  private static let historySeedUtterances = [
-    "Tell Mateo Alvarez we moved the walk to 4:30 pm by the park.",
-    "Check with Priya before sending the lunch order.",
-    "Siobhan Kelly confirmed the table for six at 7:30 pm.",
-    "Send Priya Nair the updated floor plan before tomorrow morning.",
+  private static let snippetEntries: [(trigger: String, expansion: String)] = [
+    ("my address", "12 Maple Lane, Apartment 4"),
+    ("booking link", "https://example.com/book-a-time"),
+    ("quick reply", "Thanks for your message! I will get back to you tomorrow."),
   ]
 
   private static let listeningPageUtterance =
@@ -62,22 +61,18 @@ import XCTest
       "Runs only through scripts/app-store-pictures.sh with ENVIOUSWISPR_PICTURES_DIR set.")
   }
 
-  /// Phase 1 (light): onboarding, #07 Dictionary, #02 real EG-1, and seeding History before timestamp spread.
-  func testLight01SetupAndSeed() {
+  /// Light: onboarding, #04 Dictionary, #05 Snippets, #02 real EG-1, #03 voice, #06 lit Lock
+  /// Screen, #01 and #07 Messages.
+  func testLightPictures() {
     completeOnboarding()
-    setupDictionaryAndCapture07()
+    setupDictionaryAndCapture04()
+    setupSnippetsAndCapture05()
     setupEG1AndCapture02()
-    seedHistory()
+    capture03VoiceAnd06LockScreen()
+    runMessagesAndCapture01And07()
   }
 
-  /// Phase 2 (light): #08 History search, #04 voice, #05 lit Lock Screen, #01 and #06 Messages.
-  func testLight02HistoryAndRemaining() {
-    capture08HistorySearch()
-    capture04VoiceStaysAnd05LockScreen()
-    runMessagesAndCapture01And06()
-  }
-
-  /// Captures #3 (dark mode Messages typing with three live word suggestions).
+  /// Captures #08 (dark mode Messages typing with three live word suggestions).
   func testDarkPictures() {
     launchEnviousWispr(extraArgs: [
       "-firstRun", "finished",
@@ -98,8 +93,8 @@ import XCTest
     Thread.sleep(forTimeInterval: 0.6)
     XCTAssertTrue(
       messages.buttons["restaurant"].firstMatch.exists,
-      "Expected 'restaurant' suggestion for #03\n\(messages.debugDescription)")
-    saveScreenshot(named: "03-full-keyboard")
+      "Expected 'restaurant' suggestion for #08\n\(messages.debugDescription)")
+    saveScreenshot(named: "08-full-keyboard")
   }
 
   // MARK: - Flows
@@ -123,7 +118,7 @@ import XCTest
     XCTAssertTrue(app.buttons["dictate"].appears(within: 15))
   }
 
-  private func setupDictionaryAndCapture07() {
+  private func setupDictionaryAndCapture04() {
     launchEnviousWispr(extraArgs: ["-firstRun", "finished"])
     app.openDictionary()
     for entry in Self.dictionaryEntries {
@@ -132,11 +127,51 @@ import XCTest
         app.changeInDictionary(entry.word, heardAs: heardAs)
       }
     }
-    app.backToStart()
+    // Opened again so that no keyboard covers the list.
+    launchEnviousWispr(extraArgs: ["-firstRun", "finished"])
     app.openDictionary()
     Thread.sleep(forTimeInterval: 0.5)
-    saveScreenshot(named: "07-dictionary")
-    app.backToStart()
+    saveScreenshot(named: "04-dictionary")
+  }
+
+  /// Replaces the two example snippets with made-up ones, so that no "Example" badge shows (#05).
+  private func setupSnippetsAndCapture05() {
+    app.openDictionary()
+    app.buttons["Snippets"].tap()
+    XCTAssertTrue(app.buttons["Add snippet"].firstMatch.appears(within: 10))
+    for trigger in ["my email", "my signature"] {
+      let row = snippetRow(trigger)
+      XCTAssertTrue(row.appears(within: 10))
+      row.tap()
+      let delete = app.buttons["Delete"].firstMatch
+      app.bringOnScreen(delete, named: "Delete")
+      delete.tap()
+      XCTAssertTrue(app.buttons["Add snippet"].firstMatch.appears(within: 10))
+    }
+    for entry in Self.snippetEntries {
+      app.buttons["Add snippet"].firstMatch.tap()
+      let trigger = app.textFields["snippet trigger"]
+      XCTAssertTrue(trigger.appears(within: 10))
+      trigger.tap()
+      trigger.typeText(entry.trigger)
+      let expansion = app.textViews["snippet expansion"]
+      XCTAssertTrue(expansion.appears(within: 5))
+      expansion.tap()
+      expansion.typeText(entry.expansion)
+      app.buttons["Save"].tap()
+      XCTAssertTrue(snippetRow(entry.trigger).appears(within: 10))
+    }
+    // Opened again so that no keyboard covers the list.
+    launchEnviousWispr(extraArgs: ["-firstRun", "finished"])
+    app.openDictionary()
+    app.buttons["Snippets"].tap()
+    XCTAssertTrue(snippetRow("my address").appears(within: 10))
+    Thread.sleep(forTimeInterval: 0.5)
+    saveScreenshot(named: "05-snippets")
+  }
+
+  private func snippetRow(_ trigger: String) -> XCUIElement {
+    app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", trigger)).firstMatch
   }
 
   /// Downloads real cached EG-1, dictates once in the app, and captures the EG-1 detail view (#2).
@@ -169,60 +204,7 @@ import XCTest
     app.backToStart()
   }
 
-  private func seedHistory() {
-    var args = [
-      "-firstRun", "finished",
-      "-simulatorSpeech", Self.historySeedUtterances.joined(separator: "|||"),
-    ]
-    if let modelServer { args += ["-modelServer", modelServer] }
-    launchEnviousWispr(extraArgs: args)
-
-    app.openPage("Typing")
-    let practice = app.descendants(matching: .any)["practice"].firstMatch
-    openEnviousWisprKeyboard(on: practice, in: app)
-    if app.buttons["Dismiss"].exists { app.buttons["Dismiss"].tap() }
-    for _ in Self.historySeedUtterances {
-      dictateWithKeyboard(in: app, holdSeconds: 1.0)
-    }
-    Thread.sleep(forTimeInterval: 0.8)
-    leaveToHomeScreen()
-    app.terminate()
-  }
-
-  private func capture08HistorySearch() {
-    var args = ["-firstRun", "finished"]
-    if let modelServer { args += ["-modelServer", modelServer] }
-    launchEnviousWispr(extraArgs: args)
-
-    app.openTab("Home")
-    let seededRow = app.buttons.matching(
-      NSPredicate(format: "label CONTAINS %@", "Mateo Alvarez")
-    ).firstMatch
-    XCTAssertTrue(seededRow.appears(within: 10), "Expected seeded keyboard rows on Home")
-
-    let search = app.searchFields.firstMatch
-    XCTAssertTrue(search.appears(within: 5))
-    search.tap()
-    var activeSearch = search
-    if openEnviousWisprKeyboard(on: activeSearch, in: app) {
-      // Reopen our app with EnviousWispr already chosen so iOS drops its 17 pt globe-switch band.
-      launchEnviousWispr(extraArgs: args)
-      app.openTab("Home")
-      activeSearch = app.searchFields.firstMatch
-      XCTAssertTrue(activeSearch.appears(within: 5))
-      activeSearch.tap()
-      _ = openEnviousWisprKeyboard(on: activeSearch, in: app)
-    }
-    activeSearch.typeText("Priya")
-    let matchedPriya = app.buttons.matching(
-      NSPredicate(format: "label CONTAINS %@", "Check with Priya")
-    ).firstMatch
-    XCTAssertTrue(matchedPriya.appears(within: 5))
-    Thread.sleep(forTimeInterval: 0.5)
-    saveScreenshot(named: "08-history")
-  }
-
-  private func capture04VoiceStaysAnd05LockScreen() {
+  private func capture03VoiceAnd06LockScreen() {
     let script = [Self.listeningPageUtterance, Self.lockScreenUtterance].joined(separator: "|||")
     var args = [
       "-firstRun", "finished",
@@ -232,14 +214,14 @@ import XCTest
     if let modelServer { args += ["-modelServer", modelServer] }
     launchEnviousWispr(extraArgs: args)
 
-    // #04: App Listening view with open rainbow lips driven by synthetic voice PCM.
+    // #03: App Listening view with open rainbow lips driven by synthetic voice PCM.
     app.startDictating()
     Thread.sleep(forTimeInterval: 1.3)
-    saveScreenshot(named: "04-voice-stays")
+    saveScreenshot(named: "03-voice-stays")
     app.buttons["Cancel"].tap()
     XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
 
-    // #05: Answer Live Activities permission first, wake wallpaper cleanly, and capture Listening + Stop.
+    // #06: Answer Live Activities permission first, wake wallpaper cleanly, and capture Listening + Stop.
     app.startDictating()
     Thread.sleep(forTimeInterval: 0.8)
     lockSimulatorScreen()
@@ -257,7 +239,7 @@ import XCTest
     springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
     XCTAssertTrue(springboard.buttons["Stop"].firstMatch.appears(within: 10))
     Thread.sleep(forTimeInterval: 1.0)
-    saveScreenshot(named: "05-lock-screen")
+    saveScreenshot(named: "06-lock-screen")
     unlockSimulatorScreen()
     app.activate()
     if app.buttons["Cancel"].appears(within: 5) {
@@ -266,7 +248,7 @@ import XCTest
     XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
   }
 
-  private func runMessagesAndCapture01And06() {
+  private func runMessagesAndCapture01And07() {
     let script = [
       Self.messagesSeedUtterance,
       Self.messagesComposeUtterance,
@@ -286,16 +268,15 @@ import XCTest
     mic.tap()
     XCTAssertTrue(messages.staticTexts["Listening"].appears(within: 15))
     Thread.sleep(forTimeInterval: 0.8)
-    saveScreenshot(named: "01-speak-where-you-type")
+    saveScreenshot(named: "01-talk-naturally")
     if messages.buttons["Cancel dictation"].exists { messages.buttons["Cancel dictation"].tap() }
     tapSendInMessages()
 
-    // Picture #06 last & isolated so #124 changes stay inside capture06WaitingInsert().
-    capture06WaitingInsert()
+    capture07WaitingInsert()
   }
 
-  /// Isolated flow for Picture #06 ("Switch apps. Your words wait"). Ready to adapt for #124.
-  private func capture06WaitingInsert() {
+  /// Picture #07: words dictated in the app wait above the keys in Messages.
+  private func capture07WaitingInsert() {
     var args = ["-firstRun", "finished", "-simulatorSpeech", Self.waitingInsertUtterance]
     if let modelServer { args += ["-modelServer", modelServer] }
     launchEnviousWispr(extraArgs: args)
@@ -317,7 +298,7 @@ import XCTest
       Thread.sleep(forTimeInterval: 0.3)
     }
     Thread.sleep(forTimeInterval: 2.5)
-    saveScreenshot(named: "06-words-wait")
+    saveScreenshot(named: "07-words-wait")
     if messages.buttons["Dismiss"].exists { messages.buttons["Dismiss"].tap() }
   }
 
@@ -447,6 +428,8 @@ import XCTest
     XCTAssertTrue(targetApp.staticTexts["Listening"].appears(within: 15))
     Thread.sleep(forTimeInterval: holdSeconds)
     targetApp.buttons["Finish dictation"].tap()
+    // The microphone has its name back while the words are still being written, and takes no tap.
+    XCTAssertTrue(targetApp.buttons["Cancel dictation"].waitForNonExistence(timeout: 30))
     XCTAssertTrue(targetApp.buttons["Start dictation"].appears(within: 20))
   }
 

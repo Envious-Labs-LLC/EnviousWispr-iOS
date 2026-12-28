@@ -40,6 +40,7 @@ done
 # Anything no line names, the checks' own files included.
 for file in Packages/New/Tests/a.swift scripts/what-changed.sh .github/workflows/ci.yml \
   scripts/githooks/pre-push scripts/githooks/install.sh scripts/ci/check-hygiene.sh \
+  scripts/ci/check-test-waits.py \
   workers/new/a.js New.swift README.md.swift docsnew/a.md assets; do
   expect "$all" "$file"
 done

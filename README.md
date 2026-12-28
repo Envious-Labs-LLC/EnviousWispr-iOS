@@ -30,10 +30,10 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 - **Audio stays on your iPhone:** Local transcription runs on-device without sending voice recordings to Envious Labs.
 - **Allow Full Access:** EnviousWispr requires **Allow Full Access** to enable dictation from the keyboard, and does not transmit what you type.
 - **AI polish is off until you turn it on:** With EG-1, your words stay on your iPhone. With your own key, the text of a dictation goes directly from your iPhone to the company you chose, with up to 50 words from your dictionary that look or sound like something in it (and their "Heard as" spellings), under your own API key and its terms, never through an Envious Labs server. Audio is never sent. The key is kept in the iOS Keychain.
-- **Your history is yours:** It is kept on your iPhone and never sent to Envious Labs. Delete one dictation or all of them at any time. A recording's audio is deleted once its words are inserted or put away. If you back up your iPhone, the backup includes the text and your dictionary. EnviousWispr asks iOS to leave your recordings out.
+- **Your history is yours:** It is kept on your iPhone and never sent to Envious Labs. Delete one dictation or all of them at any time. A recording's audio is deleted once the finished dictation is in your history. If something goes wrong, it can stay longer. If you back up your iPhone, the backup includes the text and your dictionary. EnviousWispr asks iOS to leave your recordings out.
 - **No tracking declared:** Both app and keyboard privacy manifests (`PrivacyInfo.xcprivacy`) declare no tracking and no collected data types.
 - **Builds for invited testers are different:** A build we make for people we invite to test sends us the words they dictate, before and after AI polish, with facts about their iPhone, and tells us through Sentry when the app crashes or freezes, without words. It says so on its Help page. We delete the words after 30 days. Audio is never sent. That code is in `Tester/` and `workers/tester-dictations/`, is left out unless the app is built with `TUIST_TESTER=1`, and `scripts/archive.sh` refuses an App Store archive that contains it.
-- **Privacy Policy:** See the general [EnviousWispr Privacy Policy](https://enviouswispr.com/privacy-policy/) (covers shipping Mac and Android apps; an iPhone section will be added before release).
+- **Privacy Policy:** See the [iPhone section](https://enviouswispr.com/privacy-policy/#iphoneapp) of the EnviousWispr Privacy Policy.
 
 ## Current status (pre-release)
 

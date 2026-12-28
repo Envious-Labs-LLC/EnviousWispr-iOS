@@ -30,7 +30,8 @@ Build options:
   --sign                        Enable automatic signing for team 9UT54V24XG (same as ARCHIVE_SIGN=1).
                                 Note: signed mode is untested until distribution certificates exist.
   --tester                      Build for our testers: with the code that sends us what they dictate.
-                                Needs TUIST_TESTER_URL and TUIST_TESTER_KEY. The build number is N.1.
+                                Needs TUIST_TESTER_URL, TUIST_TESTER_KEY and TUIST_TESTER_CRASHES_URL.
+                                The build number is N.1.
                                 With --verify-only: the archive must be such a build.
   --build N                     Set CURRENT_PROJECT_VERSION across App, Keyboard, and Widgets.
                                 Default in live build mode: non-shallow commit count on main.
@@ -1036,6 +1037,8 @@ g10_errors = []
 g10_tokens = [
     "DictationReport", "TesterOutbox", "EnviousWisprTester", "PhoneFacts", "TesterWords", "TesterReportsURL", "TesterKey",
 ]
+# Crash reports are the app's alone.
+g10_crash_tokens = ["SentrySDK", "EnviousWisprCrashes", "TesterCrashes"]
 for label, bundle, bin_path in [
     ("EnviousWispr.app", app_bundle, app_bin),
     ("EnviousWisprKeyboard.appex", kb_bundle, kb_bin),
@@ -1053,7 +1056,13 @@ for label, bundle, bin_path in [
     except OSError as exc:
         g10_errors.append(str(exc))
         continue
+    crash_hits = [tok for tok in g10_crash_tokens if tok.encode() in found]
     hits = [tok for tok in g10_tokens if tok.encode() in found]
+    if is_tester and label == "EnviousWispr.app":
+        if "SentrySDK" not in crash_hits or not str(info.get("TesterCrashesURL", "")).startswith("https://"):
+            g10_errors.append(f"{label} does not report its crashes")
+    elif crash_hits:
+        g10_errors.append(f"{label} contains crash reporting: {', '.join(crash_hits)}")
     if not is_tester or label == "EnviousWisprWidgets.appex":
         if hits:
             g10_errors.append(f"{label} contains tester code: {', '.join(hits)}")
@@ -1066,7 +1075,7 @@ for label, bundle, bin_path in [
 if g10_errors:
     fail_gate("G10", "; ".join(g10_errors))
 elif is_tester:
-    pass_gate("G10", "a TESTER build: App and Keyboard report to our server, Widgets do not")
+    pass_gate("G10", "a TESTER build: App and Keyboard report to our server and App its crashes, Widgets nothing")
 else:
     pass_gate("G10", "no tester code in App, Keyboard or Widgets")
 
@@ -1285,15 +1294,16 @@ fi
 
 build_number=$(resolve_build_number)
 if [ "$kind" = tester ]; then
-  if [[ "${TUIST_TESTER_URL:-}" != https://* ]] || [ -z "${TUIST_TESTER_KEY:-}" ]; then
-    echo "error: --tester needs TUIST_TESTER_URL (https) and TUIST_TESTER_KEY." >&2
+  if [[ "${TUIST_TESTER_URL:-}" != https://* ]] || [ -z "${TUIST_TESTER_KEY:-}" ] ||
+    [[ "${TUIST_TESTER_CRASHES_URL:-}" != https://* ]]; then
+    echo "error: --tester needs TUIST_TESTER_URL and TUIST_TESTER_CRASHES_URL (https) and TUIST_TESTER_KEY." >&2
     exit 2
   fi
   export TUIST_TESTER=1
   # Above the App Store build of the same commit, and below the next one.
   build_number="$build_number.1"
 else
-  unset TUIST_TESTER TUIST_TESTER_URL TUIST_TESTER_KEY
+  unset TUIST_TESTER TUIST_TESTER_URL TUIST_TESTER_KEY TUIST_TESTER_CRASHES_URL
 fi
 
 if [ -e "$archive_path" ]; then

@@ -22,7 +22,7 @@ for bundle in (app, os.path.join(app, "PlugIns", "EnviousWisprKeyboard.appex")):
     with open(os.path.join(bundle, info["CFBundleExecutable"]), "rb") as f:
         code = f.read()
     # Any sign is enough: a doubtful archive must not reach the App Store.
-    is_tester |= "TesterKey" in info or "TesterReportsURL" in info or b"TesterOutbox" in code
+    is_tester |= "TesterKey" in info or "TesterReportsURL" in info or b"TesterOutbox" in code or b"SentrySDK" in code
 with open(given, "rb") as f:
     options = plistlib.load(f)
 options["testFlightInternalTestingOnly"] = is_tester

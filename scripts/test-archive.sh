@@ -15,7 +15,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/test-archive.sh [--archive <path>] [<path/to/EnviousWispr.xcarchive>]
 
-Runs baseline positive verification and 24 negative-case mutation tests (G1-G10)
+Runs baseline positive verification and 25 negative-case mutation tests (G1-G10)
 against disposable APFS clones (cp -c) of an existing EnviousWispr.xcarchive.
 
 Options:
@@ -558,6 +558,13 @@ mutate_g10b() {
   printf 'TesterOutbox\0' >>"$clone/Products/Applications/EnviousWispr.app/EnviousWispr"
 }
 
+# Crash reporting that got into the keyboard.
+mutate_g10d() {
+  local _dir="$1"
+  local clone="$2"
+  printf 'SentrySDK\0' >>"$clone/Products/Applications/EnviousWispr.app/PlugIns/EnviousWisprKeyboard.appex/EnviousWisprKeyboard"
+}
+
 # An App Store archive taken for a tester build.
 mutate_g10c() {
   local _dir="$1"
@@ -616,9 +623,11 @@ run_negative_case "G9d" "FAIL [G9]" mutate_g9d "MNN.framework UUID"
 run_negative_case "G10a" "FAIL [G10]" mutate_g10a "TesterKey"
 run_negative_case "G10b" "FAIL [G10]" mutate_g10b "TesterOutbox"
 run_negative_case "G10c" "FAIL [G10]" mutate_g10c "has no tester code"
+run_negative_case "G10d" "FAIL [G10]" mutate_g10d "contains crash reporting"
 check_export "EXPORTa" false true
 check_export "EXPORTb" true mutate_g10a
 check_export "EXPORTc" true mutate_g10b
+check_export "EXPORTd" true mutate_g10d
 
 echo ""
 echo "Archive gate tests: $passed_cases/$total_cases passed, $failed_cases failed."

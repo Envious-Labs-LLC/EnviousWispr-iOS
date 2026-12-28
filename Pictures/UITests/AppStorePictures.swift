@@ -127,11 +127,11 @@ import XCTest
         app.changeInDictionary(entry.word, heardAs: heardAs)
       }
     }
-    app.backToStart()
+    // Opened again so that no keyboard covers the list.
+    launchEnviousWispr(extraArgs: ["-firstRun", "finished"])
     app.openDictionary()
     Thread.sleep(forTimeInterval: 0.5)
     saveScreenshot(named: "04-dictionary")
-    app.backToStart()
   }
 
   /// Replaces the two example snippets with made-up ones, so that no "Example" badge shows (#05).
@@ -161,13 +161,13 @@ import XCTest
       app.buttons["Save"].tap()
       XCTAssertTrue(snippetRow(entry.trigger).appears(within: 10))
     }
-    app.backToStart()
+    // Opened again so that no keyboard covers the list.
+    launchEnviousWispr(extraArgs: ["-firstRun", "finished"])
     app.openDictionary()
     app.buttons["Snippets"].tap()
     XCTAssertTrue(snippetRow("my address").appears(within: 10))
     Thread.sleep(forTimeInterval: 0.5)
     saveScreenshot(named: "05-snippets")
-    app.backToStart()
   }
 
   private func snippetRow(_ trigger: String) -> XCUIElement {

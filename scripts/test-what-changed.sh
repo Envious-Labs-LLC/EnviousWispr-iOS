@@ -19,7 +19,7 @@ expect() {
 all="shared keys app"
 expect "$all"
 expect "" README.md SECURITY.md LICENSE .gitignore docs/ported-from-mac.md assets/app-icon/AppIcon.svg
-expect "" scripts/archive.sh scripts/test-archive.sh scripts/export-options.sh
+expect "" scripts/archive.sh scripts/test-archive.sh scripts/export-archive.sh
 expect "" workers/tester-dictations/src/index.js
 expect "" .github/pull_request_template.md .github/CODEOWNERS
 expect "shared" .swift-format

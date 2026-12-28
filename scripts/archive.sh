@@ -1046,17 +1046,14 @@ for label, bundle, bin_path in [
     except Exception as exc:
         g10_errors.append(str(exc))
         continue
-    found = "\n".join(info)
-    is_readable = True
-    for cmd in (["xcrun", "strings", "-a", bin_path], ["xcrun", "nm", bin_path]):
-        res = run_cmd(cmd)
-        if res.returncode != 0:
-            g10_errors.append(f"{cmd[1]} failed on {label}: {res.stderr.strip()}")
-            is_readable = False
-        found += "\n" + res.stdout
-    if not is_readable:
+    # Every byte: strings reads only the sections it knows.
+    try:
+        with open(bin_path, "rb") as f:
+            found = "\n".join(info).encode() + f.read()
+    except OSError as exc:
+        g10_errors.append(str(exc))
         continue
-    hits = [tok for tok in g10_tokens if tok in found]
+    hits = [tok for tok in g10_tokens if tok.encode() in found]
     if not is_tester or label == "EnviousWisprWidgets.appex":
         if hits:
             g10_errors.append(f"{label} contains tester code: {', '.join(hits)}")

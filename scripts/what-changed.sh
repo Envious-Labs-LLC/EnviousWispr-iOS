@@ -9,7 +9,7 @@ while IFS= read -r file || [[ -n $file ]]; do
   files+=("$file")
   case $file in
     # No check reads these. test-what-changed.sh fails if a build starts to.
-    README.md | SECURITY.md | LICENSE | .gitignore | docs/* | assets/* | scripts/archive.sh | scripts/test-archive.sh | scripts/export-options.sh | .github/pull_request_template.md | .github/CODEOWNERS) ;;
+    README.md | SECURITY.md | LICENSE | .gitignore | docs/* | assets/* | scripts/archive.sh | scripts/test-archive.sh | scripts/export-archive.sh | .github/pull_request_template.md | .github/CODEOWNERS) ;;
     # Its tests run on every change.
     workers/tester-dictations/*) ;;
     .swift-format) shared=true ;;

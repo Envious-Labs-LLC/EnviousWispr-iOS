@@ -27,7 +27,9 @@ import Foundation
     configuration.isDiscretionary = false
     configuration.timeoutIntervalForResource = 24 * 60 * 60
     return TesterOutbox(
-      folder: shared.appending(path: TesterTraces.folderName, directoryHint: .isDirectory),
+      // One each: neither can see what the other has handed to iOS.
+      folder: shared.appending(
+        path: "\(TesterTraces.folderName)/\(owner.rawValue)", directoryHint: .isDirectory),
       server: .init(address: address, key: key), settings: settings, configuration: configuration,
       device: { DeviceID.current })
   }

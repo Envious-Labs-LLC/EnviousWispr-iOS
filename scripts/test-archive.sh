@@ -238,7 +238,7 @@ else
   if [ -n "$missing_gates" ]; then
     record_fail "BASELINE" "exit 0 but missing PASS lines for: $missing_gates"
   else
-    record_pass "BASELINE" "all gates G1-G9 passed"
+    record_pass "BASELINE" "all gates G1-G10 passed"
   fi
 fi
 rm -rf "$baseline_dir"
@@ -570,14 +570,20 @@ mutate_g10c() {
   )
 }
 
-# Only an archive with no sign of tester code may be exported for the App Store.
+# Runs the real export, which cannot sign these archives, and reads the options it gave Xcode. The
+# ones it was given say the opposite, so leaving them as they were would fail too.
 check_export() {
   local case_id="$1" expected="$2" mutate_fn="$3"
-  local case_dir="$tmp_root/case-$case_id" clone found
+  local case_dir="$tmp_root/case-$case_id" clone found opposite=YES
+  [ "$expected" = false ] || opposite=NO
   clone="$(clone_archive "$case_dir")"
   "$mutate_fn" "$case_dir" "$clone"
-  found=$("$script_dir/export-options.sh" "$clone" "$case_dir/options.plist" >/dev/null &&
-    plutil -extract testFlightInternalTestingOnly raw "$case_dir/options.plist") || true
+  plutil -create xml1 "$case_dir/given.plist"
+  plutil -insert method -string app-store-connect "$case_dir/given.plist"
+  plutil -insert signingStyle -string manual "$case_dir/given.plist"
+  plutil -insert testFlightInternalTestingOnly -bool "$opposite" "$case_dir/given.plist"
+  "$script_dir/export-archive.sh" "$clone" "$case_dir/given.plist" "$case_dir/out" >/dev/null 2>&1 || true
+  found=$(plutil -extract testFlightInternalTestingOnly raw "$case_dir/out/ExportOptions.plist") || true
   if [ "$found" = "$expected" ]; then
     record_pass "$case_id" "testFlightInternalTestingOnly is $expected"
   else

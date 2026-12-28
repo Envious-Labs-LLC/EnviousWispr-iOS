@@ -1,6 +1,7 @@
 import { ENDINGS, row } from "./row.js";
 
-const LARGEST = 64 * 1024;
+// A dictation is a few KB, but a snippet can put a long text of the person's own in it.
+const LARGEST = 1024 * 1024;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$/;
 const RESULTS = new Set([...ENDINGS, "polishing"]);

@@ -63,18 +63,19 @@ public actor TesterOutbox {
   /// On disk when it returns. `facts` are those of the phone.
   public func keep(_ report: DictationReport, facts phone: Facts) {
     let isEarly = report.ending == .polishing
+    let id = report.id.uuidString.lowercased()
+    // Also when a day's limit leaves the finished one out: it did finish.
+    defer { if !isEarly { try? FileManager.default.removeItem(at: file(id + Self.earlySuffix)) } }
     var facts = phone.merging(report.facts) { $1 }
     if !isEarly {
       guard let leftOut = countOne() else { return }
       if leftOut > 0 { facts.add("reports_left_out", leftOut) }
     }
-    let id = report.id.uuidString.lowercased()
     let letter = Letter(
       id: id, device: device(),
       endedAt: report.endedAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
       words: Words(heard: report.heard, before: report.before, after: report.after), facts: facts)
     write(letter, to: file(id + (isEarly ? Self.earlySuffix : "")))
-    if !isEarly { try? FileManager.default.removeItem(at: file(id + Self.earlySuffix)) }
   }
 
   /// Hands iOS every report that is not on its way yet, and says how many.
@@ -202,14 +203,5 @@ private final class Answers: NSObject, URLSessionDataDelegate, Sendable {
 
   func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
     read.continuation.yield()
-  }
-
-  // Never where a redirect points: the words are for our server only.
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-    completionHandler: @escaping (URLRequest?) -> Void
-  ) {
-    completionHandler(nil)
   }
 }

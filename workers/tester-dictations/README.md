@@ -2,7 +2,7 @@
 
 A Cloudflare Worker that takes the reports of tester builds of the iPhone app. App Store builds do not contain the code that sends them.
 
-`POST /v1/reports`, with `Authorization: Bearer <REPORT_KEY>` and up to 64 KB of JSON:
+`POST /v1/reports`, with `Authorization: Bearer <REPORT_KEY>` and up to 1 MB of JSON:
 
 - `id`: the dictation's id, a lowercase UUID
 - `device`: a random id the tester build made for this iPhone, a lowercase UUID

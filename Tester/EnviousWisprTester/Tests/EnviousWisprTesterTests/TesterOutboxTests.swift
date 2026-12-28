@@ -207,12 +207,18 @@ private final class FakeServer: URLProtocol, @unchecked Sendable {
     for _ in 0..<(TesterOutbox.mostADay + 2) { await outbox.keep(report(), facts: [:]) }
     #expect(names.count == TesterOutbox.mostADay)
     let settings = try #require(UserDefaults(suiteName: suite))
+    // One that finishes over the limit leaves nothing that says it did not.
+    var over = report(.polishing)
+    await outbox.keep(over, facts: [:])
+    over.ending = .typed
+    await outbox.keep(over, facts: [:])
+    #expect(names.count == TesterOutbox.mostADay)
     var saved = try #require(settings.dictionary(forKey: "tester.day"))
-    #expect(saved["leftOut"] as? Int == 2)
+    #expect(saved["leftOut"] as? Int == 3)
     saved["day"] = "2000-01-01"
     settings.set(saved, forKey: "tester.day")
     let next = report()
     await outbox.keep(next, facts: [:])
-    #expect(try letter(name(next)).facts["reports_left_out"] == .number(2))
+    #expect(try letter(name(next)).facts["reports_left_out"] == .number(3))
   }
 }

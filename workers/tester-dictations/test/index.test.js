@@ -115,7 +115,7 @@ test("a wrong key, a wrong shape and too much are refused", async () => {
   assert.equal(await send(report({}, { device: "x" })), 400);
   assert.equal(await send(report({}, { endedAt: "today" })), 400);
   assert.equal(await send(report({ result: "zebra" })), 400);
-  assert.equal(await send(report({}, { words: "a".repeat(65 * 1024) })), 413);
+  assert.equal(await send(report({}, { words: "a".repeat(1025 * 1024) })), 413);
   assert.equal(stored.size, 0);
 });
 

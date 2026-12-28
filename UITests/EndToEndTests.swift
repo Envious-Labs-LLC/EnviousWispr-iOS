@@ -127,7 +127,9 @@ import notify
     part("cancelling on the keyboard types nothing") {
       showKeyboard()
       startListening()
-      app.buttons["Cancel dictation"].tap()
+      // Beside the circle, near the corner of what takes the tap.
+      app.buttons["Cancel dictation"]
+        .coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.88)).tap()
       // Not `appears`: the second also gives wrong words time to show, before the checks for none.
       XCTAssertTrue(app.buttons["Start dictation"].waitForExistence(timeout: 5))
       XCTAssertFalse(app.staticTexts["Listening"].exists)

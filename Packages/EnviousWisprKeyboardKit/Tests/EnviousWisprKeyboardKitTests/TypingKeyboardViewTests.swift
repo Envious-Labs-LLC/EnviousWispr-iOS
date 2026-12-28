@@ -198,6 +198,21 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertEqual(spoken(.working), ["Start dictation", "Writing"])
   }
 
+  func testTheMicrophoneKeyIsFilledWhenATapStartsOrFinishes() {
+    let view = makeKeyboard(FixtureTextTarget())
+    let key = view.microphone
+    for (state, symbol, isFilled) in [
+      (MicrophoneKeyState.ready, "mic.fill", true), (.starting, "checkmark", true),
+      (.listening, "checkmark", true), (.unavailable, "mic.fill", false),
+      (.working, "mic.fill", false),
+    ] {
+      view.microphoneState = state
+      XCTAssertEqual(key.symbol.image, UIImage(systemName: symbol), "\(state)")
+      XCTAssertEqual(key.disc.backgroundColor == key.palette.accent, isFilled, "\(state)")
+      XCTAssertEqual(key.symbol.isHidden, state == .working, "\(state)")
+    }
+  }
+
   func testOnlyTheTapThatStartsARecordingQuietsVoiceOver() {
     let view = makeKeyboard(FixtureTextTarget())
     func quiets(_ state: MicrophoneKeyState) -> Bool {

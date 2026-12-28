@@ -187,12 +187,10 @@ extension KeyboardMetrics {
 
   /// Apple's bar leads with a 59 pt cell for its writing tools icon (iPhone 17 Pro Max,
   /// iOS 27.2.1). Our microphone key takes a cell that size at the bar's trailing end: a
-  /// 48 × 34 pt capsule, with a 4 pt buffer beside the words so a tap meant for the last word
-  /// never starts a dictation.
+  /// circle as high as the pills (`stripPillHeight`), with a 4 pt buffer beside the words so a
+  /// tap meant for the last word never starts a dictation.
   static let microphoneCellWidth: CGFloat = 59
-  static let microphoneKeyWidth: CGFloat = 48
-  static let duoMicrophoneKeyWidth: CGFloat = 44
-  static let microphoneKeyHeight: CGFloat = 34
+  static let duoMicrophoneCellWidth: CGFloat = 44
   static let microphoneDeadBuffer: CGFloat = 4
 
   /// Where the strip's words, dividers, bubbles and microphone centre, from its top.

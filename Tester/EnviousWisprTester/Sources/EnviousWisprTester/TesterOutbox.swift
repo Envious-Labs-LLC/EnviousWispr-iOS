@@ -4,9 +4,7 @@ import Foundation
 /// Keeps the reports of a tester build until our server has them. Each goes up as a file that iOS
 /// sends by itself, also after the keyboard has gone. Nothing waits for it, and nobody is told when
 /// it fails.
-actor TesterOutbox {
-  enum Owner: String { case app, keyboard }
-
+public actor TesterOutbox {
   struct Words: Codable, Equatable {
     var heard, before, after: String?
   }
@@ -20,17 +18,13 @@ actor TesterOutbox {
     var facts: Facts
   }
 
-  /// Where it sends, from the build's own settings.
-  struct Server {
+  public struct Server: Sendable {
     let address: URL
     let key: String
 
-    static var ofThisBuild: Self? {
-      let info = Bundle.main.infoDictionary
-      guard let text = info?["TesterReportsURL"] as? String, let address = URL(string: text),
-        address.host() != nil, let key = info?["TesterKey"] as? String, !key.isEmpty
-      else { return nil }
-      return Self(address: address, key: key)
+    public init(address: URL, key: String) {
+      self.address = address
+      self.key = key
     }
   }
 
@@ -49,42 +43,25 @@ actor TesterOutbox {
   private let session: URLSession
   private let answers: Answers
 
-  init(
+  /// `device` says which iPhone this is, or nil while nobody can tell. `ended` runs after each
+  /// upload, whatever became of it.
+  public init(
     folder: URL, server: Server, settings: UserDefaults, configuration: URLSessionConfiguration,
-    device: @escaping @Sendable () -> String? = { DeviceID.current }
+    device: @escaping @Sendable () -> String?,
+    ended: @escaping @Sendable () -> Void = {}
   ) {
     self.folder = folder
     self.server = server
     self.settings = settings
     self.device = device
-    answers = Answers(folder: folder)
+    answers = Answers(folder: folder, ended: ended)
     session = URLSession(configuration: configuration, delegate: answers, delegateQueue: nil)
-  }
-
-  static func sessionName(_ owner: Owner) -> String { "\(sessionPrefix)\(owner.rawValue)" }
-  static let sessionPrefix = "com.enviouswispr.ios.reports."
-
-  /// Nil for a build made without the server's address and key.
-  static func make(_ owner: Owner) -> TesterOutbox? {
-    guard let server = Server.ofThisBuild, let settings = UserDefaults(suiteName: appGroup),
-      let shared = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: appGroup)
-    else { return nil }
-    let configuration = URLSessionConfiguration.background(withIdentifier: sessionName(owner))
-    // A keyboard may use a background session only through the folder it shares with the app.
-    configuration.sharedContainerIdentifier = appGroup
-    configuration.sessionSendsLaunchEvents = true
-    configuration.isDiscretionary = false
-    configuration.timeoutIntervalForResource = 24 * 60 * 60
-    return TesterOutbox(
-      folder: shared.appending(path: TesterTraces.folderName, directoryHint: .isDirectory),
-      server: server, settings: settings, configuration: configuration)
   }
 
   // MARK: - Reports
 
   /// On disk when it returns. `facts` are those of the phone.
-  func keep(_ report: DictationReport, facts phone: Facts) {
+  public func keep(_ report: DictationReport, facts phone: Facts) {
     let isEarly = report.ending == .polishing
     var facts = phone.merging(report.facts) { $1 }
     if !isEarly {
@@ -100,8 +77,9 @@ actor TesterOutbox {
     if !isEarly { try? FileManager.default.removeItem(at: file(id + Self.earlySuffix)) }
   }
 
-  /// Hands iOS every report that is not on its way yet.
-  func send() async {
+  /// Hands iOS every report that is not on its way yet, and says how many.
+  @discardableResult public func send() async -> Int {
+    var count = 0
     tidy()
     let underWay = Set(await session.allTasks.compactMap(\.taskDescription))
     for file in files() where !underWay.contains(file.lastPathComponent) {
@@ -116,11 +94,13 @@ actor TesterOutbox {
       let task = session.uploadTask(with: request, fromFile: file)
       task.taskDescription = file.lastPathComponent
       task.resume()
+      count += 1
     }
+    return count
   }
 
   /// iOS woke the app for uploads that ended while nothing of ours ran.
-  func answered() async { await answers.untilAllAreRead() }
+  public func answered() async { await answers.untilAllAreRead() }
 
   // MARK: - Files
 
@@ -197,7 +177,12 @@ private final class Answers: NSObject, URLSessionDataDelegate, Sendable {
   private let folder: URL
   private let read = AsyncStream.makeStream(of: Void.self)
 
-  init(folder: URL) { self.folder = folder }
+  private let ended: @Sendable () -> Void
+
+  init(folder: URL, ended: @escaping @Sendable () -> Void) {
+    self.folder = folder
+    self.ended = ended
+  }
 
   func untilAllAreRead() async {
     for await _ in read.stream { return }
@@ -206,6 +191,7 @@ private final class Answers: NSObject, URLSessionDataDelegate, Sendable {
   func urlSession(
     _ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?
   ) {
+    defer { ended() }
     guard error == nil, let name = task.taskDescription,
       let status = (task.response as? HTTPURLResponse)?.statusCode,
       // It has the report, or never will take it. Anything else is tried again later.
@@ -225,39 +211,5 @@ private final class Answers: NSObject, URLSessionDataDelegate, Sendable {
     completionHandler: @escaping (URLRequest?) -> Void
   ) {
     completionHandler(nil)
-  }
-}
-
-extension DictationReport {
-  /// All of it but the words, by the names of the server's `row.js`.
-  var facts: Facts {
-    var facts = Facts()
-    facts.add("result", ending.rawValue)
-    facts.add("problem", problem)
-    facts.add("on_clipboard", isOnClipboard)
-    facts.add("language", language)
-    facts.add("speech_engine", speechEngine)
-    facts.add("seconds_recorded", secondsRecorded)
-    facts.add("seconds_to_write", secondsToWrite)
-    facts.add("seconds_to_polish", secondsToPolish)
-    facts.add("characters_before", before?.count)
-    facts.add("characters_after", after?.count)
-    if let before, let after { facts.add("text_changed", before != after) }
-    facts.add("polish_route", ending == .polishing ? nil : route.rawValue)
-    facts.add("polish_skip", skip?.rawValue)
-    facts.add("polish_ran", didRun)
-    facts.add("polish_accepted", wasAccepted)
-    facts.add("polish_fallback", fallbackReason)
-    facts.add("polish_guard", guardTripped)
-    facts.add("eg1_at_start", eg1AtStart?.state.rawValue)
-    facts.add(megabytes: "eg1_at_start_free_mb", eg1AtStart?.bytesLeft)
-    facts.add("eg1_at_polish", eg1AtPolish?.state.rawValue)
-    facts.add(megabytes: "eg1_at_polish_free_mb", eg1AtPolish?.bytesLeft)
-    switch eg1AtStart?.state {
-    case .ready: facts.add("eg1_prepared", true)
-    case .notReady: facts.add("eg1_prepared", false)
-    default: break
-    }
-    return facts
   }
 }

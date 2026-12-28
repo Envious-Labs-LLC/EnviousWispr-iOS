@@ -113,12 +113,19 @@ struct HelpView: View {
         Text(
           "Your dictations are kept on this iPhone. If you back it up, the backup includes their text and your dictionary. EnviousWispr asks iOS to leave your recordings out. You can delete dictations on Home."
         )
+        #if TESTER
+          Text(verbatim: TesterWords.dictations)
+        #endif
       }
       topic("AI polish", symbol: "sparkles") {
         if ModelOffer.isOn {
-          Text(
-            "Off until you choose one. EG-1 is our own model and runs on your iPhone: your words are not sent anywhere."
-          )
+          #if TESTER
+            Text(verbatim: TesterWords.polish)
+          #else
+            Text(
+              "Off until you choose one. EG-1 is our own model and runs on your iPhone: your words are not sent anywhere."
+            )
+          #endif
           Text(EG1Words.whereItPolishes)
           Text(
             "With your own key, \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
@@ -133,17 +140,27 @@ struct HelpView: View {
         Text(
           "iOS needs Allow Full Access before a keyboard can record, vibrate the keys, save your dictations for the app or use AI polish. It is never used to send what you type, except that a word the keyboard learns goes, like any dictionary word, with a matching dictation to a company that polishes. Typing works without it, and so does Dictate in the app."
         )
+        #if TESTER
+          Text(verbatim: TesterWords.fullAccess)
+        #endif
       }
       topic("Envious Labs", symbol: "building.2") {
-        if ModelOffer.isOn {
-          Text(
-            "The app has no ads and no tracking. If you download EG-1, your iPhone fetches it from our server. Nothing you say or type goes with it. If you email us, we get what you write."
-          )
-        } else {
-          Text(
-            "The app has no ads and no tracking. It sends nothing to us. If you email us, we get what you write."
-          )
-        }
+        #if TESTER
+          Text(verbatim: TesterWords.enviousLabs)
+          if let code = DeviceID.code {
+            Text(verbatim: "Tester code: \(code)").textSelection(.enabled)
+          }
+        #else
+          if ModelOffer.isOn {
+            Text(
+              "The app has no ads and no tracking. If you download EG-1, your iPhone fetches it from our server. Nothing you say or type goes with it. If you email us, we get what you write."
+            )
+          } else {
+            Text(
+              "The app has no ads and no tracking. It sends nothing to us. If you email us, we get what you write."
+            )
+          }
+        #endif
       }
       policy
     } header: {

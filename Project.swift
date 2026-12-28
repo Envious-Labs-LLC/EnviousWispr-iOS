@@ -15,8 +15,21 @@ let testerPlist: [String: Plist.Value] =
     "TesterReportsURL": .string(Environment.testerUrl.getString(default: "")),
     "TesterKey": .string(Environment.testerKey.getString(default: "")),
   ] : [:]
+let testerPackages: [Package] = isTester ? [.local(path: "Tester/EnviousWisprTester")] : []
+let testerProducts: [TargetDependency] =
+  isTester ? [.package(product: "EnviousWisprTester")] : []
 let testerSettings: SettingsDictionary =
   isTester ? ["SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) TESTER"] : [:]
+
+/// A tester build tells iOS in its privacy manifest what it collects. The others collect nothing.
+func resources(_ target: String, and more: [ResourceFileElement] = []) -> ResourceFileElements {
+  let all: Path = "\(target)/Resources/**"
+  guard isTester else { return .resources([.glob(pattern: all)] + more) }
+  let manifest: ResourceFileElement = "Tester/\(target)/PrivacyInfo.xcprivacy"
+  return .resources(
+    [.glob(pattern: all, excluding: ["\(target)/Resources/PrivacyInfo.xcprivacy"]), manifest]
+      + more)
+}
 
 let settings: SettingsDictionary = [
   "MARKETING_VERSION": "0.1.0",
@@ -47,7 +60,7 @@ let project = Project(
     .local(path: "Packages/EnviousWisprEG1"),
     .local(path: "Packages/EnviousWisprKeyboardKit"),
     .local(path: "Packages/EnviousWisprModels"),
-  ],
+  ] + testerPackages,
   settings: .settings(base: settings),
   targets: [
     .target(
@@ -73,7 +86,7 @@ let project = Project(
         ]) { _, new in new }),
       sources: .sourceFilesList(
         globs: ["App/Sources/**", "Shared/**", "Widgets/Shared/**"] + testerSources),
-      resources: ["App/Resources/**", "THIRD_PARTY_NOTICES.md"],
+      resources: resources("App", and: ["THIRD_PARTY_NOTICES.md"]),
       entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
       dependencies: [
         .target(name: "EnviousWisprKeyboard"),
@@ -82,7 +95,7 @@ let project = Project(
         .package(product: "EnviousWisprDictation"),
         .package(product: "EnviousWisprEG1"),
         .package(product: "EnviousWisprModels"),
-      ],
+      ] + testerProducts,
       // The model's engine starts up when first used: none of it runs as the app launches. It is
       // built for Apple Silicon only, so the app has no Intel Simulator build.
       settings: .settings(
@@ -112,7 +125,7 @@ let project = Project(
           ],
         ]) { _, new in new }),
       sources: .sourceFilesList(globs: ["Keyboard/Sources/**", "Shared/**"] + testerSources),
-      resources: ["Keyboard/Resources/**"],
+      resources: resources("Keyboard"),
       entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]]),
       dependencies: [
         .package(product: "EnviousWisprCore"),
@@ -120,7 +133,7 @@ let project = Project(
         .package(product: "EnviousWisprEG1"),
         .package(product: "EnviousWisprKeyboardKit"),
         .package(product: "EnviousWisprModels"),
-      ],
+      ] + testerProducts,
       // The engine is the app's one copy, loaded only when a dictation is polished.
       settings: .settings(
         base: [

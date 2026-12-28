@@ -29,6 +29,9 @@ Usage: scripts/archive.sh [options]
 Build options:
   --sign                        Enable automatic signing for team 9UT54V24XG (same as ARCHIVE_SIGN=1).
                                 Note: signed mode is untested until distribution certificates exist.
+  --tester                      Build for our testers: with the code that sends us what they dictate.
+                                Needs TUIST_TESTER_URL and TUIST_TESTER_KEY. The build number is N.1.
+                                With --verify-only: the archive must be such a build.
   --build N                     Set CURRENT_PROJECT_VERSION across App, Keyboard, and Widgets.
                                 Default in live build mode: non-shallow commit count on main.
   --output <path>               Destination .xcarchive path (default: build/EnviousWispr-<YYYYMMDD-HHMMSS>.xcarchive).
@@ -39,7 +42,7 @@ Build options:
   --fetch                       Pass --fetch to scripts/build-mnn.sh when MNN source is not cached locally.
 
 Verification options:
-  --verify-only <path>          Run R2 gates (G1-G9) and R3 size report on an existing .xcarchive
+  --verify-only <path>          Run R2 gates (G1-G10) and R3 size report on an existing .xcarchive
                                 without running tuist or xcodebuild.
   --signed                      Force strict signed verification during --verify-only.
   --entitlements-app <plist>    App entitlements plist for unsigned --verify-only (G8).
@@ -49,13 +52,16 @@ Verification options:
 Environment variables:
   ARCHIVE_SIGN=0|1              1-setting signing switch (default: 0).
   ALLOW_PROVISIONING_UPDATES=0|1 Pass -allowProvisioningUpdates in signed mode (default: 1).
-  DERIVED_DATA_PATH             DerivedData directory for archive builds (default: .derivedData-archive).
+  DERIVED_DATA_PATH             DerivedData directory for archive builds (default: .derivedData-archive,
+                                or .derivedData-archive-tester). Never one for both kinds: a shared
+                                one keeps what it built for the other.
 EOF
 }
 
 archive_sign="${ARCHIVE_SIGN:-0}"
 allow_provisioning_updates="${ALLOW_PROVISIONING_UPDATES:-1}"
 verify_signed=0
+kind=store
 build_number_arg=""
 archive_path_arg="${ARCHIVE_PATH:-}"
 verify_only_path=""
@@ -77,6 +83,10 @@ while (($# > 0)); do
   case "$1" in
     --sign)
       archive_sign=1
+      shift
+      ;;
+    --tester)
+      kind=tester
       shift
       ;;
     --signed)
@@ -307,6 +317,7 @@ run_verification_and_report() {
   local git_sha="$7"
   local git_branch="$8"
   local git_status="$9"
+  local archive_kind="${10}"
 
   local stem="${target_archive%.xcarchive}"
   local report_txt="${stem}-report.txt"
@@ -323,7 +334,8 @@ run_verification_and_report() {
     "$git_branch" \
     "$git_status" \
     "$report_txt" \
-    "$report_json" <<'PY'
+    "$report_json" \
+    "$archive_kind" <<'PY'
 import json
 import os
 import plistlib
@@ -345,10 +357,12 @@ import zipfile
     git_status,
     report_txt_path,
     report_json_path,
+    archive_kind,
 ) = sys.argv[1:]
 
 strict_signed = strict_signed_s == "1"
 is_verify_only = mode_label == "verify-only"
+is_tester = archive_kind == "tester"
 
 gate_results = []
 failed_gates = []
@@ -633,6 +647,14 @@ expected_manifests = [
     ),
 ]
 
+# What a tester build sends us. The App Store's collects nothing.
+tester_collects = {
+    "NSPrivacyCollectedDataType" + name
+    for name in (
+        "OtherUserContent", "DeviceID", "ProductInteraction", "CrashData", "PerformanceData", "OtherDiagnosticData",
+    )
+}
+
 declared_categories = {}
 for label, manifest_path, req_cats, required in expected_manifests:
     declared_categories[label] = set()
@@ -649,7 +671,11 @@ for label, manifest_path, req_cats, required in expected_manifests:
     if plist_data.get("NSPrivacyTracking") is not False:
         g5_errors.append(f"{label} NSPrivacyTracking must be false")
     collected = plist_data.get("NSPrivacyCollectedDataTypes")
-    if not isinstance(collected, list) or len(collected) != 0:
+    if is_tester and label in ("EnviousWispr.app", "EnviousWisprKeyboard.appex"):
+        named = {i.get("NSPrivacyCollectedDataType") for i in collected or [] if isinstance(i, dict)}
+        if named != tester_collects:
+            g5_errors.append(f"{label} NSPrivacyCollectedDataTypes is {sorted(map(str, named))}, expected a tester build's")
+    elif not isinstance(collected, list) or len(collected) != 0:
         g5_errors.append(f"{label} NSPrivacyCollectedDataTypes must be an empty array")
 
     found_cats = {}
@@ -1004,6 +1030,49 @@ if g9_errors:
 else:
     pass_gate("G9", "all 4 dSYMs present with matching arm64 UUIDs")
 
+# --- G10: What sends dictated words is in a tester build only ---
+# TesterReports and com.enviouswispr.ios.tester stay in an App Store build: it deletes both.
+g10_errors = []
+g10_tokens = [
+    "DictationReport", "TesterOutbox", "EnviousWisprTester", "PhoneFacts", "TesterWords", "TesterReportsURL", "TesterKey",
+]
+for label, bundle, bin_path in [
+    ("EnviousWispr.app", app_bundle, app_bin),
+    ("EnviousWisprKeyboard.appex", kb_bundle, kb_bin),
+    ("EnviousWisprWidgets.appex", widgets_bundle, widgets_bin),
+]:
+    try:
+        info = load_plist(os.path.join(bundle, "Info.plist"))
+    except Exception as exc:
+        g10_errors.append(str(exc))
+        continue
+    found = "\n".join(info)
+    is_readable = True
+    for cmd in (["xcrun", "strings", "-a", bin_path], ["xcrun", "nm", bin_path]):
+        res = run_cmd(cmd)
+        if res.returncode != 0:
+            g10_errors.append(f"{cmd[1]} failed on {label}: {res.stderr.strip()}")
+            is_readable = False
+        found += "\n" + res.stdout
+    if not is_readable:
+        continue
+    hits = [tok for tok in g10_tokens if tok in found]
+    if not is_tester or label == "EnviousWisprWidgets.appex":
+        if hits:
+            g10_errors.append(f"{label} contains tester code: {', '.join(hits)}")
+        continue
+    if "TesterOutbox" not in hits:
+        g10_errors.append(f"{label} has no tester code")
+    if not str(info.get("TesterReportsURL", "")).startswith("https://") or not info.get("TesterKey"):
+        g10_errors.append(f"{label} does not say where its reports go")
+
+if g10_errors:
+    fail_gate("G10", "; ".join(g10_errors))
+elif is_tester:
+    pass_gate("G10", "a TESTER build: App and Keyboard report to our server, Widgets do not")
+else:
+    pass_gate("G10", "no tester code in App, Keyboard or Widgets")
+
 # --- R3: Size Report (single payload walk + single ZIP_DEFLATED compresslevel=6 pass) ---
 size_payload = None
 if os.path.isdir(app_bundle):
@@ -1068,6 +1137,7 @@ if os.path.isdir(app_bundle):
             "Unsigned, unthinned payload estimate (local ZIP_DEFLATED compresslevel=6). "
             "Excludes Apple FairPlay DRM and per-device App Store Connect App Thinning."
         ),
+        "kind": archive_kind,
         "signed_mode": strict_signed,
         "archive_path": archive_path,
         "version": archive_short_ver,
@@ -1092,6 +1162,7 @@ if os.path.isdir(app_bundle):
 
     report_lines = [
         "EnviousWispr iOS Archive Verification & Size Report",
+        f"Kind: {archive_kind}",
         f"Mode: {mode_label} | Signed verification: {strict_signed}",
         f"Archive: {archive_path}",
         f"Version: {archive_short_ver} ({archive_build_ver})",
@@ -1167,7 +1238,8 @@ if [ -n "$verify_only_path" ]; then
     "$entitlements_keyboard_arg" \
     "verify-only" \
     "verify-only" \
-    "verify-only"
+    "verify-only" \
+    "$kind"
   exit 0
 fi
 
@@ -1215,6 +1287,17 @@ else
 fi
 
 build_number=$(resolve_build_number)
+if [ "$kind" = tester ]; then
+  if [[ "${TUIST_TESTER_URL:-}" != https://* ]] || [ -z "${TUIST_TESTER_KEY:-}" ]; then
+    echo "error: --tester needs TUIST_TESTER_URL (https) and TUIST_TESTER_KEY." >&2
+    exit 2
+  fi
+  export TUIST_TESTER=1
+  # Above the App Store build of the same commit, and below the next one.
+  build_number="$build_number.1"
+else
+  unset TUIST_TESTER TUIST_TESTER_URL TUIST_TESTER_KEY
+fi
 
 if [ -e "$archive_path" ]; then
   echo "error: archive destination already exists: $archive_path (refusing to overwrite; choose a new --output path)" >&2
@@ -1258,7 +1341,9 @@ else
 fi
 
 mkdir -p "$(dirname "$archive_path")"
-derived_data="${DERIVED_DATA_PATH:-.derivedData-archive}"
+default_derived_data=.derivedData-archive
+[ "$kind" = store ] || default_derived_data=.derivedData-archive-tester
+derived_data="${DERIVED_DATA_PATH:-$default_derived_data}"
 
 xcodebuild \
   -workspace EnviousWispr.xcworkspace \
@@ -1285,4 +1370,5 @@ run_verification_and_report \
   "$entitlements_keyboard_resolved" \
   "$git_sha" \
   "$git_branch" \
-  "$git_dirty"
+  "$git_dirty" \
+  "$kind"

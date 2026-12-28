@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests R2 archive verification gates (G1-G9) in scripts/archive.sh by mutating
+# Tests R2 archive verification gates (G1-G10) in scripts/archive.sh by mutating
 # disposable APFS clones (cp -c) of a single real .xcarchive outside the checkout.
 #
 # Usage:
@@ -15,7 +15,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/test-archive.sh [--archive <path>] [<path/to/EnviousWispr.xcarchive>]
 
-Runs baseline positive verification and 21 negative-case mutation tests (G1-G9)
+Runs baseline positive verification and 24 negative-case mutation tests (G1-G10)
 against disposable APFS clones (cp -c) of an existing EnviousWispr.xcarchive.
 
 Options:
@@ -230,7 +230,7 @@ if [ "$baseline_rc" -ne 0 ]; then
   cat "$baseline_log" >&2
 else
   missing_gates=""
-  for gid in G1 G2 G3 G4 G5 G6 G7 G8 G9; do
+  for gid in G1 G2 G3 G4 G5 G6 G7 G8 G9 G10; do
     if ! grep -Fq -- "PASS [$gid]:" "$baseline_log"; then
       missing_gates="${missing_gates:+$missing_gates, }$gid"
     fi
@@ -545,6 +545,47 @@ mutate_g9d() {
   cp -c -R "$clone/dSYMs/EnviousWispr.app.dSYM" "$clone/dSYMs/MNN.framework.dSYM"
 }
 
+mutate_g10a() {
+  local _dir="$1"
+  local clone="$2"
+  plutil -insert TesterKey -string planted \
+    "$clone/Products/Applications/EnviousWispr.app/PlugIns/EnviousWisprKeyboard.appex/Info.plist"
+}
+
+mutate_g10b() {
+  local _dir="$1"
+  local clone="$2"
+  printf 'TesterOutbox\0' >>"$clone/Products/Applications/EnviousWispr.app/EnviousWispr"
+}
+
+# An App Store archive taken for a tester build.
+mutate_g10c() {
+  local _dir="$1"
+  local clone="$2"
+  CASE_VERIFY_ARGS_OVERRIDE=1
+  CASE_VERIFY_ARGS=(
+    "--tester" "--verify-only" "$clone"
+    "--entitlements-app" "$app_ent"
+    "--entitlements-keyboard" "$kb_ent"
+  )
+}
+
+# Only an archive with no sign of tester code may be exported for the App Store.
+check_export() {
+  local case_id="$1" expected="$2" mutate_fn="$3"
+  local case_dir="$tmp_root/case-$case_id" clone found
+  clone="$(clone_archive "$case_dir")"
+  "$mutate_fn" "$case_dir" "$clone"
+  found=$("$script_dir/export-options.sh" "$clone" "$case_dir/options.plist" >/dev/null &&
+    plutil -extract testFlightInternalTestingOnly raw "$case_dir/options.plist") || true
+  if [ "$found" = "$expected" ]; then
+    record_pass "$case_id" "testFlightInternalTestingOnly is $expected"
+  else
+    record_fail "$case_id" "testFlightInternalTestingOnly is '$found', expected $expected"
+  fi
+  rm -rf "$case_dir"
+}
+
 run_negative_case "G1"  "FAIL [G1]" mutate_g1
 run_negative_case "G2a" "FAIL [G2]" mutate_g2a
 run_negative_case "G2b" "FAIL [G2]" mutate_g2b
@@ -566,6 +607,12 @@ run_negative_case "G9a" "FAIL [G9]" mutate_g9a
 run_negative_case "G9b" "FAIL [G9]" mutate_g9b
 run_negative_case "G9c" "FAIL [G9]" mutate_g9c "MNN.framework.dSYM"
 run_negative_case "G9d" "FAIL [G9]" mutate_g9d "MNN.framework UUID"
+run_negative_case "G10a" "FAIL [G10]" mutate_g10a "TesterKey"
+run_negative_case "G10b" "FAIL [G10]" mutate_g10b "TesterOutbox"
+run_negative_case "G10c" "FAIL [G10]" mutate_g10c "has no tester code"
+check_export "EXPORTa" false true
+check_export "EXPORTb" true mutate_g10a
+check_export "EXPORTc" true mutate_g10b
 
 echo ""
 echo "Archive gate tests: $passed_cases/$total_cases passed, $failed_cases failed."

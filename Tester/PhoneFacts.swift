@@ -1,50 +1,11 @@
 import EnviousWisprCore
 import EnviousWisprDictation
 import EnviousWisprModels
+import EnviousWisprTester
 import Foundation
 import Network
 import UIKit
 import os
-
-/// One thing a report says beside the words. The names are those of the server's `row.js`.
-enum Fact: Codable, Equatable, Sendable {
-  case flag(Bool)
-  case number(Double)
-  case text(String)
-
-  init(from decoder: any Decoder) throws {
-    let value = try decoder.singleValueContainer()
-    if let flag = try? value.decode(Bool.self) {
-      self = .flag(flag)
-    } else if let number = try? value.decode(Double.self) {
-      self = .number(number)
-    } else {
-      self = .text(try value.decode(String.self))
-    }
-  }
-
-  func encode(to encoder: any Encoder) throws {
-    var value = encoder.singleValueContainer()
-    switch self {
-    case .flag(let flag): try value.encode(flag)
-    case .number(let number): try value.encode(number)
-    case .text(let text): try value.encode(text)
-    }
-  }
-}
-
-typealias Facts = [String: Fact]
-
-extension Facts {
-  /// What could not be read is left out, never sent as 0.
-  mutating func add(_ name: String, _ value: String?) { self[name] = value.map(Fact.text) }
-  mutating func add(_ name: String, _ value: Bool?) { self[name] = value.map(Fact.flag) }
-  mutating func add(_ name: String, _ value: Double?) { self[name] = value.map(Fact.number) }
-  mutating func add(_ name: String, _ value: Int?) { add(name, value.map(Double.init)) }
-  mutating func add(megabytes name: String, _ bytes: Int?) {
-    add(name, bytes.flatMap { $0 > 0 ? ($0 + (1 << 19)) >> 20 : nil })
-  }
-}
 
 /// What a tester's iPhone is, and the state it is in.
 enum PhoneFacts {

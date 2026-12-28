@@ -31,7 +31,7 @@ import SwiftUI
   var body: some Scene {
     #if TESTER
       scene.backgroundTask(
-        .urlSession(matching: { $0.hasPrefix(TesterOutbox.sessionPrefix) })
+        .urlSession(matching: { $0.hasPrefix(TesterReports.sessionPrefix) })
       ) { name in
         await TesterReports.handleBackgroundEvents(session: name)
       }

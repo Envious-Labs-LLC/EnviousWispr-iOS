@@ -100,7 +100,7 @@ jobs:
         if: needs.changes.outputs.shared != 'false'
         run: >-
           xcrun swift-format lint --recursive --strict
-          App Keyboard Shared Widgets UITests Packages Project.swift Tuist.swift
+          App Keyboard Shared Tester Widgets UITests Packages Project.swift Tuist.swift
       # The polish engine takes minutes to build, so it is built once for each version of the
       # script and of Xcode, and saved at once: a later step that fails keeps it.
       - name: Look for the built polish engine

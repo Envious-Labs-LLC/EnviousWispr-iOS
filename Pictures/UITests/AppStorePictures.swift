@@ -428,6 +428,8 @@ import XCTest
     XCTAssertTrue(targetApp.staticTexts["Listening"].appears(within: 15))
     Thread.sleep(forTimeInterval: holdSeconds)
     targetApp.buttons["Finish dictation"].tap()
+    // The microphone has its name back while the words are still being written, and takes no tap.
+    XCTAssertTrue(targetApp.buttons["Cancel dictation"].waitForNonExistence(timeout: 30))
     XCTAssertTrue(targetApp.buttons["Start dictation"].appears(within: 20))
   }
 

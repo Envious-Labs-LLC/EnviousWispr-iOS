@@ -132,7 +132,7 @@ import notify
         .coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.1)).tap()
       XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 15))
       app.buttons["Cancel dictation"]
-        .coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.88)).tap()
+        .coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.12)).tap()
       // Not `appears`: the second also gives wrong words time to show, before the checks for none.
       XCTAssertTrue(app.buttons["Start dictation"].waitForExistence(timeout: 5))
       XCTAssertFalse(app.staticTexts["Listening"].exists)

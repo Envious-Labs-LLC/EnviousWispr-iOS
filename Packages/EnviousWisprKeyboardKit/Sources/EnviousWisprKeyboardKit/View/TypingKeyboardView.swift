@@ -87,6 +87,10 @@ public final class TypingKeyboardView: UIView {
   let plane: KeyboardKeyPlaneView
   let strip = SuggestionStripView()
   let microphone = MicrophoneKey()
+  /// Clear to the eye. Without it a touch beside the drawn microphone, cross or suggested word,
+  /// inside what should take it, never reached the keyboard. It ends above the strip's bottom rim,
+  /// so that a touch meant for row 1 that lands a little high still starts no dictation.
+  let stripTouchFill = UIView()
   /// Whether this appearance of the keyboard has had its name on the space bar.
   private var isSpaceBarNamed = false
   let globe = UIButton(type: .custom)
@@ -160,11 +164,13 @@ public final class TypingKeyboardView: UIView {
     plane = KeyboardKeyPlaneView(engine: engine)
     feedback = KeyFeedback(isAllowed: hasFullAccess)
     super.init(frame: .zero)
-    // Clear to the eye. Without it a touch beside the drawn microphone, cross or suggested word,
-    // inside what should take it, never reached the keyboard.
-    backgroundColor = .keyboardTouchFill
+    backgroundColor = .clear
+    stripTouchFill.backgroundColor = .keyboardTouchFill
+    stripTouchFill.isUserInteractionEnabled = false
     // The keys lie over the strip, so they get its bottom rim while you type.
-    for view in [strip, plane, microphone, globe, callout, accentCallout] { addSubview(view) }
+    for view in [stripTouchFill, strip, plane, microphone, globe, callout, accentCallout] {
+      addSubview(view)
+    }
     accentCallout.isHidden = true
     globe.accessibilityLabel = String(localized: "Next keyboard")
     connect()
@@ -537,6 +543,9 @@ extension TypingKeyboardView {
     let bar = layout.stripBarFrame.height.rounded(.down)
     plane.frame = content.inset(by: UIEdgeInsets(top: bar, left: 0, bottom: 0, right: 0))
     plane.bounds.origin.y = bar
+    var fill = layout.stripBarFrame.offsetBy(dx: 0, dy: lift)
+    fill.size.height -= TypingEngine.stripRim
+    stripTouchFill.frame = fill
     strip.frame = layout.stripFrame.offsetBy(dx: 0, dy: lift)
     strip.geometry = SuggestionStripView.Geometry(
       slots: layout.stripSlotFrames.map { $0.offsetBy(dx: -layout.stripFrame.minX, dy: 0) },

@@ -5,11 +5,12 @@ import { fieldNames } from "../src/row.js";
 
 const id = "0b6f1c3e-8a52-4a7e-9d0c-5f3e2b1a4c6d";
 const device = "3f9a1c00-1111-4222-8333-444455556666";
-let stored, rows, posthog, allowed, r2;
+let stored, writes, rows, posthog, allowed, r2;
 const realFetch = globalThis.fetch;
 
 beforeEach(() => {
   stored = new Map();
+  writes = 0;
   rows = [];
   posthog = () => new Response("{}");
   allowed = true;
@@ -30,9 +31,16 @@ const env = {
   REPORTS: {
     put: async (key, body, options) => {
       r2();
-      if (options.onlyIf?.etagDoesNotMatch === "*" && stored.has(key)) return null;
+      const { etagDoesNotMatch, etagMatches } = options.onlyIf ?? {};
+      if (etagDoesNotMatch === "*" && stored.has(key)) return null;
+      if (etagMatches !== undefined && etagMatches !== stored.get(key)) return null;
       stored.set(key, body);
+      writes += 1;
       return {};
+    },
+    get: async (key) => {
+      const body = stored.get(key);
+      return body === undefined ? null : { etag: body, text: async () => body };
     },
   },
 };
@@ -74,6 +82,7 @@ test("the same report again is the same row", async () => {
   await send(report());
   const [first, second] = rows;
   assert.deepEqual(first, second);
+  assert.equal(writes, 1);
   assert.equal(first.uuid, id);
   assert.equal(first.distinct_id, device);
   assert.equal(first.timestamp, "2026-12-28T23:59:59.500Z");
@@ -87,6 +96,13 @@ test("a checkpoint makes no row and never replaces the finished report", async (
   assert.equal(await send(report()), 204);
   assert.equal(await send(early), 204);
   assert.doesNotMatch(stored.get(`${device}/${id}.json`), /early/);
+  assert.equal(rows.length, 1);
+});
+
+test("a finished report is never replaced by another", async () => {
+  await send(report());
+  assert.equal(await send(report({ result: "cancelled" })), 409);
+  assert.match(stored.get(`${device}/${id}.json`), /"typed"/);
   assert.equal(rows.length, 1);
 });
 
@@ -113,9 +129,13 @@ test("nothing can be read back", async () => {
 test("when a place fails the phone keeps the report", async () => {
   posthog = () => new Response("", { status: 500 });
   assert.equal(await send(report()), 503);
+  posthog = () => new Response('{"status":1,"quota_limited":["events"]}');
+  assert.equal(await send(report()), 503);
+  rows = [];
   posthog = () => { throw new Error("no network"); };
   assert.equal(await send(report()), 503);
   posthog = () => new Response("{}");
+  stored.clear();
   r2 = () => { throw new Error("down"); };
   assert.equal(await send(report()), 503);
   assert.equal(rows.length, 0);

@@ -9,8 +9,12 @@ const oneOf = (...values) => (value) => values.includes(value);
 const look = oneOf(
   "ready", "off", "waiting", "noRoom", "stoppedHere", "notReady", "cancelled", "held");
 
+/** How a dictation can end. A report from before the end says "polishing" instead. */
+export const ENDINGS = ["failed", "cancelled", "typed", "waiting"];
+
+// The names and values are those of DictationReport in the app.
 const FIELDS = {
-  result: oneOf("failed", "cancelled", "typed", "waiting"),
+  result: oneOf(...ENDINGS),
   problem: oneOf(
     "cannotRecord", "notEnoughMemory", "microphoneRefused", "microphoneSilent", "nothingHeard",
     "languageNotReady", "languageNotSupported", "transcriptionFailed"),

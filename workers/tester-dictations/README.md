@@ -12,10 +12,10 @@ A Cloudflare Worker that takes the reports of tester builds of the iPhone app. A
 
 What it does with one:
 
-1. Writes it whole to the private R2 bucket `ew-ios-tester-dictations`, as `<device>/<id>.json`. The bucket deletes it after 30 days.
+1. Writes it whole, once, to the private R2 bucket `ew-ios-tester-dictations`, as `<device>/<id>.json`. The bucket deletes it after 30 days.
 2. Sends one `dictation.terminal` row to PostHog for a finished dictation. Only the fields `src/row.js` names can be in it, never the words.
 
-It answers 204 when both are done and 503 when either failed, and then the iPhone sends the report again: both writes may be repeated. There is no way to read a report back through it, and it keeps no logs.
+It answers 204 when both are done and 503 when either failed, and then the iPhone sends the report again. A finished report is never replaced: another one with its id gets 409. There is no way to read a report back through it, and it keeps no logs.
 
 ## Test
 
@@ -31,4 +31,6 @@ In this folder, signed in to Cloudflare:
     npx wrangler secret put REPORT_KEY
     npx wrangler secret put POSTHOG_API_KEY
 
-Until both secrets are there it takes nothing. After that, `npx wrangler deploy` for each change.
+Until `REPORT_KEY` is there it takes nothing. PostHog answers 200 to a wrong key, so after setting or changing `POSTHOG_API_KEY`, send a made-up finished report and find its row in PostHog by `take_id`. Then delete that report from the bucket.
+
+`npx wrangler deploy` again for each change.

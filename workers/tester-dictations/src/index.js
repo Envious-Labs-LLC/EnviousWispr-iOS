@@ -1,9 +1,9 @@
-import { row } from "./row.js";
+import { ENDINGS, row } from "./row.js";
 
 const LARGEST = 64 * 1024;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$/;
-const RESULTS = new Set(["failed", "cancelled", "typed", "waiting", "polishing"]);
+const RESULTS = new Set([...ENDINGS, "polishing"]);
 const POSTHOG = "https://us.i.posthog.com/batch/";
 
 // Never says or logs anything about what was sent.
@@ -45,6 +45,36 @@ function parse(body) {
   return isRight ? report : null;
 }
 
+/** Whether PostHog took the row. It answers 200 also when it is over its limit and drops it. */
+async function sendRow(report, env) {
+  const sent = await fetch(POSTHOG, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ api_key: env.POSTHOG_API_KEY, batch: [row(report)] }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  return sent.ok && !(await sent.json()).quota_limited?.length;
+}
+
+/** Keeps a report. A finished one is written once: null, or the answer that says why not. */
+async function keep(report, body, bucket) {
+  const key = `${report.device}/${report.id}.json`;
+  const put = (onlyIf) =>
+    bucket.put(key, body, { httpMetadata: { contentType: "application/json" }, onlyIf });
+  const isNew = { etagDoesNotMatch: "*" };
+  if (report.facts.result === "polishing") {
+    // Words from before a polish never replace anything.
+    await put(isNew);
+    return null;
+  }
+  const kept = await bucket.get(key);
+  if (!kept) return (await put(isNew)) ? null : 503;
+  const before = await kept.text();
+  if (before === body) return null;
+  if (parse(before)?.facts.result !== "polishing") return 409;
+  return (await put({ etagMatches: kept.etag })) ? null : 503;
+}
+
 export default {
   async fetch(request, env) {
     if (request.method !== "POST" || new URL(request.url).pathname !== "/v1/reports") {
@@ -58,24 +88,12 @@ export default {
     if (!report) return answer(400);
     if (!(await env.PER_DEVICE.limit({ key: report.device })).success) return answer(429);
 
-    const isFinal = report.facts.result !== "polishing";
     try {
-      await env.REPORTS.put(`${report.device}/${report.id}.json`, body, {
-        httpMetadata: { contentType: "application/json" },
-        // Words from before a polish never replace the finished report.
-        ...(isFinal ? {} : { onlyIf: { etagDoesNotMatch: "*" } }),
-      });
-      if (isFinal) {
-        const sent = await fetch(POSTHOG, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ api_key: env.POSTHOG_API_KEY, batch: [row(report)] }),
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (!sent.ok) return answer(503);
-      }
+      const refused = await keep(report, body, env.REPORTS);
+      if (refused) return answer(refused);
+      if (report.facts.result !== "polishing" && !(await sendRow(report, env))) return answer(503);
     } catch {
-      // The phone keeps the report and sends it again. Both writes may be repeated.
+      // The phone keeps the report and sends it again.
       return answer(503);
     }
     return answer(204);

@@ -85,8 +85,9 @@
       session.retry()
       #expect(await eventually { reports.all.count == 2 })
       #expect(reports.endings == [.failed, .typed])
-      #expect(reports.all[0].problem == "transcriptionFailed")
-      #expect(reports.all[0].heard == nil)
+      let failure = try #require(reports.all.first)
+      #expect(failure.problem == "transcriptionFailed")
+      #expect(failure.heard == nil)
       #expect(Set(reports.all.map(\.id)).count == 2)
     }
 
@@ -188,7 +189,7 @@
       let reports = reports(of: session)
       dictate()
       #expect(await eventually { self.session.phase == .polishing })
-      polisher.fail(.timedOut, keeping: "We all met tuesday.")
+      polisher.fail(.timedOut)
       #expect(await eventually { reports.all.count == 1 })
       #expect(reports.all.last?.route == .ownKey)
       #expect(reports.all.last?.fallbackReason == "timedOut")

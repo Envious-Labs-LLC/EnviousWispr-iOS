@@ -7,7 +7,8 @@
 #
 # Checks run on each pushed commit snapshot:
 #   1. scripts/ci/check-hygiene.sh across the pushed commit range (private paths, AI
-#      attribution trailers, literal U+2014/U+2013 in public/GitHub docs).
+#      attribution trailers, literal U+2014/U+2013 in public/GitHub docs), then
+#      scripts/ci/check-test-waits.py on every Swift test (waits and lookups that pass by luck).
 #   2. xcrun swift-format lint --strict (using scripts/xcode-env.sh) when Swift files or
 #      .swift-format changed.
 #   3. scripts/test-what-changed.sh when scripts/what-changed.sh or scripts/test-what-changed.sh
@@ -272,10 +273,26 @@ check_hygiene() {
     rc=$?
   fi
   case "$rc" in
-    0) return 0 ;;
+    0) check_test_waits; return $? ;;
     124) echo "==> hygiene: COULD NOT RUN (took longer than $HYGIENE_SECONDS s; CI will check)" >&2; return 3 ;;
     1 | 2) FAILED_LABEL="hygiene"; return 1 ;;
     *) echo "==> hygiene: check-hygiene.sh exited $rc" >&2; return 4 ;;
+  esac
+}
+
+# A commit from before the script existed has no such check to fail.
+check_test_waits() {
+  local runner="$CHECK_TREE/scripts/ci/check-test-waits.py" rc
+  [ -f "$runner" ] || return 0
+  if run_bounded "$HYGIENE_SECONDS" python3 "$runner" --tree "$CHECK_TREE" >&2; then
+    rc=0
+  else
+    rc=$?
+  fi
+  case "$rc" in
+    0) return 0 ;;
+    1) FAILED_LABEL="test waits"; return 1 ;;
+    *) echo "==> test waits: COULD NOT RUN (exit $rc; CI will check)" >&2; return 3 ;;
   esac
 }
 
@@ -741,6 +758,16 @@ INSTSTUB
   out="$(cd "$repo" && printf 'refs/heads/main %s refs/heads/main %s\n' "$sha_good" "$ZERO_SHA" \
     | GIT_INDEX_FILE="$tmp/not-an-index" "$BASH" "$hook" origin "$remote" 2>&1)"; rc=$?
   check "inherited GIT_INDEX_FILE is cleared cleanly" "$rc|$(printf '%s' "$out" | grep -c 'pre-push: OK')" "0|1"
+
+  # 10b. A test that waits on the clock without saying why blocks the push
+  mkdir -p "$repo/UITests"
+  cp "$(dirname "$real_hygiene")/check-test-waits.py" "$repo/scripts/ci/check-test-waits.py"
+  printf 'func a() {\n  usleep(5)\n}\n' > "$repo/UITests/Luck.swift"
+  git -C "$repo" add scripts/ci/check-test-waits.py UITests/Luck.swift
+  git -C "$repo" commit --quiet -m "test that waits on the clock"
+  push origin main; rc=$?
+  check "test that waits on the clock blocks push" "$rc|$(grep -c 'UITests/Luck.swift:2' "$tmp/push.out")" "1|1"
+  git -C "$repo" reset --quiet --hard HEAD~1
 
   # 11. Orphan commit missing check-hygiene.sh warns COULD NOT RUN and allows push
   git -C "$repo" checkout --quiet --orphan bare-branch

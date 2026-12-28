@@ -48,7 +48,7 @@ import Testing
   @Test func aFileThatDoesNotMatchIsThrownAway() async throws {
     let phone = try await Phone()
     var spoiled = phone.files[Phone.big]!
-    spoiled[1000] ^= 1
+    spoiled[1000] ^= 1  // counted: the big file is larger
     phone.server.replace(Phone.big, with: spoiled)
 
     await phone.download.start()

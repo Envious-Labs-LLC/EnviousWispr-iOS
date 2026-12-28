@@ -384,15 +384,15 @@ private final class SuspendingKeyboardEG1: OnDevicePolishing {
     let doubleFirst: @Sendable (String, Locale) -> CloudPolishResult = { masked, _ in
       let parts = masked.components(separatedBy: "EWSNIP")
       guard parts.count >= 3 else { return CloudPolishResult(text: masked, didPolish: true) }
-      let s1 = "EWSNIP" + String(parts[1].prefix(32))
-      let s2 = "EWSNIP" + String(parts[2].prefix(32))
+      let s1 = "EWSNIP" + String(parts[1].prefix(32))  // counted: at least three, above
+      let s2 = "EWSNIP" + String(parts[2].prefix(32))  // counted: at least three, above
       return CloudPolishResult(text: "Send to \(s1) and \(s1) close \(s2).", didPolish: true)
     }
     let swapBoth: @Sendable (String, Locale) -> CloudPolishResult = { masked, _ in
       let parts = masked.components(separatedBy: "EWSNIP")
       guard parts.count >= 3 else { return CloudPolishResult(text: masked, didPolish: true) }
-      let s1 = "EWSNIP" + String(parts[1].prefix(32))
-      let s2 = "EWSNIP" + String(parts[2].prefix(32))
+      let s1 = "EWSNIP" + String(parts[1].prefix(32))  // counted: at least three, above
+      let s2 = "EWSNIP" + String(parts[2].prefix(32))  // counted: at least three, above
       return CloudPolishResult(text: "Send to \(s2) and close with \(s1).", didPolish: true)
     }
     for bad in [dropWithoutCue, doubleFirst, swapBoth] {
@@ -563,7 +563,7 @@ private final class SuspendingKeyboardEG1: OnDevicePolishing {
     #expect(draft.finalText?.contains("EWSNIP") == false)
     #expect(draft.snippets == SnippetPresence(any: true, atStart: false, atEnd: false))
 
-    polisher.fail(.timedOut, keeping: polisher.texts[0])
+    polisher.fail(.timedOut)
     #expect(await eventually { session.phase == .idle })
     #expect(delivered.first?.0 == "Um, please send this draft to alex.rivera@example.com.")
     #expect(delivered.first?.1 == SnippetPresence(any: true, atStart: false, atEnd: false))
@@ -636,8 +636,9 @@ private final class SuspendingKeyboardEG1: OnDevicePolishing {
     #expect(!version.new.contains("EWSNIP"))
     #expect(version.snippets == SnippetPresence(any: true, atStart: false, atEnd: false))
     #expect(cloud.sentPrompts.count == 1)
-    #expect(cloud.sentPrompts[0].contains("EWSNIP"))
-    #expect(!cloud.sentPrompts[0].contains("alex.rivera@example.com"))
+    let sent = try #require(cloud.sentPrompts.first)
+    #expect(sent.contains("EWSNIP"))
+    #expect(!sent.contains("alex.rivera@example.com"))
     #expect(try store.record(id: claimMixed.recordID)?.finalText == "Old text")
     let keepErr = await past.keep(version)
     #expect(keepErr == nil)
@@ -692,8 +693,9 @@ private final class SuspendingKeyboardEG1: OnDevicePolishing {
       }
     )
     #expect(cancelled.prompts.count == 1)
-    #expect(cancelled.prompts[0].contains("EWSNIP"))
-    #expect(!cancelled.prompts[0].contains("alex.rivera@example.com"))
+    let prompt = try #require(cancelled.prompts.first)
+    #expect(prompt.contains("EWSNIP"))
+    #expect(!prompt.contains("alex.rivera@example.com"))
     #expect(cancelled.text == "Please send the signed copy to alex.rivera@example.com.")
     #expect(!cancelled.text.contains("EWSNIP"))
     #expect(cancelled.snippets == SnippetPresence(any: true, atStart: false, atEnd: false))
@@ -708,7 +710,7 @@ private final class SuspendingKeyboardEG1: OnDevicePolishing {
       }
     )
     #expect(rejected.prompts.count == 1)
-    #expect(rejected.prompts[0].contains("EWSNIP"))
+    #expect(try #require(rejected.prompts.first).contains("EWSNIP"))
     #expect(rejected.text == "Please send the signed copy to alex.rivera@example.com.")
     #expect(!rejected.text.contains("EWSNIP"))
     #expect(rejected.snippets == SnippetPresence(any: true, atStart: false, atEnd: false))

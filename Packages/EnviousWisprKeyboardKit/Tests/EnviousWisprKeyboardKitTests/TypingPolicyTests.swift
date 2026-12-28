@@ -157,7 +157,8 @@ final class TypingPolicyTests: XCTestCase {
       {
         XCTAssertFalse(Thread.isMainThread)
         started.fulfill()
-        release.wait()
+        // deadline-fallback: a test that ends without letting go frees the queue
+        _ = release.wait(timeout: .now() + 30)
         return 1
       }, completion: { published.append($0) })
     await fulfillment(of: [started], timeout: 5)
@@ -193,7 +194,8 @@ final class TypingPolicyTests: XCTestCase {
     background.suggestionWorker.submit(
       {
         started.fulfill()
-        released.wait()
+        // deadline-fallback: a test that ends without letting go frees the queue
+        _ = released.wait(timeout: .now() + 30)
         return 0
       }, completion: { _ in XCTFail("stale strip work published") })
     await fulfillment(of: [started], timeout: 5)
@@ -315,7 +317,8 @@ final class TypingPolicyTests: XCTestCase {
     engine.suggestionWorker.submit(
       {
         started.fulfill()
-        gate.wait()
+        // deadline-fallback: a test that ends without letting go frees the queue
+        _ = gate.wait(timeout: .now() + 30)
         return 0
       }, completion: { _ in })
     await fulfillment(of: [started], timeout: 5)

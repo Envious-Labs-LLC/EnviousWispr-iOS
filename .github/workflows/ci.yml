@@ -40,6 +40,10 @@ jobs:
           scripts/ci/check-hygiene.sh --self-test
           scripts/githooks/install.sh --self-test
           scripts/githooks/pre-push --self-test
+      - name: Check that no test passes by luck
+        run: |
+          scripts/ci/check-test-waits.py --self-test
+          scripts/ci/check-test-waits.py
       - name: Check repository hygiene
         env:
           EVENT_NAME: ${{ github.event_name }}

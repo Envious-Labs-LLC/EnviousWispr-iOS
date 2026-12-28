@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 
-TEST_FILE = re.compile(r"^(?:Packages/[^/]+/Tests/|UITests/).*\.swift$")
+TEST_FILE = re.compile(r"^(?:(?:.*/)?Tests/|UITests/).*\.swift$")
 
 CLOCK = [
     r"\bTask\s*(?:<[^>]*>)?\s*\.sleep\b",
@@ -229,18 +229,20 @@ def self_test():
         ("yields", "func a() async {\n  for _ in 0..<20 { await Task.yield() }\n}", []),
     ]
     fails = 0
+    folders = [
+        ("a package's test fails", "Packages/P/Tests/PTests/A.swift", 1),
+        ("a test of a package elsewhere fails", "Tester/P/Tests/PTests/A.swift", 1),
+        ("a UI test fails", "UITests/A.swift", 1),
+        ("the app's code is not checked", "App/Sources/A.swift", 0),
+        ("the store pictures are not checked", "Pictures/UITests/A.swift", 0),
+    ]
     for name, text, want in cases:
         got = [line for line, _ in problems(text)]
         if got != want:
             fails += 1
         print(f"{'ok  ' if got == want else 'FAIL'}  {name}" + ("" if got == want else f": {got}, not {want}"))
     bad = "func a() async {\n  list[0]\n}\n"
-    for name, path, want in [
-        ("a package's test fails", "Packages/P/Tests/PTests/A.swift", 1),
-        ("a UI test fails", "UITests/A.swift", 1),
-        ("the app's code is not checked", "App/Sources/A.swift", 0),
-        ("the store pictures are not checked", "Pictures/UITests/A.swift", 0),
-    ]:
+    for name, path, want in folders:
         with tempfile.TemporaryDirectory() as folder:
             tree = pathlib.Path(folder)
             (tree / path).parent.mkdir(parents=True)
@@ -250,7 +252,7 @@ def self_test():
             got = check(tree)
         fails += got != want
         print(f"{'ok  ' if got == want else 'FAIL'}  {name}")
-    print(f"self-test: {len(cases) + 4} cases, {fails} failure(s)")
+    print(f"self-test: {len(cases) + len(folders)} cases, {fails} failure(s)")
     return 1 if fails else 0
 
 

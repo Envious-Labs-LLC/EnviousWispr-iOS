@@ -102,6 +102,9 @@ enum OutsideNote: Equatable {
     KeyboardSetup.markDone()
     if let microphone {
       microphone.move(to: keyboard.view)
+      #if TESTER
+        TesterReports.offer()
+      #endif
     } else {
       prepareToRecord(in: keyboard.view)
     }
@@ -547,6 +550,10 @@ enum OutsideNote: Equatable {
     session.isMicrophoneAllowed = { MicrophonePermission.isAllowed }
     self.microphone = microphone
     self.session = session
+    #if TESTER
+      TesterReports.watch(
+        session, as: .keyboard, closures: { [eg1] in eg1?.closures }, origin: { "keyboard" })
+    #endif
     // The person may dictate with the Action button while this keyboard is up.
     Announcement.wordsWaiting.whenPosted { [weak self] in Task { await self?.look() } }
     Announcement.dictationChanged.whenPosted { [weak self] in Task { await self?.watchTheApp() } }

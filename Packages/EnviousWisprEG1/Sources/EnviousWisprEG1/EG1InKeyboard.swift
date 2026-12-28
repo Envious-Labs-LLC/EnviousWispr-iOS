@@ -19,6 +19,8 @@ public final class EG1InKeyboard: OnDevicePolishing {
   #if TESTER
     private let look = Mutex<OnDeviceLook?>(nil)
     public var lastLook: OnDeviceLook? { look.withLock { $0 } }
+    /// How often iOS has closed the keyboard at the model, with this build.
+    public var closures: Int { mark.count }
   #endif
 
   init(

@@ -497,8 +497,16 @@ for macho in discovered_macho:
         if not platforms or any(plat != "IOS" for plat in platforms):
             g2_errors.append(f"{rel} has vtool platforms {platforms!r}, expected ['IOS'] only")
         minos_list = re.findall(r"(?m)^\s*minos\s+(\S+)\s*$", vout)
-        if not minos_list or any(m != "26.0" for m in minos_list):
-            g2_errors.append(f"{rel} has vtool minos {minos_list!r}, expected ['26.0'] only")
+        expected_minos = "26.0"
+        if is_tester and rel == "Frameworks/Sentry.framework/Sentry":
+            # Sentry's code is in the app. Xcode leaves this empty file, for its privacy manifest,
+            # and marks it so.
+            nm_res = run_cmd(["nm", macho])
+            if nm_res.returncode != 0 or nm_res.stdout.strip():
+                g2_errors.append(f"{rel} is not the empty file that Xcode leaves")
+            expected_minos = "100.0"
+        if not minos_list or any(m != expected_minos for m in minos_list):
+            g2_errors.append(f"{rel} has vtool minos {minos_list!r}, expected [{expected_minos!r}] only")
 
 mnn_info_path = os.path.join(mnn_fw, "Info.plist")
 mnn_info = None

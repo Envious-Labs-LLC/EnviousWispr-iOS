@@ -30,6 +30,11 @@ struct SpokenTakeBackTests {
       "Paint it gray."
     ),
     ("Call the front desk to confirm the appointment, no wait, text Sam.", "Text Sam."),
+    ("Call the front desk to confirm the appointment, no, wait, text Sam.", "Text Sam."),
+    (
+      "Call the front desk to confirm the appointment. Actually, never mind, text Sam.", "Text Sam."
+    ),
+    ("Call the front desk to confirm the appointment. Actually no, text Sam.", "Text Sam."),
     ("Please email it, or rather print it, maybe better upload it.", "Please upload it."),
     (
       "Only the parents can sit in the front row tonight, let me rephrase. It is reserved.",

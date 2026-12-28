@@ -61,6 +61,13 @@ struct ChecksTests {
     ("Would they bring the actually never mind? I'll pick it up at 4.", "I'll pick it up at 4."),
     ("Do you still have my? No, I found it in the car.", "I found it in the car."),
     (
+      "Can somebody ring the no, wait, have them use the side door.", "Have them use the side door."
+    ),
+    ("Can somebody ring the? No. Wait, use the side door.", "Use the side door."),
+    ("Can somebody ring the? Actually never mind, use the side door.", "Use the side door."),
+    ("Can somebody ring the? Actually no, use the side door.", "Use the side door."),
+    ("Can somebody ring the? No, never mind, use the side door.", "Use the side door."),
+    (
       "For the party we could hang a few of the no. Let's keep the hall plain.",
       "Let's keep the hall plain."
     ),
@@ -73,6 +80,7 @@ struct ChecksTests {
     // A finished question stays: "never mind" may only add to it.
     ("Is the bakery still open? Never mind, I can see the sign.", "I can see the sign."),
     ("Can you call me tonight? Never mind, I'll text you.", "I'll text you."),
+    ("Can you call me tonight? Actually no, I'll text you.", "I'll text you."),
     // Answered, though the question broke off.
     ("Can you ask Priya about the, never mind, I'll do it.", "Sure, I will ask Priya."),
     // The sentence before it is lost.

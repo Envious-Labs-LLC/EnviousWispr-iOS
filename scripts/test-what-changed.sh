@@ -19,13 +19,15 @@ expect() {
 all="shared keys app"
 expect "$all"
 expect "" README.md SECURITY.md LICENSE .gitignore docs/ported-from-mac.md assets/app-icon/AppIcon.svg
-expect "" scripts/archive.sh scripts/test-archive.sh
+expect "" scripts/archive.sh scripts/test-archive.sh scripts/export-options.sh
+expect "" workers/tester-dictations/src/index.js
 expect "" .github/pull_request_template.md .github/CODEOWNERS
 expect "shared" .swift-format
 expect "app" THIRD_PARTY_NOTICES.md
 expect "app" mise.toml
 for file in App/Sources/RootView.swift Keyboard/Resources/a.strings Widgets/Shared/a.swift \
-  Shared/Palette.swift UITests/EndToEndTests.swift Project.swift Tuist.swift; do
+  Shared/Palette.swift Tester/DeviceID.swift Tester/EnviousWisprTester/Package.swift \
+  UITests/EndToEndTests.swift Project.swift Tuist.swift; do
   expect "shared app" "$file"
 done
 expect "shared" Packages/EnviousWisprCore/Tests/EnviousWisprCoreTests/a.swift
@@ -38,7 +40,7 @@ done
 # Anything no line names, the checks' own files included.
 for file in Packages/New/Tests/a.swift scripts/what-changed.sh .github/workflows/ci.yml \
   scripts/githooks/pre-push scripts/githooks/install.sh scripts/ci/check-hygiene.sh \
-  New.swift README.md.swift docsnew/a.md assets; do
+  workers/new/a.js New.swift README.md.swift docsnew/a.md assets; do
   expect "$all" "$file"
 done
 expect "$all" .github/pull_request_template.md .github/workflows/ci.yml
@@ -53,7 +55,7 @@ fi
 
 # A build that starts to read a file of the first line would slip through unchecked.
 if grep -nE '"(\./)?(docs|assets)/|"(\./)?(README\.md|SECURITY\.md|LICENSE|\.gitignore)"|"(\./)?\.github/(pull_request_template\.md|CODEOWNERS)"' \
-  Project.swift Packages/*/Package.swift; then
+  Project.swift Packages/*/Package.swift Tester/*/Package.swift; then
   echo "error: a build reads a file that what-changed.sh says no check reads" >&2
   failed=1
 fi

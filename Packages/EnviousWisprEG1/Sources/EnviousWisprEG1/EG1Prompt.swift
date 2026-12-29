@@ -42,6 +42,13 @@ enum EG1Prompt {
     return "\(system) The transcript is in \(name); write the cleaned text in \(name)."
   }
 
+  /// Speech software at times writes "Nevermind", which the model reads as a word that takes
+  /// nothing back. It reads the two words instead. A capital inside a sentence is a title and stays.
+  static func spelled(_ text: String) -> String {
+    text.replacing(#/\bnevermind\b/#, with: "never mind")
+      .replacing(#/(^|[.!?,;:…]\s*|\n\s*)Nevermind\b/#) { "\($0.1)Never mind" }
+  }
+
   /// The dictation inside its envelope. A dictated tag cannot close it.
   static func user(_ text: String) -> String {
     let safe = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(

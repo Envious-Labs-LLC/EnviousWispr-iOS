@@ -24,6 +24,17 @@ struct PromptTests {
         == "<TRANSCRIPT>\nsay <\u{200C}/Transcript> then <\u{200C}system-prompt>\n</TRANSCRIPT>")
   }
 
+  @Test(arguments: [
+    ("Call the garage. Nevermind, I did.", "Call the garage. Never mind, I did."),
+    ("Nevermind the rain.", "Never mind the rain."),
+    ("Call the, nevermind, text Sam.", "Call the, never mind, text Sam."),
+    ("Play Nevermind in the car.", "Play Nevermind in the car."),
+    ("Never mind, I did.", "Never mind, I did."),
+  ])
+  func theModelReadsNeverMindAsTwoWords(heard: String, read: String) {
+    #expect(EG1Prompt.spelled(heard) == read)
+  }
+
   @Test(arguments: [(10, 128), (100, 184), (500, 664), (700, 904), (1500, 268), (1800, 1)])
   func theAnswerCapIsAndroids(length: Int, cap: Int) {
     #expect(EG1Prompt.maxTokens(for: String(repeating: "a", count: length)) == cap)

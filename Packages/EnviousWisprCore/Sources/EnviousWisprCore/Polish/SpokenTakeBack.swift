@@ -33,7 +33,7 @@ public enum SpokenTakeBack {
     // of a clause is ordinary speech. No sentence ends on "the", so a "no" after it takes back too.
     // Where phrases run together, "no, wait", the longer one counts.
     let cue =
-      #/(?i)\b(?:never ?mind|scratch that|no[,.]? wait|wait[,.]? no|make (?:that|it)|forget (?:that|it)|or,? (?:rather|sorry)|let me rephrase|maybe better)\b|(?:\b(?:the|an?|my|your|our|their)\s+|\bactually,? |(?:^|[.!?,;:])\s*)no(?![,.] wait\b)(?=[,.])|(?:^|[.!?,;:])\s*(?:actually(?!,? (?:never ?mind|no)\b)|i mean|sorry)\b/#
+      #/(?i)\b(?:never ?mind|scratch that|no[,.]? wait|wait[,.]? no|make (?:that|it)|forget (?:that|it)|or,? (?:rather|sorry)|let me rephrase(?: that)?|let me (?:start over|say that again|try that again)(?=[.,:;!?])|maybe better)\b|(?:\b(?:the|an?|my|your|our|their)\s+|\bactually,? |(?:^|[.!?,;:])\s*)no(?![,.] wait\b)(?=[,.])|(?:^|[.!?,;:])\s*(?:actually(?!,? (?:never ?mind|no)\b)|i mean|sorry)\b/#
     return dictation.matches(of: cue).contains { found in
       // "Actually, never mind": what leads into the phrase is part of it.
       let before = String(dictation[..<found.range.lowerBound])

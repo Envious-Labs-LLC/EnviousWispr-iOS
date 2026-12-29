@@ -27,8 +27,11 @@ enum EG1Checks {
     {
       return .failure(.tooShort)
     }
-    // A question that comes back as a statement was answered, not edited.
-    if looksLikeQuestion(text), !looksLikeQuestion(polished) {
+    // A question that comes back as a statement was answered, not edited, unless the person broke
+    // off asking it: "Can somebody call the, never mind, come in through the lobby."
+    if looksLikeQuestion(text), !looksLikeQuestion(polished),
+      !SpokenTakeBack.explains(polished, of: text, leftUnfinished: true)
+    {
       return .failure(.answeredAQuestion)
     }
     // Every dictated /command or \path survives, as often as it was said.

@@ -42,9 +42,21 @@ enum EG1Prompt {
     return "\(system) The transcript is in \(name); write the cleaned text in \(name)."
   }
 
+  /// Speech software at times writes "Nevermind", which the model reads as a word that takes
+  /// nothing back. It reads the two words instead. A capital inside a sentence is a title, and a
+  /// "nevermind" in quotes, or in a command, tag or file name, is a name: they stay.
+  static func spelled(_ text: String) -> String {
+    text.replacing(
+      #/(^|[\s(…\u{2014}])nevermind(?=$|[\s),;:!?…\u{2014}]|\.(?!\w))/#
+    ) { "\($0.1)never mind" }
+    .replacing(
+      #/(^|[.!?,;:]\s+|…\s*|\n\s*)Nevermind(?=$|[\s),;:!?…\u{2014}]|\.(?!\w))/#
+    ) { "\($0.1)Never mind" }
+  }
+
   /// The dictation inside its envelope. A dictated tag cannot close it.
   static func user(_ text: String) -> String {
-    let safe = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(
+    let safe = spelled(text).trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(
       of: "<(/?(?:transcript|system-prompt))", with: "<\u{200C}$1",
       options: [.regularExpression, .caseInsensitive])
     return "<TRANSCRIPT>\n\(safe)\n</TRANSCRIPT>"

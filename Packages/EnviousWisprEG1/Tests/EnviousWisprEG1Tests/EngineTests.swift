@@ -365,6 +365,31 @@ struct PolishTests {
     #expect(result.text == Self.shorter(long))
   }
 
+  @Test func theModelIsGivenNeverMindAsTwoWords() async throws {
+    let said = "The van leaves from the north gate. Nevermind, the van leaves from the school."
+    let bench = try Bench(reply: {
+      $0.contains("Never mind,") ? "The van leaves from the school." : $0
+    })
+    defer { bench.remove() }
+    let polish = EG1Polish(engine: bench.engine)
+    #expect(await polish.prepare())
+    let result = await polish.polish(said, locale: english)
+    #expect(result.text == "The van leaves from the school.")
+  }
+
+  @Test func aCommandNamedNevermindReachesTheModelAsDictated() async throws {
+    let said = "um please run /nevermind to dismiss the reminder on my phone"
+    let bench = try Bench(reply: {
+      $0.contains("/nevermind to")
+        ? "Please run /nevermind to dismiss the reminder on my phone." : $0
+    })
+    defer { bench.remove() }
+    let polish = EG1Polish(engine: bench.engine)
+    #expect(await polish.prepare())
+    let result = await polish.polish(said, locale: english)
+    #expect(result.text == "Please run /nevermind to dismiss the reminder on my phone.")
+  }
+
   @Test func whenALaterPartRunsOutOfTimeTheOnesDoneAreKept() async throws {
     let bench = try Bench(reply: { $0.contains("number 9 ") ? nil : Self.shorter($0) })
     defer { bench.remove() }

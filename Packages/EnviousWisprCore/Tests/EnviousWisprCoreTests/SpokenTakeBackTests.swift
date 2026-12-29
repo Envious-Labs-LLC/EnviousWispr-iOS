@@ -30,7 +30,26 @@ struct SpokenTakeBackTests {
       "Paint it gray."
     ),
     ("Call the front desk to confirm the appointment, no wait, text Sam.", "Text Sam."),
+    ("Call the front desk to confirm the appointment, no, wait, text Sam.", "Text Sam."),
+    (
+      "Call the front desk to confirm the appointment. Actually, never mind, text Sam.", "Text Sam."
+    ),
+    ("Call the front desk to confirm the appointment. Actually no, text Sam.", "Text Sam."),
     ("Please email it, or rather print it, maybe better upload it.", "Please upload it."),
+    (
+      "Only the parents can sit in the front row tonight, let me rephrase. It is reserved.",
+      "It is reserved."
+    ),
+    (
+      "Only the parents can sit in the front row tonight. Let me rephrase that. It is reserved.",
+      "It is reserved."
+    ),
+    (
+      "Only the parents can sit in the front row tonight. Let me start over. It is reserved.",
+      "It is reserved."
+    ),
+    ("Bring the folding chairs up from the storage room, or sorry, bring two.", "Bring two."),
+    ("For the party we could hang a few of the no. Keep the hall plain.", "Keep the hall plain."),
     ("The code we use at the back door is four two seven, no wait, four two nine.", "429."),
     (
       "The bus to the airport leaves at eight fifteen, scratch that, eight fifty.",
@@ -54,6 +73,11 @@ struct SpokenTakeBackTests {
     (lunch, "Let's have lunch."),
     // Nothing was taken back.
     ("Let's have lunch at the Italian place on the corner and then get tacos.", "Get tacos."),
+    // A plan to repeat something, not a new start.
+    (
+      "The line to the workshop kept cutting out today. Let me say that again when Dad is back.",
+      "When Dad is back."
+    ),
     // A cue early on does not excuse losing what follows.
     (
       "I actually think we should ship it on Friday. Also book the flight for Monday morning.",
@@ -109,6 +133,15 @@ struct SpokenTakeBackTests {
   ])
   func anythingElseThatIsShortIsNot(dictation: String, answer: String) {
     #expect(!SpokenTakeBack.explains(answer, of: dictation))
+  }
+
+  @Test func aFinishedSentenceWasNotLeftUnfinished() {
+    let answer = "I can see the sign."
+    let finished = "Is it open? Never mind, " + answer
+    #expect(SpokenTakeBack.explains(answer, of: finished))
+    #expect(!SpokenTakeBack.explains(answer, of: finished, leftUnfinished: true))
+    #expect(
+      SpokenTakeBack.explains(answer, of: "Is the, never mind, " + answer, leftUnfinished: true))
   }
 
   @Test func aSignedNumberKeptAsSaidIsAccepted() {

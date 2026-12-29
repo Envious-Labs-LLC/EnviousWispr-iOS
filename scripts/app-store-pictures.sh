@@ -101,15 +101,15 @@ slug_for_device() {
 }
 
 eg1_cache_dir="$HOME/Library/Caches/enviouswispr-ios/eg1-store"
-revision="eg1-micro-1.0-g3d-mnn-b32"
+revision="eg1-micro-1.1-j3q-mnn-b32"
 ensure_eg1_cache() {
   local dir="$eg1_cache_dir/$revision"
   mkdir -p "$dir"
   local specs=(
     "config.json:062163f9685988f05c5c56c7a5e5883b15027fff74cd3020614d06addca54e74"
     "llm_config.json:849428542b980b4b031fd8861ecdb1c5af749e6fc74173a3bdc19f584a700340"
-    "llm.mnn:1f11f3f9e8ff0cfd6f70b01a4eaa26cff3d243a24937a26652834a8fa5e588ab"
-    "llm.mnn.weight:ac5614feae191a289706930c62775087954dff30f91b0e87b6f812b74251e6af"
+    "llm.mnn:69ee0af7f37543358a366e024ff1c15107c3792719c802cc384f93abec390873"
+    "llm.mnn.weight:491bde3a77f933e0f4d2cbf9e8861bda12775b11b6658ea99c5d3c2e86f3f4ad"
     "tokenizer.mtok:bdf181ec543983404765394d682a25ecb95360172fa7e91b1a2573e0b632c34b"
   )
   for entry in "${specs[@]}"; do

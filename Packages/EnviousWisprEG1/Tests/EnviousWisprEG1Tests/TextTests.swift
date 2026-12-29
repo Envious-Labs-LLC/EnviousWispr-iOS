@@ -35,6 +35,8 @@ struct PromptTests {
     ("Send me /tmp/notes.Nevermind today.", "Send me /tmp/notes.Nevermind today."),
     ("Open nevermind.txt. Nevermind.", "Open nevermind.txt. Never mind."),
     ("Tag it #nevermind, please.", "Tag it #nevermind, please."),
+    ("Open the file named \"nevermind\" now.", "Open the file named \"nevermind\" now."),
+    ("Open the file named “nevermind” now.", "Open the file named “nevermind” now."),
   ])
   func theModelReadsNeverMindAsTwoWords(heard: String, read: String) {
     #expect(EG1Prompt.spelled(heard) == read)

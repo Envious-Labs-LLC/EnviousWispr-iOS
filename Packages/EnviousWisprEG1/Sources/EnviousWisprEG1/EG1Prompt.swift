@@ -43,14 +43,14 @@ enum EG1Prompt {
   }
 
   /// Speech software at times writes "Nevermind", which the model reads as a word that takes
-  /// nothing back. It reads the two words instead. A capital inside a sentence is a title, and
-  /// "/nevermind", "#nevermind" and "nevermind.txt" are names: they stay.
+  /// nothing back. It reads the two words instead. A capital inside a sentence is a title, and a
+  /// "nevermind" in quotes, or in a command, tag or file name, is a name: they stay.
   static func spelled(_ text: String) -> String {
     text.replacing(
-      #/(^|[\s"“(…\u{2014}])nevermind(?=$|[\s"”),;:!?…\u{2014}]|\.(?!\w))/#
+      #/(^|[\s(…\u{2014}])nevermind(?=$|[\s),;:!?…\u{2014}]|\.(?!\w))/#
     ) { "\($0.1)never mind" }
     .replacing(
-      #/(^|[.!?,;:]\s+|…\s*|\n\s*)Nevermind(?=$|[\s"”),;:!?…\u{2014}]|\.(?!\w))/#
+      #/(^|[.!?,;:]\s+|…\s*|\n\s*)Nevermind(?=$|[\s),;:!?…\u{2014}]|\.(?!\w))/#
     ) { "\($0.1)Never mind" }
   }
 

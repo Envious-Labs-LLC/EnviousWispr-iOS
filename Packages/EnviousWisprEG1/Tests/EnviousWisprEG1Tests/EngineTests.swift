@@ -381,7 +381,7 @@ struct PolishTests {
     let said = "um please run /nevermind to dismiss the reminder on my phone"
     let bench = try Bench(reply: {
       $0.contains("/nevermind to")
-        ? "Please run /nevermind to dismiss the reminder on my phone." : "Please run it."
+        ? "Please run /nevermind to dismiss the reminder on my phone." : $0
     })
     defer { bench.remove() }
     let polish = EG1Polish(engine: bench.engine)

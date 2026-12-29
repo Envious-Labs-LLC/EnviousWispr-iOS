@@ -84,15 +84,14 @@ public final class EG1Polish: EG1Running {
         let needed = (clock.now - started) * (Double(part.text.utf16.count) * 1.25)
         if needed / Double(charactersRun) > deadline - clock.now { break }
       }
-      let said = EG1Prompt.spelled(part.text)
       let answer = await engine.answer(
-        system: EG1Prompt.system(for: locale), user: EG1Prompt.user(said),
-        maxTokens: EG1Prompt.maxTokens(for: said), until: deadline, since: stamp)
+        system: EG1Prompt.system(for: locale), user: EG1Prompt.user(part.text),
+        maxTokens: EG1Prompt.maxTokens(for: part.text), until: deadline, since: stamp)
       switch answer {
       case .finished(let raw):
-        switch EG1Checks.result(raw, of: said) {
+        switch EG1Checks.result(raw, of: part.text) {
         case .success(let checked)
-        where parts.count > 1 && EG1Parts.addsLoneListItem(said, checked):
+        where parts.count > 1 && EG1Parts.addsLoneListItem(part.text, checked):
           refusal = "loneListItem"
         case .success(let checked): answers[index] = checked
         case .failure(let reason): refusal = reason.rawValue

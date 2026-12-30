@@ -84,11 +84,13 @@ struct EG1SetupCard: View {
     case .ready:
       return choice.choice == .on
         ? Text("EG-1 is ready. Tap Dictate.") : Text("Almost ready")
-    case .notDownloaded: return Text("Tap to download")
+    case .notDownloaded: return Text("Not on this iPhone yet")
     case .downloading: return Text("Downloading")
     case .paused: return Text("Download paused")
     case .waiting(.internet, _): return Text("Waiting for internet")
-    case .waiting: return Text("Waiting for Wi-Fi")
+    case .waiting(.wifi, _): return Text("Waiting for Wi-Fi")
+    // On Wi-Fi, but one that saves data or is a hotspot.
+    case .waiting: return Text("Download waiting")
     case .checking: return Text("Almost ready")
     case .notEnoughSpace: return Text("Not enough space")
     case .damaged, .failed: return Text("The download stopped")
@@ -203,10 +205,12 @@ struct EG1Example: View {
 
 /// The seconds in which EG-1 makes itself ready.
 struct EG1Preparing: View {
+  var isUpdate = false
+
   var body: some View {
     HStack(spacing: 8) {
       ProgressView()
-      Text("Almost ready")
+      isUpdate ? Text("Update almost ready") : Text("Almost ready")
     }
     .accessibilityElement(children: .combine)
   }

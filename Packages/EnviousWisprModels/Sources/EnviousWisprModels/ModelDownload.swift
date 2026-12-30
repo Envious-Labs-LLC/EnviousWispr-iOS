@@ -186,7 +186,7 @@ import Observation
     }
   }
 
-  /// Download, Try again, and Download again.
+  /// Download, and Try again.
   public func start() async {
     await inTurn {
       guard !self.isRemoving else { return }

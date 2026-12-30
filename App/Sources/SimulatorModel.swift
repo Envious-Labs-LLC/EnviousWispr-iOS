@@ -16,7 +16,7 @@
   /// - `-modelPath cellular|hotspot|lowData|offline` says which network the iPhone is on, which the
   ///   Simulator cannot.
   /// - `-modelFreeSpace <bytes>` says how much room there is.
-  /// - `-modelHoldCheck YES` stays on "Checking the download".
+  /// - `-modelHoldCheck YES` stays on "Almost ready".
   @MainActor enum SimulatorModel {
     static func download() -> ModelDownload {
       let asked = UserDefaults.standard

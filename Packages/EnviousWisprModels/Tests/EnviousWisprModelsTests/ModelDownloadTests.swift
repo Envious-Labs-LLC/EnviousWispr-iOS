@@ -435,10 +435,11 @@ import Testing
     try await phone.download.reaches("damaged") { $0 == .damaged }
     #expect(phone.download.readyFolders().map(\.lastPathComponent) == old)
 
-    let asked = phone.server.requests.count
+    // The big one has come. A request for another can still be on its way.
+    let asked = phone.server.requests.filter { $0.file == Phone.big }.count
     await phone.download.open(isWanted: true)
     #expect(phone.download.state == .damaged)
-    #expect(phone.server.requests.count == asked)
+    #expect(phone.server.requests.filter { $0.file == Phone.big }.count == asked)
 
     // Nothing is said about it to someone who has left it.
     await phone.download.open(isWanted: false)
@@ -483,6 +484,9 @@ import Testing
     try await phone.download.reaches("under way") {
       isWaiting ? $0.wait == .wifi : $0 == .downloading(received: 0)
     }
+    // All the files are asked for at once, and the last request can still be on its way. The Mac
+    // that runs this has a line of its own, so they come also while the app waits for Wi-Fi.
+    try await phone.server.isAsked(phone.files.count)
 
     await phone.download.open(isWanted: false)
     #expect(phone.download.state == .notDownloaded)
@@ -899,6 +903,15 @@ private func withDeadline(
     }
     try await group.next()
     group.cancelAll()
+  }
+}
+
+extension TestServer {
+  fileprivate func isAsked(_ times: Int) async throws {
+    let counts = requestCounts()
+    try await withDeadline("\(times) requests") {
+      for await count in counts where count >= times { return }
+    }
   }
 }
 

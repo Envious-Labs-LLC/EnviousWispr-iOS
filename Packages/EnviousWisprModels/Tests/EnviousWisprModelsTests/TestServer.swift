@@ -19,6 +19,7 @@ final class TestServer: @unchecked Sendable {
   private var missing: Set<String> = []
   private var busy: [String: [Int]] = [:]
   private var log: [Request] = []
+  private var counts: [AsyncStream<Int>.Continuation] = []
   private var connections: [NWConnection] = []
 
   private init(files: [String: Data]) throws {
@@ -44,6 +45,15 @@ final class TestServer: @unchecked Sendable {
 
   var address: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)/models")! }
   var requests: [Request] { queue.sync { log } }
+  /// How many requests have come, now and after each one more.
+  func requestCounts() -> AsyncStream<Int> {
+    let (stream, continuation) = AsyncStream.makeStream(of: Int.self)
+    queue.sync {
+      continuation.yield(log.count)
+      counts.append(continuation)
+    }
+    return stream
+  }
 
   /// Sends only the first bytes of a file, and leaves the connection open.
   func hold(_ file: String, after bytes: Int) { queue.sync { held[file] = bytes } }
@@ -82,6 +92,7 @@ final class TestServer: @unchecked Sendable {
     let from = lines.first { $0.lowercased().hasPrefix("range: bytes=") }
       .flatMap { Int($0.dropFirst("range: bytes=".count).prefix { $0.isNumber }) }
     log.append(Request(file: file, from: from))
+    for count in counts { count.yield(log.count) }
     guard !missing.contains(file), let data = files[file] else {
       let head = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
       connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in })

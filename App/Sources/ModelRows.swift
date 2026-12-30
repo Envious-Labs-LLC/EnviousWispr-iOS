@@ -57,12 +57,14 @@ struct ModelRows: View {
     case .waiting(let wait, let received):
       waiting(for: wait, received)
     case .paused(let received):
-      progress(Text("Paused, \(of(received))"), received, "Resume", symbol: "play.fill") {
-        await download.resume()
-      }
+      progress(
+        download.isUpdate
+          ? Text("Update paused, \(of(received))") : Text("Paused, \(of(received))"),
+        received, "Resume", symbol: "play.fill"
+      ) { await download.resume() }
       remove
     case .checking:
-      EG1Preparing()
+      EG1Preparing(isUpdate: download.isUpdate)
     case .damaged, .failed:
       ModelProblem(words: Self.stopped)
       action("Try again") { await download.start() }
@@ -76,23 +78,35 @@ struct ModelRows: View {
   }
 
   @ViewBuilder private func waiting(for wait: ModelDownload.Wait, _ received: Int64) -> some View {
-    let left = ModelDownload.size(download.model.downloadBytes - received)
+    if received > 0 || download.isUpdate {
+      progress(words(for: wait), received, saysHowFar: false, "Pause", symbol: "pause.fill") {
+        await download.pause()
+      }
+    } else {
+      words(for: wait)
+    }
+    switch wait {
+    case .wifi: action("Use cellular data") { await download.useCellularData() }
+    case .lowData, .hotspot:
+      action(download.isUpdate ? "Update anyway" : "Download anyway") {
+        await download.useCellularData()
+      }
+    case .internet: EmptyView()
+    }
+    // Nothing has come yet, so nothing is lost.
+    if received == 0, !download.isUpdate {
+      action("Cancel") { await OnDevicePolish.choice.remove() }
+    }
+  }
+
+  private func words(for wait: ModelDownload.Wait) -> Text {
     switch wait {
     case .wifi:
-      bar(
-        download.isUpdate ? Text("Update waiting for Wi-Fi") : Text("Waiting for Wi-Fi"), received)
-      action("Use \(left) of cellular data") { await download.useCellularData() }
-    case .lowData, .hotspot:
-      bar(
-        wait == .lowData
-          ? Text("This Wi-Fi is set to save data") : Text("This Wi-Fi is a phone hotspot"), received
-      )
-      action("Download \(left) anyway") { await download.useCellularData() }
+      download.isUpdate ? Text("Update waiting for Wi-Fi") : Text("Waiting for Wi-Fi")
     case .internet:
-      bar(Text("Waiting for internet"), received)
-    }
-    if !download.isUpdate {
-      action("Cancel") { await OnDevicePolish.choice.remove() }
+      download.isUpdate ? Text("Update waiting for internet") : Text("Waiting for internet")
+    case .lowData: Text("This Wi-Fi is set to save data")
+    case .hotspot: Text("This Wi-Fi is a phone hotspot")
     }
   }
 
@@ -100,33 +114,25 @@ struct ModelRows: View {
     Button(title) { Task { await act() } }.buttonStyle(.second)
   }
 
-  private func bar(_ words: Text, _ received: Int64) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      words
-      if received > 0 {
-        ProgressView(value: Double(received), total: Double(download.model.downloadBytes))
-          .accessibilityLabel(Text(of(received)))
-      }
-    }
-  }
-
   /// The bar with its one button beside it, as in a music app.
   private func progress(
-    _ words: Text, _ received: Int64, _ title: LocalizedStringKey, symbol: String,
-    _ act: @escaping () async -> Void
+    _ words: Text, _ received: Int64, saysHowFar: Bool = true, _ title: LocalizedStringKey,
+    symbol: String, _ act: @escaping () async -> Void
   ) -> some View {
     HStack(spacing: 12) {
       VStack(alignment: .leading, spacing: 8) {
         words
-        // The words say how far it is.
         ProgressView(value: Double(received), total: Double(download.model.downloadBytes))
-          .accessibilityHidden(true)
+          .accessibilityLabel(Text(of(received)))
+          .accessibilityHidden(saysHowFar)
       }
       Button {
         Task { await act() }
       } label: {
         Label(title, systemImage: symbol)
           .labelStyle(.iconOnly)
+          // The sign stays inside its circle.
+          .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
           .frame(width: 44, height: 44)
           .background(Color(Palette.tint), in: .circle)
           .contentShape(.circle)

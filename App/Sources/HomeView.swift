@@ -25,6 +25,7 @@ struct HomeView: View {
   /// The one copied a moment ago.
   @State private var copied: UUID?
   private let past = PastDictations.app
+  private let dictation = AppDictation.shared
   private let languages = LanguageList.app
 
   var body: some View {
@@ -49,7 +50,8 @@ struct HomeView: View {
           }
           .ignoresSafeArea(edges: .top)
         }
-        dictate
+        // Within reach of the thumb, whatever the page is scrolled to.
+        DictationBar(isHome: true)
       }
       .background(Wall())
       .foregroundStyle(Color(Palette.text))
@@ -63,6 +65,7 @@ struct HomeView: View {
         }
       }
     }
+    .dictationBar(isOn: !path.isEmpty)
     .closesForDictation($isDeletingAll)
     .closesForDictation($couldNotDelete)
     .alert("Not everything could be deleted", isPresented: $couldNotDelete) {
@@ -80,6 +83,10 @@ struct HomeView: View {
     .onAppear {
       refresh()
       Task { await past.refresh() }
+    }
+    // A search would hide the words that are about to come.
+    .onChange(of: dictation.page) { _, now in
+      if now == .running { search = "" }
     }
     .onChange(of: AppDictation.shared.session.isWriting) { _, isWriting in
       if !isWriting { Task { await past.refresh() } }
@@ -100,8 +107,32 @@ struct HomeView: View {
 
   private var list: some View {
     let found = past.matching(search)
-    return List {
-      if search.isEmpty { NextStep(isKeyboardReady: isKeyboardReady, openPolish: openPolish) }
+    return ScrollViewReader { reader in
+      rows(of: found)
+        // The new words slide in at the top, and the page goes there to show them.
+        .animation(.snappy, value: found.first?.id)
+        .onChange(of: past.all?.first(where: isNew)?.id) { _, new in
+          if let new { withAnimation { reader.scrollTo(new, anchor: .center) } }
+        }
+    }
+  }
+
+  /// Dictated a moment ago, here in the app.
+  private func isNew(_ item: DictationHistoryItem) -> Bool {
+    guard case .words(let said) = dictation.page else { return false }
+    return item.id == past.all?.first?.id && item.displayText == said
+  }
+
+  /// The bar already says what is missing, and offers it.
+  private var hasTrouble: Bool {
+    if case .failed = dictation.page { true } else { false }
+  }
+
+  private func rows(of found: [DictationHistoryItem]) -> some View {
+    List {
+      if search.isEmpty, !hasTrouble {
+        NextStep(isKeyboardReady: isKeyboardReady, openPolish: openPolish)
+      }
       if past.all?.isEmpty == true {
         FirstWords(isKeyboardReady: isKeyboardReady)
       }
@@ -140,10 +171,18 @@ struct HomeView: View {
               .foregroundStyle(Color(Palette.accent))
           }
           Group {
-            if item.status == .readyToInsert {
+            if isNew(item), let place = dictation.place {
+              Text(place)
+                .fontWeight(.semibold)
+                .foregroundStyle(Color(Palette.accent))
+                .accessibilityIdentifier("dictation status")
+            } else if item.status == .readyToInsert, !isNew(item) {
               Text("\(item.time), waiting in the keyboard")
             } else {
               Text(item.time)
+            }
+            if isNew(item), let remark = dictation.remark {
+              Text(remark).accessibilityIdentifier("dictation remark")
             }
           }
           .font(.footnote)
@@ -162,7 +201,7 @@ struct HomeView: View {
           copied = item.id
           UIAccessibility.announce(String(localized: "Copied"))
         } label: {
-          Image(systemName: copied == item.id ? "checkmark" : "doc.on.doc")
+          Image(systemName: copied == item.id || isNew(item) ? "checkmark" : "doc.on.doc")
             .frame(width: 44, height: 44)
             .contentShape(.rect)
         }
@@ -174,7 +213,7 @@ struct HomeView: View {
         .padding(.top, -10)
       }
     }
-    .cardListRow()
+    .cardListRow(isNew: isNew(item))
     // No destructive role: that takes the row away before the question is answered.
     .swipeActions {
       Button("Delete", systemImage: "trash") { asking = item.id }.tint(.red)
@@ -182,24 +221,6 @@ struct HomeView: View {
     .asksBeforeDeleting(
       Binding(get: { asking == item.id }, set: { if !$0 { asking = nil } })
     ) { delete([item.id]) }
-  }
-
-  /// Within reach of the thumb, whatever the page is scrolled to.
-  private var dictate: some View {
-    Button {
-      Task { try? await AppDictation.shared.toggle() }
-    } label: {
-      Label("Dictate", systemImage: "mic.fill")
-        .font(.title3.weight(.bold))
-        .padding(.vertical, 5)
-    }
-    .buttonStyle(.main)
-    // Or the microphone hears VoiceOver.
-    .accessibilityAddTraits(.startsMediaSession)
-    .accessibilityIdentifier("dictate")
-    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-    .padding(.horizontal, 16)
-    .padding(.vertical, 8)
   }
 
   private var more: some ToolbarContent {

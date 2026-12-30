@@ -47,25 +47,31 @@ import notify
     // The page after Settings. Where iOS already brings up our keyboard there, it has gone on.
     let after = app.staticTexts.matching(
       NSPredicate(
-        format: "label IN %@", ["Now open it here.", "Tap the microphone and say something."])
+        format: "label IN %@",
+        ["Hold the globe key and choose EnviousWispr", "Tap the mic and speak"])
     ).firstMatch
     XCTAssertTrue(after.appears(within: 20))
     showKeyboard()
-    XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    XCTAssertTrue(app.staticTexts["Tap the mic and speak"].appears(within: 10))
     // An iPhone can report the change of keyboard only now, with ours already up.
     notify_post("ew.input-mode.again")
     XCTAssertFalse(
-      app.staticTexts["Tap the microphone and say something."].waitForNonExistence(timeout: 3),
+      app.staticTexts["Tap the mic and speak"].waitForNonExistence(timeout: 3),
       "the page asks to open a keyboard that is already up")
     // With another keyboard up, the page no longer points at a microphone that is not there.
     app.buttons["Next keyboard"].firstMatch.tap()
-    XCTAssertTrue(app.staticTexts["Now open it here."].appears(within: 10))
+    XCTAssertTrue(app.staticTexts["Hold the globe key and choose EnviousWispr"].appears(within: 10))
     showKeyboard()
-    XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    XCTAssertTrue(app.staticTexts["Tap the mic and speak"].appears(within: 10))
     startListening()
     app.buttons["Finish dictation"].tap()
-    XCTAssertTrue(app.staticTexts["That is all it takes."].appears(within: 20))
-    XCTAssertTrue(typed.hasPrefix("Simulator recording"), typed)
+    // Sent, and answered.
+    let answer = app.descendants(matching: .any)["Maya: On it. See you soon!"]
+    XCTAssertTrue(answer.appears(within: 20))
+    let sent = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "You: Simulator recording")
+    ).firstMatch
+    XCTAssertTrue(sent.exists, app.debugDescription)
     app.buttons["Done"].tap()
     XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
 
@@ -77,21 +83,21 @@ import notify
     reopen(app, showingFirstRun: true)
     // Kept until this part ends: `showKeyboard` may start the app again.
     showKeyboard()
-    XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    XCTAssertTrue(app.staticTexts["Tap the mic and speak"].appears(within: 10))
     app.buttons["Next keyboard"].firstMatch.tap()
-    XCTAssertTrue(app.staticTexts["Now open it here."].appears(within: 10))
+    XCTAssertTrue(app.staticTexts["Hold the globe key and choose EnviousWispr"].appears(within: 10))
     showKeyboard()
-    XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    XCTAssertTrue(app.staticTexts["Tap the mic and speak"].appears(within: 10))
     startListening()
     app.buttons["Finish dictation"].tap()
-    XCTAssertTrue(app.staticTexts["That is all it takes."].appears(within: 20))
+    XCTAssertTrue(answer.appears(within: 20))
 
     // Someone in a meeting cannot talk, so the page with the keyboard open can be left too.
     app.launchArguments = ["-simulatorFirstRun", "practising"]
     reopen(app, showingFirstRun: true)
     app.launchArguments = []
     showKeyboard()
-    XCTAssertTrue(app.staticTexts["Tap the microphone and say something."].appears(within: 10))
+    XCTAssertTrue(app.staticTexts["Tap the mic and speak"].appears(within: 10))
     app.buttons["Not now"].tap()
     XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
   }
@@ -138,12 +144,44 @@ import notify
       XCTAssertFalse(app.staticTexts["Listening"].exists)
       XCTAssertFalse(typed.contains("Simulator recording"))
     }
-    part("cancelling in the app keeps no words") {
+    part("cancelling in the app keeps no words", hearing: "These words are my own.") {
+      let words = app.dictation(reading: "These words are my own.")
       app.startDictating()
       app.buttons["Cancel"].tap()
-      XCTAssertTrue(app.buttons["Finish"].waitForNonExistence(timeout: 5))
-      XCTAssertTrue(app.buttons["dictate"].appears(within: 5))
-      XCTAssertFalse(app.staticTexts["dictated words"].exists)
+      XCTAssertTrue(app.dictate.appears(within: 5))
+      // Not `appears`: the seconds also give wrong words time to show, before the check for none.
+      XCTAssertFalse(words.waitForExistence(timeout: 3))
+      // The next one is kept, in the same place.
+      app.startDictating()
+      app.finishDictating(reading: "These words are my own.")
+    }
+    part("a dictation from outside can be finished on any page", hearing: "Said in Settings.") {
+      app.launchArguments = ["-simulatorDictateAfter", "15"]
+      reopen(app)
+      app.launchArguments = []
+      app.openPage("Typing")
+      let finish = app.buttons["Finish"]
+      XCTAssertTrue(finish.appears(within: 40))
+      eventually("the button is in reach") { self.isOnScreen(finish) }
+      finish.tap()
+      XCTAssertTrue(finish.waitForNonExistence(timeout: 20))
+      app.openTab("Home")
+      XCTAssertTrue(app.dictation(reading: "Said in Settings.").appears(within: 10))
+    }
+    part("words whose language is missing come once it is here", hearing: "Worth the wait.") {
+      app.launchArguments = ["-simulatorNoLanguage", "YES"]
+      reopen(app)
+      app.launchArguments = []
+      let words = app.dictation(reading: "Worth the wait.")
+      app.startDictating()
+      app.buttons["Finish"].tap()
+      let download = app.buttons["Download English and finish"]
+      XCTAssertTrue(download.appears(within: 20))
+      XCTAssertFalse(words.exists)
+      download.tap()
+      // Nothing more is asked.
+      XCTAssertTrue(words.appears(within: 30))
+      XCTAssertTrue(app.dictate.appears(within: 5))
     }
     part("a turned iPhone keeps the words") {
       // In the keyboard it goes on listening, and the words are typed sideways.
@@ -160,25 +198,23 @@ import notify
 
       // In the app the words and what to tap stay on screen.
       turn(.portrait)
+      app.launchArguments = ["-simulatorSpeech", "Said lying down."]
       reopen(app)
-      app.buttons["dictate"].tap()
-      let status = app.staticTexts["dictation status"]
-      eventually("the app is listening") { status.exists && status.label == "Listening" }
+      app.launchArguments = []
+      app.startDictating()
       let finish = app.buttons["Finish"]
       turn(.landscapeLeft)
-      eventually("it still listens") { self.isOnScreen(status) && self.isOnScreen(finish) }
+      eventually("it still listens") { self.isOnScreen(finish) }
       finish.tap()
-      let words = app.staticTexts["dictated words"]
-      let done = app.buttons["Done"]
-      eventually("the words are on screen") { self.isOnScreen(words) && self.isOnScreen(done) }
+      let words = app.dictation(reading: "Said lying down.")
+      eventually("the words are on screen") { self.isOnScreen(words) }
       turn(.portrait)
       eventually("the words stay on screen") { self.isOnScreen(words) }
-      done.tap()
 
       // Or they wait in the keyboard for the next test.
       showKeyboard()
       insert.tap()
-      eventually("the words are in the field") { self.typed.hasPrefix("Simulator recording") }
+      eventually("the words are in the field") { self.typed.hasPrefix("Said lying down.") }
     }
   }
 
@@ -317,8 +353,7 @@ import notify
     }
     part("a dictation from outside closes the question, and deletes nothing") {
       app.startDictating()
-      app.buttons["Finish"].tap()
-      XCTAssertTrue(app.buttons["Done"].appears(within: 20))
+      app.finishDictating()
       app.launchArguments = ["-simulatorDictateAfter", "20"]
       reopen(app)
       app.launchArguments = []
@@ -375,11 +410,9 @@ import notify
     XCTAssertTrue(app.buttons["dictate"].appears(within: 20))
     try check()
     app.startDictating()
-    app.buttons["Finish"].tap()
-    XCTAssertTrue(app.staticTexts["dictated words"].appears(within: 20))
     try check()
-    app.buttons["Done"].tap()
     // Home again, now with a dictation on it.
+    app.finishDictating()
     try check()
     app.openTab("Settings")
     try check()
@@ -408,9 +441,14 @@ import notify
 
   /// A part of a test, named in the report. Each starts the app afresh, so that one that failed
   /// leaves the others to run.
-  private func part(_ name: String, _ check: () -> Void) {
+  ///
+  /// `words` are what the Simulator hears next, so that nothing older passes for them. Whoever asks
+  /// for them has to dictate them, or a later part would.
+  private func part(_ name: String, hearing words: String? = nil, _ check: () -> Void) {
     XCTContext.runActivity(named: "Part: \(name)") { _ in
+      if let words { app.launchArguments = ["-simulatorSpeech", words] }
       reopen(app)
+      app.launchArguments = []
       check()
     }
   }
@@ -489,17 +527,17 @@ import notify
   }
 
   private func turnOnKeyboard() {
-    XCTAssertTrue(app.staticTexts["Turn on the keyboard."].appears(within: 20))
+    XCTAssertTrue(app.staticTexts["Turn on the keyboard"].appears(within: 20))
     // As an earlier test left it, Settings may not go to our page.
     settings.terminate()
     let row = settings.buttons["Keyboards"]
     // A person whose keyboard is not there goes back like this.
-    let back = app.buttons["EnviousWispr is not in the list"]
+    let back = app.buttons["Not in the list?"]
     let ours = app.buttons["Start dictation"]
     let onAPage = app.buttons.matching(
       NSPredicate(
         format: "label IN %@",
-        ["Open Settings", "EnviousWispr is not in the list", "Start dictation"])
+        ["Open Settings", "Not in the list?", "Start dictation"])
     ).firstMatch
     // While Settings starts for the first time on a busy Mac, iOS can land on its main page
     // instead of the app's.
@@ -594,7 +632,8 @@ import notify
   }
 
   /// Whether the keyboard on screen has our purple microphone above the keys, at the right edge.
-  /// Without the focus there is no keyboard, and what is purple there is a button of the page.
+  /// Without the focus there is no keyboard, and what is purple there is a button of the page. The
+  /// first run's page has a purple link right above another keyboard, a tenth of the key's purple.
   private var isMicrophoneDrawn: Bool {
     guard KeyboardOpening(for: practice).hasFocus else { return false }
     guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return false }
@@ -602,7 +641,8 @@ import notify
     let height = screen.height * 42 / 100
     let edge = CGRect(
       x: screen.width - width, y: screen.height - height, width: width, height: height)
-    return count(of: [Palette.accent.resolvedColor(with: .current)], in: screen, at: edge) > 100
+    let purple = count(of: [Palette.accent.resolvedColor(with: .current)], in: screen, at: edge)
+    return purple * 50 > width * height
   }
 
   /// How many pixels of that part of the screen have one of these colours, or nearly.

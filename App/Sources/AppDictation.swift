@@ -148,7 +148,7 @@ import UniformTypeIdentifiers
   var place: String? {
     if isInserted { return nil }
     return isCopied
-      ? String(localized: "Copied to the clipboard.")
+      ? String(localized: "Copied")
       : String(localized: "Ready to insert from the keyboard.")
   }
 

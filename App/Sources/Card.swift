@@ -27,6 +27,8 @@ extension RoundedRectangle {
 /// A row of a list that stands as a panel of its own, and can still be swiped.
 private struct CardListRow: ViewModifier {
   @Environment(\.colorSchemeContrast) private var contrast
+  /// Just come, and tinted for a moment.
+  let isNew: Bool
 
   func body(content: Content) -> some View {
     content
@@ -36,6 +38,7 @@ private struct CardListRow: ViewModifier {
       .listRowBackground(
         RoundedRectangle.card
           .fill(Color(Palette.surface))
+          .overlay { RoundedRectangle.card.fill(Color(Palette.tint)).opacity(isNew ? 1 : 0) }
           .overlay {
             if contrast == .increased {
               RoundedRectangle.card.strokeBorder(Color(Palette.secondaryText))
@@ -57,7 +60,7 @@ private struct BareListRow: ViewModifier {
 }
 
 extension View {
-  func cardListRow() -> some View { modifier(CardListRow()) }
+  func cardListRow(isNew: Bool = false) -> some View { modifier(CardListRow(isNew: isNew)) }
   func bareListRow() -> some View { modifier(BareListRow()) }
 }
 

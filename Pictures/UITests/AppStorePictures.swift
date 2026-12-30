@@ -108,7 +108,8 @@ import XCTest
     turnOnKeyboardInSettings()
     let after = app.staticTexts.matching(
       NSPredicate(
-        format: "label IN %@", ["Now open it here.", "Tap the microphone and say something."])
+        format: "label IN %@",
+        ["Hold the globe key and choose EnviousWispr", "Tap the mic and speak"])
     ).firstMatch
     XCTAssertTrue(after.appears(within: 20))
     let practice = app.descendants(matching: .any)["practice"].firstMatch
@@ -171,7 +172,9 @@ import XCTest
   }
 
   private func snippetRow(_ trigger: String) -> XCUIElement {
-    app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", trigger)).firstMatch
+    app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH 'Say ' AND label CONTAINS[c] %@", trigger)
+    ).firstMatch
   }
 
   /// Downloads real cached EG-1, dictates once in the app, and captures the EG-1 detail view (#2).
@@ -190,14 +193,8 @@ import XCTest
 
     app.startDictating()
     Thread.sleep(forTimeInterval: 1.4)
-    app.buttons["Finish"].tap()
-    let done = app.buttons["Done"]
-    XCTAssertTrue(done.appears(within: 30))
-    done.tap()
-
-    let firstRow = app.buttons.matching(identifier: "dictation").firstMatch
-    XCTAssertTrue(firstRow.appears(within: 10))
-    firstRow.tap()
+    app.finishDictating(reading: "")
+    app.dictation(reading: "").tap()
     XCTAssertTrue(app.staticTexts["What was heard"].appears(within: 10))
     Thread.sleep(forTimeInterval: 0.4)
     saveScreenshot(named: "02-polished-eg1")
@@ -214,12 +211,12 @@ import XCTest
     if let modelServer { args += ["-modelServer", modelServer] }
     launchEnviousWispr(extraArgs: args)
 
-    // #03: App Listening view with open rainbow lips driven by synthetic voice PCM.
+    // #03: Home while it listens, the rainbow lips open in place of the Dictate button.
     app.startDictating()
     Thread.sleep(forTimeInterval: 1.3)
     saveScreenshot(named: "03-voice-stays")
     app.buttons["Cancel"].tap()
-    XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
+    XCTAssertTrue(app.dictate.appears(within: 10))
 
     // #06: Answer Live Activities permission first, wake wallpaper cleanly, and capture Listening + Stop.
     app.startDictating()
@@ -245,7 +242,7 @@ import XCTest
     if app.buttons["Cancel"].appears(within: 5) {
       app.buttons["Cancel"].tap()
     }
-    XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
+    XCTAssertTrue(app.dictate.appears(within: 10))
   }
 
   private func runMessagesAndCapture01And07() {
@@ -283,10 +280,7 @@ import XCTest
 
     app.startDictating()
     Thread.sleep(forTimeInterval: 1.0)
-    app.buttons["Finish"].tap()
-    let done = app.buttons["Done"]
-    XCTAssertTrue(done.appears(within: 20))
-    done.tap()
+    app.finishDictating(reading: Self.waitingInsertUtterance)
 
     openMessagesThread(matching: ["564-8583"])
     XCTAssertTrue(messages.buttons["Insert"].appears(within: 15))
@@ -351,11 +345,11 @@ import XCTest
   }
 
   private func turnOnKeyboardInSettings() {
-    XCTAssertTrue(app.staticTexts["Turn on the keyboard."].appears(within: 20))
+    XCTAssertTrue(app.staticTexts["Turn on the keyboard"].appears(within: 20))
     let row = settings.buttons["Keyboards"]
     for _ in 0..<3 {
       app.activate()
-      let back = app.buttons["EnviousWispr is not in the list"]
+      let back = app.buttons["Not in the list?"]
       if back.appears(within: 2) { back.tap() }
       app.buttons["Open Settings"].firstMatch.tap()
       if row.appears(within: 20) { break }

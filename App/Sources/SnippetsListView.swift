@@ -1,12 +1,19 @@
 import EnviousWisprCore
 import SwiftUI
 
-/// The person's saved snippets, edited inside the Dictionary tab alongside custom words.
+/// The person's snippets, each drawn as what they say and what they get.
 struct SnippetsList: View {
   @State private var store = OwnSnippetList()
-  @State private var isAdding = false
+  /// The words a new snippet begins with, while its page is open.
+  @State private var adding: NewSnippet?
+  @State private var isChangingKeyword = false
   @State private var problem: String?
   @Environment(\.dynamicTypeSize) private var textSize
+
+  private struct NewSnippet: Identifiable {
+    let trigger: String
+    var id: String { trigger }
+  }
 
   var body: some View {
     list
@@ -15,110 +22,97 @@ struct SnippetsList: View {
       .toolbar {
         if !store.isBlocked {
           ToolbarItem(placement: .topBarTrailing) {
-            Button("Add snippet", systemImage: "plus") { isAdding = true }
+            Button("Add snippet", systemImage: "plus") { adding = NewSnippet(trigger: "") }
           }
         }
       }
-      .sheet(isPresented: $isAdding) {
-        ClosableSheet {
-          SnippetEditView(store: store, snippet: nil)
-        }
+      .sheet(item: $adding) { new in
+        ClosableSheet { SnippetEditView(store: store, snippet: nil, trigger: new.trigger) }
+      }
+      .sheet(isPresented: $isChangingKeyword) {
+        ClosableSheet { SnippetKeywordView(store: store) }
+          .presentationDetents([.medium, .large])
       }
   }
 
   private var list: some View {
     List {
-      about
       switch store.readIssue {
       case .corrupted:
         corruptedRecovery
       case .newerVersion(let version):
         newerVersionNotice(version)
       case nil:
-        keywordRow
         if let problem {
           Text(problem).foregroundStyle(Color(Palette.problem)).bareListRow()
         }
-        if store.snippets.isEmpty {
-          emptyState
-        } else {
-          ForEach(store.snippets) { snippet in
+        ForEach(store.snippets) { snippet in
+          ZStack {
+            // The whole card opens it, without the arrow of a plain row.
             NavigationLink {
               SnippetEditView(store: store, snippet: snippet)
             } label: {
-              SnippetRowContent(snippet: snippet)
+              EmptyView()
             }
-            .cardListRow()
+            .opacity(0)
+            SnippetCard(keyword: store.keyword, snippet: snippet)
           }
-          .onDelete { offsets in
-            problem = store.remove(offsets.map { store.snippets[$0].id })
-          }
+          .cardListRow()
         }
+        .onDelete { offsets in
+          problem = store.remove(offsets.map { store.snippets[$0].id })
+        }
+        if !ideas.isEmpty { starters }
+        Button("Change \u{201C}\(store.keyword)\u{201D}") { isChangingKeyword = true }
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(Color(Palette.accent))
+          .buttonStyle(.borderless)
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .bareListRow()
       }
     }
     .listStyle(.plain)
     .environment(\.defaultMinListRowHeight, 1)
   }
 
-  private var about: some View {
-    Text("Say a few words and longer saved text is typed.")
-      .foregroundStyle(Color(Palette.secondaryText))
-      .bareListRow()
+  // MARK: Ones to begin with
+
+  /// What most people type often, less what they have.
+  private var ideas: [String] {
+    let have = Set(store.snippets.map { $0.trigger.lowercased() })
+    return ["my email", "my address", "my number", "my calendar link"].filter { !have.contains($0) }
   }
 
-  private var keywordRow: some View {
-    Group {
-      NavigationLink {
-        SnippetKeywordView(store: store)
-      } label: {
-        let layout =
-          textSize.isAccessibilitySize
-          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-          : AnyLayout(HStackLayout())
-        layout {
-          Text("Keyword").font(.headline)
-          if !textSize.isAccessibilitySize { Spacer() }
-          Text(verbatim: store.keyword)
-            .foregroundStyle(Color(Palette.secondaryText))
-        }
-      }
-      .cardListRow()
-      Text("For example, say \"\(store.keyword) my email\" and the saved text is pasted.")
-        .font(.footnote)
-        .foregroundStyle(Color(Palette.secondaryText))
-        .bareListRow()
-    }
-  }
-
-  private var emptyState: some View {
-    VStack(spacing: 10) {
-      if !textSize.isAccessibilitySize {
-        Image(systemName: "text.quote")
-          .font(.system(size: 28, weight: .semibold))
+  private var starters: some View {
+    Wrap(spacing: 8) {
+      ForEach(ideas, id: \.self) { idea in
+        Button {
+          adding = NewSnippet(trigger: idea)
+        } label: {
+          // Not a `Label`: a list gives the picture of one a column of its own.
+          HStack(spacing: 7) {
+            Image(systemName: "plus").accessibilityHidden(true)
+            Text(verbatim: idea)
+          }
+          .font(.subheadline.weight(.semibold))
           .foregroundStyle(Color(Palette.accent))
-          .frame(width: 68, height: 68)
-          .background(Color(Palette.tint), in: .circle)
-          .accessibilityHidden(true)
-          .padding(.bottom, 4)
+          .padding(.horizontal, 14)
+          .frame(minHeight: 44)
+          .background {
+            Capsule().strokeBorder(
+              Color(Palette.accent).opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
+            )
+          }
+          .contentShape(.capsule)
+        }
+        .buttonStyle(.borderless)
       }
-      Text("No snippets yet")
-        .font(.headline(22, like: .title2))
-        .accessibilityAddTraits(.isHeader)
-      Text("Save an email address, link, or reply you type often.")
-        .foregroundStyle(Color(Palette.secondaryText))
-      Button("Add snippet") { isAdding = true }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
-        .tint(Color(Palette.button))
-        .fontWeight(.semibold)
-        .frame(minHeight: 44)
-        .padding(.top, 4)
     }
-    .multilineTextAlignment(.center)
-    .frame(maxWidth: .infinity)
-    .padding(.vertical, 12)
-    .cardListRow()
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .bareListRow()
   }
+
+  // MARK: When the file cannot be read
 
   @ViewBuilder private var corruptedRecovery: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -144,30 +138,90 @@ struct SnippetsList: View {
   }
 }
 
-private struct SnippetRowContent: View {
-  let snippet: Snippet
+/// What to say, as if just said, and under it what gets typed.
+private struct SnippetCard: View {
   @Environment(\.dynamicTypeSize) private var textSize
+  let keyword: String
+  let snippet: Snippet
 
+  private var typed: String { SnippetPlaceholder.resolve(snippet.expansion, using: .current()) }
   private var isExample: Bool { SnippetStarters.isUneditedExample(snippet) }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      let header =
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Image(systemName: "waveform").font(.subheadline).accessibilityHidden(true)
+        Text(
+          "\(Text(verbatim: keyword).fontWeight(.regular)) \(Text(verbatim: snippet.trigger).bold())"
+        )
+      }
+      .foregroundStyle(Color(Palette.accent))
+      .padding(.horizontal, 14)
+      .padding(.vertical, 8)
+      .background(Color(Palette.tint), in: .rect(cornerRadius: 20, style: .continuous))
+      let row =
         textSize.isAccessibilitySize
-        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
         : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-      header {
-        Text(verbatim: snippet.trigger).font(.headline)
+      row {
+        Text(verbatim: typed)
+          .lineLimit(3)
+          .frame(maxWidth: .infinity, alignment: .leading)
         if isExample { Chip(text: "Example") }
       }
-      Text(verbatim: snippet.expansion)
-        .font(.subheadline)
-        .foregroundStyle(Color(Palette.secondaryText))
-        .lineLimit(2)
+      .padding(.leading, 4)
     }
+    .foregroundStyle(Color(Palette.text))
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Say \(keyword) \(snippet.trigger), get \(typed)")
+    .accessibilityValue(isExample ? Text("Example") : Text(verbatim: ""))
+    .accessibilityAddTraits(.isButton)
   }
 }
 
+/// Lays small things side by side and goes on below when a line is full.
+struct Wrap: Layout {
+  var spacing: CGFloat = 8
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    place(subviews, in: proposal.width ?? .infinity).size
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    let places = place(subviews, in: bounds.width).places
+    for (view, place) in zip(subviews, places) {
+      view.place(
+        at: CGPoint(x: bounds.minX + place.minX, y: bounds.minY + place.minY),
+        proposal: ProposedViewSize(place.size))
+    }
+  }
+
+  private func place(_ views: Subviews, in width: CGFloat) -> (size: CGSize, places: [CGRect]) {
+    var places: [CGRect] = []
+    var corner = CGPoint.zero
+    var lineHeight: CGFloat = 0
+    var widest: CGFloat = 0
+    for view in views {
+      var size = view.sizeThatFits(.unspecified)
+      if size.width > width {
+        size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+      }
+      if corner.x > 0, corner.x + size.width > width {
+        corner = CGPoint(x: 0, y: corner.y + lineHeight + spacing)
+        lineHeight = 0
+      }
+      places.append(CGRect(origin: corner, size: size))
+      corner.x += size.width + spacing
+      lineHeight = max(lineHeight, size.height)
+      widest = max(widest, corner.x - spacing)
+    }
+    return (CGSize(width: widest, height: corner.y + lineHeight), places)
+  }
+}
+
+/// One snippet: what is said, and what is typed for it.
 private struct SnippetEditView: View {
   let store: OwnSnippetList
   let snippet: Snippet?
@@ -175,151 +229,217 @@ private struct SnippetEditView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var textSize
   @State private var trigger: String
-  @State private var expansion: String
+  @State private var expansion: AttributedString
+  @State private var selection = AttributedTextSelection()
   @State private var problem: String?
   @FocusState private var typing: Field?
 
   private enum Field { case trigger, expansion }
 
-  init(store: OwnSnippetList, snippet: Snippet?) {
+  init(store: OwnSnippetList, snippet: Snippet?, trigger: String = "") {
     self.store = store
     self.snippet = snippet
-    _trigger = State(initialValue: snippet?.trigger ?? "")
-    _expansion = State(initialValue: snippet?.expansion ?? "")
+    _trigger = State(initialValue: snippet?.trigger ?? trigger)
+    _expansion = State(initialValue: FillIn.shown(snippet?.expansion ?? ""))
   }
+
+  private var written: String { FillIn.written(expansion) }
 
   private var canSave: Bool {
-    !trigger.allSatisfy(\.isWhitespace) && !expansion.allSatisfy(\.isWhitespace)
-  }
-
-  private var triggerPreview: String {
-    let trimmed = trigger.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? "my email" : trimmed
+    !trigger.allSatisfy(\.isWhitespace) && !written.allSatisfy(\.isWhitespace)
   }
 
   var body: some View {
-    ScrollViewReader { page in
-      fields
-        .onKeyboardGrowth {
-          if let typing { withAnimation { page.scrollTo(typing, anchor: .bottom) } }
+    ScrollView {
+      VStack(alignment: .leading, spacing: 10) {
+        heading("Say")
+        say
+        if let problem {
+          Text(problem).foregroundStyle(Color(Palette.problem)).padding(.horizontal, 6)
         }
-        .onChange(of: trigger) { problem = nil }
-        .onChange(of: expansion) { problem = nil }
-        .onChange(of: problem) {
-          if problem != nil { withAnimation { page.scrollTo("problem", anchor: .center) } }
+        heading("Get").padding(.top, 18)
+        get
+        if snippet != nil {
+          Button("Delete", role: .destructive, action: delete)
+            .buttonStyle(.second)
+            .foregroundStyle(Color(Palette.problem))
+            .padding(.top, 24)
         }
+      }
+      .padding(20)
     }
     .autocorrectionDisabled()
     .scrollDismissesKeyboard(.interactively)
-    .scrollContentBackground(.hidden)
     .background(Wall())
-    .navigationTitle(snippet.map { Text(verbatim: $0.trigger) } ?? Text("New snippet"))
+    .foregroundStyle(Color(Palette.text))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
-        Button("Save") {
-          typing = nil
-          if let snippet {
-            problem = store.update(snippet, trigger: trigger, expansion: expansion)
-          } else {
-            problem = store.add(trigger: trigger, expansion: expansion)
-          }
-          if problem == nil { dismiss() }
-        }
-        .disabled(!canSave)
+        Button("Save", action: save).disabled(!canSave)
       }
-      ToolbarItemGroup(placement: .keyboard) {
-        Spacer()
-        Button("Done") { typing = nil }
-      }
+    }
+    .onAppear {
+      if snippet == nil { typing = trigger.isEmpty ? .trigger : .expansion }
+    }
+    .onChange(of: trigger) { problem = nil }
+    .onChange(of: expansion) { _, now in
+      problem = nil
+      let whole = FillIn.withoutBroken(now)
+      if whole != now { expansion = whole }
     }
   }
 
-  private var fields: some View {
-    Form {
-      Section {
-        TextField(
-          "my email", text: $trigger,
-          prompt: Text("my email").foregroundStyle(Color(Palette.secondaryText))
-        )
-        .accessibilityLabel("Speak")
-        .accessibilityIdentifier("snippet trigger")
-        .focused($typing, equals: .trigger)
-        .id(Field.trigger)
-        .frame(minHeight: 44)
-      } header: {
-        Text("Speak").quiet()
-      } footer: {
-        if let problem {
-          Text(problem)
-            .foregroundStyle(Color(Palette.problem))
-            .id("problem")
-        } else {
-          Text("Say \"\(store.keyword) \(triggerPreview)\" to paste this snippet.").quiet()
-        }
-      }
-      .listRowBackground(Color(Palette.surface))
-
-      Section {
-        TextEditor(text: $expansion)
-          .frame(minHeight: 140)
-          .scrollContentBackground(.hidden)
-          .accessibilityLabel("Paste")
-          .accessibilityIdentifier("snippet expansion")
-          .focused($typing, equals: .expansion)
-          .id(Field.expansion)
-
-        let buttons =
-          textSize.isAccessibilitySize
-          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-          : AnyLayout(HStackLayout(spacing: 10))
-        buttons {
-          Button("Today's date") { appendFillIn(SnippetPlaceholder.date.token) }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .tint(Color(Palette.accent))
-            .frame(minHeight: 44)
-          Button("Time now") { appendFillIn(SnippetPlaceholder.time.token) }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .tint(Color(Palette.accent))
-            .frame(minHeight: 44)
-        }
-      } header: {
-        Text("Paste").quiet()
-      } footer: {
-        Text(
-          "Today's date and time fill in when you dictate. Everything else is pasted as written, and AI polish never rewrites it."
-        )
-        .quiet()
-      }
-      .listRowBackground(Color(Palette.surface))
-
-      if let snippet {
-        Button("Delete", role: .destructive) {
-          problem = store.remove([snippet.id])
-          if problem == nil { dismiss() }
-        }
-        .foregroundStyle(Color(Palette.problem))
-        .listRowBackground(Color(Palette.surface))
-      }
-    }
+  private func heading(_ words: LocalizedStringKey) -> some View {
+    Text(words)
+      .font(.headline(22, like: .title2))
+      .accessibilityAddTraits(.isHeader)
+      .padding(.horizontal, 6)
   }
 
-  private func appendFillIn(_ token: String) {
-    if !expansion.isEmpty, let last = expansion.last, !last.isWhitespace {
-      expansion.append(" ")
+  /// The word that goes first is already in it, and is not for changing here.
+  private var say: some View {
+    HStack(spacing: 10) {
+      Text(verbatim: store.keyword)
+        .foregroundStyle(Color(Palette.accent))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color(Palette.tint), in: .capsule)
+        .fixedSize()
+      TextField(
+        "my email", text: $trigger,
+        prompt: Text("my email").foregroundStyle(Color(Palette.secondaryText).opacity(0.7))
+      )
+      .textInputAutocapitalization(.never)
+      .submitLabel(.next)
+      .onSubmit { typing = .expansion }
+      .focused($typing, equals: .trigger)
+      .accessibilityLabel("Say")
+      .accessibilityIdentifier("snippet trigger")
     }
-    expansion.append(token)
+    .font(.headline)
+    .padding(.leading, 12)
+    .padding(.trailing, 18)
+    .frame(minHeight: 56)
+    .background(Color(Palette.field), in: RoundedRectangle.card)
+    .contentShape(.rect)
+    .onTapGesture { typing = .trigger }
+  }
+
+  private var get: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      TextEditor(text: $expansion, selection: $selection)
+        .frame(minHeight: 120)
+        .scrollContentBackground(.hidden)
+        .focused($typing, equals: .expansion)
+        .accessibilityLabel("Get")
+        .accessibilityIdentifier("snippet expansion")
+      HStack(spacing: 8) {
+        fillIn("Date", .date)
+        fillIn("Time", .time)
+      }
+    }
+    .padding(16)
+    .background(Color(Palette.field), in: RoundedRectangle.card)
+  }
+
+  private func fillIn(_ title: LocalizedStringKey, _ placeholder: SnippetPlaceholder) -> some View {
+    Button(title, systemImage: placeholder == .date ? "calendar" : "clock") {
+      expansion.replaceSelection(&selection, with: FillIn.token(placeholder))
+    }
+    .font(.subheadline.weight(.semibold))
+    .foregroundStyle(Color(Palette.accent))
+    .padding(.horizontal, 14)
+    .frame(minHeight: 44)
+    .background(Color(Palette.tint), in: .capsule)
+    .buttonStyle(.plain)
+  }
+
+  private func save() {
+    typing = nil
+    if let snippet {
+      problem = store.update(snippet, trigger: trigger, expansion: written)
+    } else {
+      problem = store.add(trigger: trigger, expansion: written)
+    }
+    if problem == nil { dismiss() }
+  }
+
+  private func delete() {
+    guard let snippet else { return }
+    problem = store.remove([snippet.id])
+    if problem == nil { dismiss() }
   }
 }
 
+/// The date and the time in a snippet, shown as they are now and kept as what fills them in.
+private enum FillIn {
+  /// Which one a stretch of the text stands for. What is typed after it is plain text again.
+  struct Key: CodableAttributedStringKey {
+    typealias Value = String
+    static let name = "enviouswispr.fillIn"
+    static let inheritedByAddedText = false
+  }
+
+  static func token(_ placeholder: SnippetPlaceholder) -> AttributedString {
+    var token = AttributedString(shape(placeholder))
+    token[Key.self] = placeholder.rawValue
+    token.foregroundColor = Color(Palette.accent)
+    token.backgroundColor = Color(Palette.tint)
+    return token + AttributedString(" ")
+  }
+
+  private static func shape(_ placeholder: SnippetPlaceholder) -> String {
+    SnippetPlaceholder.resolve(placeholder.token, using: .current())
+  }
+
+  static func shown(_ text: String) -> AttributedString {
+    var shown = AttributedString()
+    var rest = Substring(text)
+    while true {
+      let next = SnippetPlaceholder.allCases
+        .compactMap { kind in rest.range(of: kind.token).map { (kind, $0) } }
+        .min { $0.1.lowerBound < $1.1.lowerBound }
+      guard let (kind, range) = next else { break }
+      shown += AttributedString(rest[..<range.lowerBound])
+      var one = AttributedString(shape(kind))
+      one[Key.self] = kind.rawValue
+      one.foregroundColor = Color(Palette.accent)
+      one.backgroundColor = Color(Palette.tint)
+      shown += one
+      rest = rest[range.upperBound...]
+    }
+    return shown + AttributedString(rest)
+  }
+
+  static func written(_ text: AttributedString) -> String {
+    text.runs[Key.self].reduce(into: "") { written, run in
+      if let kind = run.0.flatMap(SnippetPlaceholder.init) {
+        written += kind.token
+      } else {
+        written += String(text[run.1].characters)
+      }
+    }
+  }
+
+  /// One tap on delete takes a date away whole: what is left of it would no longer fill in.
+  static func withoutBroken(_ text: AttributedString) -> AttributedString {
+    var whole = text
+    for (kind, range) in text.runs[Key.self].reversed() {
+      guard let kind = kind.flatMap(SnippetPlaceholder.init) else { continue }
+      if String(text[range].characters) != shape(kind) { whole.removeSubrange(range) }
+    }
+    return whole
+  }
+}
+
+/// The word that goes before every snippet.
 private struct SnippetKeywordView: View {
   let store: OwnSnippetList
 
   @Environment(\.dismiss) private var dismiss
   @State private var keyword: String
   @State private var problem: String?
+  @FocusState private var isTyping: Bool
 
   init(store: OwnSnippetList) {
     self.store = store
@@ -327,46 +447,44 @@ private struct SnippetKeywordView: View {
   }
 
   var body: some View {
-    Form {
-      Section {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 12) {
+        Text("Say your keyword, then a snippet")
+          .font(.headline(22, like: .title2))
+          .accessibilityAddTraits(.isHeader)
+          .padding(.horizontal, 6)
         TextField(
           SnippetVocabulary.defaultKeyword, text: $keyword,
           prompt: Text(verbatim: SnippetVocabulary.defaultKeyword)
             .foregroundStyle(Color(Palette.secondaryText))
         )
+        .font(.headline)
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
+        .focused($isTyping)
+        .submitLabel(.done)
+        .onSubmit(save)
         .accessibilityLabel("Keyword")
         .accessibilityIdentifier("snippet keyword")
-        .frame(minHeight: 44)
-      } header: {
-        Text("Spoken before every snippet").quiet()
-      } footer: {
-        Text(
-          "Say this single word right before the words for a snippet. Leave blank to reset to \(SnippetVocabulary.defaultKeyword)."
-        )
-        .quiet()
-      }
-      .listRowBackground(Color(Palette.surface))
-
-      if let problem {
-        Text(problem)
-          .foregroundStyle(Color(Palette.problem))
-          .listRowBackground(Color(Palette.surface))
-      }
-    }
-    .scrollContentBackground(.hidden)
-    .background(Wall())
-    .navigationTitle("Keyword")
-    .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      ToolbarItem(placement: .confirmationAction) {
-        Button("Save") {
-          problem = store.setKeyword(keyword)
-          if problem == nil { dismiss() }
+        .padding(.horizontal, 20)
+        .frame(minHeight: 56)
+        .background(Color(Palette.field), in: .rect(cornerRadius: 28, style: .continuous))
+        if let problem {
+          Text(problem).foregroundStyle(Color(Palette.problem)).padding(.horizontal, 6)
         }
       }
+      .padding(20)
     }
+    .background(Wall())
+    .foregroundStyle(Color(Palette.text))
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) } }
+    .onAppear { isTyping = true }
+  }
+
+  private func save() {
+    problem = store.setKeyword(keyword)
+    if problem == nil { dismiss() }
   }
 }
 

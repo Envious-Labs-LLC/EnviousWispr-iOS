@@ -85,6 +85,12 @@
     public func transcribe(_ audio: Data, locale: Locale) async throws -> String {
       guard !audio.isEmpty else { return "" }
       #if DEBUG
+        // As Apple does, where the language is said to be missing.
+        if UserDefaults.standard.bool(forKey: "simulatorNoLanguage"), let appGroup,
+          await SimulatorLanguages(appGroup: appGroup).readiness(of: locale) != .ready
+        {
+          throw SpeechFailure.languageNotInstalled
+        }
         if let scripted = SimulatorSpeechScript.next(inSuite: appGroup) {
           return scripted
         }
@@ -225,7 +231,8 @@
       private static func syntheticVoiceBlock(index: Int) -> Data {
         let sampleCount = SpeechAudio.bytesPerSecond / 20
         let isQuietRoom = (index % 14) < 2
-        let amplitude: Double = isQuietRoom ? 30 : 14_000
+        // Louder and softer, as talking is.
+        let amplitude = isQuietRoom ? 30 : 5_000 + 9_000 * abs(sin(Double(index) * 0.9))
         let frequency = 220.0
         var data = Data(capacity: sampleCount * 2)
         for sampleIndex in 0..<sampleCount {

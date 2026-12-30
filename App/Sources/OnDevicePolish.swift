@@ -9,7 +9,7 @@ import UIKit
 @MainActor private final class EG1Download: EG1Files {
   private let download = ModelDownload.eg1
 
-  func readyFolder() -> URL? { download.readyFolder() }
+  func readyFolders() -> [URL] { download.readyFolders() }
 
   func fetch() async {
     switch download.state {
@@ -18,6 +18,8 @@ import UIKit
     case .downloading, .waiting, .checking, .ready: break
     }
   }
+
+  func dropEarlier() async { await download.dropEarlier() }
 
   func remove(release: @escaping @Sendable () async -> Void) async {
     await download.remove(release: release)
@@ -52,7 +54,18 @@ import UIKit
       for await _ in warned { choice.memoryWarning() }
     }
     Task {
-      for await _ in shown { await takeOver() }
+      for await _ in shown {
+        await takeOver()
+        await look()
+      }
+    }
+    // A new model on its way stops for someone who leaves EG-1.
+    Task {
+      var last = choice.choice
+      for await now in Observations({ choice.choice }) where now != last {
+        last = now
+        await look()
+      }
     }
     // A download may end while the app is on screen.
     Task {
@@ -75,6 +88,9 @@ import UIKit
       }
     }
   }
+
+  /// Goes on with the download that should be going on. The new model of an app update starts so too.
+  static func look() async { await ModelDownload.eg1.open(isWanted: choice.choice != nil) }
 
   private static var isDictating: Bool {
     let session = AppDictation.shared.session

@@ -16,7 +16,7 @@
   /// - `-modelPath cellular|hotspot|lowData|offline` says which network the iPhone is on, which the
   ///   Simulator cannot.
   /// - `-modelFreeSpace <bytes>` says how much room there is.
-  /// - `-modelHoldCheck YES` stays on "Checking the download".
+  /// - `-modelHoldCheck YES` stays on "Almost ready".
   @MainActor enum SimulatorModel {
     static func download() -> ModelDownload {
       let asked = UserDefaults.standard
@@ -34,8 +34,9 @@
         }
       } else if let server = server(asked) {
         model = Model(
-          folder: model.folder, revision: model.revision, server: server, files: model.files,
-          workingCopyBytes: model.workingCopyBytes, spareBytes: model.spareBytes)
+          folder: model.folder, revision: model.revision, earlier: model.earlier, server: server,
+          files: model.files, workingCopyBytes: model.workingCopyBytes, spareBytes: model.spareBytes
+        )
       }
       if let name = asked.string(forKey: "modelPath") {
         let path = path(named: name)
@@ -77,7 +78,7 @@
     }
   }
 
-  /// Takes a second to make its model ready, and marks what it polished.
+  /// Takes a second to make its model ready, and marks what it polished. It knows one model.
   private final class StandInEngine: EG1Running {
     private struct State {
       var folder: URL?
@@ -101,23 +102,28 @@
     }
     var isReady: Bool { condition == .ready }
 
+    func condition(of model: URL) -> EG1Condition {
+      state.withLock(\.folder) == model ? condition : .unprepared
+    }
+
     func use(modelAt folder: URL?) {
       state.withLock {
         if $0.folder != folder { $0 = State(folder: folder) }
       }
     }
 
-    func prepare() async -> Bool {
+    func prepare(modelAt folder: URL) async -> Bool {
       try? await Task.sleep(for: .seconds(1))
       guard !isCutOff else { return false }
       state.withLock {
-        $0.hasFailed = fails && $0.folder != nil
-        $0.isPrepared = !fails && $0.folder != nil
+        if $0.folder != nil {
+          $0 = State(folder: folder, isPrepared: !fails, hasFailed: fails)
+        }
       }
       return isReady
     }
 
-    func forgetFailure() { state.withLock { $0.hasFailed = false } }
+    func forgetFailure(of model: URL) { state.withLock { $0.hasFailed = false } }
     func stop() {}
     func release() async { use(modelAt: nil) }
 

@@ -26,13 +26,9 @@ extension ModelDownload {
   }
 }
 
-/// The EG-1 download while it is on its way, or stopped, the same on the AI polish page and on the
-/// first page. Nothing before it starts and once it is done.
+/// The EG-1 download while it is on its way, or stopped: one line, a bar while there is something to
+/// show, and at most one thing to do. Nothing before it starts and once it is done.
 struct ModelRows: View {
-  /// Under the bar: what happens to the words until EG-1 is ready.
-  let whileComing: Text
-  /// Under what stopped it.
-  var whileStopped: Text?
   private let download = ModelDownload.eg1
 
   var body: some View {
@@ -44,85 +40,105 @@ struct ModelRows: View {
     case .notDownloaded, .ready:
       EmptyView()
     case .notEnoughSpace(let needed, let free):
-      ModelProblem(words: Self.shortage(needed: needed, free: free))
-      note(whileStopped)
-      action("Try again") { await download.start() }
-      if download.hasFiles { ModelRemoveButton(title: "Remove") }
+      if download.isUpdate {
+        // It goes on by itself when the app is opened with room, and the earlier one works.
+        Text(Self.shortage(needed: needed, free: free))
+      } else {
+        ModelProblem(words: Self.shortage(needed: needed, free: free))
+        action("Try again") { await download.start() }
+        if download.hasFiles { remove }
+      }
     case .downloading(let received):
-      progress(Text("Downloading, \(of(received))"), received)
-      note(whileComing)
-      action("Pause") { await download.pause() }
+      progress(
+        download.isUpdate
+          ? Text("Updating, \(of(received))") : Text("Downloading, \(of(received))"),
+        received, "Pause", symbol: "pause.fill"
+      ) { await download.pause() }
     case .waiting(let wait, let received):
       waiting(for: wait, received)
     case .paused(let received):
-      progress(Text("Paused at \(of(received))"), received)
-      note(whileStopped)
-      action("Resume") { await download.resume() }
-      ModelRemoveButton(title: "Remove")
+      progress(
+        download.isUpdate
+          ? Text("Update paused, \(of(received))") : Text("Paused, \(of(received))"),
+        received, "Resume", symbol: "play.fill"
+      ) { await download.resume() }
+      remove
     case .checking:
-      HStack(spacing: 8) {
-        ProgressView()
-        Text("Checking the download")
-      }
-      .accessibilityElement(children: .combine)
-      note(whileComing)
-    case .damaged:
-      ModelProblem(words: Self.damaged)
-      note(whileStopped)
-      action("Download again") { await download.start() }
-    case .failed:
-      ModelProblem(words: Self.failed)
-      note(whileStopped)
+      EG1Preparing(isUpdate: download.isUpdate)
+    case .damaged, .failed:
+      ModelProblem(words: Self.stopped)
       action("Try again") { await download.start() }
-      ModelRemoveButton(title: "Remove")
+      if download.hasFiles { remove }
     }
+  }
+
+  /// Not under an update: it would take the model that polishes too.
+  @ViewBuilder private var remove: some View {
+    if !download.isUpdate { ModelRemoveButton(title: "Remove") }
   }
 
   @ViewBuilder private func waiting(for wait: ModelDownload.Wait, _ received: Int64) -> some View {
-    switch wait {
-    case .wifi:
-      if received == 0 {
-        Text("Waiting for Wi-Fi to download \(ModelDownload.size(download.model.downloadBytes)).")
-      } else {
-        progress(Text("Waiting for Wi-Fi, \(of(received))"), received)
+    if received > 0 || download.isUpdate {
+      progress(words(for: wait), received, saysHowFar: false, "Pause", symbol: "pause.fill") {
+        await download.pause()
       }
-      note(whileComing)
-      action("Use cellular data") { await download.useCellularData() }
-      note(Text("For this download only"))
+    } else {
+      words(for: wait)
+    }
+    switch wait {
+    case .wifi: action("Use cellular data") { await download.useCellularData() }
     case .lowData, .hotspot:
-      (wait == .lowData
-        ? Text("This Wi-Fi is set to save data.") : Text("This Wi-Fi is a phone hotspot."))
-      if received > 0 { progress(Text(of(received)), received) }
-      note(whileComing)
-      action("Download \(ModelDownload.size(download.model.downloadBytes)) anyway") {
+      action(download.isUpdate ? "Update anyway" : "Download anyway") {
         await download.useCellularData()
       }
-    case .internet:
-      Text("No internet. It goes on when you are back online.")
-      if received > 0 { progress(Text(of(received)), received) }
-      note(whileComing)
+    case .internet: EmptyView()
     }
-    if received == 0 {
+    // Nothing has come yet, so nothing is lost.
+    if received == 0, !download.isUpdate {
       action("Cancel") { await OnDevicePolish.choice.remove() }
-    } else {
-      action("Pause") { await download.pause() }
     }
   }
 
-  @ViewBuilder private func note(_ words: Text?) -> some View {
-    words?.font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
+  private func words(for wait: ModelDownload.Wait) -> Text {
+    switch wait {
+    case .wifi:
+      download.isUpdate ? Text("Update waiting for Wi-Fi") : Text("Waiting for Wi-Fi")
+    case .internet:
+      download.isUpdate ? Text("Update waiting for internet") : Text("Waiting for internet")
+    case .lowData: Text("This Wi-Fi is set to save data")
+    case .hotspot: Text("This Wi-Fi is a phone hotspot")
+    }
   }
 
   private func action(_ title: LocalizedStringKey, _ act: @escaping () async -> Void) -> some View {
     Button(title) { Task { await act() } }.buttonStyle(.second)
   }
 
-  private func progress(_ words: Text, _ received: Int64) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      words
-      // The words say how far it is.
-      ProgressView(value: Double(received), total: Double(download.model.downloadBytes))
-        .accessibilityHidden(true)
+  /// The bar with its one button beside it, as in a music app.
+  private func progress(
+    _ words: Text, _ received: Int64, saysHowFar: Bool = true, _ title: LocalizedStringKey,
+    symbol: String, _ act: @escaping () async -> Void
+  ) -> some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 8) {
+        words
+        ProgressView(value: Double(received), total: Double(download.model.downloadBytes))
+          .accessibilityLabel(Text(of(received)))
+          .accessibilityHidden(saysHowFar)
+      }
+      Button {
+        Task { await act() }
+      } label: {
+        Label(title, systemImage: symbol)
+          .labelStyle(.iconOnly)
+          // The sign stays inside its circle.
+          .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+          .frame(width: 44, height: 44)
+          .background(Color(Palette.tint), in: .circle)
+          .contentShape(.circle)
+      }
+      .buttonStyle(.borderless)
+      .foregroundStyle(Color(Palette.accent))
     }
   }
 
@@ -133,19 +149,18 @@ struct ModelRows: View {
         "\(Int(received / 1_000_000)) of \(ModelDownload.size(download.model.downloadBytes))")
   }
 
-  private static var damaged: String {
-    String(localized: "The download was damaged, so it was thrown away.")
+  private static var stopped: String {
+    ModelDownload.eg1.isUpdate
+      ? String(localized: "The update stopped.") : String(localized: "The download stopped.")
   }
 
-  private static var failed: String {
-    String(localized: "The download did not finish. Try again later.")
-  }
-
+  /// What to make free, rounded up, so that it is enough.
   private static func shortage(needed: Int64, free: Int64) -> String {
-    String(
-      localized:
-        "Not enough space. EG-1 needs \(ModelDownload.size(needed)) free and this iPhone has \(ModelDownload.size(free))."
-    )
+    let step: Int64 = needed - free > 900_000_000 ? 100_000_000 : 10_000_000
+    let missing = ModelDownload.size((needed - free + step - 1) / step * step)
+    return ModelDownload.eg1.isUpdate
+      ? String(localized: "Free up \(missing) to update EG-1.")
+      : String(localized: "Free up \(missing) to download EG-1.")
   }
 
   /// What VoiceOver says when the download comes to rest.
@@ -154,10 +169,81 @@ struct ModelRows: View {
     case .notEnoughSpace(let needed, let free): shortage(needed: needed, free: free)
     case .waiting: String(localized: "The EG-1 download is waiting.")
     case .ready: String(localized: "EG-1 is downloaded.")
-    case .damaged: damaged
-    case .failed: failed
+    case .damaged, .failed: stopped
     default: nil
     }
+  }
+}
+
+/// A new version of EG-1 on its way, or stopped.
+struct ModelUpdateRows: View {
+  private let choice = OnDevicePolish.choice
+  private let download = ModelDownload.eg1
+
+  var body: some View {
+    if download.isUpdate {
+      ModelRows()
+    } else if choice.updateCouldNotStart {
+      ModelProblem(words: String(localized: "The update did not work."))
+      Button("Try again") { Task { await choice.tryAgain() } }.buttonStyle(.second)
+    }
+  }
+}
+
+/// The setting for every model download.
+struct CellularDataSection: View {
+  private let download = ModelDownload.eg1
+
+  var body: some View {
+    Section {
+      Toggle(
+        "Download on cellular",
+        isOn: Binding(
+          get: { download.allowsCellularData },
+          set: { allowed in Task { await download.allowCellularData(allowed) } })
+      )
+      .tint(Color(Palette.on))
+    }
+    .listRowBackground(Color(Palette.surface))
+  }
+}
+
+extension View {
+  /// Asks once for each new model that waits for Wi-Fi while the iPhone is on cellular data.
+  func asksAboutCellularData() -> some View { modifier(CellularDataQuestion()) }
+}
+
+private struct CellularDataQuestion: ViewModifier {
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var isAsking = false
+  private let download = ModelDownload.eg1
+
+  func body(content: Content) -> some View {
+    content
+      .onChange(of: download.asksAboutCellularData, initial: true) { ask() }
+      .onChange(of: scenePhase) { if scenePhase == .active { ask() } }
+      .alert("Update EG-1?", isPresented: $isAsking) {
+        Button("Update now") { answer(downloadNow: true) }
+        Button("Wait for Wi-Fi", role: .cancel) { answer(downloadNow: false) }
+      } message: {
+        Text("Uses \(size) of cellular data.")
+      }
+      // Not answered then, so it comes back when the app is next opened.
+      .closesForDictation($isAsking)
+  }
+
+  private func ask() {
+    isAsking = download.asksAboutCellularData && AppDictation.shared.page == .closed
+  }
+
+  /// What is left of it.
+  private var size: String {
+    let received = if case .waiting(_, let received) = download.state { received } else { Int64(0) }
+    return ModelDownload.size(download.model.downloadBytes - received)
+  }
+
+  private func answer(downloadNow: Bool) {
+    Task { await download.answerAboutCellularData(downloadNow: downloadNow) }
   }
 }
 

@@ -6,17 +6,26 @@ import Foundation
 public protocol EG1Running: Sendable {
   var isReady: Bool { get }
   var condition: EG1Condition { get }
+  /// The same for a model that is not the one in use.
+  func condition(of model: URL) -> EG1Condition
   /// Where the five model files are, or nil when there are none.
   func use(modelAt folder: URL?)
-  /// Makes the model ready, once. Only while the app is on screen. It takes seconds.
-  @discardableResult func prepare() async -> Bool
-  /// A copy that failed is made again by the next `prepare`.
-  func forgetFailure()
+  /// Makes this model ready, once, and then puts it in use. Until then the one in use goes on. Only
+  /// while the app is on screen. It takes seconds.
+  @discardableResult func prepare(modelAt folder: URL) async -> Bool
+  /// A copy of this model that failed is made again by the next `prepare`.
+  func forgetFailure(of model: URL)
   /// For a memory warning: ends what is running and lets go of the model.
   func stop()
   /// Before the model is removed. Returns once no file of it is in use.
   func release() async
   func polish(_ text: String, locale: Locale) async -> CloudPolishResult
+}
+
+extension EG1Running {
+  /// Which of these models answers: the first, so the newest, that is ready. The app and the
+  /// keyboard both go by it, and it only looks.
+  func ready(among models: [URL]) -> URL? { models.first { condition(of: $0) == .ready } }
 }
 
 /// EG-1 Micro on this iPhone: the engine behind the app's on-device polish.
@@ -50,11 +59,15 @@ public final class EG1Polish: EG1Running {
 
   public var condition: EG1Condition { engine.condition }
 
+  public func condition(of model: URL) -> EG1Condition { engine.condition(of: model) }
+
   public func use(modelAt folder: URL?) { engine.use(modelAt: folder) }
 
-  @discardableResult public func prepare() async -> Bool { await engine.prepare() }
+  @discardableResult public func prepare(modelAt folder: URL) async -> Bool {
+    await engine.prepare(modelAt: folder)
+  }
 
-  public func forgetFailure() { engine.forgetFailure() }
+  public func forgetFailure(of model: URL) { engine.forgetFailure(of: model) }
 
   public func stop() { engine.stop() }
 

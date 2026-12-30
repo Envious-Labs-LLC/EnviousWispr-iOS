@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import os
 
 /// What writing one more token came to.
 enum EG1Step { case more, stopped, capped, failed }
@@ -75,15 +76,15 @@ actor EG1Engine {
   }
 
   nonisolated var condition: EG1Condition {
-    shared.withLock(\.model).map { folders.state(for: $0) } ?? .missing
+    shared.withLock(\.model).map(condition(of:)) ?? .missing
   }
+
+  nonisolated func condition(of model: URL) -> EG1Condition { folders.state(for: model) }
 
   nonisolated var isReady: Bool { condition == .ready }
 
   /// The next `prepare` makes the copy again after all.
-  nonisolated func forgetFailure() {
-    shared.withLock(\.model).map { folders.forgetFailure(for: $0) }
-  }
+  nonisolated func forgetFailure(of model: URL) { folders.forgetFailure(for: model) }
 
   /// Names this moment: an answer asked for since it ends when the engine is stopped.
   nonisolated var stamp: Int { shared.withLock(\.stops) }
@@ -136,6 +137,11 @@ actor EG1Engine {
     let answer = run(
       loaded, system: system, user: user, maxTokens: maxTokens, until: deadline, since: stamp)
     if answer == .failed { unload() } else { rest() }
+    #if targetEnvironment(simulator)
+      // Which model it was, for a check of an app update. Never in an app for an iPhone.
+      Logger(subsystem: "com.enviouswispr.eg1", category: "simulator")
+        .notice("answered by \(self.loadedFrom?.lastPathComponent ?? "none", privacy: .public)")
+    #endif
     return answer
   }
 
@@ -144,22 +150,35 @@ actor EG1Engine {
     return built != nil
   }
 
-  private func publish(_ mark: EG1Folders.PreparedMark, since stamp: Int) -> Bool {
+  /// Writes the mark. A model that got ready is the one in use from the same moment, and what waits
+  /// for an answer gets it from that one.
+  private func publish(
+    _ mark: EG1Folders.PreparedMark, using folder: URL? = nil, since stamp: Int
+  ) -> Bool {
     beforeCommit()
     return shared.withLock { shared in
-      guard shared.stops == stamp, !Task.isCancelled else { return false }
-      return (try? folders.commitMark(mark)) != nil
+      guard shared.stops == stamp, !Task.isCancelled, (try? folders.commitMark(mark)) != nil
+      else { return false }
+      if let folder { shared.model = folder }
+      return true
     }
   }
 
-  /// Makes the model's copy, once for each model and engine, and proves that it answers. Only
-  /// while the app is on screen: it takes the most memory of all, and iOS may stop an app off
-  /// screen in the middle of it. True when the model is ready.
-  @discardableResult func prepare() -> Bool {
-    let (folder, stamp) = shared.withLock { ($0.model, $0.stops) }
-    guard let folder else { return false }
+  /// Makes this model's copy, once for each model and engine, proves that it answers, and puts it in
+  /// use. Until then, and when it fails, the one in use stays. Only while the app is on screen: it
+  /// takes the most memory of all, and iOS may stop an app off screen in the middle of it. True when
+  /// the model is ready.
+  @discardableResult func prepare(modelAt folder: URL) -> Bool {
+    let (current, stamp) = shared.withLock { ($0.model, $0.stops) }
+    // None in use: the files are being let go of.
+    guard current != nil else { return false }
     switch folders.state(for: folder) {
-    case .ready: return true
+    case .ready:
+      return shared.withLock {
+        guard $0.stops == stamp else { return false }
+        $0.model = folder
+        return true
+      }
     case .missing, .failed: return false
     case .unprepared: break
     }
@@ -183,7 +202,7 @@ actor EG1Engine {
       guard self.stamp == stamp, !Task.isCancelled else { return false }
       if proves(answer) {
         guard let mark = try? folders.prepareReadyMark(for: folder),
-          publish(mark, since: stamp)
+          publish(mark, using: folder, since: stamp)
         else { return false }
         loaded = model
         loadedFrom = folder

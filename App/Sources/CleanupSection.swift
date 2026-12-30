@@ -16,14 +16,13 @@ struct CleanupSection: View {
 
   var body: some View {
     Section {
-      Toggle("Clean up my words", isOn: Binding(get: { settings.isOn }, set: { save($0) }))
-        .tint(Color(Palette.on))
-        .listRowSeparator(.hidden)
-      Text(
-        "Takes out um and uh, and writes numbers, times and money the usual way. Turn it off to keep your words as your iPhone heard them. Your dictionary still applies."
-      )
-      .font(.footnote)
-      .foregroundStyle(Color(Palette.secondaryText))
+      VStack(alignment: .leading, spacing: 4) {
+        Toggle("Clean up my words", isOn: Binding(get: { settings.isOn }, set: { save($0) }))
+          .tint(Color(Palette.on))
+        Text("Removes um and uh, and tidies numbers.")
+          .font(.footnote)
+          .foregroundStyle(Color(Palette.secondaryText))
+      }
       if let problem {
         Text(problem).foregroundStyle(Color(Palette.problem))
       }

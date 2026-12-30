@@ -36,7 +36,10 @@ struct PolishView: View {
         choices
         if picked != nil, setup.tapped == nil, setup.isOn { trial }
         CleanupSection()
-        if ModelOffer.isOn { license }
+        if ModelOffer.isOn {
+          CellularDataSection()
+          license
+        }
       }
       .contentMargins(.top, 10, for: .scrollContent)
       .listSectionSpacing(14)
@@ -324,9 +327,11 @@ private struct EG1Block: View {
       header
       content
     }
+    // In a list's row a line can be cut off with dots once what is above it has changed.
+    .fixedSize(horizontal: false, vertical: true)
     .padding(.vertical, 6)
     // Again once it is on: getting ready adds to what it takes up on the iPhone.
-    .task(id: choice.choice) { await download.open() }
+    .task(id: choice.choice) { await OnDevicePolish.look() }
     .announcing(ModelRows.announcement)
   }
 
@@ -379,42 +384,49 @@ private struct EG1Block: View {
   }
 
   @ViewBuilder private var content: some View {
-    if isPicked, let trouble = choice.trouble {
-      ModelProblem(words: EG1Words.couldNotStart(trouble))
-      Button("Try again") { Task { await choice.tryAgain() } }.buttonStyle(.second)
-      ModelRemoveButton(title: "Remove EG-1")
-    } else {
-      switch download.state {
-      case .notDownloaded:
-        if isPicked { gone } else { offer }
-      case .ready(let bytes):
-        if !isPicked {
-          introduction
-          replacement
-          size(bytes)
-        } else if choice.choice == .on {
-          Text(EG1Words.isOn).fontWeight(.semibold)
-          quiet(EG1Words.whereItPolishes)
-          EG1Example()
-          size(bytes)
-        } else {
-          EG1Preparing()
-          if let keyInUse { quiet(EG1Words.keeps(keyInUse)) }
-          ModelRemoveButton(title: "Remove EG-1")
-        }
-      default:
-        if isPicked {
-          ModelRows(
-            whileComing: keyInUse.map { Text(EG1Words.keeps($0)) }
-              ?? Text(
-                "It turns on when it is ready. Until then your words are tidied, not polished."),
-            whileStopped: Text(EG1Words.untilReady))
-        } else {
-          introduction
-          ModelRows(whileComing: Text("You can use other apps while it downloads."))
-        }
+    if !isPicked {
+      if hasModel {
+        // An earlier model that nobody uses is not updated: the new one comes with the choice.
+        introduction
+        size
+      } else if download.state == .notDownloaded {
+        offer
+      } else {
+        introduction
+        ModelRows()
       }
+    } else if choice.trouble != nil {
+      if download.isUpdate {
+        // The new one takes over from the one that does not start.
+        Text("EG-1 needs this update.").fontWeight(.semibold)
+        ModelUpdateRows()
+      } else {
+        ModelProblem(words: EG1Words.couldNotStart)
+        Button("Try again") { Task { await choice.tryAgain() } }.buttonStyle(.second)
+      }
+      meanwhile
+      ModelRemoveButton(title: "Remove EG-1")
+    } else if choice.choice == .on, hasModel {
+      ModelUpdateRows()
+      size.accessibilityIdentifier("EG-1 is on")
+    } else if hasModel {
+      EG1Preparing()
+      meanwhile
+      ModelRemoveButton(title: "Remove EG-1")
+    } else if download.state == .notDownloaded {
+      // On a restored iPhone.
+      Button("Download", action: pick).buttonStyle(.main)
+      sizes
+      meanwhile
+    } else {
+      ModelRows()
+      meanwhile
     }
+  }
+
+  /// One that can polish is here, this app's own or an earlier one.
+  private var hasModel: Bool {
+    if case .ready = download.state { true } else { download.isUpdate }
   }
 
   /// Not chosen and not here: what it is, one thing it did, and the way to get it.
@@ -429,63 +441,37 @@ private struct EG1Block: View {
         }
       }
       .buttonStyle(.main)
-      footnote(cost)
     } else {
-      replacement
       Button("Download", action: pick).buttonStyle(.second)
-      // With a key in use, the words above already say what the keyboard's microphone does.
-      footnote(keyInUse == nil ? cost : EG1Words.sizes(download.model))
     }
-  }
-
-  /// Chosen, but not on this iPhone: after an update with a new model, or on a restored iPhone.
-  @ViewBuilder private var gone: some View {
-    Text(EG1Words.notHere)
-    Button("Download", action: pick).buttonStyle(.second)
-    footnote(cost)
+    sizes
   }
 
   private var introduction: some View {
-    Text("Turns loose speech into clean writing. Free, on your iPhone, no key or account.")
-      .fixedSize(horizontal: false, vertical: true)
+    Text("Turns loose speech into clean writing, free.")
   }
 
-  /// What changes for someone whose own key polishes now.
-  @ViewBuilder private var replacement: some View {
-    if let keyInUse {
-      quiet(
-        UIDevice.hasActionButton
-          ? String(
-            localized:
-              "It polishes what you dictate in the app, or with the Action button, Control Center or Shortcuts, and in the keyboard on iPhones with room for it. With EG-1, the keyboard's microphone stops using your \(keyInUse) key, and on other iPhones it types tidied words."
-          )
-          : String(
-            localized:
-              "It polishes what you dictate in the app, or with Control Center or Shortcuts, and in the keyboard on iPhones with room for it. With EG-1, the keyboard's microphone stops using your \(keyInUse) key, and on other iPhones it types tidied words."
-          ))
-    }
+  /// Under "Stays on this iPhone", for someone whose own key still gets the words.
+  @ViewBuilder private var meanwhile: some View {
+    if let keyInUse { quiet(EG1Words.keeps(keyInUse)) }
   }
 
-  /// What to know before a Download: what it fetches, what it takes up, and where it works.
-  private var cost: String {
-    let downloaded = ModelDownload.size(download.model.downloadBytes)
-    let installed = ModelDownload.size(download.model.installedBytes)
-    return String(
-      localized:
-        "\(downloaded) on Wi-Fi, \(installed) on your iPhone. Works everywhere. The keyboard polishes on iPhones with room for it and types tidied words on the others."
-    )
+  private var sizes: some View {
+    Text(EG1Words.sizes(download.model)).font(.footnote)
+      .foregroundStyle(Color(Palette.secondaryText))
   }
 
-  private func size(_ bytes: Int64) -> some View {
-    ViewThatFits(in: .horizontal) {
+  private var size: some View {
+    let used = String(localized: "Uses \(ModelDownload.size(download.bytesOnDisk))")
+    return ViewThatFits(in: .horizontal) {
       HStack {
-        quiet(String(localized: "Uses \(ModelDownload.size(bytes))."))
+        quiet(used)
         Spacer()
         ModelRemoveButton(title: "Remove EG-1")
       }
       .lineLimit(1)
       VStack(alignment: .leading, spacing: 0) {
-        quiet(String(localized: "Uses \(ModelDownload.size(bytes))."))
+        quiet(used)
         ModelRemoveButton(title: "Remove EG-1")
       }
     }
@@ -493,10 +479,6 @@ private struct EG1Block: View {
 
   private func quiet(_ words: String) -> some View {
     Text(words).font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-  }
-
-  private func footnote(_ words: String) -> some View {
-    Text(words).font(.footnote).foregroundStyle(Color(Palette.secondaryText))
   }
 }
 

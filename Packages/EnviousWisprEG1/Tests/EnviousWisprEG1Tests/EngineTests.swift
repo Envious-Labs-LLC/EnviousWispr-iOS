@@ -114,6 +114,8 @@ private struct Bench {
     engine.use(modelAt: model)
   }
 
+  func prepare() async -> Bool { await engine.prepare(modelAt: model) }
+
   func remove() { try? FileManager.default.removeItem(at: root) }
 }
 
@@ -136,10 +138,10 @@ struct EngineTests {
     let bench = try Bench()
     defer { bench.remove() }
     #expect(!bench.engine.isReady)
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     #expect(bench.engine.isReady)
     #expect(bench.loads.now == 2)
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     #expect(bench.loads.now == 2)
     let backup = try bench.copy.resourceValues(forKeys: [.isExcludedFromBackupKey])
     #expect(backup.isExcludedFromBackup == true)
@@ -158,7 +160,35 @@ struct EngineTests {
       waiting.withLock { $0 = task }
     })
     defer { bench.remove() }
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
+    let result = try #require(await waiting.withLock(\.self)?.value)
+    #expect(result.didPolish)
+  }
+
+  /// The same with an earlier model, which polishes it when the new one does not get ready.
+  @Test(arguments: [true, false])
+  func aDictationBegunWhileANewModelIsMadeReadyIsPolished(works: Bool) async throws {
+    let waiting = Mutex<Task<CloudPolishResult, Never>?>(nil)
+    let isNew = Mutex(false)
+    let bench = try Bench(
+      reply: { text in
+        text == EG1Engine.testText && isNew.withLock(\.self) && !works ? "!!!!" : text
+      },
+      onLoad: { _, engine in
+        guard isNew.withLock(\.self), waiting.withLock({ $0 == nil }), let engine else { return }
+        let polish = EG1Polish(engine: engine)
+        let task = Task.immediate {
+          await polish.polish("we all met tuesday", locale: Locale(identifier: "en"))
+        }
+        waiting.withLock { $0 = task }
+      })
+    defer { bench.remove() }
+    #expect(await bench.prepare())
+    let new = bench.root.appending(path: "revision-2")
+    try FileManager.default.copyItem(at: bench.model, to: new)
+
+    isNew.withLock { $0 = true }
+    #expect(await bench.engine.prepare(modelAt: new) == works)
     let result = try #require(await waiting.withLock(\.self)?.value)
     #expect(result.didPolish)
   }
@@ -169,7 +199,7 @@ struct EngineTests {
     let answers = Mutex(true)
     let bench = try Bench(reply: { answers.withLock(\.self) ? $0 : "!!!!" })
     defer { bench.remove() }
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     let new = bench.root.appending(path: "revision-2")
     try FileManager.default.copyItem(at: bench.model, to: new)
     // A copy that no model here answers from.
@@ -178,8 +208,7 @@ struct EngineTests {
     #expect(bench.engine.condition(of: new) == .unprepared)
 
     answers.withLock { $0 = works }
-    bench.engine.use(modelAt: new)
-    #expect(await bench.engine.prepare() == works)
+    #expect(await bench.engine.prepare(modelAt: new) == works)
     #expect(bench.engine.condition(of: new) == (works ? .ready : .failed))
     #expect(bench.engine.condition(of: bench.model) == .ready)
     #expect(!FileManager.default.fileExists(atPath: stray.path))
@@ -192,7 +221,7 @@ struct EngineTests {
     // A stricter folder around ours would be inherited by anything left to the default.
     try FileManager.default.setAttributes(
       [.protectionKey: FileProtectionType.complete], ofItemAtPath: bench.root.path)
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     for name in ["", "weights.static", "ready.json"] {
       let path = bench.copy.appending(path: name).path
       let protection = try FileManager.default.attributesOfItem(atPath: path)[.protectionKey]
@@ -204,31 +233,31 @@ struct EngineTests {
   @Test func aCopyThatAnswersWronglyIsMadeOnceMoreAndThenGivenUp() async throws {
     let bench = try Bench(reply: { _ in "!!!!" })
     defer { bench.remove() }
-    #expect(await bench.engine.prepare() == false)
+    #expect(await bench.prepare() == false)
     #expect(bench.loads.now == 4)
     #expect(!bench.engine.isReady)
-    #expect(await bench.engine.prepare() == false)
+    #expect(await bench.prepare() == false)
     #expect(bench.loads.now == 4)
     // Other model files are worth another try.
     try Data("new".utf8).write(to: bench.model.appending(path: "llm.mnn"))
-    #expect(await bench.engine.prepare() == false)
+    #expect(await bench.prepare() == false)
     #expect(bench.loads.now == 8)
   }
 
   @Test func aCopyThatDoesNotMatchItsMarkIsNotRead() async throws {
     let bench = try Bench()
     defer { bench.remove() }
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     try Data().write(to: bench.copy.appending(path: "weights.static"))
     #expect(!bench.engine.isReady)
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     #expect(bench.engine.isReady)
   }
 
   @Test func theModelGoesWhenItIsIdle() async throws {
     let bench = try Bench()
     defer { bench.remove() }
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     var gone = bench.gone.stream.makeAsyncIterator()
     // The load that only wrote the copy.
     await gone.next()
@@ -248,7 +277,7 @@ struct EngineTests {
   @Test func lettingGoLoadsNothingUntilAFolderIsNamedAgain() async throws {
     let bench = try Bench()
     defer { bench.remove() }
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     await bench.engine.release()
     #expect(await !bench.engine.isLoaded)
     #expect(!bench.engine.isReady)
@@ -261,7 +290,7 @@ struct EngineTests {
   func anEndlessAnswerStopsWhenCancelledOrToldTo(cancels: Bool) async throws {
     let bench = try Bench(reply: { $0 == EG1Engine.testText ? $0 : nil })
     defer { bench.remove() }
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     let (engine, stamp) = (bench.engine, bench.engine.stamp)
     let answering = Task {
       await engine.answer(
@@ -277,14 +306,14 @@ struct EngineTests {
       if loadCount == 1 { engine?.stop() }
     })
     defer { bench.remove() }
-    #expect(await bench.engine.prepare() == false)
+    #expect(await bench.prepare() == false)
     #expect(bench.loads.now == 1)
     // The app was not closed, so its next start tries again by itself.
     #expect(EG1Folders(cacheRoot: bench.root, key: "test").state(for: bench.model) == .unprepared)
     #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
     #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "failed.json").path))
     #expect(!bench.engine.isReady)
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     #expect(bench.loads.now == 3)
     #expect(bench.engine.isReady)
     #expect(FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
@@ -305,15 +334,15 @@ struct EngineTests {
     })
     defer { bench.remove() }
     root.withLock { $0 = bench.root }
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     #expect(during.withLock(\.self) == .unprepared, "this try is still going on")
     let next = try Bench(root: left)
     defer { next.remove() }
     #expect(next.engine.condition == .failed)
-    #expect(await next.engine.prepare() == false)
+    #expect(await next.prepare() == false)
     #expect(next.loads.now == 0)
     next.engine.forgetFailure(of: next.model)
-    #expect(await next.engine.prepare())
+    #expect(await next.prepare())
     #expect(EG1Folders(cacheRoot: left, key: "test").state(for: next.model) == .ready)
   }
 
@@ -329,14 +358,14 @@ struct EngineTests {
       return text
     })
     defer { bench.remove() }
-    let task = Task { await bench.engine.prepare() }
+    let task = Task { await bench.prepare() }
     #expect(await task.value == false)
     #expect(bench.loads.now == 2)
     #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
     #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "failed.json").path))
     #expect(bench.folders.state(for: bench.model) == .unprepared)
     #expect(!bench.engine.isReady)
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     #expect(bench.loads.now == 4)
     #expect(bench.engine.isReady)
   }
@@ -349,7 +378,7 @@ struct EngineTests {
     try Data("sync".utf8).write(to: bench.copy.appending(path: "0_0_0_0_sync.static"))
     #expect(!bench.engine.isReady)
     #expect(bench.folders.state(for: bench.model) == .unprepared)
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     #expect(bench.engine.isReady)
     #expect(
       !FileManager.default.fileExists(atPath: bench.copy.appending(path: "0_0_0_0_0.static").path))
@@ -370,12 +399,12 @@ struct EngineTests {
       if shouldStop { engine?.stop() }
     })
     defer { bench.remove() }
-    #expect(await bench.engine.prepare() == false)
+    #expect(await bench.prepare() == false)
     #expect(bench.loads.now == 2)
     #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
     #expect(!FileManager.default.fileExists(atPath: bench.copy.appending(path: "failed.json").path))
     #expect(!bench.engine.isReady)
-    #expect(await bench.engine.prepare())
+    #expect(await bench.prepare())
     #expect(bench.loads.now == 4)
     #expect(bench.engine.isReady)
     #expect(FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
@@ -399,7 +428,7 @@ struct PolishTests {
     let notReady = await polish.polish(long, locale: english)
     #expect(notReady.text == long)
     #expect(!notReady.didPolish)
-    #expect(await polish.prepare())
+    #expect(await bench.prepare())
     let result = await polish.polish(long, locale: english)
     #expect(result.didPolish)
     #expect(result.text == Self.shorter(long))
@@ -412,7 +441,7 @@ struct PolishTests {
     })
     defer { bench.remove() }
     let polish = EG1Polish(engine: bench.engine)
-    #expect(await polish.prepare())
+    #expect(await bench.prepare())
     let result = await polish.polish(said, locale: english)
     #expect(result.text == "The van leaves from the school.")
   }
@@ -425,7 +454,7 @@ struct PolishTests {
     })
     defer { bench.remove() }
     let polish = EG1Polish(engine: bench.engine)
-    #expect(await polish.prepare())
+    #expect(await bench.prepare())
     let result = await polish.polish(said, locale: english)
     #expect(result.text == "Please run /nevermind to dismiss the reminder on my phone.")
   }
@@ -434,7 +463,7 @@ struct PolishTests {
     let bench = try Bench(reply: { $0.contains("number 9 ") ? nil : Self.shorter($0) })
     defer { bench.remove() }
     let polish = EG1Polish(engine: bench.engine, budget: .seconds(1))
-    #expect(await polish.prepare())
+    #expect(await bench.prepare())
     let result = await polish.polish(long, locale: english)
     #expect(result.didPolish)
     #expect(result.text.contains("number 1 of a long"))
@@ -446,7 +475,7 @@ struct PolishTests {
     let bench = try Bench(brokenLoad: true)
     defer { bench.remove() }
     let polish = EG1Polish(engine: bench.engine)
-    #expect(await polish.prepare() == false)
+    #expect(await bench.prepare() == false)
     #expect(
       await polish.polish(long, locale: english)
         == CloudPolishResult(text: long, didPolish: false, fallbackReason: .modelUnavailable))
@@ -456,14 +485,14 @@ struct PolishTests {
   @Test func aFailedLoadIsNotTriedAgainUntilItIsForgotten() async throws {
     let bench = try Bench(brokenLoad: true)
     defer { bench.remove() }
-    #expect(await bench.engine.prepare() == false)
+    #expect(await bench.prepare() == false)
     #expect(bench.engine.condition == .failed)
     let loads = bench.loads.now
-    #expect(await bench.engine.prepare() == false)
+    #expect(await bench.prepare() == false)
     #expect(bench.loads.now == loads)
     bench.engine.forgetFailure(of: bench.model)
     #expect(bench.engine.condition == .unprepared)
-    #expect(await bench.engine.prepare() == false)
+    #expect(await bench.prepare() == false)
     #expect(bench.loads.now > loads, "it is tried from the start again")
     #expect(bench.engine.condition == .failed)
   }

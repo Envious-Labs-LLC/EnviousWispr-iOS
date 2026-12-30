@@ -80,11 +80,12 @@ struct RealModelTests {
     let polish = EG1Polish(
       engine: EG1Engine(folders: folders) { MNNModel(config: $0, prepared: $1) },
       budget: .seconds(180))
-    polish.use(modelAt: URL(filePath: try #require(modelFolder), directoryHint: .isDirectory))
+    let model = URL(filePath: try #require(modelFolder), directoryHint: .isDirectory)
+    polish.use(modelAt: model)
     #expect(!polish.isReady)
     let clock = ContinuousClock()
     var start = clock.now
-    #expect(await polish.prepare())
+    #expect(await polish.prepare(modelAt: model))
     print("EG1 prepared in \(clock.now - start)")
 
     let long = """
@@ -156,7 +157,7 @@ struct EG1StageBenchmarkTests {
     let (_, polish, folders, modelURL) = try setupEngine()
     try #require(!polish.isReady, "Use a fresh EG1_CACHE for a cold run")
     print(sampleMemory().line("pre_work"))
-    try #require(await polish.prepare())
+    try #require(await polish.prepare(modelAt: modelURL))
     let atReturn = sampleMemory()
     print(atReturn.line("cold_prep_return"))
     print(
@@ -172,10 +173,10 @@ struct EG1StageBenchmarkTests {
 
   @Test(.enabled(if: stageName == "cold_to_polish"))
   func coldToFirstPolish() async throws {
-    let (_, polish, _, _) = try setupEngine()
+    let (_, polish, _, modelURL) = try setupEngine()
     try #require(!polish.isReady, "Use a fresh EG1_CACHE for a cold run")
     print(sampleMemory().line("pre_work"))
-    try #require(await polish.prepare())
+    try #require(await polish.prepare(modelAt: modelURL))
     print(sampleMemory().line("prepare_return"))
 
     let peakSample = Mutex(sampleMemory().physFootprint)

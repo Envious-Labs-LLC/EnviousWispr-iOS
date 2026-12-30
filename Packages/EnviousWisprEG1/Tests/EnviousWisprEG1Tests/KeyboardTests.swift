@@ -18,7 +18,7 @@ struct KeyboardTests {
     var condition: EG1Condition { used.withLock(\.self).map(condition(of:)) ?? .missing }
     func condition(of model: URL) -> EG1Condition { ready.contains(model) ? .ready : .unprepared }
     func use(modelAt folder: URL?) { used.withLock { $0 = folder } }
-    func prepare() async -> Bool { true }
+    func prepare(modelAt folder: URL) async -> Bool { true }
     func forgetFailure(of model: URL) {}
     func stop() { log.withLock { $0.append("stop") } }
     func release() async { log.withLock { $0.append("release") } }

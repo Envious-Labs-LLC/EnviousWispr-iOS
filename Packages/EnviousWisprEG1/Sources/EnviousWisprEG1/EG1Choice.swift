@@ -126,19 +126,18 @@ import Observation
     guard settings?.onDevice != nil, !isPreparing, !isDictating(),
       let newest = files.readyFolders().first
     else { return }
-    // One that failed waits for the person, and an earlier one goes on meanwhile.
-    if !updateFailed { engine.use(modelAt: newest) }
-    let hadToPrepare = !engine.isReady
+    // An earlier one that is ready stays in use until the newest has answered.
+    filesChanged()
+    // The new one of an update that failed waits for the person.
+    let hadToPrepare = !updateFailed && engine.condition(of: newest) != .ready
     if hadToPrepare {
       // One that a memory warning ended is made anew; one that failed waits for the person.
       couldNotStart = engine.condition == .failed
       isPreparing = true
       let done = holdAwake()
-      await engine.prepare()
+      await engine.prepare(modelAt: newest)
       done()
       isPreparing = false
-      // Back to the earlier model if there is one and the new one did not get ready.
-      if !engine.isReady { filesChanged() }
     }
     updateCouldNotStart = updateFailed
     if hadToPrepare || files.readyFolders().count > 1, engine.condition(of: newest) == .ready {

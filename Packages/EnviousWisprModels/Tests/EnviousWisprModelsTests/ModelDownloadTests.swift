@@ -498,6 +498,21 @@ import Testing
     )
   }
 
+  /// "Try again" after it had no room does not make it a download the person asked for.
+  @Test(arguments: [false, true])
+  func leavingItEndsAnUpdateThatWasTriedAgain(hasOldModel: Bool) async throws {
+    let phone = try await Phone(freeSpace: 1000)
+    if hasOldModel { try phone.leaveEarlierModel() } else { try phone.leaveEmptyFolder() }
+    for name in phone.files.keys { phone.server.hold(name, after: 0) }
+    await phone.download.open(isWanted: true)
+    phone.room.free = 1 << 40
+    await phone.download.start()
+    try await phone.download.reaches("downloading") { $0 == .downloading(received: 0) }
+
+    await phone.download.open(isWanted: false)
+    #expect(phone.download.state == .notDownloaded)
+  }
+
   /// What the person asked for goes on, whatever is chosen meanwhile.
   @Test func aDownloadThatWasTappedForGoesOnWhenItIsLeft() async throws {
     let phone = try await Phone()

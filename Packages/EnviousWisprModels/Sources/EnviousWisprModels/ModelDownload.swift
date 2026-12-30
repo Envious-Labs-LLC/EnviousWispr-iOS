@@ -192,7 +192,7 @@ import Observation
       guard !self.isRemoving else { return }
       self.store.discardBrokenModel()
       guard !self.store.isReady else { return self.update() }
-      await self.begin(clearing: [.paused, .cellular, .failed, .automatic])
+      await self.begin(clearing: [.paused, .cellular, .failed])
     }
   }
 
@@ -227,12 +227,13 @@ import Observation
   /// The setting for every download. One that is going on or waiting follows it at once, and off
   /// also takes back what was allowed for that one.
   public func allowCellularData(_ allowed: Bool) async {
+    let usedAnyNetwork = usesAnyNetwork
     allowsCellularData = allowed
     settings.set(allowed, forKey: Self.cellularKey)
     await inTurn {
       guard !self.isRemoving else { return }
       if !allowed { self.store.clear(.cellular) }
-      if self.canChange, !self.store.has(.paused) {
+      if self.canChange, !self.store.has(.paused), self.usesAnyNetwork != usedAnyNetwork {
         await self.stopTasks()
         await self.startMissing()
       }
@@ -295,7 +296,8 @@ import Observation
     }
   }
 
-  /// Nobody tapped for this download: it brings a new model to an iPhone that has had one.
+  /// This download came with an app update: it brings a new model to an iPhone that has had one.
+  /// Trying it again after it stopped does not make it a download the person asked for.
   private var isUnasked: Bool {
     store.exists(store.part) && (store.has(.automatic) || store.earlierReady != nil)
   }

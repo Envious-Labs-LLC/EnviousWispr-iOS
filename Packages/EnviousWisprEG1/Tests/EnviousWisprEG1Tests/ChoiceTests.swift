@@ -58,14 +58,17 @@ private final class FakeEngine: EG1Running {
 
   func use(modelAt folder: URL?) { state.withLock { $0.folder = folder } }
 
-  func prepare() async -> Bool {
+  func prepare(modelAt folder: URL) async -> Bool {
     await during.withLock(\.self)?()
-    state.withLock {
+    return state.withLock {
       $0.preparations += 1
       // A removal in the middle leaves no model to be ready.
-      if $0.folder != nil, $0.condition == .unprepared { $0.condition = $0.outcome }
+      guard $0.folder != nil else { return false }
+      if $0.condition == .unprepared { $0.condition = $0.outcome }
+      guard $0.condition == .ready else { return false }
+      $0.folder = folder
+      return true
     }
-    return isReady
   }
 
   func forgetFailure(of model: URL) {
@@ -352,7 +355,10 @@ private final class FakeEngine: EG1Running {
     #expect(phone.engine.folder == Phone.earlier)
     phone.isDictating = false
 
+    var usedMeanwhile: [URL?] = []
+    phone.engine.whilePreparing { usedMeanwhile.append(phone.engine.folder) }
     await choice.takeOver()
+    #expect(usedMeanwhile == [Phone.earlier])
     #expect(phone.engine.folder == Phone.model)
     #expect(phone.engine.preparations == 1)
     #expect(phone.files.earlier == nil)

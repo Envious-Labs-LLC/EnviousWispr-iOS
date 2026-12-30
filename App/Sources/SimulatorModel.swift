@@ -112,12 +112,13 @@
       }
     }
 
-    func prepare() async -> Bool {
+    func prepare(modelAt folder: URL) async -> Bool {
       try? await Task.sleep(for: .seconds(1))
       guard !isCutOff else { return false }
       state.withLock {
-        $0.hasFailed = fails && $0.folder != nil
-        $0.isPrepared = !fails && $0.folder != nil
+        if $0.folder != nil {
+          $0 = State(folder: folder, isPrepared: !fails, hasFailed: fails)
+        }
       }
       return isReady
     }

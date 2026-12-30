@@ -10,8 +10,9 @@ public protocol EG1Running: Sendable {
   func condition(of model: URL) -> EG1Condition
   /// Where the five model files are, or nil when there are none.
   func use(modelAt folder: URL?)
-  /// Makes the model ready, once. Only while the app is on screen. It takes seconds.
-  @discardableResult func prepare() async -> Bool
+  /// Makes this model ready, once, and then puts it in use. Until then the one in use goes on. Only
+  /// while the app is on screen. It takes seconds.
+  @discardableResult func prepare(modelAt folder: URL) async -> Bool
   /// A copy of this model that failed is made again by the next `prepare`.
   func forgetFailure(of model: URL)
   /// For a memory warning: ends what is running and lets go of the model.
@@ -62,7 +63,9 @@ public final class EG1Polish: EG1Running {
 
   public func use(modelAt folder: URL?) { engine.use(modelAt: folder) }
 
-  @discardableResult public func prepare() async -> Bool { await engine.prepare() }
+  @discardableResult public func prepare(modelAt folder: URL) async -> Bool {
+    await engine.prepare(modelAt: folder)
+  }
 
   public func forgetFailure(of model: URL) { engine.forgetFailure(of: model) }
 

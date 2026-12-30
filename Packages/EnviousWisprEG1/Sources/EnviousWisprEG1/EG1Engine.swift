@@ -150,22 +150,35 @@ actor EG1Engine {
     return built != nil
   }
 
-  private func publish(_ mark: EG1Folders.PreparedMark, since stamp: Int) -> Bool {
+  /// Writes the mark. A model that got ready is the one in use from the same moment, and what waits
+  /// for an answer gets it from that one.
+  private func publish(
+    _ mark: EG1Folders.PreparedMark, using folder: URL? = nil, since stamp: Int
+  ) -> Bool {
     beforeCommit()
     return shared.withLock { shared in
-      guard shared.stops == stamp, !Task.isCancelled else { return false }
-      return (try? folders.commitMark(mark)) != nil
+      guard shared.stops == stamp, !Task.isCancelled, (try? folders.commitMark(mark)) != nil
+      else { return false }
+      if let folder { shared.model = folder }
+      return true
     }
   }
 
-  /// Makes the model's copy, once for each model and engine, and proves that it answers. Only
-  /// while the app is on screen: it takes the most memory of all, and iOS may stop an app off
-  /// screen in the middle of it. True when the model is ready.
-  @discardableResult func prepare() -> Bool {
-    let (folder, stamp) = shared.withLock { ($0.model, $0.stops) }
-    guard let folder else { return false }
+  /// Makes this model's copy, once for each model and engine, proves that it answers, and puts it in
+  /// use. Until then, and when it fails, the one in use stays. Only while the app is on screen: it
+  /// takes the most memory of all, and iOS may stop an app off screen in the middle of it. True when
+  /// the model is ready.
+  @discardableResult func prepare(modelAt folder: URL) -> Bool {
+    let (current, stamp) = shared.withLock { ($0.model, $0.stops) }
+    // None in use: the files are being let go of.
+    guard current != nil else { return false }
     switch folders.state(for: folder) {
-    case .ready: return true
+    case .ready:
+      return shared.withLock {
+        guard $0.stops == stamp else { return false }
+        $0.model = folder
+        return true
+      }
     case .missing, .failed: return false
     case .unprepared: break
     }
@@ -189,7 +202,7 @@ actor EG1Engine {
       guard self.stamp == stamp, !Task.isCancelled else { return false }
       if proves(answer) {
         guard let mark = try? folders.prepareReadyMark(for: folder),
-          publish(mark, since: stamp)
+          publish(mark, using: folder, since: stamp)
         else { return false }
         loaded = model
         loadedFrom = folder

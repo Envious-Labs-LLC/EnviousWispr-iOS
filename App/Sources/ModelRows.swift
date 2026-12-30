@@ -220,22 +220,26 @@ extension View {
 }
 
 private struct CellularDataQuestion: ViewModifier {
+  @Environment(\.scenePhase) private var scenePhase
   @State private var isAsking = false
   private let download = ModelDownload.eg1
 
   func body(content: Content) -> some View {
     content
-      .onChange(of: download.asksAboutCellularData, initial: true) { _, asks in
-        isAsking = asks && AppDictation.shared.page == .closed
-      }
+      .onChange(of: download.asksAboutCellularData, initial: true) { ask() }
+      .onChange(of: scenePhase) { if scenePhase == .active { ask() } }
       .alert("New polish model available", isPresented: $isAsking) {
         Button("Download now") { answer(downloadNow: true) }
         Button("Wait for Wi-Fi", role: .cancel) { answer(downloadNow: false) }
       } message: {
         Text(words)
       }
-      // Not answered then, so it comes back when the app is next started.
+      // Not answered then, so it comes back when the app is next opened.
       .closesForDictation($isAsking)
+  }
+
+  private func ask() {
+    isAsking = download.asksAboutCellularData && AppDictation.shared.page == .closed
   }
 
   private var words: String {
@@ -261,7 +265,8 @@ struct ModelProblem: View {
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
       Image(systemName: "exclamationmark.circle.fill").accessibilityHidden(true)
-      Text(words)
+      // Whole: the end of it says how much room to make.
+      Text(words).fixedSize(horizontal: false, vertical: true)
     }
     .foregroundStyle(Color(Palette.problem))
   }

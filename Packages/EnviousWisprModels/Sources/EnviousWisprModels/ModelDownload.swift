@@ -290,6 +290,7 @@ import Observation
     if store.exists(store.part) {
       guard isUnasked, store.value(of: .failed) != Failure.damaged.rawValue else { return }
       store.clear(.failed)
+      store.clear(.cellular)
     } else if (try? store.makePartFolder()) != nil {
       store.set(.automatic)
       if paused { store.set(.paused) }
@@ -305,6 +306,8 @@ import Observation
   private func drop() async {
     await forgetTasks()
     store.delete(store.part)
+    // Nor is it short of room any more.
+    state = .notDownloaded
   }
 
   private func forgetTasks() async {

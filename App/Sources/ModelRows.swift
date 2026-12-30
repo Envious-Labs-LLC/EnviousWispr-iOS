@@ -174,9 +174,13 @@ struct ModelUpdateRows: View {
   var body: some View {
     if download.isUpdate {
       title
-      ModelRows(
-        whileComing: Text("EG-1 keeps polishing meanwhile."),
-        whileStopped: Text("EG-1 keeps polishing with the version you have."))
+      if choice.trouble == nil {
+        ModelRows(
+          whileComing: Text("EG-1 keeps polishing meanwhile."),
+          whileStopped: Text("EG-1 keeps polishing with the version you have."))
+      } else {
+        ModelRows(whileComing: Text(EG1Words.untilReady))
+      }
     } else if choice.updateCouldNotStart {
       title
       ModelProblem(words: String(localized: "It could not start on this iPhone."))
@@ -244,7 +248,7 @@ private struct CellularDataQuestion: ViewModifier {
 
   private var words: String {
     let size = ModelDownload.size(download.model.downloadBytes)
-    return download.isUpdate
+    return download.isUpdate && OnDevicePolish.choice.trouble == nil
       ? String(
         localized:
           "The update is \(size). Download it now on cellular data, or wait for Wi-Fi. AI polish keeps working with your current model until it finishes."
@@ -265,8 +269,7 @@ struct ModelProblem: View {
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
       Image(systemName: "exclamationmark.circle.fill").accessibilityHidden(true)
-      // Whole: the end of it says how much room to make.
-      Text(words).fixedSize(horizontal: false, vertical: true)
+      Text(words)
     }
     .foregroundStyle(Color(Palette.problem))
   }

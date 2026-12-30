@@ -498,6 +498,20 @@ import Testing
     )
   }
 
+  /// The page would go on about the room for a download that nobody wants.
+  @Test(arguments: [false, true])
+  func leavingAnUpdateThatHadNoRoomSaysNothingMore(hasOldModel: Bool) async throws {
+    let phone = try await Phone(freeSpace: 1000)
+    if hasOldModel { try phone.leaveEarlierModel() } else { try phone.leaveEmptyFolder() }
+    await phone.download.open(isWanted: true)
+    guard case .notEnoughSpace = phone.download.state else {
+      Issue.record("Not told about the room: \(phone.download.state)")
+      return
+    }
+    await phone.download.open(isWanted: false)
+    #expect(phone.download.state == .notDownloaded)
+  }
+
   /// "Try again" after it had no room does not make it a download the person asked for.
   @Test(arguments: [false, true])
   func leavingItEndsAnUpdateThatWasTriedAgain(hasOldModel: Bool) async throws {
@@ -576,6 +590,22 @@ import Testing
     try await phone.download.reaches("downloading") { $0 == .downloading(received: 0) }
     await phone.download.allowCellularData(false)
     try await phone.download.reaches("waiting for Wi-Fi") { $0.wait == .wifi }
+  }
+
+  /// The next opening goes on with the update, but not over cellular data.
+  @Test func whatWasAllowedForAnUpdateEndsWhenItFails() async throws {
+    let phone = try await Phone(on: .cellular)
+    try phone.leaveEarlierModel()
+    phone.server.lose(Phone.big)
+    await phone.download.open(isWanted: true)
+    await phone.download.answerAboutCellularData(downloadNow: true)
+    try await phone.download.reaches("failed") { $0 == .failed }
+
+    phone.server.find(Phone.big)
+    phone.server.hold(Phone.big, after: 0)
+    await phone.download.open(isWanted: true)
+    try await phone.download.reaches("waiting for Wi-Fi") { $0.wait == .wifi }
+    #expect(!phone.download.asksAboutCellularData)
   }
 
   @Test func aPausedDownloadStaysPausedWhenTheSettingChanges() async throws {

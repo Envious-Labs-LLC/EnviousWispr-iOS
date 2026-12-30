@@ -327,6 +327,8 @@ private struct EG1Block: View {
       header
       content
     }
+    // In a list's row a line can be cut off with dots once what is above it has changed.
+    .fixedSize(horizontal: false, vertical: true)
     .padding(.vertical, 6)
     // Again once it is on: getting ready adds to what it takes up on the iPhone.
     .task(id: choice.choice) { await OnDevicePolish.look() }
@@ -384,7 +386,12 @@ private struct EG1Block: View {
   @ViewBuilder private var content: some View {
     if isPicked, let trouble = choice.trouble {
       ModelProblem(words: EG1Words.couldNotStart(trouble))
-      Button("Try again") { Task { await choice.tryAgain() } }.buttonStyle(.second)
+      if download.isUpdate {
+        // The new one takes over from the one that does not start.
+        ModelUpdateRows()
+      } else {
+        Button("Try again") { Task { await choice.tryAgain() } }.buttonStyle(.second)
+      }
       ModelRemoveButton(title: "Remove EG-1")
     } else if !isPicked, download.isUpdate {
       // An earlier model that nobody uses: the new one comes with the choice.

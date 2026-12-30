@@ -5,10 +5,13 @@ import Observation
 
 /// EG-1's files, as the download keeps them.
 @MainActor public protocol EG1Files: AnyObject {
-  /// Where the finished model is, or nil.
-  func readyFolder() -> URL?
+  /// Where the finished models are, the newest first. A second one is an earlier model, which stays
+  /// until the newest works.
+  func readyFolders() -> [URL]
   /// Starts the download, or goes on with one that was paused.
   func fetch() async
+  /// The newest model works, so an earlier one can go. What all of it takes up is read again.
+  func dropEarlier() async
   /// Gives the space back. `release` must make the engine let go of the files first.
   func remove(release: @escaping @Sendable () async -> Void) async
 }
@@ -28,6 +31,8 @@ import Observation
   public private(set) var isPreparing = false
   /// Its copy could not be made, or a memory warning ended it, so the words are tidied only.
   public private(set) var couldNotStart = false
+  /// The same for the new model of an update, while the earlier one goes on polishing.
+  public private(set) var updateCouldNotStart = false
 
   @ObservationIgnored private let engine: any EG1Running
   @ObservationIgnored private let files: any EG1Files
@@ -52,6 +57,7 @@ import Observation
     self.holdAwake = holdAwake
     filesChanged()
     couldNotStart = engine.condition == .failed
+    updateCouldNotStart = updateFailed
   }
 
   /// Read each time: a company chosen on the page leaves EG-1 by itself.
@@ -80,7 +86,7 @@ import Observation
     guard let settings else { return }
     filesChanged()
     if settings.onDevice != .on { save(settings.provider, engine.isReady ? .on : .waiting) }
-    if files.readyFolder() == nil { await files.fetch() }
+    if files.readyFolders().isEmpty { await files.fetch() }
     await takeOver()
   }
 
@@ -95,20 +101,35 @@ import Observation
       save(chosen == .on ? nil : settings.provider, nil)
     }
     couldNotStart = false
+    updateCouldNotStart = false
     await files.remove { [engine] in await engine.release() }
   }
 
-  /// The download has a model for the engine, or no longer has one.
-  public func filesChanged() { engine.use(modelAt: files.readyFolder()) }
+  /// The download has a model for the engine, or no longer has one. A new model that is not ready
+  /// yet never takes the place of one that is.
+  public func filesChanged() {
+    let models = files.readyFolders()
+    engine.use(modelAt: engine.ready(among: models) ?? models.first)
+  }
 
-  /// Makes EG-1 ready and lets it take over, if it is chosen. Call only while the app is on screen:
-  /// iOS may stop an app off screen in the middle of preparing. Never beside a dictation, as
-  /// preparing takes the most memory of all, and one begun with a company would lose its polish.
+  /// The new model of an update cannot be made ready, and the earlier one is still there.
+  private var updateFailed: Bool {
+    let models = files.readyFolders()
+    guard models.count > 1, let newest = models.first else { return false }
+    return engine.condition(of: newest) == .failed && engine.ready(among: models) != nil
+  }
+
+  /// Makes the newest EG-1 ready and lets it take over, if it is chosen. Call only while the app is
+  /// on screen: iOS may stop an app off screen in the middle of preparing. Never beside a dictation,
+  /// as preparing takes the most memory of all, and one begun with a company would lose its polish.
   public func takeOver() async {
-    guard settings?.onDevice != nil, !isPreparing, !isDictating(), files.readyFolder() != nil
+    guard settings?.onDevice != nil, !isPreparing, !isDictating(),
+      let newest = files.readyFolders().first
     else { return }
-    filesChanged()
-    if !engine.isReady {
+    // One that failed waits for the person, and an earlier one goes on meanwhile.
+    if !updateFailed { engine.use(modelAt: newest) }
+    let hadToPrepare = !engine.isReady
+    if hadToPrepare {
       // One that a memory warning ended is made anew; one that failed waits for the person.
       couldNotStart = engine.condition == .failed
       isPreparing = true
@@ -116,6 +137,12 @@ import Observation
       await engine.prepare()
       done()
       isPreparing = false
+      // Back to the earlier model if there is one and the new one did not get ready.
+      if !engine.isReady { filesChanged() }
+    }
+    updateCouldNotStart = updateFailed
+    if hadToPrepare || files.readyFolders().count > 1, engine.condition(of: newest) == .ready {
+      await files.dropEarlier()
     }
     // Nothing goes on by itself now. Removed meanwhile, it has nothing to start.
     couldNotStart = [.failed, .unprepared].contains(engine.condition)
@@ -127,8 +154,9 @@ import Observation
 
   /// After a copy that could not be made.
   public func tryAgain() async {
-    engine.forgetFailure()
+    files.readyFolders().first.map(engine.forgetFailure(of:))
     couldNotStart = false
+    updateCouldNotStart = false
     await takeOver()
   }
 

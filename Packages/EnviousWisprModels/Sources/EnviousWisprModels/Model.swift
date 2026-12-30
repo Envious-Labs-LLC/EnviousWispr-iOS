@@ -19,6 +19,10 @@ public struct Model: Sendable, Equatable {
   public let folder: String
   /// Names the folder on the server and the finished folder on the iPhone. New files, new name.
   public let revision: String
+  /// Older revisions with the same files in the same sizes, newest first, that this app runs as
+  /// well: one of them stays in use until the new one works. A model that needs other words or
+  /// another engine names none, and then the older one goes first.
+  public let earlier: [String]
   public let server: URL
   public let files: [File]
   /// What the engine writes beside the model when it first loads it.
@@ -27,11 +31,12 @@ public struct Model: Sendable, Equatable {
   public let spareBytes: Int64
 
   public init(
-    folder: String, revision: String, server: URL, files: [File], workingCopyBytes: Int64,
-    spareBytes: Int64
+    folder: String, revision: String, earlier: [String] = [], server: URL, files: [File],
+    workingCopyBytes: Int64, spareBytes: Int64
   ) {
     self.folder = folder
     self.revision = revision
+    self.earlier = earlier
     self.server = server
     self.files = files
     self.workingCopyBytes = workingCopyBytes
@@ -44,6 +49,11 @@ public struct Model: Sendable, Equatable {
 
   public func url(of file: File) -> URL {
     server.appending(path: revision).appending(path: file.name)
+  }
+
+  /// Where a finished model can be, the newest first, for one that only reads it.
+  public func folders(in root: URL) -> [URL] {
+    ([revision] + earlier).map { root.appending(path: $0, directoryHint: .isDirectory) }
   }
 
   /// Everything about this model lies here: the engine keeps its working copy in it too.
@@ -67,7 +77,8 @@ public struct Model: Sendable, Equatable {
         forSecurityApplicationGroupIdentifier: appGroup)
     else { return root }
     return Self.move(root, to: root(in: shared)) {
-      ModelStore(model: self, root: $0).isReady
+      let store = ModelStore(model: self, root: $0)
+      return store.isReady || store.earlierReady != nil
     }
   }
 
@@ -106,6 +117,7 @@ public struct Model: Sendable, Equatable {
   public static let eg1Micro = Model(
     folder: "eg1-micro",
     revision: "eg1-micro-1.1-j3q-mnn-b32",
+    earlier: ["eg1-micro-1.0-g3d-mnn-b32"],
     server: URL(string: "https://models.enviouswispr.com/eg1")!,
     files: [
       File(

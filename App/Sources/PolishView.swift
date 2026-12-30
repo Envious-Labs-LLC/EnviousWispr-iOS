@@ -36,7 +36,10 @@ struct PolishView: View {
         choices
         if picked != nil, setup.tapped == nil, setup.isOn { trial }
         CleanupSection()
-        if ModelOffer.isOn { license }
+        if ModelOffer.isOn {
+          CellularDataSection()
+          license
+        }
       }
       .contentMargins(.top, 10, for: .scrollContent)
       .listSectionSpacing(14)
@@ -326,7 +329,7 @@ private struct EG1Block: View {
     }
     .padding(.vertical, 6)
     // Again once it is on: getting ready adds to what it takes up on the iPhone.
-    .task(id: choice.choice) { await download.open() }
+    .task(id: choice.choice) { await OnDevicePolish.look() }
     .announcing(ModelRows.announcement)
   }
 
@@ -383,6 +386,16 @@ private struct EG1Block: View {
       ModelProblem(words: EG1Words.couldNotStart(trouble))
       Button("Try again") { Task { await choice.tryAgain() } }.buttonStyle(.second)
       ModelRemoveButton(title: "Remove EG-1")
+    } else if !isPicked, download.isUpdate {
+      // An earlier model that nobody uses: the new one comes with the choice.
+      introduction
+      replacement
+      size(download.bytesOnDisk)
+    } else if choice.choice == .on, download.isUpdate {
+      Text(EG1Words.isOn).fontWeight(.semibold)
+      ModelUpdateRows()
+      quiet(EG1Words.whereItPolishes)
+      ModelRemoveButton(title: "Remove EG-1")
     } else {
       switch download.state {
       case .notDownloaded:
@@ -394,6 +407,7 @@ private struct EG1Block: View {
           size(bytes)
         } else if choice.choice == .on {
           Text(EG1Words.isOn).fontWeight(.semibold)
+          ModelUpdateRows()
           quiet(EG1Words.whereItPolishes)
           EG1Example()
           size(bytes)
@@ -470,6 +484,12 @@ private struct EG1Block: View {
   private var cost: String {
     let downloaded = ModelDownload.size(download.model.downloadBytes)
     let installed = ModelDownload.size(download.model.installedBytes)
+    guard !download.allowsCellularData else {
+      return String(
+        localized:
+          "\(downloaded) to download, \(installed) on your iPhone. Works everywhere. The keyboard polishes on iPhones with room for it and types tidied words on the others."
+      )
+    }
     return String(
       localized:
         "\(downloaded) on Wi-Fi, \(installed) on your iPhone. Works everywhere. The keyboard polishes on iPhones with room for it and types tidied words on the others."

@@ -11,6 +11,8 @@ private final class FakeEngine: EG1Running {
   private struct State {
     var folder: URL?
     var condition = EG1Condition.unprepared
+    /// An earlier model's, which no preparation changes.
+    var earlier: (folder: URL, condition: EG1Condition)?
     /// What the next preparation comes to.
     var outcome = EG1Condition.ready
     var preparations = 0
@@ -22,7 +24,7 @@ private final class FakeEngine: EG1Running {
   /// Runs in the middle of a preparation.
   private let during = Mutex<(@MainActor @Sendable () -> Void)?>(nil)
 
-  var condition: EG1Condition { state.withLock { $0.folder == nil ? .missing : $0.condition } }
+  var condition: EG1Condition { folder.map(condition(of:)) ?? .missing }
   var isReady: Bool { condition == .ready }
   var folder: URL? { state.withLock(\.folder) }
   var preparations: Int { state.withLock(\.preparations) }
@@ -33,6 +35,17 @@ private final class FakeEngine: EG1Running {
     state.withLock {
       $0.condition = condition
       $0.outcome = outcome
+    }
+  }
+
+  func setEarlier(_ folder: URL, _ condition: EG1Condition) {
+    state.withLock { $0.earlier = (folder, condition) }
+  }
+
+  func condition(of model: URL) -> EG1Condition {
+    state.withLock {
+      if let earlier = $0.earlier, earlier.folder == model { return earlier.condition }
+      return $0.condition
     }
   }
 
@@ -55,7 +68,7 @@ private final class FakeEngine: EG1Running {
     return isReady
   }
 
-  func forgetFailure() {
+  func forgetFailure(of model: URL) {
     state.withLock {
       if $0.condition == .failed { $0.condition = .unprepared }
       $0.outcome = $0.keepsFailing ? .failed : .ready
@@ -80,18 +93,25 @@ private final class FakeEngine: EG1Running {
 
 @MainActor private final class FakeFiles: EG1Files {
   var folder: URL?
+  var earlier: URL?
   private(set) var fetches = 0
+  private(set) var drops = 0
   private(set) var removals = 0
   /// Runs as a removal begins, before the engine lets go.
   var whenRemoving: () -> Void = {}
 
-  func readyFolder() -> URL? { folder }
+  func readyFolders() -> [URL] { [folder, earlier].compactMap(\.self) }
   func fetch() async { fetches += 1 }
+  func dropEarlier() async {
+    earlier = nil
+    drops += 1
+  }
 
   func remove(release: @escaping @Sendable () async -> Void) async {
     whenRemoving()
     await release()
     folder = nil
+    earlier = nil
     removals += 1
   }
 }
@@ -108,6 +128,7 @@ private final class FakeEngine: EG1Running {
   private(set) var awake = 0
   private(set) var wakes = 0
   static let model = URL(filePath: "/models/eg1", directoryHint: .isDirectory)
+  static let earlier = URL(filePath: "/models/eg1-before", directoryHint: .isDirectory)
 
   init(company provider: CloudPolishProvider? = .claude) throws {
     defaults = try #require(UserDefaults(suiteName: name))
@@ -130,6 +151,13 @@ private final class FakeEngine: EG1Running {
         wakes += 1
         return { [unowned self] in awake -= 1 }
       })
+  }
+
+  /// On, with the model of the app before its update.
+  func hasEarlierModel() {
+    settings.save(provider: .claude, onDevice: .on)
+    files.earlier = Self.earlier
+    engine.setEarlier(Self.earlier, .ready)
   }
 
   func downloaded(prepared: Bool = false) {
@@ -286,7 +314,7 @@ private final class FakeEngine: EG1Running {
     #expect(await choice.polish("we all met tuesday", locale: locale).didPolish)
   }
 
-  /// Settings come back from a backup, the model does not. An app update with a new model is alike.
+  /// Settings come back from a backup, the model does not.
   @Test(arguments: [OnDeviceChoice.waiting, .on])
   func restoredWithoutTheModelTheChoiceStaysAndNothingStartsByItself(
     saved: OnDeviceChoice
@@ -304,6 +332,74 @@ private final class FakeEngine: EG1Running {
     #expect(result.text == "we all met tuesday")
   }
 
+  /// After an app update the model from before goes on until the new one has answered.
+  @Test func anUpdateTakesOverOnlyOnceItWorks() async throws {
+    let phone = try Phone()
+    phone.hasEarlierModel()
+    let choice = phone.choice()
+    await choice.takeOver()
+    #expect(phone.engine.folder == Phone.earlier)
+    #expect(phone.engine.preparations == 0)
+    #expect(phone.files.earlier != nil)
+
+    phone.downloaded()
+    choice.filesChanged()
+    #expect(phone.engine.folder == Phone.earlier, "not before the new one is ready")
+    #expect(await choice.polish("we all met tuesday", locale: locale).didPolish)
+    // Nothing is made ready beside a dictation.
+    phone.isDictating = true
+    await choice.takeOver()
+    #expect(phone.engine.folder == Phone.earlier)
+    phone.isDictating = false
+
+    await choice.takeOver()
+    #expect(phone.engine.folder == Phone.model)
+    #expect(phone.engine.preparations == 1)
+    #expect(phone.files.earlier == nil)
+    #expect(choice.isChosen)
+    #expect(choice.trouble == nil)
+    #expect(phone.files.fetches == 0)
+  }
+
+  /// The app was ended after the new one was ready and before the old one went.
+  @Test func anEarlierModelLeftBehindGoesAtTheNextLaunch() async throws {
+    let phone = try Phone()
+    phone.hasEarlierModel()
+    phone.downloaded(prepared: true)
+    let choice = phone.choice()
+    #expect(phone.engine.folder == Phone.model)
+    await choice.takeOver()
+    #expect(phone.engine.preparations == 0)
+    #expect(phone.files.earlier == nil)
+  }
+
+  /// Its copy cannot be made, or a memory warning ended it.
+  @Test(arguments: [EG1Condition.failed, .unprepared])
+  func anUpdateThatCannotStartLeavesTheOldModelPolishing(_ outcome: EG1Condition) async throws {
+    let phone = try Phone()
+    phone.hasEarlierModel()
+    phone.downloaded()
+    phone.engine.set(.unprepared, next: outcome)
+    let choice = phone.choice()
+    await choice.takeOver()
+    #expect(phone.engine.folder == Phone.earlier)
+    #expect(phone.files.earlier != nil)
+    #expect(choice.trouble == nil)
+    #expect(choice.updateCouldNotStart == (outcome == .failed))
+    #expect(await choice.polish("we all met tuesday", locale: locale).didPolish)
+
+    // A failure waits for the person. The other is tried again by itself.
+    await choice.takeOver()
+    #expect(phone.engine.preparations == (outcome == .failed ? 1 : 2))
+    #expect(phone.choice().updateCouldNotStart == (outcome == .failed))
+
+    phone.engine.set(outcome)
+    await choice.tryAgain()
+    #expect(phone.engine.folder == Phone.model)
+    #expect(!choice.updateCouldNotStart)
+    #expect(phone.files.earlier == nil)
+  }
+
   @Test func onAfterAnUpdateItIsPreparedAgainAndStaysOn() async throws {
     let phone = try Phone()
     phone.downloaded()
@@ -312,6 +408,9 @@ private final class FakeEngine: EG1Running {
     await choice.takeOver()
     #expect(phone.engine.preparations == 1)
     #expect(choice.choice == .on)
+    #expect(phone.files.drops == 1, "what it takes up is read again")
+    await choice.takeOver()
+    #expect(phone.files.drops == 1)
   }
 
   @Test func aCopyThatCannotBeMadeIsSaidAndCanBeTriedAgain() async throws {
@@ -356,7 +455,10 @@ private final class FakeEngine: EG1Running {
     let choice = phone.choice()
     await choice.choose()
     phone.downloaded()
-    phone.engine.whilePreparing { phone.engine.use(modelAt: nil) }
+    phone.engine.whilePreparing {
+      phone.files.folder = nil
+      phone.engine.use(modelAt: nil)
+    }
     await choice.takeOver()
     #expect(choice.trouble == nil)
   }

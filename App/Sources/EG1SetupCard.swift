@@ -67,7 +67,7 @@ struct EG1SetupCard: View {
         }
       }
       .cardListRow()
-      .announcing(ModelRows.announcement)
+      .announcing(isUpToDate ? nil : ModelRows.announcement)
       .announcing(choice.choice == .on ? String(localized: "EG-1 is ready. Tap Dictate.") : nil)
     }
   }
@@ -79,6 +79,7 @@ struct EG1SetupCard: View {
   private var note: Text {
     guard choice.choice != nil else { return Text("Cleaner writing, made on your iPhone.") }
     if let trouble = choice.trouble { return Text(EG1Words.couldNotStart(trouble)) }
+    if isUpToDate { return Text("EG-1 is ready. Tap Dictate.") }
     switch download.state {
     case .ready:
       return choice.choice == .on
@@ -91,6 +92,9 @@ struct EG1SetupCard: View {
     case .notEnoughSpace, .damaged, .failed: return Text("The download stopped. Tap to see why.")
     }
   }
+
+  /// It polishes, while a new model may be on its way: nothing is asked of the person here.
+  private var isUpToDate: Bool { choice.choice == .on && download.isUpdate }
 
   static func noKeyIsSaved() async -> Bool {
     let keys = PolishKeys(appGroup: appGroup)
@@ -132,8 +136,10 @@ enum EG1Words {
   @MainActor static func sizes(_ model: Model) -> String {
     let downloaded = ModelDownload.size(model.downloadBytes)
     let installed = ModelDownload.size(model.installedBytes)
-    return String(
-      localized: "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone.")
+    return ModelDownload.eg1.allowsCellularData
+      ? String(localized: "\(downloaded) download. Takes about \(installed) on this iPhone.")
+      : String(
+        localized: "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone.")
   }
 
   static var untilReady: String {

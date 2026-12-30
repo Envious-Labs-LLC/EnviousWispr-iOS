@@ -15,7 +15,7 @@ enum KeyboardEG1 {
     let model = Model.eg1Micro
     let root = model.root(in: shared)
     return EG1InKeyboard(
-      model: root.appending(path: model.revision, directoryHint: .isDirectory), modelRoot: root,
+      models: model.folders(in: root), modelRoot: root,
       state: shared.appending(path: "KeyboardEG1", directoryHint: .isDirectory),
       build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
       choice: { PolishSettings(appGroup: appGroup)?.onDevice },

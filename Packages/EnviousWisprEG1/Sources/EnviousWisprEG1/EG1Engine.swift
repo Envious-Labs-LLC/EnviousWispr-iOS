@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import os
 
 /// What writing one more token came to.
 enum EG1Step { case more, stopped, capped, failed }
@@ -75,15 +76,15 @@ actor EG1Engine {
   }
 
   nonisolated var condition: EG1Condition {
-    shared.withLock(\.model).map { folders.state(for: $0) } ?? .missing
+    shared.withLock(\.model).map(condition(of:)) ?? .missing
   }
+
+  nonisolated func condition(of model: URL) -> EG1Condition { folders.state(for: model) }
 
   nonisolated var isReady: Bool { condition == .ready }
 
   /// The next `prepare` makes the copy again after all.
-  nonisolated func forgetFailure() {
-    shared.withLock(\.model).map { folders.forgetFailure(for: $0) }
-  }
+  nonisolated func forgetFailure(of model: URL) { folders.forgetFailure(for: model) }
 
   /// Names this moment: an answer asked for since it ends when the engine is stopped.
   nonisolated var stamp: Int { shared.withLock(\.stops) }
@@ -136,6 +137,11 @@ actor EG1Engine {
     let answer = run(
       loaded, system: system, user: user, maxTokens: maxTokens, until: deadline, since: stamp)
     if answer == .failed { unload() } else { rest() }
+    #if targetEnvironment(simulator)
+      // Which model it was, for a check of an app update. Never in an app for an iPhone.
+      Logger(subsystem: "com.enviouswispr.eg1", category: "simulator")
+        .notice("answered by \(self.loadedFrom?.lastPathComponent ?? "none", privacy: .public)")
+    #endif
     return answer
   }
 

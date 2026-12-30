@@ -6,7 +6,10 @@ import Foundation
 /// Its folder holds all of it, is left out of iPhone backups, and goes as a whole on removal:
 /// - `<revision>/`: the finished model. It gets this name only once every file has passed.
 /// - `<revision>.part/`: the download. A file gets its own name only once it has passed.
-/// - `prepared-…/`: the working copy the engine writes. Not ours, but it goes with its model.
+/// - `prepared-<revision>-…/`: the working copy the engine writes. Not ours, but it goes with its
+///   model.
+///
+/// After an app update an earlier model may lie beside the new one's download, until that works.
 struct ModelStore: Sendable {
   let model: Model
   let root: URL
@@ -16,6 +19,8 @@ struct ModelStore: Sendable {
     /// The person allowed cellular data for this download.
     case cellular
     case failed
+    /// The app started it, for a new model: nobody tapped.
+    case automatic
   }
 
   var ready: URL { root.appending(path: model.revision, directoryHint: .isDirectory) }
@@ -51,8 +56,13 @@ struct ModelStore: Sendable {
 
   /// All the files at their listed sizes. Their fingerprints were checked before the folder got its
   /// name, and are not checked again.
-  var isReady: Bool {
-    model.files.allSatisfy { Self.size(of: ready.appending(path: $0.name)) == $0.bytes }
+  var isReady: Bool { isWhole(ready) }
+
+  /// The newest earlier model that is all here.
+  var earlierReady: URL? { model.folders(in: root).dropFirst().first(where: isWhole) }
+
+  private func isWhole(_ folder: URL) -> Bool {
+    model.files.allSatisfy { Self.size(of: folder.appending(path: $0.name)) == $0.bytes }
   }
 
   /// A finished folder with a file of the wrong size is thrown away, with the working copy made
@@ -60,28 +70,51 @@ struct ModelStore: Sendable {
   @discardableResult func discardBrokenModel() -> Bool {
     guard exists(ready), !isReady else { return false }
     delete(ready)
-    deletePrepared()
+    deleteStrayCopies()
     return true
   }
 
-  /// The folders of an older model, and the working copies made from them, go before the new one
-  /// needs the space. True when there was one.
+  /// What older models left, but for the one still in use, goes before the new one needs the space.
+  /// True when there was something.
   @discardableResult func deleteOldRevisions() -> Bool {
-    let current = [ready.lastPathComponent, part.lastPathComponent]
-    let old = contents(of: root).filter {
+    let old = oldRevisions
+    old.forEach(delete)
+    deleteStrayCopies()
+    return !old.isEmpty
+  }
+
+  /// An older model's download that the person had paused.
+  var hasOldPause: Bool {
+    oldRevisions.contains { exists($0.appending(path: Marker.paused.rawValue)) }
+  }
+
+  /// The earlier model, once the new one works.
+  func deleteEarlier() {
+    guard isReady else { return }
+    model.folders(in: root).dropFirst().forEach(delete)
+    deleteStrayCopies()
+  }
+
+  private var oldRevisions: [URL] {
+    let kept = [ready, part, earlierReady].compactMap { $0?.lastPathComponent }
+    return contents(of: root).filter {
       var isFolder: ObjCBool = false
       FileManager.default.fileExists(atPath: $0.path, isDirectory: &isFolder)
       let name = $0.lastPathComponent
-      return isFolder.boolValue && !current.contains(name) && !name.hasPrefix("prepared-")
+      return isFolder.boolValue && !kept.contains(name) && !name.hasPrefix(Self.copyPrefix)
     }
-    guard !old.isEmpty else { return false }
-    old.forEach(delete)
-    deletePrepared()
-    return true
   }
 
-  private func deletePrepared() {
-    contents(of: root).filter { $0.lastPathComponent.hasPrefix("prepared-") }.forEach(delete)
+  private static let copyPrefix = "prepared-"
+
+  /// Working copies of a model that is no longer here.
+  private func deleteStrayCopies() {
+    let models = [ready, earlierReady].compactMap(\.self).filter(exists)
+      .map { "\(Self.copyPrefix)\($0.lastPathComponent)-" }
+    contents(of: root).filter { copy in
+      let name = copy.lastPathComponent
+      return name.hasPrefix(Self.copyPrefix) && !models.contains(where: name.hasPrefix)
+    }.forEach(delete)
   }
 
   /// Makes the folder for a download and leaves the whole model out of iPhone backups.

@@ -10,7 +10,7 @@ public final class EG1InKeyboard: OnDevicePolishing {
   public static let roomNeeded = 105 << 20
 
   private let choice: @MainActor @Sendable () -> OnDeviceChoice?
-  private let model: URL
+  private let models: [URL]
   private let mark: EG1LoadMark
   private let room: @Sendable () -> Int
   private let make: @Sendable (Duration) -> any EG1Running
@@ -24,12 +24,12 @@ public final class EG1InKeyboard: OnDevicePolishing {
   #endif
 
   init(
-    model: URL, mark: EG1LoadMark, choice: @escaping @MainActor @Sendable () -> OnDeviceChoice?,
+    models: [URL], mark: EG1LoadMark, choice: @escaping @MainActor @Sendable () -> OnDeviceChoice?,
     room: @escaping @Sendable () -> Int,
     make: @escaping @Sendable (Duration) -> any EG1Running,
     answered: @escaping @Sendable () -> Void = {}
   ) {
-    self.model = model
+    self.models = models
     self.mark = mark
     self.choice = choice
     self.room = room
@@ -37,17 +37,18 @@ public final class EG1InKeyboard: OnDevicePolishing {
     self.answered = answered
   }
 
-  /// `model` is the finished model's folder and `modelRoot` the folder over it, where the app
-  /// keeps the engine's copy. `state` is a folder the app and the keyboard share. `room` is the
-  /// memory iOS still allows this process, and `answered` runs while the model is still loaded.
+  /// `models` are the folders a finished model can be in, the newest first, and `modelRoot` the
+  /// folder over them, where the app keeps the engine's copies. `state` is a folder the app and the
+  /// keyboard share. `room` is the memory iOS still allows this process, and `answered` runs while
+  /// the model is still loaded.
   public convenience init(
-    model: URL, modelRoot: URL, state: URL, build: String,
+    models: [URL], modelRoot: URL, state: URL, build: String,
     choice: @escaping @MainActor @Sendable () -> OnDeviceChoice?,
     room: @escaping @Sendable () -> Int,
     answered: @escaping @Sendable () -> Void = {}
   ) {
     self.init(
-      model: model, mark: EG1LoadMark(folder: state, build: build), choice: choice, room: room,
+      models: models, mark: EG1LoadMark(folder: state, build: build), choice: choice, room: room,
       make: { EG1Polish(readingFrom: modelRoot, budget: $0) }, answered: answered)
   }
 
@@ -68,9 +69,7 @@ public final class EG1InKeyboard: OnDevicePolishing {
     case .on: break
     }
     if let obstacle = obstacle(room: room) { return obstacle }
-    let eg1 = make(.zero)
-    eg1.use(modelAt: model)
-    return eg1.isReady ? .ready : .notReady
+    return make(.zero).ready(among: models) == nil ? .notReady : .ready
   }
 
   private func obstacle(room: Int) -> OnDeviceEligibility? {
@@ -111,7 +110,7 @@ public final class EG1InKeyboard: OnDevicePolishing {
     note(.ready, room: left)
     defer { held.release() }
     let eg1 = make(Self.budget(for: text))
-    eg1.use(modelAt: model)
+    eg1.use(modelAt: eg1.ready(among: models))
     running.withLock { $0 = eg1 }
     let result = await eg1.polish(text, locale: locale)
     answered()

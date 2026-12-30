@@ -34,8 +34,9 @@
         }
       } else if let server = server(asked) {
         model = Model(
-          folder: model.folder, revision: model.revision, server: server, files: model.files,
-          workingCopyBytes: model.workingCopyBytes, spareBytes: model.spareBytes)
+          folder: model.folder, revision: model.revision, earlier: model.earlier, server: server,
+          files: model.files, workingCopyBytes: model.workingCopyBytes, spareBytes: model.spareBytes
+        )
       }
       if let name = asked.string(forKey: "modelPath") {
         let path = path(named: name)
@@ -77,7 +78,7 @@
     }
   }
 
-  /// Takes a second to make its model ready, and marks what it polished.
+  /// Takes a second to make its model ready, and marks what it polished. It knows one model.
   private final class StandInEngine: EG1Running {
     private struct State {
       var folder: URL?
@@ -101,6 +102,10 @@
     }
     var isReady: Bool { condition == .ready }
 
+    func condition(of model: URL) -> EG1Condition {
+      state.withLock(\.folder) == model ? condition : .unprepared
+    }
+
     func use(modelAt folder: URL?) {
       state.withLock {
         if $0.folder != folder { $0 = State(folder: folder) }
@@ -117,7 +122,7 @@
       return isReady
     }
 
-    func forgetFailure() { state.withLock { $0.hasFailed = false } }
+    func forgetFailure(of model: URL) { state.withLock { $0.hasFailed = false } }
     func stop() {}
     func release() async { use(modelAt: nil) }
 

@@ -145,6 +145,46 @@ struct EngineTests {
     #expect(backup.isExcludedFromBackup == true)
   }
 
+  /// One that ends while an app update's model is being made ready waits for it.
+  @Test func aDictationBegunDuringThePreparationIsPolished() async throws {
+    let waiting = Mutex<Task<CloudPolishResult, Never>?>(nil)
+    let bench = try Bench(onLoad: { count, engine in
+      guard count == 1, let engine else { return }
+      let polish = EG1Polish(engine: engine)
+      // At once, up to where it waits for the engine.
+      let task = Task.immediate {
+        await polish.polish("we all met tuesday", locale: Locale(identifier: "en"))
+      }
+      waiting.withLock { $0 = task }
+    })
+    defer { bench.remove() }
+    #expect(await bench.engine.prepare())
+    let result = try #require(await waiting.withLock(\.self)?.value)
+    #expect(result.didPolish)
+  }
+
+  /// The model of an app update is made ready while the earlier one can still answer.
+  @Test(arguments: [true, false])
+  func aNewModelLeavesTheEarlierOnesCopy(works: Bool) async throws {
+    let answers = Mutex(true)
+    let bench = try Bench(reply: { answers.withLock(\.self) ? $0 : "!!!!" })
+    defer { bench.remove() }
+    #expect(await bench.engine.prepare())
+    let new = bench.root.appending(path: "revision-2")
+    try FileManager.default.copyItem(at: bench.model, to: new)
+    // A copy that no model here answers from.
+    let stray = bench.root.appending(path: "prepared-revision-0-test")
+    try FileManager.default.createDirectory(at: stray, withIntermediateDirectories: true)
+    #expect(bench.engine.condition(of: new) == .unprepared)
+
+    answers.withLock { $0 = works }
+    bench.engine.use(modelAt: new)
+    #expect(await bench.engine.prepare() == works)
+    #expect(bench.engine.condition(of: new) == (works ? .ready : .failed))
+    #expect(bench.engine.condition(of: bench.model) == .ready)
+    #expect(!FileManager.default.fileExists(atPath: stray.path))
+  }
+
   @Test(.enabled(if: diskProtectsFiles))
   func theCopyStaysReadableWhileTheIPhoneIsLocked() async throws {
     let bench = try Bench()
@@ -272,7 +312,7 @@ struct EngineTests {
     #expect(next.engine.condition == .failed)
     #expect(await next.engine.prepare() == false)
     #expect(next.loads.now == 0)
-    next.engine.forgetFailure()
+    next.engine.forgetFailure(of: next.model)
     #expect(await next.engine.prepare())
     #expect(EG1Folders(cacheRoot: left, key: "test").state(for: next.model) == .ready)
   }
@@ -421,7 +461,7 @@ struct PolishTests {
     let loads = bench.loads.now
     #expect(await bench.engine.prepare() == false)
     #expect(bench.loads.now == loads)
-    bench.engine.forgetFailure()
+    bench.engine.forgetFailure(of: bench.model)
     #expect(bench.engine.condition == .unprepared)
     #expect(await bench.engine.prepare() == false)
     #expect(bench.loads.now > loads, "it is tried from the start again")

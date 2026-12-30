@@ -86,9 +86,10 @@ struct EG1Folders: Sendable {
     try? FileManager.default.removeItem(at: prepared(for: model).appending(path: Self.tryingMark))
   }
 
-  /// An empty folder for a new copy. Every older copy goes first: each is as large as the model.
+  /// An empty folder for a new copy. Every other copy goes first, as each is as large as the model,
+  /// but for the one that an earlier model still answers from until this one can.
   func startOver(for model: URL) throws -> URL {
-    removeCopies()
+    removeCopies(for: model)
     var folder = prepared(for: model)
     let attributes: [FileAttributeKey: Any] = [.protectionKey: Self.protection]
     try FileManager.default.createDirectory(
@@ -148,10 +149,16 @@ struct EG1Folders: Sendable {
       at: prepared(for: model).appending(path: Self.readyMark))
   }
 
-  private func removeCopies() {
-    let names = (try? FileManager.default.contentsOfDirectory(atPath: cacheRoot.path)) ?? []
-    for name in names where name.hasPrefix("prepared-") {
-      try? FileManager.default.removeItem(at: cacheRoot.appending(path: name))
+  private func removeCopies(for model: URL) {
+    let files = FileManager.default
+    let beside = model.deletingLastPathComponent()
+    let kept = ((try? files.contentsOfDirectory(atPath: beside.path)) ?? [])
+      .map { beside.appending(path: $0, directoryHint: .isDirectory) }
+      .filter { $0.lastPathComponent != model.lastPathComponent && state(for: $0) == .ready }
+      .map { prepared(for: $0).lastPathComponent }
+    let names = (try? files.contentsOfDirectory(atPath: cacheRoot.path)) ?? []
+    for name in names where name.hasPrefix("prepared-") && !kept.contains(name) {
+      try? files.removeItem(at: cacheRoot.appending(path: name))
     }
   }
 

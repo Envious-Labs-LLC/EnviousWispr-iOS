@@ -44,8 +44,10 @@ import SwiftUI
 
   private var scene: some Scene {
     WindowGroup {
-      // A download that an earlier run left goes on by itself.
-      AppView().task { await ModelDownload.eg1.open() }
+      // A download that an earlier run left goes on by itself, and so does a new model.
+      AppView()
+        .asksAboutCellularData()
+        .task { await OnDevicePolish.look() }
     }
     // iOS runs this when it wakes the app for the download.
     .backgroundTask(

@@ -10,12 +10,16 @@ import Testing
 struct KeyboardTests {
   private final class Engine: EG1Running {
     let log = Mutex<[String]>([])
-    let isReady: Bool
-    init(isReady: Bool = true) { self.isReady = isReady }
-    var condition: EG1Condition { .ready }
-    func use(modelAt folder: URL?) {}
+    /// The models made ready.
+    let ready: [URL]
+    let used = Mutex<URL?>(nil)
+    init(ready: [URL] = [KeyboardTests.new]) { self.ready = ready }
+    var isReady: Bool { condition == .ready }
+    var condition: EG1Condition { used.withLock(\.self).map(condition(of:)) ?? .missing }
+    func condition(of model: URL) -> EG1Condition { ready.contains(model) ? .ready : .unprepared }
+    func use(modelAt folder: URL?) { used.withLock { $0 = folder } }
     func prepare() async -> Bool { true }
-    func forgetFailure() {}
+    func forgetFailure(of model: URL) {}
     func stop() { log.withLock { $0.append("stop") } }
     func release() async { log.withLock { $0.append("release") } }
     func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
@@ -24,6 +28,8 @@ struct KeyboardTests {
     }
   }
 
+  private static let new = URL(filePath: "/models/new", directoryHint: .isDirectory)
+  private static let earlier = URL(filePath: "/models/earlier", directoryHint: .isDirectory)
   private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   private let locale = Locale(identifier: "en-US")
 
@@ -32,8 +38,22 @@ struct KeyboardTests {
     build: String = "7"
   ) -> EG1InKeyboard {
     EG1InKeyboard(
-      model: folder, mark: EG1LoadMark(folder: folder, build: build), choice: { choice },
-      room: { room }, make: { _ in engine })
+      models: [Self.new, Self.earlier], mark: EG1LoadMark(folder: folder, build: build),
+      choice: { choice }, room: { room }, make: { _ in engine })
+  }
+
+  /// After an app update, before the app has fetched the new model or made it ready.
+  @Test(arguments: [([earlier], earlier), ([new, earlier], new), ([new], new)])
+  @MainActor func theNewestModelThatIsReadyAnswers(ready: [URL], used: URL) async {
+    let engine = Engine(ready: ready)
+    let eg1 = keyboard(engine)
+    #expect(eg1.isChosen)
+    #expect(await eg1.polish("um one two three four", locale: locale).didPolish)
+    #expect(engine.used.withLock(\.self) == used)
+  }
+
+  @Test @MainActor func withNoModelReadyItIsNotChosen() {
+    #expect(!keyboard(Engine(ready: [])).isChosen)
   }
 
   @Test func withRoomItPolishesLetsGoAndLeavesNoMark() async {
@@ -120,12 +140,12 @@ struct KeyboardTests {
       #expect(
         look(keyboard(Engine(), room: room - 1))
           == OnDeviceLook(state: .noRoom, bytesLeft: room - 1))
-      #expect(look(keyboard(Engine(isReady: false)))?.state == .notReady)
+      #expect(look(keyboard(Engine(ready: [])))?.state == .notReady)
 
       let own = mark()
       let held = own.hold()
       let busy = EG1InKeyboard(
-        model: folder, mark: own, choice: { .on }, room: { room }, make: { _ in Engine() })
+        models: [Self.new], mark: own, choice: { .on }, room: { room }, make: { _ in Engine() })
       _ = await busy.polish("um one two three four", locale: locale)
       #expect(busy.lastLook?.state == .held)
       held?.release()

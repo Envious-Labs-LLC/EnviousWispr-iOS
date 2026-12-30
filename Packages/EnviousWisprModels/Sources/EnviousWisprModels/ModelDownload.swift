@@ -4,9 +4,10 @@ import Observation
 /// Downloads one model to the iPhone, checks it, and removes it.
 ///
 /// The download goes on while the app is in the background, waits for Wi-Fi unless the person allows
-/// cellular data for this one download, and continues after a lost connection or an ended app. What
-/// is true is read from disk, so a new launch shows what the last one left. Taps, reports from iOS
-/// and network changes are handled one at a time.
+/// cellular data for this one or for all, and continues after a lost connection or an ended app.
+/// After an app update that names a new model it starts by itself, and the earlier model stays until
+/// the new one works. What is true is read from disk, so a new launch shows what the last one left.
+/// Taps, reports from iOS and network changes are handled one at a time.
 @MainActor @Observable public final class ModelDownload {
   public enum State: Equatable, Sendable {
     case notDownloaded
@@ -76,6 +77,13 @@ import Observation
 
   public private(set) var state: State = .notDownloaded
   public private(set) var isRemoving = false
+  /// An earlier model is in use while the new one is on its way, or stopped.
+  public private(set) var isUpdate = false
+  /// The person's setting for every download. Off, models wait for Wi-Fi.
+  public private(set) var allowsCellularData: Bool
+  /// A new model waits for Wi-Fi, the iPhone is on cellular data, and the person has not been asked
+  /// about this one.
+  public private(set) var asksAboutCellularData = false
   public let model: Model
 
   private enum Failure: String {
@@ -86,6 +94,7 @@ import Observation
 
   @ObservationIgnored private let store: ModelStore
   @ObservationIgnored private let environment: Environment
+  @ObservationIgnored private let settings: UserDefaults
   @ObservationIgnored private let delegate: ModelSessionDelegate
   @ObservationIgnored private var sessions: [String: URLSession] = [:]
   @ObservationIgnored private var tasks: [String: URLSessionDownloadTask] = [:]
@@ -99,13 +108,23 @@ import Observation
   @ObservationIgnored private var handledSessions: Set<String> = []
   @ObservationIgnored private var wakes: [String: CheckedContinuation<Void, Never>] = [:]
 
-  public init(model: Model, root: URL? = nil, environment: Environment = Environment()) {
+  private static let cellularKey = "models.cellular"
+  /// The revision the person was last asked about.
+  private static let answeredKey = "models.cellularAnswered"
+
+  /// `settings` keeps what the person decided about cellular data.
+  public init(
+    model: Model, root: URL? = nil, settings: UserDefaults = .standard,
+    environment: Environment = Environment()
+  ) {
     self.model = model
+    self.settings = settings
     self.environment = environment
+    allowsCellularData = settings.bool(forKey: Self.cellularKey)
     store = ModelStore(model: model, root: root ?? model.root)
     let (events, continuation) = AsyncStream.makeStream(of: SessionEvent.self)
     delegate = ModelSessionDelegate(store: store, events: continuation)
-    state = current()
+    update()
     Task { [weak self] in
       for await event in events {
         await self?.inTurn { await self?.handle(event) }
@@ -119,27 +138,50 @@ import Observation
   /// True once anything of the model is on this iPhone, so a launch knows whether to look.
   public var hasFiles: Bool { store.exists(store.root) }
 
-  /// Where the finished model is, for the engine. Nil while it is not all there, and from the moment
-  /// a removal starts.
-  public func readyFolder() -> URL? {
-    guard !isRemoving else { return nil }
+  /// What all of it takes up on the iPhone now.
+  public var bytesOnDisk: Int64 { store.bytesOnDisk }
+
+  /// Where the finished models are, for the engine, the newest first: this app's own and, until that
+  /// works, an earlier one. None from the moment a removal starts.
+  public func readyFolders() -> [URL] {
+    guard !isRemoving else { return [] }
     if store.discardBrokenModel() { update() }
-    return store.isReady ? store.ready : nil
+    return [store.isReady ? store.ready : nil, store.earlierReady].compactMap(\.self)
   }
 
   // MARK: What the person and the app ask for
 
   /// Looks at what is on the iPhone and goes on with a download that should be going on.
-  public func open() async {
+  ///
+  /// `isWanted` says whether the person's choice is this model. If it is, a new model is fetched
+  /// without a tap where an earlier one has been. The model's folder says so: a removal takes it
+  /// away, and it is in no backup. If it is not, a download that nobody tapped for ends.
+  public func open(isWanted: Bool) async {
     await inTurn {
       guard !self.isRemoving else { return }
       self.store.deleteLeftovers()
+      let wasPaused = self.store.hasOldPause
       let hadOldModel = self.store.deleteOldRevisions()
       self.store.discardBrokenModel()
-      if !self.store.isReady, hadOldModel || self.store.exists(self.store.part) {
+      guard !self.store.isReady else { return self.update() }
+      if isWanted {
+        self.beginUpdate(paused: wasPaused)
+      } else if self.isUnasked {
+        await self.drop()
+      }
+      if hadOldModel || self.store.exists(self.store.part) {
         self.store.leaveOutOfBackups()
         await self.carryOn()
       }
+      self.update()
+    }
+  }
+
+  /// The earlier model goes once the new one has answered.
+  public func dropEarlier() async {
+    await inTurn {
+      guard !self.isRemoving else { return }
+      self.store.deleteEarlier()
       self.update()
     }
   }
@@ -150,7 +192,7 @@ import Observation
       guard !self.isRemoving else { return }
       self.store.discardBrokenModel()
       guard !self.store.isReady else { return self.update() }
-      await self.begin(clearing: [.paused, .cellular, .failed])
+      await self.begin(clearing: [.paused, .cellular, .failed, .automatic])
     }
   }
 
@@ -182,22 +224,39 @@ import Observation
     }
   }
 
+  /// The setting for every download. One that is going on or waiting follows it at once, and off
+  /// also takes back what was allowed for that one.
+  public func allowCellularData(_ allowed: Bool) async {
+    allowsCellularData = allowed
+    settings.set(allowed, forKey: Self.cellularKey)
+    await inTurn {
+      guard !self.isRemoving else { return }
+      if !allowed { self.store.clear(.cellular) }
+      if self.canChange, !self.store.has(.paused) {
+        await self.stopTasks()
+        await self.startMissing()
+      }
+      self.update()
+    }
+  }
+
+  /// The answer to `asksAboutCellularData`, for this model only.
+  public func answerAboutCellularData(downloadNow: Bool) async {
+    settings.set(model.revision, forKey: Self.answeredKey)
+    if downloadNow { await useCellularData() } else { update() }
+  }
+
   /// Gives the space back, whether the model is here or on its way. `release` must make the engine
   /// let go of the files before they are deleted.
   public func remove(release: @escaping @Sendable () async -> Void = {}) async {
     isRemoving = true
     await inTurn {
-      for name in self.sessionNames {
-        for task in await self.session(name).allTasks { task.cancel() }
-      }
-      self.tasks = [:]
+      await self.forgetTasks()
       await release()
       await Self.delete(self.store.setAside())
-      self.received = [:]
-      self.forgetTries()
-      self.stopWatching()
       self.state = .notDownloaded
       self.isRemoving = false
+      self.update()
     }
   }
 
@@ -221,6 +280,40 @@ import Observation
   }
 
   // MARK: Downloading
+
+  /// Starts the new model of an app update, or goes on with one that stopped for room or for the
+  /// line. One that arrived damaged waits for a tap, so that a bad file is not fetched again at
+  /// every opening.
+  private func beginUpdate(paused: Bool) {
+    guard store.exists(store.root) else { return }
+    if store.exists(store.part) {
+      guard isUnasked, store.value(of: .failed) != Failure.damaged.rawValue else { return }
+      store.clear(.failed)
+    } else if (try? store.makePartFolder()) != nil {
+      store.set(.automatic)
+      if paused { store.set(.paused) }
+    }
+  }
+
+  /// Nobody tapped for this download: it brings a new model to an iPhone that has had one.
+  private var isUnasked: Bool {
+    store.exists(store.part) && (store.has(.automatic) || store.earlierReady != nil)
+  }
+
+  private func drop() async {
+    await forgetTasks()
+    store.delete(store.part)
+  }
+
+  private func forgetTasks() async {
+    for name in sessionNames {
+      for task in await session(name).allTasks { task.cancel() }
+    }
+    tasks = [:]
+    received = [:]
+    forgetTries()
+    stopWatching()
+  }
 
   /// Checks for room before the server is asked for anything, then downloads. Without room,
   /// what the download remembers stays as it was.
@@ -292,7 +385,7 @@ import Observation
     let missing = model.files.filter { !isDone($0) && tasks[$0.name] == nil }
     if !missing.isEmpty, shortage() != nil { return await fail(.space) }
     watchNetwork()
-    let name = store.has(.cellular) ? sessionNames[1] : sessionNames[0]
+    let name = usesAnyNetwork ? sessionNames[1] : sessionNames[0]
     for file in missing {
       let task: URLSessionDownloadTask
       if let data = store.resumeData(of: file) {
@@ -435,9 +528,11 @@ import Observation
   private func fail(_ failure: Failure) async {
     await stopTasks()
     if failure == .damaged {
-      // Thrown away, whole. The folder stays only to remember why.
+      // Thrown away, whole. The folder stays only to remember why, and who started it.
+      let wasAutomatic = store.has(.automatic)
       store.delete(store.part)
       try? store.makePartFolder()
+      if wasAutomatic { store.set(.automatic) }
       received = [:]
     }
     store.set(.failed, failure.rawValue)
@@ -453,6 +548,8 @@ import Observation
     guard let free = environment.freeSpace(), free < needed else { return nil }
     return .notEnoughSpace(needed: needed, free: free)
   }
+
+  private var usesAnyNetwork: Bool { allowsCellularData || store.has(.cellular) }
 
   private var canChange: Bool { store.exists(store.part) && !store.has(.failed) }
 
@@ -473,7 +570,7 @@ import Observation
   private var wait: Wait? {
     guard let path else { return nil }
     guard path.isOnline else { return .internet }
-    guard !store.has(.cellular), path.isExpensive || path.isConstrained else { return nil }
+    guard !usesAnyNetwork, path.isExpensive || path.isConstrained else { return nil }
     // Someone who is on Wi-Fi is never told to wait for it.
     guard path.usesWiFi, !path.usesCellular else { return .wifi }
     return path.isConstrained ? .lowData : .hotspot
@@ -482,6 +579,10 @@ import Observation
   private func update() {
     guard !isRemoving else { return }
     state = current()
+    isUpdate = !store.isReady && store.earlierReady != nil
+    let waitsForWiFi = if case .waiting(.wifi, _) = state { true } else { false }
+    asksAboutCellularData =
+      waitsForWiFi && isUnasked && settings.string(forKey: Self.answeredKey) != model.revision
   }
 
   private func current() -> State {

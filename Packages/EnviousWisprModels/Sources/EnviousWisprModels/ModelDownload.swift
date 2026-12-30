@@ -288,9 +288,11 @@ import Observation
   private func beginUpdate(paused: Bool) {
     guard store.exists(store.root) else { return }
     if store.exists(store.part) {
-      guard isUnasked, store.value(of: .failed) != Failure.damaged.rawValue else { return }
-      store.clear(.failed)
+      guard isUnasked, store.has(.failed),
+        store.value(of: .failed) != Failure.damaged.rawValue
+      else { return }
       store.clear(.cellular)
+      store.clear(.failed)
     } else if (try? store.makePartFolder()) != nil {
       store.set(.automatic)
       if paused { store.set(.paused) }
@@ -541,6 +543,8 @@ import Observation
       received = [:]
     }
     store.set(.failed, failure.rawValue)
+    // It was for this download only.
+    store.clear(.cellular)
     stopWatching()
     update()
   }

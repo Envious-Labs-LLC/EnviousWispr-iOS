@@ -608,6 +608,22 @@ import Testing
     #expect(!phone.download.asksAboutCellularData)
   }
 
+  /// A pause and another opening of the app are no failure.
+  @Test func whatWasAllowedForAnUpdateOutlivesAPause() async throws {
+    let phone = try await Phone(on: .cellular)
+    try phone.leaveEarlierModel()
+    for name in phone.files.keys { phone.server.hold(name, after: 0) }
+    await phone.download.open(isWanted: true)
+    await phone.download.answerAboutCellularData(downloadNow: true)
+    try await phone.download.reaches("downloading") { $0 == .downloading(received: 0) }
+
+    await phone.download.pause()
+    await phone.download.open(isWanted: true)
+    #expect(phone.download.state == .paused(received: 0))
+    await phone.download.resume()
+    try await phone.download.reaches("downloading") { $0 == .downloading(received: 0) }
+  }
+
   @Test func aPausedDownloadStaysPausedWhenTheSettingChanges() async throws {
     let phone = try await Phone(on: .cellular)
     try phone.leftMidway(.paused)

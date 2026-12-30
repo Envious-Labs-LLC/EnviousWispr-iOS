@@ -78,18 +78,20 @@ struct EG1SetupCard: View {
 
   private var note: Text {
     guard choice.choice != nil else { return Text("Cleaner writing, made on your iPhone.") }
-    if let trouble = choice.trouble { return Text(EG1Words.couldNotStart(trouble)) }
+    if choice.trouble != nil { return Text(EG1Words.couldNotStart) }
     if isUpToDate { return Text("EG-1 is ready. Tap Dictate.") }
     switch download.state {
     case .ready:
       return choice.choice == .on
-        ? Text("EG-1 is ready. Tap Dictate.") : Text("Getting EG-1 ready. This takes a moment.")
-    case .notDownloaded: return Text(EG1Words.notHere)
-    case .downloading: return Text("Downloading. Tap to see how far.")
-    case .paused: return Text("Download paused. Tap to carry on.")
-    case .waiting: return Text("The download is waiting. Tap to see why.")
-    case .checking: return Text("Checking the download.")
-    case .notEnoughSpace, .damaged, .failed: return Text("The download stopped. Tap to see why.")
+        ? Text("EG-1 is ready. Tap Dictate.") : Text("Almost ready")
+    case .notDownloaded: return Text("Tap to download")
+    case .downloading: return Text("Downloading")
+    case .paused: return Text("Download paused")
+    case .waiting(.internet, _): return Text("Waiting for internet")
+    case .waiting: return Text("Waiting for Wi-Fi")
+    case .checking: return Text("Almost ready")
+    case .notEnoughSpace: return Text("Not enough space")
+    case .damaged, .failed: return Text("The download stopped")
     }
   }
 
@@ -114,52 +116,20 @@ enum EG1Words {
   }
 
   static func keeps(_ company: String) -> String {
-    String(localized: "Your \(company) key keeps polishing until EG-1 is ready.")
+    String(localized: "\(company) polishes until EG-1 is ready.")
   }
 
-  static var notHere: String {
-    keyInUse.map(keeps)
-      ?? String(
-        localized:
-          "EG-1 is not on this iPhone yet. Until it is, your words are tidied, not polished.")
-  }
-
-  static var isOn: String {
-    #if TESTER
-      "EG-1 is on."
-    #else
-      String(localized: "EG-1 is on and sends nothing.")
-    #endif
-  }
+  static var isOn: String { String(localized: "EG-1 is on.") }
+  static var couldNotStart: String { String(localized: "EG-1 could not start.") }
 
   /// The two numbers that stand by every Download button.
   @MainActor static func sizes(_ model: Model) -> String {
     let downloaded = ModelDownload.size(model.downloadBytes)
     let installed = ModelDownload.size(model.installedBytes)
-    return ModelDownload.eg1.allowsCellularData
-      ? String(localized: "\(downloaded) download. Takes about \(installed) on this iPhone.")
-      : String(
-        localized: "\(downloaded) download, on Wi-Fi. Takes about \(installed) on this iPhone.")
+    return String(localized: "\(downloaded) download, uses \(installed)")
   }
 
-  static var untilReady: String {
-    keyInUse.map(keeps)
-      ?? String(localized: "Until EG-1 is ready, your words are tidied, not polished.")
-  }
-
-  static func couldNotStart(_ trouble: EG1Choice.Trouble) -> String {
-    switch trouble {
-    case .tidiedOnly:
-      return String(
-        localized: "EG-1 could not start on this iPhone, so your words are tidied, not polished.")
-    case .keyPolishes(let provider):
-      let company = provider.name
-      return String(
-        localized: "EG-1 could not start on this iPhone. Your \(company) key keeps polishing.")
-    }
-  }
-
-  /// Where it polishes. The keyboard needs room for it that not every iPhone gives.
+  /// Where it polishes, for Help. The keyboard needs room for it that not every iPhone gives.
   static var whereItPolishes: String {
     UIDevice.hasActionButton
       ? String(
@@ -236,7 +206,7 @@ struct EG1Preparing: View {
   var body: some View {
     HStack(spacing: 8) {
       ProgressView()
-      Text("Getting EG-1 ready. This takes a moment.")
+      Text("Almost ready")
     }
     .accessibilityElement(children: .combine)
   }

@@ -185,7 +185,7 @@ import XCTest
       app.bringOnScreen(download, named: "Download")
       download.tap()
     }
-    XCTAssertTrue(app.staticTexts["EG-1 is on and sends nothing."].appears(within: 60))
+    XCTAssertTrue(app.staticTexts["EG-1 is on"].firstMatch.appears(within: 60))
     app.backToStart()
 
     app.startDictating()

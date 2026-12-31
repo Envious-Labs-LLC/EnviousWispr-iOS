@@ -1,7 +1,8 @@
 import SwiftUI
 import WidgetKit
 
-/// Tap, talk, tap: a note that comes out tidy, without opening the app.
+/// Tap, talk, tap: a note that comes out tidy, without opening the app. The last ones stay there to
+/// read and to copy.
 struct VoiceNoteWidget: Widget {
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: VoiceNote.kind, provider: VoiceNoteTimeline()) { entry in
@@ -23,9 +24,50 @@ struct VoiceNoteWidget: Widget {
 struct VoiceNoteEntry: TimelineEntry {
   let date: Date
   let shown: VoiceNote
+  var reading = NoteReading()
+
+  /// What lies beside the record button.
+  enum Pane {
+    case notes
+    case note(VoiceNote.Note, page: Int)
+    case words(String, firstLine: Int?)
+    case message(String)
+  }
+
+  var pane: Pane {
+    // What the person chose before something began is no answer to it.
+    func isNews(_ began: Date) -> Bool { reading.chosenAt < began }
+    switch shown.stage {
+    case .listening(let since, _, let words, _):
+      return .words(words, firstLine: isNews(since) ? nil : reading.firstLine)
+    case .writing(let date, let words):
+      return .words(words, firstLine: isNews(date) ? nil : reading.firstLine)
+    case .saved(let date) where isNews(date):
+      if let note = shown.notes.first { return .note(note, page: 0) }
+    case .failed(let date, let message, _) where isNews(date):
+      return .message(message)
+    case .unsaved(let date) where isNews(date):
+      return .message(String(localized: "Your note is copied. Paste it somewhere to keep it."))
+    case .ready, .starting, .saved, .failed, .unsaved: break
+    }
+    // A newer note brings the list back.
+    if let newest = shown.notes.first, !isNews(newest.madeAt),
+      let note = shown.notes.first(where: { $0.id == reading.note })
+    {
+      return .note(note, page: reading.page)
+    }
+    return .notes
+  }
+
+  /// Nil once its button has said so for long enough.
+  func copied(_ note: VoiceNote.Note) -> NoteReading.Copied? {
+    guard let copied = reading.copied, copied.note == note.id, date < copied.end else { return nil }
+    return copied
+  }
 }
 
-/// The app says what is new. The timeline only knows when that stops being true by itself.
+/// The app and the buttons say what is new. The timeline only knows when that stops being true by
+/// itself.
 private struct VoiceNoteTimeline: TimelineProvider {
   func placeholder(in context: Context) -> VoiceNoteEntry {
     VoiceNoteEntry(date: .now, shown: VoiceNote())
@@ -34,7 +76,9 @@ private struct VoiceNoteTimeline: TimelineProvider {
   func getSnapshot(in context: Context, completion: @escaping (VoiceNoteEntry) -> Void) {
     // The gallery shows nobody's own words.
     completion(
-      VoiceNoteEntry(date: .now, shown: context.isPreview ? .example : VoiceNote.read()))
+      context.isPreview
+        ? VoiceNoteEntry(date: .now, shown: .example)
+        : VoiceNoteEntry(date: .now, shown: .read(), reading: reading(in: context)))
   }
 
   func getTimeline(
@@ -42,25 +86,29 @@ private struct VoiceNoteTimeline: TimelineProvider {
   ) {
     let now = Date.now
     let shown = VoiceNote.read()
-    var entries: [VoiceNoteEntry] = []
-    var isReadyFrom = now
-    if let end = shown.stage.end, end > now {
-      entries.append(VoiceNoteEntry(date: now, shown: shown))
-      isReadyFrom = end
-    }
-    if isReadyFrom < .distantFuture {
-      let ready = VoiceNote(note: shown.note)
+    let reading = reading(in: context)
+    let end = shown.stage.end ?? now
+    var changes = [end]
+    // While a note is in the making the app soon says more.
+    if !shown.stage.isBusy {
       let calendar = Calendar.current
-      let midnights = (1...2).compactMap {
+      // "Just now" becomes a time, that "Yesterday", and that a date.
+      changes += shown.notes.prefix(3).map { $0.madeAt + NoteAge.justNow }
+      changes += (1...2).compactMap {
         calendar.date(byAdding: .day, value: $0, to: calendar.startOfDay(for: now))
       }
-      // "Just now" becomes a time, that "Yesterday", and that a date.
-      let changes = [shown.note?.madeAt.addingTimeInterval(NoteAge.justNow)] + midnights
-      entries += ([isReadyFrom] + changes.compactMap(\.self).filter { $0 > isReadyFrom }).map {
-        VoiceNoteEntry(date: $0, shown: ready)
-      }
+      if let copied = reading.copied { changes.append(copied.end) }
+    }
+    let dates = Set(changes.filter { $0 > now && $0 < .distantFuture }).sorted()
+    let entries = ([now] + dates).map { date in
+      VoiceNoteEntry(
+        date: date, shown: date < end ? shown : VoiceNote(notes: shown.notes), reading: reading)
     }
     completion(Timeline(entries: entries, policy: .never))
+  }
+
+  private func reading(in context: Context) -> NoteReading {
+    .read(isWide: context.family != .systemSmall)
   }
 }
 
@@ -81,11 +129,19 @@ extension VoiceNote.Stage {
 }
 
 extension VoiceNote {
-  fileprivate static let example = VoiceNote(
-    note: Note(
-      id: UUID(),
-      text: String(localized: "Call the landlord. The boiler gets fixed on Thursday morning."),
-      madeAt: .now - 3600))
+  fileprivate static var example: VoiceNote {
+    let texts = [
+      String(
+        localized:
+          "Landlord call. The boiler gets fixed Thursday morning, and I need to be home for that."),
+      String(localized: "Gift ideas: the blue ceramic mugs for Dana, and a book for Sam."),
+      String(localized: "Shopping: oat milk, two lemons, coffee filters, and the good olive oil."),
+    ]
+    return VoiceNote(
+      notes: zip(texts, [1.0, 24, 25]).map { text, hours in
+        Note(id: UUID(), text: text, madeAt: .now - hours * 3600)
+      })
+  }
 }
 
 /// How long ago a note was made, in as few letters as say it.

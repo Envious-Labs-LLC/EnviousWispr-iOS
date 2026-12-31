@@ -11,12 +11,12 @@ enum HomePlace: Hashable {
 /// The first page: what was dictated, day by day, the button that dictates, and at most one thing
 /// that is still to be done.
 struct HomeView: View {
-  @Binding var path: [HomePlace]
   let openPolish: () -> Void
 
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.dynamicTypeSize) private var textSize
   @State private var isKeyboardReady = KeyboardSetup.isDone
+  @State private var path: [HomePlace] = []
   @State private var search = ""
   @State private var isDeletingAll = false
   /// The one whose row asks whether it should go.
@@ -312,4 +312,4 @@ private struct FirstWords: View {
   }
 }
 
-#Preview { HomeView(path: .constant([])) {} }
+#Preview { HomeView {} }

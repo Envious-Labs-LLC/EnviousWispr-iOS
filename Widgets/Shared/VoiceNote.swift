@@ -2,10 +2,10 @@ import Foundation
 
 /// What the voice note widget shows. The app writes it, and the widget only reads it.
 struct VoiceNote: Codable, Equatable {
-  /// The last one, as it stands in the history.
-  struct Note: Codable, Equatable {
+  /// One of the last, as it stands in the history.
+  struct Note: Codable, Equatable, Identifiable {
     let id: UUID
-    var text: String
+    let text: String
     let madeAt: Date
   }
 
@@ -21,49 +21,35 @@ struct VoiceNote: Codable, Equatable {
     case failed(Date, String, canRetry: Bool)
     /// The words are on the clipboard, but the history could not keep them.
     case unsaved(Date)
+
+    /// A note is in the making.
+    var isBusy: Bool {
+      switch self {
+      case .starting, .listening, .writing: true
+      case .ready, .saved, .failed, .unsaved: false
+      }
+    }
   }
 
-  var note: Note?
+  /// Newest first. What was dictated with the keyboard is not among them: replies to people do not
+  /// belong on a Home Screen.
+  var notes: [Note] = []
   var stage = Stage.ready
 
   static let kind = "com.enviouswispr.ios.voicenote"
+  /// The larger widget shows three. The others move up when one is deleted.
+  static let kept = 6
   /// As many moments of the voice as the larger widget has bars.
-  static let bars = 24
+  static let bars = 12
 
-  /// In the folder the app shares. Nil when iOS does not let this process use that.
-  static let file = FileManager.default
+  /// Shared by the app and the widget. Nil when iOS does not let this process use it.
+  static let folder = FileManager.default
     .containerURL(forSecurityApplicationGroupIdentifier: appGroup)?
-    .appending(path: "VoiceNote/note.json")
+    .appending(path: "VoiceNote")
+  static let file = folder?.appending(path: "notes.json")
 
   static func read() -> VoiceNote {
     guard let file, let data = try? Data(contentsOf: file) else { return VoiceNote() }
     return (try? JSONDecoder().decode(VoiceNote.self, from: data)) ?? VoiceNote()
-  }
-
-  // MARK: - What fits
-
-  /// More than either widget has room for.
-  static func beginning(of text: String) -> String { String(text.prefix(600)) }
-
-  /// The newest words. The first of them stays the same for a while, because every line would
-  /// break elsewhere if it changed with each new word.
-  static func end(of words: String) -> String {
-    let step = 400
-    let left = words.count / step * step - step
-    guard left > 0 else { return words }
-    let rest = words.dropFirst(left)
-    // From a whole word, in a language that has spaces.
-    guard let space = rest.prefix(40).firstIndex(of: " ") else { return String(rest) }
-    return String(rest[rest.index(after: space)...])
-  }
-
-  // MARK: - The way into the app
-
-  /// Opens the note in the app.
-  static func link(to id: UUID) -> URL? { URL(string: "enviouswispr://note/\(id.uuidString)") }
-
-  static func id(in link: URL) -> UUID? {
-    guard link.scheme == "enviouswispr", link.host() == "note" else { return nil }
-    return UUID(uuidString: link.lastPathComponent)
   }
 }

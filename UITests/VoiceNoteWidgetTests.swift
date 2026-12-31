@@ -8,20 +8,17 @@ import XCTest
 @MainActor final class VoiceNoteWidgetTests: XCTestCase {
   private let app = XCUIApplication()
   private let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-  /// iOS shows these to a test as part of the Home Screen.
-  private var record: XCUIElement { home.buttons["Record a voice note"].firstMatch }
-  private var stop: XCUIElement { home.buttons["Finish the note"].firstMatch }
-
-  /// iOS lays its own banner over the upper widget for a moment.
-  private var lowerStop: XCUIElement? {
-    home.buttons.matching(identifier: "Finish the note").allElementsBoundByIndex
-      .max { $0.frame.minY < $1.frame.minY }
-  }
+  /// Where each of the two lies on the Home Screen.
+  private var wide = CGRect.zero
+  private var small = CGRect.zero
 
   override func setUp() async throws { continueAfterFailure = false }
 
-  func testANoteFromTheHomeScreen() {
-    let said = "Um, call the landlord about the boiler. It gets fixed on Friday morning."
+  func testNotesOnTheHomeScreen() {
+    let said =
+      "Um, call the landlord about the boiler. It gets fixed on Friday morning. "
+      + "Also ask him about the parking spot, and send him the insurance paper before the tenth. "
+      + "Then book the back room for the birthday, for eight people, and bring our own cake."
     let note = "Call the landlord about the boiler. It gets fixed on Friday morning."
     // The first one is for the microphone's permission.
     app.launchArguments = [
@@ -36,50 +33,132 @@ import XCTest
     XCUIDevice.shared.press(.home)
     place(small: false)
     place(small: true)
-    take("1 at rest")
-    XCTAssertTrue(text("Hello there.").appears(within: 10), "the last note is there")
+    let panels = home.buttons.matching(identifier: record).allElementsBoundByIndex.map(\.frame)
+    let upright = panels.first { $0.height > $0.width }
+    let flat = panels.first { $0.height < $0.width }
+    guard let upright, let flat else { return XCTFail("both are there") }
+    wide = upright
+    wide.size.width = home.frame.width - 2 * upright.minX
+    small = flat
+    small.size.height = flat.width
+    take("1 one note")
+    XCTAssertTrue(shows("Hello there.", in: wide))
+    XCTAssertTrue(shows("Hello there.", in: small))
+    tapAllOver(wide, "one note")
+    tapAllOver(small, "one note")
 
     // The app is closed. A double tap starts one recording, and does not end it.
-    record.doubleTap()
-    XCTAssertTrue(stop.appears(within: 30))
+    button(record, in: small)?.doubleTap()
+    XCTAssertTrue(shows(stop, in: wide, within: 30))
     XCTAssertEqual(app.state, .runningBackground, "nothing but the Home Screen is on screen")
     // The words come while the person talks.
-    XCTAssertTrue(text("Um, call the landlord").appears(within: 15))
+    XCTAssertTrue(shows("Um, call the landlord", in: wide))
     take("2 talking")
-    XCTAssertTrue(text("boiler. It gets fixed on Friday morning.").appears(within: 20))
-    take("3 more words")
-    // iOS can lose a tap while it draws the widget again. A person would tap once more.
-    for _ in 0..<3 where stop.exists {
-      lowerStop?.tap()
-      if stop.waitForNonExistence(timeout: 5) { break }
-    }
+    // What scrolled away can be looked at, and stays there while more is said.
+    XCTAssertTrue(shows("Earlier words", in: wide, within: 30))
+    XCTAssertFalse(shows("Um, call", in: wide, within: 0))
+    tap("Earlier words", in: wide, until: "Um, call")
+    take("3 looking back")
+    tapAllOver(wide, "talking", to: 0.7)
+    XCTAssertTrue(shows("our own cake", in: small, within: 30))
+    XCTAssertTrue(shows("Um, call", in: wide), "still looking back")
+    take("4 still looking back")
+    tap(stop, in: small, until: "Copy")
+    take("5 saved")
     XCTAssertEqual(app.state, .runningBackground, "still nothing but the Home Screen")
-    // On both, and the one that was tapped is the last to know.
-    XCTAssertTrue(
-      home.staticTexts.matching(identifier: "Saved").element(boundBy: 1).appears(within: 20))
-    take("4 saved")
-    XCTAssertTrue(text(note).exists, "tidied")
-    XCTAssertFalse(text(said).exists)
+    XCTAssertTrue(shows(note, in: wide), "tidied")
 
     // By itself, without the app.
-    XCTAssertTrue(home.staticTexts["Saved"].firstMatch.waitForNonExistence(timeout: 30))
-    take("5 at rest again")
+    XCTAssertTrue(shows("Hello there.", in: wide, within: 30), "both notes")
+    take("6 two notes")
 
-    // The note opens in the app, and leaves the widget when it is deleted there.
-    text(note).tap()
+    // Read and copied right there.
+    tap(note, in: wide, until: "Page down")
+    take("7 open")
+    tap("Page down", in: wide, until: "Page up")
+    take("8 next page")
+    tap("Copy", in: wide, until: "Copied")
+    take("9 copied")
+    tapAllOver(wide, "open")
+    // The last taps may have closed it.
+    if button("Back to your notes", in: wide) != nil {
+      tap("Back to your notes", in: wide, until: "Hello there.")
+    }
+
+    // A note that is deleted in the app leaves the widget.
+    app.activate()
+    let row = app.dictation(reading: note)
+    XCTAssertTrue(row.appears(within: 15))
+    row.tap()
     XCTAssertTrue(app.navigationBars["Dictation"].appears(within: 15))
-    XCTAssertEqual(app.staticTexts["words"].label, note)
     app.buttons["Delete"].firstMatch.tap()
     app.sheets.buttons["Delete"].firstMatch.tap()
     XCTAssertTrue(app.dictation(reading: "Hello there.").appears(within: 10))
     XCUIDevice.shared.press(.home)
-    XCTAssertTrue(text(note).waitForNonExistence(timeout: 15))
-    take("6 nothing left")
+    XCTAssertTrue(
+      wait(within: 15) { button(note, in: wide) == nil && button(note, in: small) == nil })
+    XCTAssertTrue(shows("Hello there.", in: small))
+    take("10 one left")
   }
 
-  /// Words on the Home Screen, however many come after them.
-  private func text(_ words: String) -> XCUIElement {
-    home.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+  private let record = "Record a voice note"
+  private let stop = "Finish the note"
+
+  /// A person who tries to scroll or misses a button stays on the Home Screen.
+  private func tapAllOver(_ widget: CGRect, _ when: String, to right: Double = 1) {
+    let isWide = widget.width > 1.5 * widget.height
+    // Beside the record button.
+    let across = isWide ? [0.32, 0.55, 0.83, 0.97] : [0.04, 0.3, 0.6, 0.96]
+    for y in isWide ? [0.05, 0.34, 0.67, 0.95] : [0.36, 0.7, 0.95] {
+      for x in across where x < right {
+        point(x, y, in: widget).tap()
+        XCTAssertNotEqual(app.state, .runningForeground, "\(when): \(x), \(y)")
+      }
+    }
+    point(0.6, 0.9, in: widget).press(forDuration: 0.02, thenDragTo: point(0.6, 0.4, in: widget))
+    XCTAssertNotEqual(app.state, .runningForeground, "\(when): scrolling")
+  }
+
+  private func point(_ x: Double, _ y: Double, in widget: CGRect) -> XCUICoordinate {
+    home.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(dx: widget.minX + x * widget.width, dy: widget.minY + y * widget.height))
+  }
+
+  /// iOS can lose a tap while it draws the widget again. A person would tap once more.
+  private func tap(_ label: String, in widget: CGRect, until next: String) {
+    for _ in 0..<4 {
+      button(label, in: widget)?.tap()
+      if shows(next, in: widget, within: 5) { return }
+    }
+    XCTFail("\(label) does not lead to \(next)")
+  }
+
+  /// iOS shows the widgets to a test as part of the Home Screen, and both have the same buttons.
+  private func button(_ label: String, in widget: CGRect) -> XCUIElement? {
+    first(home.buttons, label, in: widget)
+  }
+
+  private func first(_ query: XCUIElementQuery, _ label: String, in widget: CGRect) -> XCUIElement?
+  {
+    let found = query.matching(NSPredicate(format: "label CONTAINS %@", label))
+    return found.allElementsBoundByIndex.first {
+      widget.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
+    }
+  }
+
+  private func shows(_ label: String, in widget: CGRect, within seconds: TimeInterval = 15) -> Bool
+  {
+    // Words that are no button too.
+    wait(within: seconds) { first(home.descendants(matching: .any), label, in: widget) != nil }
+  }
+
+  private func wait(within seconds: TimeInterval, until isSo: () -> Bool) -> Bool {
+    let end = Date.now + seconds
+    while !isSo() {
+      guard Date.now < end else { return false }
+      RunLoop.current.run(until: .now + 0.3)
+    }
+    return true
   }
 
   /// Puts the widget there as a person does.
@@ -91,7 +170,13 @@ import XCTest
     let search = home.searchFields.firstMatch
     tap(search)
     search.typeText("EnviousWispr")
-    tap(home.cells.containing(NSPredicate(format: "label CONTAINS 'EnviousWispr'")))
+    let found = home.cells.containing(NSPredicate(format: "label CONTAINS 'EnviousWispr'"))
+    // iOS may not have read the widgets of a new app yet. Then the same search finds them later.
+    for _ in 0..<3 where !found.firstMatch.appears(within: 5) {
+      search.buttons.firstMatch.tap()
+      search.typeText("EnviousWispr")
+    }
+    tap(found)
     let add = home.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'"))
     XCTAssertTrue(add.firstMatch.appears(within: 15))
     take(small ? "0 gallery small" : "0 gallery")
@@ -103,7 +188,7 @@ import XCTest
     // Ends the editing on every iPhone. Not all have a button for it on screen.
     XCTAssertTrue(add.firstMatch.waitForNonExistence(timeout: 10))
     XCUIDevice.shared.press(.home)
-    XCTAssertTrue(record.appears(within: 15))
+    XCTAssertTrue(home.buttons[record].firstMatch.appears(within: 15))
   }
 
   private func tap(_ found: XCUIElementQuery) { tap(found.firstMatch) }
@@ -114,6 +199,8 @@ import XCTest
   }
 
   private func take(_ name: String) {
+    // iOS blends the old look into the new one.
+    _ = wait(within: 0.7) { false }
     let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     picture.name = name
     picture.lifetime = .keepAlways

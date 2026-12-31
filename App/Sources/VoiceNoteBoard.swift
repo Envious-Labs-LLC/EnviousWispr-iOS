@@ -16,12 +16,7 @@ import WidgetKit
   @ObservationIgnored private let file = preparedFile()
 
   /// A note is in the making.
-  var isBusy: Bool {
-    switch shown.stage {
-    case .starting, .listening, .writing: true
-    case .ready, .saved, .failed, .unsaved: false
-    }
-  }
+  var isBusy: Bool { shown.stage.isBusy }
 
   /// Whether anybody would see the live words. True when iOS does not say.
   nonisolated static func isOnHomeScreen() async -> Bool {
@@ -34,14 +29,14 @@ import WidgetKit
     if case .saved = shown.stage {} else { show(.ready) }
     // A note that is deleted or written again in the app changes on the widget too.
     Task { [weak self] in
-      for await _ in Observations({ past.all }) { await self?.compareWithHistory() }
+      for await _ in Observations({ past.timesRead }) { await self?.compareWithHistory() }
     }
   }
 
   func show(_ stage: VoiceNote.Stage) {
     following?.cancel()
     following = nil
-    write(VoiceNote(note: shown.note, stage: stage))
+    write(VoiceNote(notes: shown.notes, stage: stage))
   }
 
   /// Shows the words and the voice as they come, once a second. iOS drops a tap on Stop when it
@@ -50,8 +45,7 @@ import WidgetKit
     since: Date, isEnding: Bool, _ now: @escaping @MainActor () -> (words: String, level: Float)
   ) {
     if case .listening = shown.stage {} else { voice = [] }
-    let words = VoiceNote.end(of: now().words)
-    show(.listening(since: since, isEnding: isEnding, words: words, voice: voice))
+    show(.listening(since: since, isEnding: isEnding, words: now().words, voice: voice))
     following = Task { [weak self] in
       guard await Self.isOnHomeScreen() else { return }
       var quietSeconds = 0
@@ -61,7 +55,7 @@ import WidgetKit
           self?.hear(now().level)
         }
         guard let self else { return }
-        let words = VoiceNote.end(of: now().words)
+        let words = now().words
         // People stop talking, and then reach for Stop. The widget holds still for that long, and
         // the bars lie down later.
         quietSeconds = voice.suffix(10).allSatisfy { $0 < 0.1 } ? quietSeconds + 1 : 0
@@ -72,7 +66,7 @@ import WidgetKit
         }
         write(
           VoiceNote(
-            note: shown.note,
+            notes: shown.notes,
             stage: .listening(since: since, isEnding: isEnding, words: words, voice: voice)))
       }
     }
@@ -83,26 +77,32 @@ import WidgetKit
     voice = (voice + [(level * 20).rounded() / 20]).suffix(VoiceNote.bars)
   }
 
-  /// Shows the finished note as the history has it. Says so when the history could not keep it.
+  /// Puts the finished note on top as the history has it. Says so when that could not keep it.
   func save(_ id: UUID?) async {
     guard let id, case .words(let words) = await find(id) else {
       return show(.unsaved(.now))
     }
-    let note = VoiceNote.Note(id: id, text: VoiceNote.beginning(of: words), madeAt: .now)
-    write(VoiceNote(note: note, stage: .saved(.now)))
+    let now = Date.now
+    let note = VoiceNote.Note(id: id, text: words, madeAt: now)
+    let others = shown.notes.filter { $0.id != id }
+    write(
+      VoiceNote(notes: Array(([note] + others).prefix(VoiceNote.kept)), stage: .saved(now)))
   }
 
   private func compareWithHistory() async {
-    guard let note = shown.note else { return }
-    let found = await find(note.id)
-    guard shown.note == note else { return }
+    var found: [UUID: Finding] = [:]
+    for note in shown.notes { found[note.id] = await find(note.id) }
+    // One that was saved meanwhile stays as it is.
     var next = shown
-    switch found {
-    case .words(let words): next.note?.text = VoiceNote.beginning(of: words)
-    case .gone:
-      next.note = nil
-      if case .saved = next.stage { next.stage = .ready }
-    case .unknown: return
+    next.notes = shown.notes.compactMap { note in
+      switch found[note.id] {
+      case .words(let words): VoiceNote.Note(id: note.id, text: words, madeAt: note.madeAt)
+      case .gone: nil
+      case .unknown, nil: note
+      }
+    }
+    if case .saved = next.stage, next.notes.first?.id != shown.notes.first?.id {
+      next.stage = .ready
     }
     write(next)
   }
@@ -147,13 +147,12 @@ import WidgetKit
 
   /// In a folder that iOS is asked to leave out of backups. The history has the note as well.
   private static func preparedFile() -> URL? {
-    guard let file = VoiceNote.file else { return nil }
-    var folder = file.deletingLastPathComponent()
+    guard var folder = VoiceNote.folder else { return nil }
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try? folder.setResourceValues(values)
-    return file
+    return VoiceNote.file
   }
 }
 

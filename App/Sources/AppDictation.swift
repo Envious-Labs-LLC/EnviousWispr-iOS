@@ -374,7 +374,7 @@ import UniformTypeIdentifiers
       keepRunning()
       indicator.show(.writing(limit: limit), alert: alert)
       if !before.phase.isWriting {
-        board.show(.writing(.now, words: VoiceNote.end(of: session.liveWords)))
+        board.show(.writing(.now, words: session.liveWords))
       }
     case .failed(let problem):
       // What can still be saved is worth showing when the person comes back.

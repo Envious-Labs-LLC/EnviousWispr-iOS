@@ -140,7 +140,7 @@ extension AnywhereView.Way {
     case .widget:
       [
         "Hold an empty spot on your Home Screen", "Tap Edit, then Add Widget",
-        "Pick EnviousWispr, then Add Widget", "Now tap the microphone",
+        "Pick EnviousWispr, then Add Widget", "Now tap Record",
       ]
     }
   }
@@ -384,18 +384,31 @@ private struct PhoneDrawing: View {
   }
 
   private var widget: some View {
-    HStack(spacing: 18) {
-      Lips(mood: .still) { 0 }.frame(width: 62)
-      Image(systemName: "mic.fill")
-        .font(.system(size: 17, weight: .semibold))
-        .foregroundStyle(Self.glass)
-        .frame(width: 40, height: 40)
-        .background(.white, in: .circle)
-        .padding(5)
-        .overlay(Circle().strokeBorder(Self.lit, lineWidth: 2.5))
+    HStack(spacing: 0) {
+      VStack(spacing: 7) {
+        Lips(mood: .still) { 0 }.frame(width: 38)
+        Text("Record").font(.caption2.weight(.semibold))
+      }
+      .frame(width: 64)
+      .frame(maxHeight: .infinity)
+      .background(.white.opacity(0.12))
+      .overlay {
+        UnevenRoundedRectangle(
+          topLeadingRadius: 18, bottomLeadingRadius: 18, style: .continuous
+        )
+        .strokeBorder(Self.lit, lineWidth: 2.5)
+      }
+      // The notes made before.
+      VStack(alignment: .leading, spacing: 17) {
+        ForEach([66, 84, 52], id: \.self) { width in
+          Capsule().fill(.white.opacity(0.22)).frame(width: width, height: 7)
+        }
+      }
+      .padding(.horizontal, 12)
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(.black, in: .rect(cornerRadius: 18, style: .continuous))
+    .background(.black)
+    .clipShape(.rect(cornerRadius: 18, style: .continuous))
   }
 
   private var swipe: some View {

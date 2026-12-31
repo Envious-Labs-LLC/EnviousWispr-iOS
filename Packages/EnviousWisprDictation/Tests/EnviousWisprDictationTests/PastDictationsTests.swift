@@ -223,6 +223,23 @@ import Testing
     #expect(await self.past().all?.count == 2)
   }
 
+  /// The widget looks at the files each time these have been read.
+  @Test func theFileOfADeletedOneIsGoneWhenTheyHaveBeenReadAgain() async throws {
+    try dictated("One.", "One.")
+    let past = await past()
+    let one = try #require(past.all?.first)
+    let before = past.timesRead
+    let store = store
+    let looks = Task { @MainActor in
+      for await times in Observations({ past.timesRead }) where times > before {
+        return try store.record(id: one.id) == nil
+      }
+      return false
+    }
+    #expect(await past.delete([one.id]))
+    #expect(try await looks.value)
+  }
+
   @Test func wordsThatWaitInTheKeyboardAreLeftToIt() async throws {
     let claim = try store.begin(owner: DictationOwner(kind: .keyboard), language: "en_US")
     try store.finishCapture(claim: claim)

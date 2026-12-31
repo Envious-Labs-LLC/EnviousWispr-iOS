@@ -2,239 +2,153 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-/// At rest the lips and the last note. From the first tap a page of words that fills up while the
-/// person talks, and ends as the finished note.
+/// The lips record. Beside them lie the last notes, the words as they come, or one open note.
+///
+/// Every spot is a button, because iOS opens the app for a tap beside one.
 struct VoiceNoteView: View {
   let entry: VoiceNoteEntry
 
   @Environment(\.widgetFamily) private var family
-  private var isWide: Bool { family != .systemSmall }
 
   var body: some View {
-    stage
-      .foregroundStyle(.white)
-      .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-      .environment(\.isWide, isWide)
-      .widgetURL(link)
-  }
-
-  /// For a tap that is on no button. Without a note on show the app opens as it is.
-  private var link: URL? {
-    guard let note = entry.shown.note else { return nil }
-    switch entry.shown.stage {
-    case .ready: return isWide ? VoiceNote.link(to: note.id) : nil
-    case .saved: return VoiceNote.link(to: note.id)
-    case .starting, .listening, .writing, .failed, .unsaved: return nil
+    let isWide = family != .systemSmall
+    GeometryReader { place in
+      if isWide {
+        HStack(spacing: 0) {
+          RecordPanel(stage: entry.shown.stage)
+            .frame(width: (place.size.width * 0.29).rounded())
+          pane
+        }
+      } else {
+        VStack(spacing: 0) {
+          RecordPanel(stage: entry.shown.stage)
+            .frame(height: (place.size.height * 0.32).rounded())
+          pane
+        }
+      }
     }
+    .foregroundStyle(.white)
+    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    .environment(\.isWide, isWide)
   }
 
-  @ViewBuilder private var stage: some View {
-    switch entry.shown.stage {
-    case .ready:
-      if isWide { LastNote(note: entry.shown.note, now: entry.date) } else { Invitation() }
-    case .starting:
-      Page {
-        HeaderLips(pose: .atRest)
-        Kicker(word: "Starting")
-      }
-    case .listening(let since, let isEnding, let words, let voice):
-      Page(isLive: true) {
-        Clock(since: since, isEnding: isEnding)
-        let bars = isWide ? VoiceNote.bars : VoiceNote.bars / 2
-        // Fewer on a small iPhone, clear of the button.
-        ViewThatFits(in: .horizontal) {
-          Voice(levels: voice, bars: bars)
-          Voice(levels: voice, bars: bars * 3 / 4)
-        }
-        .layoutPriority(1)
-        if isWide {
-          Spacer(minLength: 0)
-          Kicker(word: "Listening")
-        }
-      } content: {
-        if words.isEmpty {
-          Text("Listening").said().quiet(0.62)
-        } else {
-          NewestWords(words: words)
-        }
-      } button: {
-        DiscButton(intent: FinishVoiceNoteIntent(), symbol: .stop)
-      }
-    case .writing(_, let words):
-      Page(isLive: true) {
-        HeaderLips(pose: .atRest)
-        Kicker(word: "Writing")
-      } content: {
-        if !words.isEmpty { NewestWords(words: words).quiet(0.5) }
-      }
-    case .saved:
-      Page {
-        HeaderLips(pose: .grin)
-        Saved()
-      } content: {
-        FinishedNote(text: entry.shown.note?.text ?? "")
-      } button: {
-        DiscButton(intent: RecordVoiceNoteIntent(), symbol: .record)
-      }
-    case .failed(_, let message, let canRetry):
-      Page {
-        HeaderLips(pose: .shut)
-        Kicker(word: "No text")
-      } content: {
-        Text(message).said().minimumScaleFactor(0.65)
-      } button: {
-        DiscButton(intent: RecordVoiceNoteIntent(), symbol: canRetry ? .retry : .record)
-      }
-    case .unsaved:
-      Page {
-        HeaderLips(pose: .shut)
-        Kicker(word: "Unsaved")
-      } content: {
-        Text("Your note is copied. Paste it somewhere to keep it.").said().minimumScaleFactor(0.65)
-      } button: {
-        DiscButton(intent: RecordVoiceNoteIntent(), symbol: .record)
-      }
+  /// One follows the other at once. In a fade the words of both would lie on top of each other.
+  @ViewBuilder private var pane: some View {
+    switch entry.pane {
+    case .notes: NoteList(entry: entry).transition(.identity)
+    case .note(let note, let page):
+      OpenNote(note: note, page: page, copied: entry.copied(note)).transition(.identity)
+    case .words(let words, let firstLine):
+      LiveWords(words: words, firstLine: firstLine, stage: entry.shown.stage)
+        .transition(.identity)
+    case .message(let message): Message(text: message).transition(.identity)
     }
   }
 }
 
 extension EnvironmentValues {
-  /// The medium size, with room for more on a line.
+  /// The medium size, with the record button at the side. In the small one it is on top.
   @Entry fileprivate var isWide = true
 }
 
-// MARK: - At rest
+/// The distance between words and the edge.
+private let edge: CGFloat = 14
 
-private struct LastNote: View {
-  let note: VoiceNote.Note?
-  let now: Date
+// MARK: - The record button
+
+/// One large button from the first tap to the last, so that nobody has to aim.
+private struct RecordPanel: View {
+  let stage: VoiceNote.Stage
 
   var body: some View {
-    HStack(spacing: 0) {
-      RestingLips()
-        .padding(.horizontal, 17)
-        .frame(maxWidth: .infinity)
-      VStack(alignment: .leading, spacing: 0) {
-        Group {
-          if let note {
-            Text(note.text).privacySensitive()
-          } else {
-            Text("Tap and talk. Your note comes out tidy.").minimumScaleFactor(0.7)
-          }
+    Group {
+      switch stage {
+      case .ready: record(Face(word: "Record"))
+      case .starting: waiting(Face(word: "Starting"))
+      case .listening(let since, let isEnding, _, let voice):
+        Zone(intent: FinishVoiceNoteIntent()) {
+          Recording(since: since, isEnding: isEnding, voice: voice)
         }
-        .letters(17, .semibold)
-        .lineLimit(3)
-        .padding(.top, 20)
-        .padding(.trailing, 16)
-        Spacer(minLength: 0)
-        HStack(spacing: 0) {
-          if let note {
-            Text(NoteAge.text(of: note.madeAt, at: now))
-              .letters(13)
-              .quiet(0.64)
-              .lineLimit(1)
-              .minimumScaleFactor(0.8)
-          }
-          Spacer(minLength: 0)
-          Button(intent: RecordVoiceNoteIntent()) {
-            Disc(symbol: .record, size: 38)
-              .padding(EdgeInsets(top: 8, leading: 14, bottom: 14, trailing: 14))
-              .contentShape(.rect)
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(DiscSymbol.record.name)
-        }
+        .accessibilityLabel("Finish the note")
+      case .writing: waiting(Face(word: "Writing"))
+      case .saved:
+        record(Face(pose: .grin, word: "Saved", tint: Color(Palette.colour(0x5EE6A8))))
+      case .failed(_, _, canRetry: true):
+        Zone(intent: RecordVoiceNoteIntent()) { Face(pose: .shut, word: "Try again") }
+      case .failed, .unsaved: record(Face(pose: .shut, word: "Record"))
       }
-      .padding(.leading, 6)
-      .frame(maxWidth: .infinity, alignment: .leading)
     }
+    .background(.white.opacity(0.08))
+  }
+
+  private func record(_ face: Face) -> some View {
+    Zone(intent: RecordVoiceNoteIntent()) { face }.accessibilityLabel("Record a voice note")
+  }
+
+  private func waiting(_ face: Face) -> some View {
+    Zone(intent: StayIntent()) { face }.accessibilityRemoveTraits(.isButton)
   }
 }
 
-private struct Invitation: View {
-  var body: some View {
-    VStack(spacing: 0) {
-      RestingLips()
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-      // The words belong to the button, so they take the tap too.
-      Button(intent: RecordVoiceNoteIntent()) {
-        HStack(spacing: 6) {
-          Text("Voice note")
-            .letters(15, .semibold)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          Disc(symbol: .record, size: 38)
-        }
-        .padding(EdgeInsets(top: 8, leading: 18, bottom: 14, trailing: 14))
-        .contentShape(.rect)
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(DiscSymbol.record.name)
-    }
-  }
-}
-
-/// As large as the place allows.
-private struct RestingLips: View {
-  var body: some View {
-    GeometryReader { place in
-      let shape = LipsShape.size
-      let height = min(place.size.height, place.size.width * shape.height / shape.width)
-      StillLips(height: height)
-        .frame(width: place.size.width, height: place.size.height)
-    }
-    .widgetAccentable()
-    // Says that the tap has arrived, while the app wakes up.
-    .invalidatableContent()
-    .accessibilityHidden(true)
-  }
-}
-
-// MARK: - The page
-
-/// A line that says what goes on, over the words.
-private struct Page<Header: View, Content: View, Action: View>: View {
-  var isLive = false
-  @ViewBuilder let header: Header
-  @ViewBuilder let content: Content
-  @ViewBuilder let button: Action
+/// The lips, and a word under or beside them.
+private struct Face: View {
+  var pose = StillLips.Pose.atRest
+  let word: LocalizedStringKey
+  var tint = Color.white
 
   @Environment(\.isWide) private var isWide
 
-  init(
-    isLive: Bool = false, @ViewBuilder header: () -> Header,
-    @ViewBuilder content: () -> Content = { EmptyView() },
-    @ViewBuilder button: () -> Action = { EmptyView() }
-  ) {
-    self.isLive = isLive
-    self.header = header()
-    self.content = content()
-    self.button = button()
+  var body: some View {
+    let shape = LipsShape.size
+    let layout =
+      isWide ? AnyLayout(VStackLayout(spacing: 9)) : AnyLayout(HStackLayout(spacing: 10))
+    layout {
+      StillLips(pose: pose, height: (isWide ? 57 : 40) * shape.height / shape.width)
+        .widgetAccentable()
+        .accessibilityHidden(true)
+      Text(word)
+        .letters(isWide ? 13 : 15, .semibold)
+        .foregroundStyle(tint)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+    // Says that the tap has arrived, while the app wakes up.
+    .invalidatableContent()
+    .padding(.horizontal, isWide ? 8 : edge)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isWide ? .center : .leading)
   }
+}
+
+private struct Recording: View {
+  let since: Date
+  let isEnding: Bool
+  let voice: [Float]
+
+  @Environment(\.isWide) private var isWide
 
   var body: some View {
-    let edge: CGFloat = isWide ? 16 : 14
-    VStack(spacing: 0) {
-      HStack(spacing: isWide ? 14 : 7) { header }
+    let clock = Clock(since: since, isEnding: isEnding)
+    Group {
+      if isWide {
+        VStack(spacing: 11) {
+          clock
+          Voice(levels: voice, bars: VoiceNote.bars)
+          StopDisc(size: 34)
+        }
+      } else {
+        HStack(spacing: 0) {
+          clock
+          Spacer(minLength: 4)
+          Voice(levels: voice, bars: VoiceNote.bars * 3 / 4)
+          Spacer(minLength: 4)
+          StopDisc(size: 30)
+        }
         // One line has no room for larger words.
         .dynamicTypeSize(...DynamicTypeSize.large)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, edge)
-        // Clear of the button, where there is one.
-        .padding(.trailing, Action.self == EmptyView.self ? edge : isWide ? 50 : 42)
-        .frame(height: 40)
-      Rectangle().fill(.white.opacity(0.17)).frame(height: 0.5)
-      // Takes the whole place, also when nothing is in it.
-      Color.clear
-        .overlay(alignment: .topLeading) { content }
-        .padding(EdgeInsets(top: 9, leading: edge, bottom: 12, trailing: edge))
+        .padding(.horizontal, edge)
+      }
     }
-    .overlay(alignment: .topTrailing) { button }
-    .overlay(alignment: .bottom) {
-      if isLive { Glow() }
-    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }
 
@@ -242,6 +156,8 @@ private struct Page<Header: View, Content: View, Action: View>: View {
 private struct Clock: View {
   let since: Date
   let isEnding: Bool
+
+  @Environment(\.isWide) private var isWide
 
   var body: some View {
     Text(
@@ -252,8 +168,9 @@ private struct Clock: View {
     .foregroundStyle(isEnding ? Color(Palette.problem) : .white)
     .lineLimit(1)
     .minimumScaleFactor(0.7)
+    .multilineTextAlignment(isWide ? .center : .leading)
     // iOS gives a running clock all the width there is.
-    .frame(width: 36, alignment: .leading)
+    .frame(width: isWide ? 60 : 36, alignment: isWide ? .center : .leading)
   }
 }
 
@@ -289,156 +206,7 @@ private struct Voice: View {
   }
 }
 
-private struct HeaderLips: View {
-  let pose: StillLips.Pose
-
-  @Environment(\.isWide) private var isWide
-
-  var body: some View {
-    let shape = LipsShape.size
-    StillLips(pose: pose, height: (isWide ? 40 : 34) * shape.height / shape.width)
-      .widgetAccentable()
-      .accessibilityHidden(true)
-  }
-}
-
-/// A small word that names what goes on.
-private struct Kicker: View {
-  let word: LocalizedStringKey
-
-  var body: some View {
-    Text(word)
-      .letters(11, .semibold)
-      .textCase(.uppercase)
-      .tracking(0.6)
-      .quiet(0.58)
-      .lineLimit(1)
-      .minimumScaleFactor(0.8)
-  }
-}
-
-private struct Saved: View {
-  var body: some View {
-    HStack(spacing: 5) {
-      Image(systemName: "checkmark").imageScale(.small).accessibilityHidden(true)
-      Text("Saved").lineLimit(1).minimumScaleFactor(0.7)
-    }
-    .letters(13, .semibold)
-    .foregroundStyle(Color(Palette.colour(0x5EE6A8)))
-  }
-}
-
-/// The last lines of what was said. The oldest fade away at the top.
-private struct NewestWords: View {
-  let words: String
-
-  var body: some View {
-    Fitting(end: .bottom) {
-      Text(words).said().fixedSize(horizontal: false, vertical: true)
-    }
-    .privacySensitive()
-  }
-}
-
-/// From its first line, in paragraphs, as far as there is room.
-private struct FinishedNote: View {
-  let text: String
-
-  var body: some View {
-    let paragraphs = text.split(separator: "\n").map(String.init)
-    Fitting(end: .top) {
-      VStack(alignment: .leading, spacing: 8) {
-        ForEach(paragraphs.indices, id: \.self) { index in
-          Text(paragraphs[index]).said().fixedSize(horizontal: false, vertical: true)
-        }
-      }
-    }
-    .privacySensitive()
-  }
-}
-
-/// Shows all of it, or as much as there is room for from `end`, fading out on the other side.
-private struct Fitting<Content: View>: View {
-  @Environment(\.widgetRenderingMode) private var mode
-  let end: VerticalEdge
-  @ViewBuilder let content: Content
-
-  var body: some View {
-    let isFromTop = end == .top
-    // With clear icons only the line that is cut in half fades: a faint whole one would be lost.
-    let fade = mode == .fullColor ? 0.35 : 0.15
-    ViewThatFits(in: .vertical) {
-      content
-      content
-        .frame(
-          minHeight: 0, maxHeight: .infinity, alignment: isFromTop ? .topLeading : .bottomLeading
-        )
-        .clipped()
-        .mask {
-          LinearGradient(
-            stops: [.init(color: .clear, location: 0), .init(color: .black, location: fade)],
-            startPoint: isFromTop ? .bottom : .top, endPoint: isFromTop ? .top : .bottom)
-        }
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-}
-
-/// The light at the lower edge while a note is in the making.
-private struct Glow: View {
-  private static let colours: [UInt32] = [0xFF8C00, 0xFFD700, 0x00FA9A, 0x1E90FF]
-
-  var body: some View {
-    LinearGradient(
-      colors: [.clear] + Self.colours.map { Color(Palette.colour($0)) } + [.clear],
-      startPoint: .leading, endPoint: .trailing
-    )
-    .frame(height: 1.5)
-    .padding(.horizontal, 20)
-    .opacity(0.6)
-    .accessibilityHidden(true)
-  }
-}
-
-// MARK: - Buttons
-
-private enum DiscSymbol {
-  case record, stop, retry
-
-  var name: LocalizedStringKey {
-    switch self {
-    case .record: "Record a voice note"
-    case .stop: "Finish the note"
-    case .retry: "Try again"
-    }
-  }
-}
-
-/// At the end of a page's first line. It takes taps well beyond the disc: iOS can miss one while
-/// it draws the widget again, and a finger should not add to that.
-private struct DiscButton<Intent: AppIntent>: View {
-  let intent: Intent
-  let symbol: DiscSymbol
-
-  @Environment(\.isWide) private var isWide
-
-  var body: some View {
-    let size: CGFloat = isWide ? 28 : 26
-    Button(intent: intent) {
-      Disc(symbol: symbol, size: size)
-        .padding(.trailing, 12)
-        .padding(.leading, 14)
-        .padding(.top, (40 - size) / 2)
-        .padding(.bottom, 18)
-        .contentShape(.rect)
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel(symbol.name)
-  }
-}
-
-private struct Disc: View {
-  let symbol: DiscSymbol
+private struct StopDisc: View {
   let size: CGFloat
 
   @Environment(\.widgetRenderingMode) private var mode
@@ -450,19 +218,355 @@ private struct Disc: View {
       .fill(.white.opacity(isTinted ? 0.22 : 1))
       .frame(width: size, height: size)
       .overlay {
-        mark.foregroundStyle(isTinted ? Color.white : Color(Palette.colour(0x0C0A12)))
+        RoundedRectangle(cornerRadius: size * 0.09, style: .continuous)
+          .fill(isTinted ? Color.white : Color(Palette.colour(0x0C0A12)))
+          .frame(width: size * 0.34, height: size * 0.34)
       }
+      .accessibilityHidden(true)
+  }
+}
+
+// MARK: - The notes
+
+private struct NoteList: View {
+  let entry: VoiceNoteEntry
+
+  @Environment(\.isWide) private var isWide
+
+  var body: some View {
+    let notes = Array(entry.shown.notes.prefix(isWide ? 3 : 1))
+    if notes.isEmpty {
+      Zone(intent: RecordVoiceNoteIntent()) {
+        Text("Tap and talk. Your note comes out tidy.")
+          .letters(isWide ? 17 : 14, .semibold)
+          .lineLimit(4)
+          .minimumScaleFactor(0.7)
+          .padding(.horizontal, edge)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      }
+      // The record button beside it says the same.
+      .accessibilityHidden(true)
+    } else {
+      VStack(spacing: 0) {
+        ForEach(notes) { note in
+          HStack(spacing: 0) {
+            Zone(intent: ReadNoteIntent(note.id, isWide: isWide)) {
+              Summary(note: note, now: entry.date, listed: notes.count)
+            }
+            .accessibilityHint("Opens the note here")
+            // The small one has no room for it until the note is open.
+            if isWide { CopyButton(note: note, copied: entry.copied(note)).frame(width: 48) }
+          }
+          .overlay(alignment: .top) {
+            if note.id != notes.first?.id {
+              Rectangle()
+                .fill(.white.opacity(0.17))
+                .frame(height: 0.5)
+                .padding(.leading, edge)
+                .allowsHitTesting(false)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Its first words and its age, in as many lines as the others in the list leave it.
+private struct Summary: View {
+  let note: VoiceNote.Note
+  let now: Date
+  let listed: Int
+
+  @Environment(\.isWide) private var isWide
+
+  var body: some View {
+    let isOneOfMany = listed > 2
+    let words = isOneOfMany ? note.text.titleAndRest : (title: note.text.onOneLine, rest: "")
+    VStack(alignment: .leading, spacing: isOneOfMany ? 2 : 4) {
+      Text(words.title)
+        .letters(14, .semibold)
+        .lineLimit(isOneOfMany ? 1 : listed == 2 ? 2 : isWide ? 4 : 3)
+        .privacySensitive()
+      HStack(spacing: 7) {
+        Text(NoteAge.text(of: note.madeAt, at: now)).layoutPriority(1)
+        if !words.rest.isEmpty { Text(words.rest).privacySensitive() }
+      }
+      .letters(12)
+      .quiet(0.64)
+      .lineLimit(1)
+    }
+    .padding(.leading, edge)
+    .padding(.trailing, isWide ? 0 : edge)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+  }
+}
+
+extension String {
+  fileprivate var onOneLine: String {
+    split(whereSeparator: \.isWhitespace).joined(separator: " ")
   }
 
-  @ViewBuilder private var mark: some View {
-    switch symbol {
-    case .record:
-      Image(systemName: "mic.fill").font(.system(size: size * 0.45, weight: .medium))
-    case .retry:
-      Image(systemName: "arrow.clockwise").font(.system(size: size * 0.45, weight: .bold))
-    case .stop:
-      RoundedRectangle(cornerRadius: size * 0.09, style: .continuous)
-        .frame(width: size * 0.34, height: size * 0.34)
+  /// The first sentence, and what follows it. A long one takes all the room, so nothing follows.
+  fileprivate var titleAndRest: (title: String, rest: String) {
+    var end = endIndex
+    enumerateSubstrings(in: startIndex..., options: [.bySentences, .substringNotRequired]) {
+      _, sentence, _, stop in
+      end = sentence.upperBound
+      stop = true
+    }
+    let title = String(self[..<end]).onOneLine
+    guard title.count <= 60 else { return (onOneLine, "") }
+    return (title, String(self[end...]).onOneLine)
+  }
+}
+
+private struct OpenNote: View {
+  let note: VoiceNote.Note
+  let page: Int
+  let copied: NoteReading.Copied?
+
+  @Environment(\.isWide) private var isWide
+
+  var body: some View {
+    Sheet(text: note.text) { fit in
+      let pages = fit.lines.pages(of: fit.count)
+      let page = min(max(0, page), pages.count - 1)
+      let isLast = page == pages.count - 1
+      Zone(intent: turn(to: isLast ? 0 : page + 1)) { Page(lines: pages[page], fit: fit) }
+        .accessibilityLabel(note.text)
+        .accessibilityValue(pages.count > 1 ? "Page \(page + 1) of \(pages.count)" : "")
+        .accessibilityHint(pages.count > 1 ? "Turns the page" : "")
+      HStack(spacing: 0) {
+        Tool(
+          symbol: "chevron.left", name: "Back to your notes",
+          intent: ReadNoteIntent(nil, isWide: isWide))
+        Tool(
+          symbol: "chevron.up", name: "Page up", intent: turn(to: page - 1),
+          isIdle: page == 0)
+        Tool(
+          symbol: "chevron.down", name: "Page down", intent: turn(to: page + 1),
+          isIdle: isLast)
+        CopyButton(note: note, copied: copied)
+      }
+      .frame(height: fit.barHeight)
+    }
+  }
+
+  private func turn(to page: Int) -> ReadNoteIntent {
+    ReadNoteIntent(note.id, page: page, isWide: isWide)
+  }
+}
+
+private struct CopyButton: View {
+  let note: VoiceNote.Note
+  let copied: NoteReading.Copied?
+
+  @Environment(\.isWide) private var isWide
+
+  var body: some View {
+    let intent = CopyNoteIntent(note.id, isWide: isWide)
+    switch copied?.worked {
+    case nil: Tool(symbol: "doc.on.doc", name: "Copy", intent: intent)
+    case true?:
+      Tool(
+        symbol: "checkmark", name: "Copied", intent: intent,
+        tint: Color(Palette.colour(0x5EE6A8)))
+    case false?:
+      Tool(
+        symbol: "exclamationmark.triangle", name: "Not copied", intent: intent,
+        tint: Color(Palette.problem))
+    }
+  }
+}
+
+// MARK: - While a note is in the making
+
+/// The newest words, or those the person looks back at.
+private struct LiveWords: View {
+  let words: String
+  let firstLine: Int?
+  let stage: VoiceNote.Stage
+
+  @Environment(\.isWide) private var isWide
+
+  var body: some View {
+    Sheet(text: words) { fit in
+      let lines = fit.lines.all
+      let newest = max(0, lines.count - fit.count)
+      let first = min(max(0, firstLine ?? newest), newest)
+      let shown =
+        words.isEmpty
+        ? [String(localized: "Listening")] : Array(lines[first...].prefix(fit.count))
+      Zone(intent: StayIntent()) {
+        Page(lines: shown, fit: fit).quiet(words.isEmpty ? 0.62 : 1)
+      }
+      .accessibilityLabel(shown.joined(separator: " "))
+      .accessibilityRemoveTraits(.isButton)
+      HStack(spacing: 0) {
+        Zone(intent: StayIntent()) {
+          Text(status)
+            .letters(13)
+            .quiet(0.64)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.leading, edge)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .accessibilityHidden(true)
+        .frame(width: fit.width / 2)
+        Tool(
+          symbol: "chevron.up", name: "Earlier words",
+          intent: LookBackIntent(to: max(0, first - fit.count), isWide: isWide),
+          isIdle: first == 0)
+        Tool(
+          symbol: "chevron.down", name: "Newest words",
+          intent: LookBackIntent(to: nil, isWide: isWide), isIdle: first == newest
+        )
+        .overlay {
+          // There is more below.
+          if first < newest {
+            Circle()
+              .fill(Color(Palette.colour(0x5EE6A8)))
+              .frame(width: 6, height: 6)
+              .offset(x: 13, y: -9)
+              .allowsHitTesting(false)
+          }
+        }
+      }
+      .frame(height: fit.barHeight)
+    }
+  }
+
+  private var status: LocalizedStringKey {
+    if case .writing = stage { return "Tidying up" }
+    // The small one says so with its clock alone.
+    return isWide && !words.isEmpty ? "Listening" : ""
+  }
+}
+
+/// Why there is no note. A tap puts it away.
+private struct Message: View {
+  let text: String
+
+  @Environment(\.isWide) private var isWide
+
+  var body: some View {
+    Zone(intent: ReadNoteIntent(nil, isWide: isWide)) {
+      Text(text)
+        .letters(isWide ? 14 : 13)
+        .lineSpacing(3)
+        .minimumScaleFactor(0.65)
+        .padding(.horizontal, edge)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+    .accessibilityHint("Goes back to your notes")
+  }
+}
+
+// MARK: - A page of words
+
+/// How many lines fit over a row of buttons, and how high they stand.
+private struct Fit {
+  let lines: TextLines
+  let count: Int
+  let lineHeight: CGFloat
+  let top: CGFloat
+  let width: CGFloat
+  let barHeight: CGFloat
+}
+
+/// Words, and under them a row of buttons.
+private struct Sheet<Content: View>: View {
+  let text: String
+  @ViewBuilder let content: (Fit) -> Content
+
+  @Environment(\.isWide) private var isWide
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.legibilityWeight) private var boldness
+
+  var body: some View {
+    GeometryReader { place in
+      VStack(spacing: 0) { content(fit(in: place.size)) }
+    }
+  }
+
+  private func fit(in size: CGSize) -> Fit {
+    // With Bold Text in Settings the letters are wider.
+    let font = UIFont.systemFont(
+      ofSize: typeSize.grown(Page.letters(isWide)), weight: boldness == .bold ? .bold : .regular)
+    let barHeight = min(44, size.height * 0.4)
+    let top: CGFloat = isWide ? 10 : 7
+    let room = max(0, size.height - barHeight - top)
+    let count = max(1, Int(room / (font.lineHeight + 1.5)))
+    return Fit(
+      lines: TextLines(text, font: font, width: size.width - 2 * edge), count: count,
+      lineHeight: min(font.lineHeight + 3.5, room / CGFloat(count)), top: top, width: size.width,
+      barHeight: barHeight)
+  }
+}
+
+private struct Page: View {
+  let lines: [String]
+  let fit: Fit
+
+  @Environment(\.isWide) private var isWide
+
+  static func letters(_ isWide: Bool) -> CGFloat { isWide ? 14 : 13 }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      ForEach(lines.indices, id: \.self) { index in
+        Text(lines[index])
+          .letters(Self.letters(isWide))
+          .lineLimit(1)
+          // One that comes out wider than measured is not cut.
+          .minimumScaleFactor(0.8)
+          .frame(height: fit.lineHeight)
+          // At once, or lines of the old page would stand between those of the new one.
+          .contentTransition(.identity)
+          .transition(.identity)
+      }
+    }
+    .privacySensitive()
+    .padding(.top, fit.top)
+    .padding(.horizontal, edge)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+  }
+}
+
+// MARK: - Buttons
+
+/// A button that takes all the place it gets. One follows the other at once, so that both halves of
+/// the widget change together.
+private struct Zone<Intent: AppIntent, Content: View>: View {
+  let intent: Intent
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    Button(intent: intent) { content.contentShape(.rect) }.buttonStyle(.plain).transition(.identity)
+  }
+}
+
+private struct Tool<Intent: AppIntent>: View {
+  let symbol: String
+  let name: LocalizedStringKey
+  let intent: Intent
+  /// Nothing further that way. It still takes the tap, and does nothing.
+  var isIdle = false
+  var tint = Color.white
+
+  var body: some View {
+    let mark = Image(systemName: symbol)
+      .font(.system(size: 15, weight: .semibold))
+      .foregroundStyle(tint)
+      .opacity(isIdle ? 0.3 : 0.9)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    if isIdle {
+      Zone(intent: StayIntent()) { mark.accessibilityHidden(true) }.accessibilityHidden(true)
+    } else {
+      Zone(intent: intent) { mark }.accessibilityLabel(name)
     }
   }
 }
@@ -476,11 +580,19 @@ private struct Quiet: ViewModifier {
   let strength: Double
 
   func body(content: Content) -> some View {
-    content.opacity(mode == .fullColor ? strength : 0.85)
+    content.opacity(mode == .fullColor ? strength : max(strength, 0.85))
   }
 }
 
-/// A size of the design, which follows the person's text size.
+extension DynamicTypeSize {
+  /// A size of the design, as the text size in Settings has it.
+  fileprivate func grown(_ size: CGFloat) -> CGFloat {
+    // Not `ScaledMetric`: in a widget on an iPhone SE that stays at 1.
+    let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(self))
+    return UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: size, compatibleWith: traits)
+  }
+}
+
 private struct Letters: ViewModifier {
   @Environment(\.dynamicTypeSize) private var typeSize
   let size: CGFloat
@@ -488,20 +600,7 @@ private struct Letters: ViewModifier {
   let design: Font.Design
 
   func body(content: Content) -> some View {
-    // Not `ScaledMetric`: in a widget on an iPhone SE that stays at 1.
-    let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-    let scaled = UIFontMetrics(forTextStyle: .subheadline)
-      .scaledValue(for: size, compatibleWith: traits)
-    content.font(.system(size: scaled, weight: weight, design: design))
-  }
-}
-
-/// What is said, and what comes of it.
-private struct Said: ViewModifier {
-  @Environment(\.isWide) private var isWide
-
-  func body(content: Content) -> some View {
-    content.letters(isWide ? 14 : 13).lineSpacing(3)
+    content.font(.system(size: typeSize.grown(size), weight: weight, design: design))
   }
 }
 
@@ -511,8 +610,6 @@ extension View {
   ) -> some View {
     modifier(Letters(size: size, weight: weight, design: design))
   }
-
-  fileprivate func said() -> some View { modifier(Said()) }
 
   fileprivate func quiet(_ strength: Double) -> some View { modifier(Quiet(strength: strength)) }
 }

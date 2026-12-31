@@ -7,19 +7,12 @@ struct AppView: View {
   private let dictation = AppDictation.shared
   private let languages = LanguageList.app
   @AppStorage(FirstRun.key) private var firstRun = FirstRun.decided()
-  /// Asked for on the widget. It waits here until a first run is over.
-  @State private var wantedNote: UUID?
 
   var body: some View {
     let page = dictation.page
     Group {
-      if firstRun == .finished {
-        AppTabs(wantedNote: $wantedNote)
-      } else {
-        FirstRunView().dictationBar()
-      }
+      if firstRun == .finished { AppTabs() } else { FirstRunView().dictationBar() }
     }
-    .onOpenURL { wantedNote = VoiceNote.id(in: $0) }
     .announcing(dictation.outcome)
     .onChange(of: page == .closed) { _, isClosed in
       // The keyboard would cover the bar.

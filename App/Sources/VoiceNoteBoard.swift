@@ -145,7 +145,7 @@ import WidgetKit
     }
   }
 
-  /// In a folder that is in no backup, like the history.
+  /// In a folder that iOS is asked to leave out of backups. The history has the note as well.
   private static func preparedFile() -> URL? {
     guard let file = VoiceNote.file else { return nil }
     var folder = file.deletingLastPathComponent()

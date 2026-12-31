@@ -162,34 +162,4 @@ private final class FakeLive: LiveTranscribing {
     #expect(await eventually { session.phase == .idle })
     #expect(session.liveWords.isEmpty)
   }
-
-  #if os(macOS)
-    /// Apple's real engine, given the audio as a microphone gives it: piece by piece.
-    @Test(
-      .enabled("needs Apple's English speech files", AppleSpeechTests.isReady),
-      .timeLimit(.minutes(1)))
-    func appleHearsTheWordsBeforeTheRecordingEnds() async throws {
-      let audio = try spokenAudio("Please bring the blue folder to the meeting on Thursday.")
-      let (pieces, feed) = AsyncStream.makeStream(of: Data.self)
-      let heard = Mutex("")
-      let (found, find) = AsyncStream.makeStream(of: Void.self)
-      let listening = Task {
-        await AppleSpeech().listen(to: pieces, locale: Locale(identifier: "en_US")) { words in
-          heard.withLock { $0 = words.lowercased() }
-          if words.lowercased().contains("blue folder") { find.yield() }
-        }
-        find.finish()
-      }
-      let step = SpeechAudio.bytesPerSecond / 10
-      for start in stride(from: 0, to: audio.count, by: step) {
-        feed.yield(audio.subdata(in: start..<min(start + step, audio.count)))
-      }
-      // The recording has not ended here: the stream is still open.
-      var words = found.makeAsyncIterator()
-      #expect(await words.next() != nil)
-      feed.finish()
-      await listening.value
-      #expect(heard.withLock { $0 }.contains("blue folder"))
-    }
-  #endif
 }

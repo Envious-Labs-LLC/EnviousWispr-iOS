@@ -18,7 +18,7 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 - **Your words wait for you:** If you switch fields or apps while a recording finishes, the text waits behind an **Insert** button instead of landing in the wrong place. The history keeps what you dictated until you delete it, and a recording that could not become text can be tried again for seven days.
 - **Easy to read and hear:** The app follows your text size and is built for VoiceOver, and the keyboard asks VoiceOver to read out what it typed.
 - **Works without the keyboard too:** Start from the app, Control Center, or the Action button, and stop from the Dynamic Island or Lock Screen. The words go to the clipboard and wait in the keyboard.
-- **Voice notes on the Home Screen:** Put the widget there, tap it, and talk. Your words show up while you speak, and the tidy note stays on the widget and in the app's history.
+- **Voice notes on the Home Screen:** Put the widget there, tap it, and talk. Your words show up while you speak, and the tidy note is in the app's history. The wider widget keeps showing your last one.
 
 ## How it works
 

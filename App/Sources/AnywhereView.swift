@@ -10,7 +10,7 @@ struct AnywhereView: View {
   @State private var way = UIDevice.hasActionButton ? Way.actionButton : .controlCenter
   @State private var step = 0
   @State private var isPlaying = true
-  /// It has worked, and somebody still turned to the other way.
+  /// It has worked, and somebody still turned to that way.
   @State private var wantsSteps = false
   private let dictation = AppDictation.shared
 
@@ -44,7 +44,7 @@ struct AnywhereView: View {
     .onChange(of: way) {
       step = 0
       isPlaying = true
-      wantsSteps = true
+      wantsSteps = hasWorked
     }
     .onChange(of: dictation.page, initial: true) { _, page in
       if hasWorked, case .words = page { wantsSteps = false }
@@ -52,7 +52,7 @@ struct AnywhereView: View {
     .task(id: way) { await play() }
     // Not while the dictation lies over this page: it has its own words to say.
     .announcing(
-      hasWorked && dictation.page == .closed
+      hasWorked && !wantsSteps && dictation.page == .closed
         ? String(localized: "It works.") : nil)
   }
 
@@ -140,7 +140,7 @@ extension AnywhereView.Way {
     case .widget:
       [
         "Hold an empty spot on your Home Screen", "Tap Edit, then Add Widget",
-        "Pick EnviousWispr", "Now tap the microphone",
+        "Pick EnviousWispr, then Add Widget", "Now tap the microphone",
       ]
     }
   }
@@ -181,7 +181,8 @@ private struct PhoneDrawing: View {
   let way: AnywhereView.Way
   let step: Int
 
-  private var scale: CGFloat { UIDevice.hasHomeButton ? 1 : 1.2 }
+  /// A small iPhone has no room for more.
+  private var scale: CGFloat { UIDevice.hasHomeButton ? 0.88 : 1.2 }
   private static let glass = Color(Palette.colour(0x15101F))
   private static let part = Color(Palette.colour(0x2F2840))
   private static let lit = Color(Palette.colour(0x7C3AED))
@@ -215,7 +216,6 @@ private struct PhoneDrawing: View {
     .padding(.trailing, 7)
     .foregroundStyle(.white)
     .dynamicTypeSize(.large)
-    // A small iPhone has no room for more.
     .scaleEffect(scale)
     .frame(width: 210 * scale, height: 330 * scale)
     .accessibilityHidden(true)

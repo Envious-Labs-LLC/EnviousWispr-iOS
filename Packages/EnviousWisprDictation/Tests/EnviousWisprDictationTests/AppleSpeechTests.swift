@@ -1,13 +1,15 @@
 #if os(macOS)
   import Foundation
   import Speech
+  import Synchronization
   import Testing
 
   @testable import EnviousWisprDictation
 
   /// Runs Apple's real engine on the Mac, which has the same speech framework as the
   /// iPhone. The iOS Simulator has no speech engine, so this cannot run there. Skipped
-  /// where the Mac has no English speech files (for example on hosted CI).
+  /// where the Mac has no English speech files (for example on hosted CI). One at a time, because
+  /// they share what this program has reserved.
   @Suite(.serialized) struct AppleSpeechTests {
     static let english = Locale(identifier: "en_US")
 
@@ -35,6 +37,34 @@
     func silenceGivesNoText() async throws {
       let silence = Data(count: SpeechAudio.bytesPerSecond * 2)
       #expect(try await AppleSpeech().transcribe(silence, locale: Self.english).isEmpty)
+    }
+
+    /// Apple's real engine, given the audio as a microphone gives it: piece by piece.
+    @Test(
+      .enabled("needs Apple's English speech files", isReady),
+      .timeLimit(.minutes(1)))
+    func appleHearsTheWordsBeforeTheRecordingEnds() async throws {
+      let audio = try spokenAudio("Please bring the blue folder to the meeting on Thursday.")
+      let (pieces, feed) = AsyncStream.makeStream(of: Data.self)
+      let heard = Mutex("")
+      let (found, find) = AsyncStream.makeStream(of: Void.self)
+      let listening = Task {
+        await AppleSpeech().listen(to: pieces, locale: Self.english) { words in
+          heard.withLock { $0 = words.lowercased() }
+          if words.lowercased().contains("blue folder") { find.yield() }
+        }
+        find.finish()
+      }
+      let step = SpeechAudio.bytesPerSecond / 10
+      for start in stride(from: 0, to: audio.count, by: step) {
+        feed.yield(audio.subdata(in: start..<min(start + step, audio.count)))
+      }
+      // The recording has not ended here: the stream is still open.
+      var words = found.makeAsyncIterator()
+      #expect(await words.next() != nil)
+      feed.finish()
+      await listening.value
+      #expect(heard.withLock { $0 }.contains("blue folder"))
     }
 
     /// The keyboard finds itself in this place: the app downloaded the language, not the keyboard.

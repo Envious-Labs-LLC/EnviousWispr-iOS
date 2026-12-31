@@ -53,7 +53,7 @@ struct VoiceNoteView: View {
         }
       } content: {
         if words.isEmpty {
-          Text("Listening").said().foregroundStyle(.white.opacity(0.62))
+          Text("Listening").said().quiet(0.62)
         } else {
           NewestWords(words: words)
         }
@@ -65,7 +65,7 @@ struct VoiceNoteView: View {
         HeaderLips(pose: .atRest)
         Kicker(word: "Writing")
       } content: {
-        if !words.isEmpty { NewestWords(words: words).opacity(0.5) }
+        if !words.isEmpty { NewestWords(words: words).quiet(0.5) }
       }
     case .saved:
       Page {
@@ -90,7 +90,7 @@ struct VoiceNoteView: View {
         HeaderLips(pose: .shut)
         Kicker(word: "Unsaved")
       } content: {
-        Text("Your words are copied, but could not be saved.").said().minimumScaleFactor(0.65)
+        Text("Your note is copied. Paste it somewhere to keep it.").said().minimumScaleFactor(0.65)
       } button: {
         DiscButton(intent: RecordVoiceNoteIntent(), symbol: .record)
       }
@@ -131,7 +131,7 @@ private struct LastNote: View {
           if let note {
             Text(NoteAge.text(of: note.madeAt, at: now))
               .letters(13)
-              .foregroundStyle(.white.opacity(0.64))
+              .quiet(0.64)
               .lineLimit(1)
               .minimumScaleFactor(0.8)
           }
@@ -311,7 +311,7 @@ private struct Kicker: View {
       .letters(11, .semibold)
       .textCase(.uppercase)
       .tracking(0.6)
-      .foregroundStyle(.white.opacity(0.58))
+      .quiet(0.58)
       .lineLimit(1)
       .minimumScaleFactor(0.8)
   }
@@ -466,6 +466,17 @@ private struct Disc: View {
 
 // MARK: - Letters
 
+/// Steps back behind the words around it. With clear icons iOS puts the wallpaper behind the
+/// widget, where faint letters would be lost.
+private struct Quiet: ViewModifier {
+  @Environment(\.widgetRenderingMode) private var mode
+  let strength: Double
+
+  func body(content: Content) -> some View {
+    content.opacity(mode == .fullColor ? strength : 0.85)
+  }
+}
+
 /// A size of the design, which follows the person's text size.
 private struct Letters: ViewModifier {
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -499,4 +510,6 @@ extension View {
   }
 
   fileprivate func said() -> some View { modifier(Said()) }
+
+  fileprivate func quiet(_ strength: Double) -> some View { modifier(Quiet(strength: strength)) }
 }

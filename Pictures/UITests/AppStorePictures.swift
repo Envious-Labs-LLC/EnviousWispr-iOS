@@ -193,8 +193,9 @@ import XCTest
 
     app.startDictating()
     Thread.sleep(forTimeInterval: 1.4)
-    app.finishDictating(reading: "")
-    app.dictation(reading: "").tap()
+    // EG-1 chooses the words.
+    app.finishDictating(reading: nil)
+    app.dictation(reading: nil).tap()
     XCTAssertTrue(app.staticTexts["What was heard"].appears(within: 10))
     Thread.sleep(forTimeInterval: 0.4)
     saveScreenshot(named: "02-polished-eg1")

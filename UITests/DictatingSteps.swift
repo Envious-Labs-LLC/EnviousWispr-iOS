@@ -8,10 +8,11 @@ import XCTest
       .firstMatch
   }
 
-  /// The newest dictation on Home that begins with these words.
-  func dictation(reading words: String) -> XCUIElement {
-    buttons.matching(identifier: "dictation")
-      .matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch
+  /// The newest dictation on Home that begins with these words, or the newest of all.
+  func dictation(reading words: String?) -> XCUIElement {
+    let all = buttons.matching(identifier: "dictation")
+    guard let words else { return all.firstMatch }
+    return all.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch
   }
 
   /// The words at the top of the history, without the line under them, which says when they were
@@ -34,7 +35,7 @@ import XCTest
   }
 
   /// Finishes, and waits until the words are in the history above the button.
-  func finishDictating(reading words: String = "Simulator recording") {
+  func finishDictating(reading words: String? = "Simulator recording") {
     buttons["Finish"].tap()
     XCTAssertTrue(dictate.appears(within: 30))
     XCTAssertTrue(dictation(reading: words).appears(within: 10))

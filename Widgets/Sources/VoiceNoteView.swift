@@ -15,13 +15,13 @@ struct VoiceNoteView: View {
     GeometryReader { place in
       if isWide {
         HStack(spacing: 0) {
-          RecordPanel(stage: entry.shown.stage)
+          RecordPanel(stage: entry.shown.stage, now: entry.date)
             .frame(width: (place.size.width * 0.29).rounded())
           pane
         }
       } else {
         VStack(spacing: 0) {
-          RecordPanel(stage: entry.shown.stage)
+          RecordPanel(stage: entry.shown.stage, now: entry.date)
             .frame(height: (place.size.height * 0.32).rounded())
           pane
         }
@@ -59,6 +59,7 @@ private let edge: CGFloat = 14
 /// One large button from the first tap to the last, so that nobody has to aim.
 private struct RecordPanel: View {
   let stage: VoiceNote.Stage
+  let now: Date
 
   var body: some View {
     Group {
@@ -71,11 +72,14 @@ private struct RecordPanel: View {
         }
         .accessibilityLabel("Finish the note")
       case .writing: waiting(Face(word: "Writing"))
-      case .saved:
-        record(Face(pose: .grin, word: "Saved", tint: Color(Palette.colour(0x5EE6A8))))
+      case .saved(let date):
+        record(
+          Face(
+            lips: .waving(now.timeIntervalSince(date)), word: "Saved",
+            tint: Color(Palette.colour(0x5EE6A8))))
       case .failed(_, _, canRetry: true):
-        Zone(intent: RecordVoiceNoteIntent()) { Face(pose: .shut, word: "Try again") }
-      case .failed, .unsaved: record(Face(pose: .shut, word: "Record"))
+        Zone(intent: RecordVoiceNoteIntent()) { Face(lips: .shut, word: "Try again") }
+      case .failed, .unsaved: record(Face(lips: .shut, word: "Record"))
       }
     }
     .background(.white.opacity(0.08))
@@ -92,18 +96,25 @@ private struct RecordPanel: View {
 
 /// The lips, and a word under or beside them.
 private struct Face: View {
-  var pose = StillLips.Pose.atRest
+  enum Lips {
+    case atRest
+    /// When nothing came out.
+    case shut
+    /// For so many seconds now.
+    case waving(TimeInterval)
+  }
+
+  var lips = Lips.atRest
   let word: LocalizedStringKey
   var tint = Color.white
 
   @Environment(\.isWide) private var isWide
 
   var body: some View {
-    let shape = LipsShape.size
     let layout =
       isWide ? AnyLayout(VStackLayout(spacing: 9)) : AnyLayout(HStackLayout(spacing: 10))
     layout {
-      StillLips(pose: pose, height: (isWide ? 57 : 40) * shape.height / shape.width)
+      mark
         .widgetAccentable()
         .accessibilityHidden(true)
       Text(word)
@@ -117,6 +128,15 @@ private struct Face: View {
     }
     .padding(.horizontal, isWide ? 8 : edge)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isWide ? .center : .leading)
+  }
+
+  @ViewBuilder private var mark: some View {
+    let height = (isWide ? 57 : 40) * LipsShape.size.height / LipsShape.size.width
+    switch lips {
+    case .atRest: StillLips(height: height)
+    case .shut: StillLips(isClosed: true, height: height)
+    case .waving(let time): WavingLips(height: height, time: time)
+    }
   }
 }
 

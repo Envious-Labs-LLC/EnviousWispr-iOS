@@ -95,6 +95,7 @@ private struct VoiceNoteTimeline: TimelineProvider {
     let shown = VoiceNote.read()
     let reading = reading(in: context)
     var changes = [shown.stage.end ?? now]
+    if case .saved(let date) = shown.stage { changes += WavingLips.steps.map { date + $0 } }
     // While a note is in the making the app soon says more.
     if !shown.stage.isBusy {
       let calendar = Calendar.current

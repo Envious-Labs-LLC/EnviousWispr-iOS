@@ -32,6 +32,7 @@ final class FakeSpeech: SpeechTranscribing {
   private let answers: Mutex<[Result<String, SpeechFailure>]>
   private let heard = Mutex<[Int]>([])
   private let languages = Mutex<[String]>([])
+  private let asked = AsyncStream.makeStream(of: Void.self)
   var heardByteCounts: [Int] { heard.withLock { $0 } }
   var heardLanguages: [String] { languages.withLock { $0 } }
 
@@ -41,7 +42,18 @@ final class FakeSpeech: SpeechTranscribing {
   func transcribe(_ audio: Data, locale: Locale) async throws -> String {
     heard.withLock { $0.append(audio.count) }
     languages.withLock { $0.append(locale.identifier) }
+    asked.continuation.yield()
     return try answers.withLock { $0.removeFirst() }.get()
+  }
+
+  /// Waits until it has been asked this often. For one waiter, once.
+  func hasHeard(_ times: Int) async -> Bool {
+    var left = times
+    for await _ in asked.stream {
+      left -= 1
+      if left == 0 { return true }
+    }
+    return false
   }
 }
 

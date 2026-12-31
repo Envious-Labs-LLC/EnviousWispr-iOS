@@ -2,7 +2,7 @@ import SwiftUI
 
 /// How to dictate from any app without the keyboard's microphone, until it has worked.
 struct AnywhereView: View {
-  enum Way: Hashable { case actionButton, controlCenter }
+  enum Way: Hashable { case actionButton, controlCenter, widget }
 
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.accessibilityReduceMotion) private var reducesMotion
@@ -10,23 +10,22 @@ struct AnywhereView: View {
   @State private var way = UIDevice.hasActionButton ? Way.actionButton : .controlCenter
   @State private var step = 0
   @State private var isPlaying = true
-  /// It has worked, and somebody still turned to the other way.
+  /// It has worked, and somebody still turned to that way.
   @State private var wantsSteps = false
   private let dictation = AppDictation.shared
 
   var body: some View {
     ScrollView {
       VStack(spacing: 18) {
-        if UIDevice.hasActionButton {
-          Picker("How", selection: $way) {
-            Text("Action button").tag(Way.actionButton)
-            Text("Control Center").tag(Way.controlCenter)
-          }
-          .pickerStyle(.segmented)
-          .labelsHidden()
+        Picker("How", selection: $way) {
+          if UIDevice.hasActionButton { Text("Action button").tag(Way.actionButton) }
+          Text("Control Center").tag(Way.controlCenter)
+          Text("Widget").tag(Way.widget)
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
         // Once it has worked, nobody needs the steps.
-        if dictation.hasWorkedFromOutside, !wantsSteps {
+        if hasWorked, !wantsSteps {
           worked
           // Somebody who listens, or has no use for a film, gets the steps as a list.
         } else if textSize.isAccessibilitySize || reducesMotion || isSpoken {
@@ -45,16 +44,20 @@ struct AnywhereView: View {
     .onChange(of: way) {
       step = 0
       isPlaying = true
-      wantsSteps = true
+      wantsSteps = hasWorked
     }
     .onChange(of: dictation.page, initial: true) { _, page in
-      if dictation.hasWorkedFromOutside, case .words = page { wantsSteps = false }
+      if hasWorked, case .words = page { wantsSteps = false }
     }
     .task(id: way) { await play() }
     // Not while the dictation lies over this page: it has its own words to say.
     .announcing(
-      dictation.hasWorkedFromOutside && dictation.page == .closed
+      hasWorked && !wantsSteps && dictation.page == .closed
         ? String(localized: "It works.") : nil)
+  }
+
+  private var hasWorked: Bool {
+    dictation.workedFrom.contains(way == .widget ? .widget : .outside)
   }
 
   /// The person's own sentence is in the bar at the bottom.
@@ -134,6 +137,11 @@ extension AnywhereView.Way {
           ? "Swipe up from the bottom" : "Swipe down from the top right",
         "Tap +, then Add a Control", "Pick Dictate", "Now tap it",
       ]
+    case .widget:
+      [
+        "Hold an empty spot on your Home Screen", "Tap Edit, then Add Widget",
+        "Pick EnviousWispr, then Add Widget", "Now tap Record",
+      ]
     }
   }
 }
@@ -173,7 +181,8 @@ private struct PhoneDrawing: View {
   let way: AnywhereView.Way
   let step: Int
 
-  private var scale: CGFloat { UIDevice.hasHomeButton ? 1 : 1.2 }
+  /// A small iPhone has no room for more.
+  private var scale: CGFloat { UIDevice.hasHomeButton ? 0.88 : 1.2 }
   private static let glass = Color(Palette.colour(0x15101F))
   private static let part = Color(Palette.colour(0x2F2840))
   private static let lit = Color(Palette.colour(0x7C3AED))
@@ -207,7 +216,6 @@ private struct PhoneDrawing: View {
     .padding(.trailing, 7)
     .foregroundStyle(.white)
     .dynamicTypeSize(.large)
-    // A small iPhone has no room for more.
     .scaleEffect(scale)
     .frame(width: 210 * scale, height: 330 * scale)
     .accessibilityHidden(true)
@@ -232,6 +240,10 @@ private struct PhoneDrawing: View {
     case (.actionButton, 1): controlsPage
     case (.controlCenter, 0): controls(isAdding: false).overlay { swipe }
     case (.controlCenter, 1): controls(isAdding: true)
+    case (.widget, 0): homeScreen { hold }
+    case (.widget, 1): homeScreen { editing }
+    case (.widget, 2): rows(lit: "EnviousWispr", symbol: "mic.fill")
+    case (.widget, _): homeScreen { widget }
     case (_, 2): rows(lit: "Dictate", symbol: "mic.fill")
     case (.controlCenter, _):
       Image(systemName: "mic.fill")
@@ -323,6 +335,80 @@ private struct PhoneDrawing: View {
       }
     }
     .padding(.top, isAdding ? 2 : 14)
+  }
+
+  /// Apps in rows, and something in the place above them.
+  private func homeScreen(@ViewBuilder _ top: () -> some View) -> some View {
+    VStack(spacing: 14) {
+      top().frame(height: 92)
+      LazyVGrid(
+        columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12
+      ) {
+        ForEach(0..<12, id: \.self) { _ in
+          RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(Self.part)
+            .aspectRatio(1, contentMode: .fit)
+        }
+      }
+    }
+    .padding(.top, 14)
+  }
+
+  private var hold: some View {
+    Circle()
+      .fill(.white.opacity(0.9))
+      .frame(width: 26, height: 26)
+      .phaseAnimator([1.0, 2.3]) { finger, size in
+        finger.background {
+          Circle().fill(Self.lit.opacity(0.55)).scaleEffect(size)
+        }
+      } animation: { _ in
+        .easeInOut(duration: 1)
+      }
+  }
+
+  private var editing: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Edit")
+        .font(.footnote.weight(.semibold))
+        .padding(.horizontal, 14)
+        .frame(height: 28)
+        .background(Self.part, in: .capsule)
+      Label("Add Widget", systemImage: "widget.small.badge.plus")
+        .font(.footnote.weight(.semibold))
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .background(Self.lit, in: .rect(cornerRadius: 14))
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var widget: some View {
+    HStack(spacing: 0) {
+      VStack(spacing: 7) {
+        Lips(mood: .still) { 0 }.frame(width: 38)
+        Text("Record").font(.caption2.weight(.semibold))
+      }
+      .frame(width: 64)
+      .frame(maxHeight: .infinity)
+      .background(.white.opacity(0.12))
+      .overlay {
+        UnevenRoundedRectangle(
+          topLeadingRadius: 18, bottomLeadingRadius: 18, style: .continuous
+        )
+        .strokeBorder(Self.lit, lineWidth: 2.5)
+      }
+      // The notes made before.
+      VStack(alignment: .leading, spacing: 17) {
+        ForEach([66, 84, 52], id: \.self) { width in
+          Capsule().fill(.white.opacity(0.22)).frame(width: width, height: 7)
+        }
+      }
+      .padding(.horizontal, 12)
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .background(.black)
+    .clipShape(.rect(cornerRadius: 18, style: .continuous))
   }
 
   private var swipe: some View {

@@ -56,6 +56,12 @@
       }
     }
 
+    /// The utterance that comes next, left where it is: what is being said at this moment.
+    static func upcoming(inSuite suiteName: String?) -> String? {
+      let defaults = suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+      return lock.withLock { _ in defaults.stringArray(forKey: queueKey)?.first }
+    }
+
     /// Pops and returns the next scripted utterance from the App Group suite (or `.standard`).
     public static func next(inSuite suiteName: String?) -> String? {
       let defaults = suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
@@ -102,6 +108,36 @@
       // Which language it was asked for, so that the choice can be checked.
       let name = Locale(identifier: "en_US").localizedString(forLanguageCode: code) ?? code
       return "Simulator recording in \(name), \(seconds) seconds."
+    }
+  }
+
+  extension SimulatorSpeech: LiveTranscribing {
+    /// What `listen` reads out.
+    private var phrase: String {
+      #if DEBUG
+        if let scripted = SimulatorSpeechScript.upcoming(inSuite: appGroup) { return scripted }
+      #endif
+      return "Um, simulator recording"
+    }
+
+    /// Whether `listen` has read out everything.
+    public func isAllSaid(_ heard: String) -> Bool { heard == phrase }
+
+    /// Reads out what `transcribe` will say, as fast as people talk.
+    public func listen(
+      to audio: AsyncStream<Data>, locale: Locale,
+      heard: @escaping @Sendable (String) async -> Void
+    ) async {
+      let words = phrase.split(separator: " ")
+      var bytes = 0
+      var count = 0
+      for await piece in audio {
+        bytes += piece.count
+        let now = min(words.count, Int(SpeechAudio.duration(ofBytes: bytes) * 2.6))
+        guard now > count, !Task.isCancelled else { continue }
+        count = now
+        await heard(words.prefix(count).joined(separator: " "))
+      }
     }
   }
 

@@ -4,6 +4,7 @@ import WidgetKit
 
 @main struct EnviousWisprWidgets: WidgetBundle {
   var body: some Widget {
+    VoiceNoteWidget()
     DictateControl()
     DictationActivityWidget()
   }

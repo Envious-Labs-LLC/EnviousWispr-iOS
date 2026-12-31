@@ -32,6 +32,14 @@ public struct AppleSpeech: SpeechTranscribing {
     return try await write(audio, with: engine)
   }
 
+  /// The person's own words. Only one of the two engines takes hints.
+  func hint(_ analyzer: SpeechAnalyzer, for engine: Engine) async {
+    guard case .dictation = engine else { return }
+    let hints = AnalysisContext()
+    hints.contextualStrings[.general] = ownWords().prefix(Self.mostHints).map(\.word)
+    try? await analyzer.setContext(hints)
+  }
+
   func write(_ audio: Data, with engine: Engine) async throws -> String {
     guard !audio.isEmpty else { return "" }
     #if TESTER
@@ -39,12 +47,7 @@ public struct AppleSpeech: SpeechTranscribing {
     #endif
 
     let analyzer = SpeechAnalyzer(modules: [engine.module])
-    // The other engine takes no hints.
-    if case .dictation = engine {
-      let hints = AnalysisContext()
-      hints.contextualStrings[.general] = ownWords().prefix(Self.mostHints).map(\.word)
-      try? await analyzer.setContext(hints)
-    }
+    await hint(analyzer, for: engine)
     guard
       let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [engine.module])
     else { throw SpeechFailure.unreadableAudio }
@@ -108,8 +111,8 @@ public struct AppleSpeech: SpeechTranscribing {
     static func best(for locale: Locale) async -> Engine? { await all(for: locale).first }
 
     /// Those that write the language itself, else those that write the closest one. The better
-    /// engine first.
-    static func all(for locale: Locale) async -> [Engine] {
+    /// engine first. `isLive` for guesses while the person speaks.
+    static func all(for locale: Locale, isLive: Bool = false) async -> [Engine] {
       let hasSpeech = SpeechTranscriber.isAvailable
       func isSame(_ other: Locale) -> Bool { other.bcp47 == locale.bcp47 }
       var speech = hasSpeech ? await SpeechTranscriber.supportedLocales.first(where: isSame) : nil
@@ -118,7 +121,10 @@ public struct AppleSpeech: SpeechTranscribing {
         speech = hasSpeech ? await SpeechTranscriber.supportedLocale(equivalentTo: locale) : nil
         dictation = await DictationTranscriber.supportedLocale(equivalentTo: locale)
       }
-      return [speech.map(Self.speech), dictation.map(Self.dictation)].compactMap(\.self)
+      return [
+        speech.map { Self.speech($0, isLive: isLive) },
+        dictation.map { Self.dictation($0, isLive: isLive) },
+      ].compactMap(\.self)
     }
 
     /// The first that can write now. An engine whose files are here needs no reservation to write
@@ -135,12 +141,22 @@ public struct AppleSpeech: SpeechTranscribing {
       return nil
     }
 
-    private static func speech(_ locale: Locale) -> Engine {
-      .speech(SpeechTranscriber(locale: locale, preset: .transcription))
+    private static func speech(_ locale: Locale, isLive: Bool) -> Engine {
+      guard isLive else {
+        return .speech(SpeechTranscriber(locale: locale, preset: .transcription))
+      }
+      // The usual live preset takes about two seconds to show a word, this about half a second
+      // (measured on a Mac).
+      return .speech(
+        SpeechTranscriber(
+          locale: locale, transcriptionOptions: [],
+          reportingOptions: [.volatileResults, .fastResults], attributeOptions: []))
     }
 
-    private static func dictation(_ locale: Locale) -> Engine {
-      .dictation(DictationTranscriber(locale: locale, preset: .longDictation))
+    private static func dictation(_ locale: Locale, isLive: Bool) -> Engine {
+      .dictation(
+        DictationTranscriber(
+          locale: locale, preset: isLive ? .progressiveLongDictation : .longDictation))
     }
 
     /// Apple counts a language as installed only for a program that reserved it, and may drop a

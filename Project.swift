@@ -164,7 +164,11 @@ let project = Project(
           "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
           "NSExtension": ["NSExtensionPointIdentifier": "com.apple.widgetkit-extension"],
         ]),
-      sources: ["Widgets/**", "Shared/Palette.swift", "Shared/LipsShape.swift"]
+      sources: [
+        "Widgets/**", "Shared/AppGroup.swift", "Shared/Palette.swift", "Shared/LipsShape.swift",
+      ],
+      // The app leaves the voice note there for the widget.
+      entitlements: .dictionary(["com.apple.security.application-groups": [.string(appGroup)]])
     ),
     .target(
       name: "EnviousWisprUITests",

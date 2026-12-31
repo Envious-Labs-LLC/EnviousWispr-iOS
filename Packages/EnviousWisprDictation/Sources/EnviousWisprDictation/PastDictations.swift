@@ -38,6 +38,9 @@ import Observation
 
   /// Newest first. Nil until they have been read.
   public private(set) var all: [DictationHistoryItem]?
+  /// Goes up each time they have been read, also when that found nothing new. A deleted one leaves
+  /// `all` before its file is gone, so whoever looks at the files waits for this.
+  public private(set) var timesRead = 0
   /// Those being written again.
   public private(set) var writing: Set<UUID> = []
 
@@ -72,6 +75,7 @@ import Observation
     let found: [DictationHistoryItem]? =
       if let history { await Self.read(history, purging: all == nil) } else { nil }
     all = found ?? all ?? []
+    timesRead += 1
   }
 
   /// Turns the recording of a dictation that failed into words. Returns what is still wrong.

@@ -35,10 +35,12 @@ struct VoiceNote: Codable, Equatable {
   /// belong on a Home Screen.
   var notes: [Note] = []
   var stage = Stage.ready
+  /// When a note last came. It may be deleted since.
+  var savedAt = Date.distantPast
 
   static let kind = "com.enviouswispr.ios.voicenote"
   /// The larger widget shows three. The others move up when one is deleted.
-  static let kept = 6
+  static let kept = 12
   /// As many moments of the voice as the larger widget has bars.
   static let bars = 12
 

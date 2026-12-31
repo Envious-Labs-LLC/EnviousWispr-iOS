@@ -36,7 +36,13 @@ import WidgetKit
   func show(_ stage: VoiceNote.Stage) {
     following?.cancel()
     following = nil
-    write(VoiceNote(notes: shown.notes, stage: stage))
+    write(stage)
+  }
+
+  private func write(_ stage: VoiceNote.Stage) {
+    var next = shown
+    next.stage = stage
+    write(next)
   }
 
   /// Shows the words and the voice as they come, once a second. iOS drops a tap on Stop when it
@@ -64,10 +70,7 @@ import WidgetKit
         } else if quietSeconds > 0, case .listening(_, _, words, _) = shown.stage {
           continue
         }
-        write(
-          VoiceNote(
-            notes: shown.notes,
-            stage: .listening(since: since, isEnding: isEnding, words: words, voice: voice)))
+        write(.listening(since: since, isEnding: isEnding, words: words, voice: voice))
       }
     }
   }
@@ -86,7 +89,8 @@ import WidgetKit
     let note = VoiceNote.Note(id: id, text: words, madeAt: now)
     let others = shown.notes.filter { $0.id != id }
     write(
-      VoiceNote(notes: Array(([note] + others).prefix(VoiceNote.kept)), stage: .saved(now)))
+      VoiceNote(
+        notes: Array(([note] + others).prefix(VoiceNote.kept)), stage: .saved(now), savedAt: now))
   }
 
   private func compareWithHistory() async {

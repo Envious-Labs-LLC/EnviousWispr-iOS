@@ -380,7 +380,13 @@ import UniformTypeIdentifiers
       // What can still be saved is worth showing when the person comes back.
       page = isAway && session.unfinishedAudio == nil ? .closed : .failed(problem)
       let message = LimitWording.before(problem.explanation, now.limit)
-      board.show(.failed(.now, message, canRetry: session.unfinishedAudio != nil))
+      let canRetry = session.unfinishedAudio != nil
+      // The widget has a button for it.
+      let short =
+        canRetry && problem == .transcriptionFailed
+        ? LimitWording.before(
+          String(localized: "That did not work. Your recording is kept."), now.limit) : message
+      board.show(.failed(.now, short, canRetry: canRetry))
       end(with: .failed(message))
     }
   }

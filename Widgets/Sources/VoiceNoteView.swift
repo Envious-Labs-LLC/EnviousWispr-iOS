@@ -160,17 +160,24 @@ private struct Clock: View {
   @Environment(\.isWide) private var isWide
 
   var body: some View {
-    Text(
-      timerInterval: since...since.addingTimeInterval(DictationActivity.longest),
-      countsDown: isEnding
-    )
-    .letters(14, .semibold, design: .monospaced)
+    let layout =
+      isWide
+      ? AnyLayout(HStackLayout(spacing: 4))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+    layout {
+      Text(
+        timerInterval: since...since.addingTimeInterval(DictationActivity.longest),
+        countsDown: isEnding
+      )
+      .letters(14, .semibold, design: .monospaced)
+      .minimumScaleFactor(0.7)
+      .multilineTextAlignment(isWide && !isEnding ? .center : .leading)
+      // iOS gives a running clock all the width there is.
+      .frame(width: isWide && !isEnding ? 60 : 36, alignment: isWide ? .center : .leading)
+      if isEnding { Text("left").letters(12, .semibold) }
+    }
     .foregroundStyle(isEnding ? Color(Palette.problem) : .white)
     .lineLimit(1)
-    .minimumScaleFactor(0.7)
-    .multilineTextAlignment(isWide ? .center : .leading)
-    // iOS gives a running clock all the width there is.
-    .frame(width: isWide ? 60 : 36, alignment: isWide ? .center : .leading)
   }
 }
 
@@ -216,6 +223,7 @@ private struct StopDisc: View {
     let isTinted = mode != .fullColor
     Circle()
       .fill(.white.opacity(isTinted ? 0.22 : 1))
+      .strokeBorder(.white.opacity(isTinted ? 0.8 : 0), lineWidth: 1.5)
       .frame(width: size, height: size)
       .overlay {
         RoundedRectangle(cornerRadius: size * 0.09, style: .continuous)
@@ -334,9 +342,10 @@ private struct OpenNote: View {
       let page = min(max(0, page), pages.count - 1)
       let isLast = page == pages.count - 1
       Zone(intent: turn(to: isLast ? 0 : page + 1)) { Page(lines: pages[page], fit: fit) }
-        .accessibilityLabel(note.text)
+        .accessibilityLabel(pages[page].joined())
         .accessibilityValue(pages.count > 1 ? "Page \(page + 1) of \(pages.count)" : "")
         .accessibilityHint(pages.count > 1 ? "Turns the page" : "")
+        .privacySensitive()
       HStack(spacing: 0) {
         Tool(
           symbol: "chevron.left", name: "Back to your notes",
@@ -401,8 +410,9 @@ private struct LiveWords: View {
       Zone(intent: StayIntent()) {
         Page(lines: shown, fit: fit).quiet(words.isEmpty ? 0.62 : 1)
       }
-      .accessibilityLabel(shown.joined(separator: " "))
+      .accessibilityLabel(shown.joined())
       .accessibilityRemoveTraits(.isButton)
+      .privacySensitive()
       HStack(spacing: 0) {
         Zone(intent: StayIntent()) {
           Text(status)
@@ -518,7 +528,7 @@ private struct Page: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       ForEach(lines.indices, id: \.self) { index in
-        Text(lines[index])
+        Text(lines[index].trimmingCharacters(in: .whitespacesAndNewlines))
           .letters(Self.letters(isWide))
           .lineLimit(1)
           // One that comes out wider than measured is not cut.
@@ -529,7 +539,6 @@ private struct Page: View {
           .transition(.identity)
       }
     }
-    .privacySensitive()
     .padding(.top, fit.top)
     .padding(.horizontal, edge)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

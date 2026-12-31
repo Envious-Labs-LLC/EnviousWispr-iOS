@@ -23,8 +23,16 @@ struct VoiceNoteWidget: Widget {
 
 struct VoiceNoteEntry: TimelineEntry {
   let date: Date
-  let shown: VoiceNote
-  var reading = NoteReading()
+  private(set) var shown: VoiceNote
+  let reading: NoteReading
+
+  /// The widget as it is at that time, unless the app says more.
+  init(date: Date, shown: VoiceNote, reading: NoteReading = NoteReading()) {
+    self.date = date
+    self.shown = shown
+    self.reading = reading
+    if let end = shown.stage.end, date >= end { self.shown.stage = .ready }
+  }
 
   /// What lies beside the record button.
   enum Pane {
@@ -47,13 +55,12 @@ struct VoiceNoteEntry: TimelineEntry {
     case .failed(let date, let message, _) where isNews(date):
       return .message(message)
     case .unsaved(let date) where isNews(date):
-      return .message(String(localized: "Your note is copied. Paste it somewhere to keep it."))
+      return .message(
+        String(localized: "Your note could not be saved. It is copied, so paste it somewhere."))
     case .ready, .starting, .saved, .failed, .unsaved: break
     }
     // A newer note brings the list back.
-    if let newest = shown.notes.first, !isNews(newest.madeAt),
-      let note = shown.notes.first(where: { $0.id == reading.note })
-    {
+    if !isNews(shown.savedAt), let note = shown.notes.first(where: { $0.id == reading.note }) {
       return .note(note, page: reading.page)
     }
     return .notes
@@ -87,8 +94,7 @@ private struct VoiceNoteTimeline: TimelineProvider {
     let now = Date.now
     let shown = VoiceNote.read()
     let reading = reading(in: context)
-    let end = shown.stage.end ?? now
-    var changes = [end]
+    var changes = [shown.stage.end ?? now]
     // While a note is in the making the app soon says more.
     if !shown.stage.isBusy {
       let calendar = Calendar.current
@@ -100,9 +106,8 @@ private struct VoiceNoteTimeline: TimelineProvider {
       if let copied = reading.copied { changes.append(copied.end) }
     }
     let dates = Set(changes.filter { $0 > now && $0 < .distantFuture }).sorted()
-    let entries = ([now] + dates).map { date in
-      VoiceNoteEntry(
-        date: date, shown: date < end ? shown : VoiceNote(notes: shown.notes), reading: reading)
+    let entries = ([now] + dates).map {
+      VoiceNoteEntry(date: $0, shown: shown, reading: reading)
     }
     completion(Timeline(entries: entries, policy: .never))
   }

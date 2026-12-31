@@ -46,6 +46,10 @@ import XCTest
     XCTAssertTrue(shows("Hello there.", in: small))
     tapAllOver(wide, "one note")
     tapAllOver(small, "one note")
+    // Left open, for the end.
+    if button("Back to your notes", in: small) == nil {
+      tap("Hello there.", in: small, until: "Back to your notes")
+    }
 
     // The app is closed. A double tap starts one recording, and does not end it.
     button(record, in: small)?.doubleTap()
@@ -79,6 +83,7 @@ import XCTest
     take("8 next page")
     tap("Copy", in: wide, until: "Copied")
     take("9 copied")
+    XCTAssertTrue(wait(within: 15) { button("Copied", in: wide) == nil })
     tapAllOver(wide, "open")
     // The last taps may have closed it.
     if button("Back to your notes", in: wide) != nil {
@@ -98,6 +103,7 @@ import XCTest
     XCTAssertTrue(
       wait(within: 15) { button(note, in: wide) == nil && button(note, in: small) == nil })
     XCTAssertTrue(shows("Hello there.", in: small))
+    XCTAssertNil(button("Back to your notes", in: small), "the list, not what was open long ago")
     take("10 one left")
   }
 

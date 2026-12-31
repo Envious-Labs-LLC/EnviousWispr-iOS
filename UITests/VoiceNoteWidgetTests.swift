@@ -83,7 +83,7 @@ import XCTest
     take("8 next page")
     tap("Copy", in: wide, until: "Copied")
     take("9 copied")
-    XCTAssertTrue(wait(within: 15) { button("Copied", in: wide) == nil })
+    XCTAssertTrue(goesAway("Copied"))
     tapAllOver(wide, "open")
     // The last taps may have closed it.
     if button("Back to your notes", in: wide) != nil {
@@ -100,8 +100,7 @@ import XCTest
     app.sheets.buttons["Delete"].firstMatch.tap()
     XCTAssertTrue(app.dictation(reading: "Hello there.").appears(within: 10))
     XCUIDevice.shared.press(.home)
-    XCTAssertTrue(
-      wait(within: 15) { button(note, in: wide) == nil && button(note, in: small) == nil })
+    XCTAssertTrue(goesAway(note))
     XCTAssertTrue(shows("Hello there.", in: small))
     XCTAssertNil(button("Back to your notes", in: small), "the list, not what was open long ago")
     take("10 one left")
@@ -156,6 +155,12 @@ import XCTest
   {
     // Words that are no button too.
     wait(within: seconds) { first(home.descendants(matching: .any), label, in: widget) != nil }
+  }
+
+  /// Gone from both widgets. Only counts: to ask a button where it is just as it goes ends the test.
+  private func goesAway(_ label: String) -> Bool {
+    let found = home.buttons.matching(NSPredicate(format: "label CONTAINS %@", label))
+    return wait(within: 15) { found.count == 0 }
   }
 
   private func wait(within seconds: TimeInterval, until isSo: () -> Bool) -> Bool {

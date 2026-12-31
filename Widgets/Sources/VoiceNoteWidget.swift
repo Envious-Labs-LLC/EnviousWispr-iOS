@@ -66,6 +66,15 @@ struct VoiceNoteEntry: TimelineEntry {
     return .notes
   }
 
+  /// How long the lips have been moving, beside a note that is just saved. The first tap on the
+  /// widget lets them come to rest, because iOS cuts their movement off then.
+  var ripple: TimeInterval? {
+    guard case .saved(let saved) = shown.stage,
+      max(reading.chosenAt, reading.copied?.at ?? .distantPast) < saved
+    else { return nil }
+    return date.timeIntervalSince(saved)
+  }
+
   /// Nil once its button has said so for long enough.
   func copied(_ note: VoiceNote.Note) -> NoteReading.Copied? {
     guard let copied = reading.copied, copied.note == note.id, date < copied.end else { return nil }

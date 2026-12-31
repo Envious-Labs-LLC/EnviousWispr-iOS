@@ -8,11 +8,11 @@ import SwiftUI
 struct WavingLips: View {
   /// When each step begins, in seconds. The first one leads from the lips at rest into the ripple,
   /// and the last one back.
-  static let steps: [TimeInterval] = [1, 2, 4, 6]
+  static let steps: [TimeInterval] = [0, 1, 3, 5, 7]
 
   let height: CGFloat
-  /// How long they have been there.
-  let time: TimeInterval
+  /// How long they have been moving. At rest without it.
+  let time: TimeInterval?
 
   @Environment(\.accessibilityReduceMotion) private var reducesMotion
   @Environment(\.isLuminanceReduced) private var isDimmed
@@ -45,7 +45,8 @@ struct WavingLips: View {
 
   /// How many steps have begun. None, or all of them, are the lips at rest.
   private var step: Int {
-    reducesMotion || isDimmed ? 0 : Self.steps.count { $0 <= time }
+    guard let time, !reducesMotion, !isDimmed else { return 0 }
+    return Self.steps.count { $0 <= max(0, time) }
   }
 }
 
@@ -56,7 +57,7 @@ private struct Ripple: ViewModifier {
   let behind: Double
   let anchor: UnitPoint
 
-  /// The website takes 1.2 seconds. Here the three halves of a step and the longest wait before
+  /// The website takes 1.2 seconds. Here the three swings of a step and the longest wait before
   /// them, 1.95 periods, have to fit into the two seconds.
   private static let period = 1.02
 
@@ -66,14 +67,21 @@ private struct Ripple: ViewModifier {
     let isOpposite = behind >= 0.5
     let wait = isOpposite ? behind - 0.5 : behind
     let swing: Double = isAtRest ? 0 : step.isMultiple(of: 2) == isOpposite ? 1 : -1
-    // There, back and there again in one curve. In a widget iOS does not end a movement that repeats
-    // after so many times: all bars go on until the last one is through, and are then cut off.
-    let ripple = Animation.timingCurve(0.63, 3, 0.37, -2, duration: Self.period * 1.5)
-    let isRipple = !isAtRest && step > 1
+    // Three swings in one curve. In a widget iOS does not end a movement that repeats after so many
+    // times: all bars go on until the last one is through, and are then cut off.
+    let movement: Animation =
+      if isAtRest {
+        .easeInOut(duration: Self.period / 2)
+      } else if step == 1 {
+        // iOS shows the next step one to two seconds after this one. The bars slow down together
+        // until then, which looks less like a stop than waiting at the end.
+        .easeOut(duration: 1.7 - wait * Self.period)
+      } else {
+        // From one end to the other, back and there again.
+        .timingCurve(0.63, 3, 0.37, -2, duration: Self.period * 1.5)
+      }
     content
       .scaleEffect(y: 1 + 0.24 * swing, anchor: anchor)
-      .animation(
-        (isRipple ? ripple : .easeInOut(duration: Self.period / 2)).delay(wait * Self.period),
-        value: swing)
+      .animation(movement.delay(wait * Self.period), value: swing)
   }
 }

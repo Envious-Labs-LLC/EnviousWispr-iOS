@@ -111,7 +111,8 @@ import XCTest
 
     // The other two buttons.
     tap(record, in: small, until: stop)
-    tap(stop, in: wide, until: "The other way round.")
+    tap(stop, in: wide, until: "Copy")
+    XCTAssertTrue(shows("The other way round.", in: wide))
     XCTAssertNotEqual(app.state, .runningForeground, "still nothing but the Home Screen")
     take("11 the other way round")
   }

@@ -15,13 +15,13 @@ struct VoiceNoteView: View {
     GeometryReader { place in
       if isWide {
         HStack(spacing: 0) {
-          RecordPanel(stage: entry.shown.stage, now: entry.date)
+          RecordPanel(stage: entry.shown.stage, ripple: entry.ripple)
             .frame(width: (place.size.width * 0.29).rounded())
           pane
         }
       } else {
         VStack(spacing: 0) {
-          RecordPanel(stage: entry.shown.stage, now: entry.date)
+          RecordPanel(stage: entry.shown.stage, ripple: entry.ripple)
             .frame(height: (place.size.height * 0.32).rounded())
           pane
         }
@@ -59,30 +59,41 @@ private let edge: CGFloat = 14
 /// One large button from the first tap to the last, so that nobody has to aim.
 private struct RecordPanel: View {
   let stage: VoiceNote.Stage
-  let now: Date
+  let ripple: TimeInterval?
 
   var body: some View {
-    Group {
-      switch stage {
-      case .ready: record(Face(word: "Record"))
-      case .starting: waiting(Face(word: "Starting"))
-      case .listening(let since, let isEnding, _, let voice):
-        Zone(intent: FinishVoiceNoteIntent()) {
-          Recording(since: since, isEnding: isEnding, voice: voice)
-        }
-        .accessibilityLabel("Finish the note")
-      case .writing: waiting(Face(word: "Writing"))
-      case .saved(let date):
-        record(
-          Face(
-            lips: .waving(now.timeIntervalSince(date)), word: "Saved",
-            tint: Color(Palette.colour(0x5EE6A8))))
-      case .failed(_, _, canRetry: true):
-        Zone(intent: RecordVoiceNoteIntent()) { Face(lips: .shut, word: "Try again") }
-      case .failed, .unsaved: record(Face(lips: .shut, word: "Record"))
-      }
+    ZStack {
+      // Behind the buttons, because these come and go. The same lips from one state to the next can
+      // move at once. New ones would stand still until iOS shows the next entry, a second later.
+      Face(lips: lips).accessibilityHidden(true)
+      button
     }
     .background(.white.opacity(0.08))
+  }
+
+  private var lips: Face.Lips {
+    switch stage {
+    case .ready, .starting, .writing, .saved: .shown(ripple: ripple)
+    case .listening: .hidden
+    case .failed, .unsaved: .shut
+    }
+  }
+
+  @ViewBuilder private var button: some View {
+    switch stage {
+    case .ready: record(Face(word: "Record"))
+    case .starting: waiting(Face(word: "Starting"))
+    case .listening(let since, let isEnding, _, let voice):
+      Zone(intent: FinishVoiceNoteIntent()) {
+        Recording(since: since, isEnding: isEnding, voice: voice)
+      }
+      .accessibilityLabel("Finish the note")
+    case .writing: waiting(Face(word: "Writing"))
+    case .saved: record(Face(word: "Saved", tint: Color(Palette.colour(0x5EE6A8))))
+    case .failed(_, _, canRetry: true):
+      Zone(intent: RecordVoiceNoteIntent()) { Face(word: "Try again") }
+    case .failed, .unsaved: record(Face(word: "Record"))
+    }
   }
 
   private func record(_ face: Face) -> some View {
@@ -94,18 +105,17 @@ private struct RecordPanel: View {
   }
 }
 
-/// The lips, and a word under or beside them.
+/// The lips, or the word under or beside them, with the room for the other.
 private struct Face: View {
   enum Lips {
-    case atRest
+    case hidden
+    case shown(ripple: TimeInterval?)
     /// When nothing came out.
     case shut
-    /// For so many seconds now.
-    case waving(TimeInterval)
   }
 
-  var lips = Lips.atRest
-  let word: LocalizedStringKey
+  var lips = Lips.hidden
+  var word: LocalizedStringKey?
   var tint = Color.white
 
   @Environment(\.isWide) private var isWide
@@ -117,7 +127,7 @@ private struct Face: View {
       mark
         .widgetAccentable()
         .accessibilityHidden(true)
-      Text(word)
+      (word.map { Text($0) } ?? Text(verbatim: " "))
         .letters(isWide ? 13 : 15, .semibold)
         .foregroundStyle(tint)
         .lineLimit(1)
@@ -132,10 +142,18 @@ private struct Face: View {
 
   @ViewBuilder private var mark: some View {
     let height = (isWide ? 57 : 40) * LipsShape.size.height / LipsShape.size.width
-    switch lips {
-    case .atRest: StillLips(height: height)
-    case .shut: StillLips(isClosed: true, height: height)
-    case .waving(let time): WavingLips(height: height, time: time)
+    let (isShown, ripple): (Bool, TimeInterval?) =
+      if case .shown(let ripple) = lips { (true, ripple) } else { (false, nil) }
+    if case .shut = lips {
+      StillLips(isClosed: true, height: height).transition(.identity)
+    } else {
+      // Never quite gone, or iOS would take them for new ones when they are back. As one group they
+      // appear at once. Without it each bar would do so in its own time.
+      WavingLips(height: height, time: ripple)
+        .compositingGroup()
+        .opacity(isShown ? 1 : 0.01)
+        .animation(isShown ? .easeOut(duration: 0.15) : nil, value: isShown)
+        .transition(.identity)
     }
   }
 }

@@ -162,6 +162,7 @@ import XCTest
     let end = Date.now + seconds
     while !isSo() {
       guard Date.now < end else { return false }
+      // deadline-fallback: iOS does not say when a widget has changed, so this looks again.
       RunLoop.current.run(until: .now + 0.3)
     }
     return true
@@ -205,7 +206,7 @@ import XCTest
   }
 
   private func take(_ name: String) {
-    // iOS blends the old look into the new one.
+    // settle: iOS blends the old look into the new one. No check depends on it.
     _ = wait(within: 0.7) { false }
     let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     picture.name = name

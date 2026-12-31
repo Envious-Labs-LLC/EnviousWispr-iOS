@@ -35,6 +35,7 @@ struct AnywhereView: View {
           film
         }
       }
+      .frame(maxWidth: .infinity)
       .padding(16)
     }
     .background(Wall())

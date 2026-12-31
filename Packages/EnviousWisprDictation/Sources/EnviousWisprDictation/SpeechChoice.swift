@@ -91,6 +91,18 @@ public struct SpeechChoice {
     return true
   }
 
+  /// Puts `new` in the place of `old`, and listens in it when `old` was the one in use.
+  public func replace(_ old: Locale, with new: Locale) {
+    let isInUse = current.bcp47 == old.bcp47
+    var languages = languages
+    guard let place = languages.firstIndex(where: { $0.bcp47 == old.bcp47 }),
+      !languages.contains(where: { $0.bcp47 == new.bcp47 })
+    else { return }
+    languages[place] = new
+    save(languages)
+    if isInUse { defaults.set(new.bcp47, forKey: Self.currentKey) }
+  }
+
   public func remove(_ locale: Locale, iPhone: Locale?) {
     save(languages.filter { $0.bcp47 != locale.bcp47 })
     if let iPhone { follow(iPhone) }

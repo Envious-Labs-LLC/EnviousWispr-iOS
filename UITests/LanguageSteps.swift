@@ -4,6 +4,6 @@ import XCTest
 @MainActor extension XCUIApplication {
   func openLanguages() {
     openPage("Speech language")
-    XCTAssertTrue(navigationBars["Speech language"].appears(within: 10))
+    XCTAssertTrue(navigationBars["Languages"].appears(within: 10))
   }
 }

@@ -71,12 +71,19 @@ public enum DownloadProblem: Equatable, Sendable {
   public private(set) var isAnswerLate = false
   /// Counted so that a read going on meanwhile is done again.
   private var finished = 0
-  /// The number of the last tap on each language, and those swiped away since they were tapped.
-  /// A download can end long after the tap that began it.
-  @ObservationIgnored private var taps: [String: Int] = [:]
+  /// The last tap on each language, and those swiped away since they were tapped. A download can
+  /// end long after the tap that began it.
+  @ObservationIgnored private var taps: [String: Tap] = [:]
   @ObservationIgnored private var removed: Set<String> = []
   /// The latest try at each language's download, until it ends.
   @ObservationIgnored private var tries: [String: Try] = [:]
+
+  private struct Tap {
+    /// Of all the choices made, which one this was.
+    let number: Int
+    /// The language that gives up its place.
+    let old: Locale?
+  }
 
   private struct Try {
     let id: UUID
@@ -235,18 +242,23 @@ public enum DownloadProblem: Equatable, Sendable {
   }
 
   /// The person tapped it: it is downloaded when missing, then listened in. When they chose
-  /// another one meanwhile, here or on the keyboard, it is only added. True when it is listened in.
-  @discardableResult public func use(_ locale: Locale) async -> Bool {
+  /// another one meanwhile, here or on the keyboard, it is only added. `old` gives up its place
+  /// for it, and not before it is here. True when it is listened in.
+  @discardableResult public func use(_ locale: Locale, insteadOf old: Locale? = nil) async -> Bool {
     let id = locale.bcp47
-    taps[id] = choice.countChoice()
+    taps[id] = Tap(number: choice.countChoice(), old: old)
     removed.remove(id)
     if !usable.contains(id) {
       guard await download(locale) else { return false }
     }
     guard !removed.contains(id) else { return false }
+    if let old = taps[id]?.old {
+      removed.insert(old.bcp47)
+      choice.replace(old, with: locale)
+    }
     // The iPhone's language alone is not a pick.
     if !choice.languages.isEmpty || id != iPhone?.bcp47 {
-      if choice.choices == taps[id] {
+      if choice.choices == taps[id]?.number {
         choice.use(locale, beside: iPhone)
       } else {
         choice.add(locale, beside: iPhone)

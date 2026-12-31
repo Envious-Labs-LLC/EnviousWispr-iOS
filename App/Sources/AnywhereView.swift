@@ -1,101 +1,145 @@
 import SwiftUI
 
-/// How to dictate from any app without the keyboard's microphone, and that it works once it has.
+/// How to dictate from any app without the keyboard's microphone, until it has worked.
 struct AnywhereView: View {
+  enum Way: Hashable { case actionButton, controlCenter }
+
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.accessibilityReduceMotion) private var reducesMotion
+  @Environment(\.accessibilityVoiceOverEnabled) private var isSpoken
+  @State private var way = UIDevice.hasActionButton ? Way.actionButton : .controlCenter
+  @State private var step = 0
+  @State private var isPlaying = true
+  /// It has worked, and somebody still turned to the other way.
+  @State private var wantsSteps = false
   private let dictation = AppDictation.shared
 
   var body: some View {
-    ScrollViewReader { page in
-      ScrollView {
-        VStack(spacing: 14) {
-          if dictation.hasWorkedFromOutside { worked }
-          Text(
-            "Start talking in the app you are in. With our keyboard open and the cursor at the end of your text, your words are usually typed there. If not, they wait behind Insert, and on the clipboard."
-          )
-          .foregroundStyle(Color(Palette.secondaryText))
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 18)
-          if UIDevice.hasActionButton { actionButton }
-          controlCenter
+    ScrollView {
+      VStack(spacing: 18) {
+        if UIDevice.hasActionButton {
+          Picker("How", selection: $way) {
+            Text("Action button").tag(Way.actionButton)
+            Text("Control Center").tag(Way.controlCenter)
+          }
+          .pickerStyle(.segmented)
+          .labelsHidden()
         }
-        .padding(16)
-        .id(Place.top)
+        // Once it has worked, nobody needs the steps.
+        if dictation.hasWorkedFromOutside, !wantsSteps {
+          worked
+          // Somebody who listens, or has no use for a film, gets the steps as a list.
+        } else if textSize.isAccessibilitySize || reducesMotion || isSpoken {
+          Card { StepList(way.steps) }
+        } else {
+          film
+        }
       }
-      // The news is at the top, and the person may come back to the bottom of the page.
-      .onChange(of: dictation.hasWorkedFromOutside) { page.scrollTo(Place.top, anchor: .top) }
+      .frame(maxWidth: .infinity)
+      .padding(16)
     }
     .background(Wall())
     .foregroundStyle(Color(Palette.text))
     .navigationTitle("Dictate from anywhere")
     .navigationBarTitleDisplayMode(.inline)
+    .onChange(of: way) {
+      step = 0
+      isPlaying = true
+      wantsSteps = true
+    }
+    .onChange(of: dictation.page, initial: true) { _, page in
+      if dictation.hasWorkedFromOutside, case .words = page { wantsSteps = false }
+    }
+    .task(id: way) { await play() }
     // Not while the dictation lies over this page: it has its own words to say.
     .announcing(
       dictation.hasWorkedFromOutside && dictation.page == .closed
-        ? String(localized: "It works. You can do that in any app.") : nil)
+        ? String(localized: "It works.") : nil)
   }
 
-  private enum Place { case top }
-
+  /// The person's own sentence is in the bar at the bottom.
   private var worked: some View {
-    Card {
-      HStack(alignment: .firstTextBaseline, spacing: 10) {
-        Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
-        Text("It works. You can do that in any app.")
+    VStack(spacing: 14) {
+      Image(systemName: "checkmark.circle.fill")
+        .font(.system(size: 64))
+        .foregroundStyle(Color(Palette.button))
+        .accessibilityHidden(true)
+      Text("It works").font(.headline(30, like: .title))
+    }
+    .multilineTextAlignment(.center)
+    .padding(.top, 60)
+  }
+
+  private var film: some View {
+    VStack(spacing: 22) {
+      PhoneDrawing(way: way, step: step)
+        .id(way)
+        .contentShape(.rect)
+        .onTapGesture { turn(to: (step + 1) % way.steps.count) }
+        .gesture(
+          DragGesture(minimumDistance: 24).onEnded { drag in
+            let next = step + (drag.translation.width < 0 ? 1 : -1)
+            if way.steps.indices.contains(next) { turn(to: next) }
+          })
+      Text(way.steps[step])
+        .font(.title3.weight(.semibold))
+        .multilineTextAlignment(.center)
+        .id(step)
+        .transition(.opacity)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .top)
+      HStack(spacing: 0) {
+        ForEach(way.steps.indices, id: \.self) { index in
+          Button {
+            turn(to: index)
+          } label: {
+            Capsule()
+              .fill(Color(index == step ? Palette.button : Palette.line))
+              .frame(width: 28, height: 6)
+              .frame(width: 44, height: 44)
+              .contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Step \(index + 1) of \(way.steps.count)")
+        }
       }
-      .font(.headline)
-      .foregroundStyle(Color(Palette.accent))
     }
+    .padding(.top, 10)
   }
 
-  private var actionButton: some View {
-    Card {
-      if !textSize.isAccessibilitySize { ActionButtonDrawing() }
-      heading("Action button")
-      Text("The quickest way: press and hold, and the app you are in stays as it is.")
-        .font(.subheadline)
-        .foregroundStyle(Color(Palette.secondaryText))
-      Steps([
-        "In Settings, tap Action Button.", "Swipe to Controls and tap the menu under it.",
-        "Choose Dictate from EnviousWispr.",
-      ])
-      tryIt("Then press and hold it to try, and again to finish.")
-    }
+  private func turn(to index: Int) {
+    isPlaying = false
+    withAnimation(.snappy) { step = index }
   }
 
-  private var controlCenter: some View {
-    Card {
-      if !textSize.isAccessibilitySize { ControlCenterDrawing() }
-      heading("Control Center")
-      Steps([
+  /// Once through, then it waits at the step that asks to try it.
+  private func play() async {
+    while isPlaying, step < way.steps.count - 1 {
+      do { try await Task.sleep(for: .seconds(2.6)) } catch { return }
+      if isPlaying { withAnimation(.snappy) { step += 1 } }
+    }
+  }
+}
+
+extension AnywhereView.Way {
+  @MainActor var steps: [LocalizedStringKey] {
+    switch self {
+    case .actionButton:
+      [
+        "In Settings, tap Action Button", "Swipe to Controls", "Pick Dictate",
+        "Now hold the button",
+      ]
+    case .controlCenter:
+      [
         UIDevice.hasHomeButton
-          ? "Swipe up from the bottom of the screen." : "Swipe down from the top right corner.",
-        "Tap the plus, then Add a Control.", "Find EnviousWispr and tap Dictate.",
-      ])
-      tryIt("Then open Control Center and tap Dictate to try, and again to finish.")
-    }
-  }
-
-  private func heading(_ title: LocalizedStringKey) -> some View {
-    Text(title)
-      .font(.headline)
-      .padding(.top, textSize.isAccessibilitySize ? 0 : 6)
-      .accessibilityAddTraits(.isHeader)
-  }
-
-  /// Words to read, not to tap: nothing on this page starts a dictation.
-  @ViewBuilder private func tryIt(_ words: LocalizedStringKey) -> some View {
-    if !dictation.hasWorkedFromOutside {
-      Text(words)
-        .font(.subheadline)
-        .foregroundStyle(Color(Palette.secondaryText))
-        .padding(.top, 4)
+          ? "Swipe up from the bottom" : "Swipe down from the top right",
+        "Tap +, then Add a Control", "Pick Dictate", "Now tap it",
+      ]
     }
   }
 }
 
 /// Numbered, one under the other.
-private struct Steps: View {
+private struct StepList: View {
   @Environment(\.dynamicTypeSize) private var textSize
   let steps: [LocalizedStringKey]
 
@@ -107,7 +151,7 @@ private struct Steps: View {
       textSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
       : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: 14) {
       ForEach(steps.indices, id: \.self) { index in
         row {
           // Digits of one width, so that every step starts at the same place.
@@ -119,35 +163,177 @@ private struct Steps: View {
         .accessibilityElement(children: .combine)
       }
     }
-    .padding(.top, 4)
     // One size short of the largest, where a small iPhone would break "EnviousWispr".
     .dynamicTypeSize(...DynamicTypeSize.accessibility4)
   }
 }
 
-/// The top of an iPhone, with the button at its side.
-private struct ActionButtonDrawing: View {
+/// A small iPhone that shows what the step's one line says.
+private struct PhoneDrawing: View {
+  let way: AnywhereView.Way
+  let step: Int
+
+  private var scale: CGFloat { UIDevice.hasHomeButton ? 1 : 1.2 }
+  private static let glass = Color(Palette.colour(0x15101F))
+  private static let part = Color(Palette.colour(0x2F2840))
+  private static let lit = Color(Palette.colour(0x7C3AED))
+
   var body: some View {
-    HStack(alignment: .bottom, spacing: 0) {
+    let isTrying = step == 3
+    HStack(alignment: .top, spacing: -2) {
       Capsule()
-        .fill(Color(Palette.button))
-        .frame(width: 7, height: 30)
-        .padding(.bottom, 42)
-      UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26)
-        .fill(Color(Palette.colour(0x0F0A1A)))
-        .frame(width: 128, height: 88)
-        .overlay(alignment: .top) {
-          Capsule()
-            .fill(Color(Palette.colour(0x2B2539)))
-            .frame(width: 40, height: 11)
-            .padding(.top, 10)
+        .fill(way == .actionButton && isTrying ? Self.lit : Self.part)
+        .frame(width: 9, height: 40)
+        .phaseAnimator([1, 1.35], trigger: step) { button, size in
+          button.scaleEffect(way == .actionButton && isTrying ? size : 1, anchor: .trailing)
+        } animation: { _ in
+          .easeInOut(duration: 0.5)
         }
-        .overlay { Lips().frame(width: 46).padding(.top, 16) }
+        .padding(.top, 78)
+        .opacity(UIDevice.hasActionButton ? 1 : 0)
+      screen
+        .padding(.horizontal, 14)
+        .padding(.top, 42)
+        .frame(width: 196, height: 330, alignment: .top)
+        .background(Self.glass, in: .rect(cornerRadius: 36, style: .continuous))
+        .overlay(alignment: .top) {
+          island(isOpen: isTrying).padding(.top, 11)
+        }
+        .overlay {
+          RoundedRectangle(cornerRadius: 36, style: .continuous)
+            .strokeBorder(Self.part, lineWidth: 3)
+        }
     }
-    .frame(maxWidth: .infinity, minHeight: 100, alignment: .bottom)
-    .background(Color(Palette.tint), in: .rect(cornerRadius: 18, style: .continuous))
-    .clipShape(.rect(cornerRadius: 18, style: .continuous))
+    .padding(.trailing, 7)
+    .foregroundStyle(.white)
+    .dynamicTypeSize(.large)
+    // A small iPhone has no room for more.
+    .scaleEffect(scale)
+    .frame(width: 210 * scale, height: 330 * scale)
     .accessibilityHidden(true)
+  }
+
+  private func island(isOpen: Bool) -> some View {
+    HStack {
+      if isOpen {
+        Lips(mood: .listening) { 0.6 }.frame(width: 26)
+        Spacer()
+        Text("Listening").font(.caption.weight(.semibold))
+      }
+    }
+    .padding(.horizontal, 12)
+    .frame(width: isOpen ? 150 : 58, height: isOpen ? 34 : 18)
+    .background(.black, in: .capsule)
+  }
+
+  @ViewBuilder private var screen: some View {
+    switch (way, step) {
+    case (.actionButton, 0): rows(lit: "Action Button", symbol: "button.horizontal.top.press")
+    case (.actionButton, 1): controlsPage
+    case (.controlCenter, 0): controls(isAdding: false).overlay { swipe }
+    case (.controlCenter, 1): controls(isAdding: true)
+    case (_, 2): rows(lit: "Dictate", symbol: "mic.fill")
+    case (.controlCenter, _):
+      Image(systemName: "mic.fill")
+        .font(.system(size: 34, weight: .semibold))
+        .foregroundStyle(Self.glass)
+        .frame(width: 92, height: 92)
+        .background(.white, in: .circle)
+        .padding(.top, 70)
+    default:
+      VStack(alignment: .leading, spacing: 10) {
+        RoundedRectangle(cornerRadius: 14).fill(Self.part).frame(width: 120, height: 34)
+        RoundedRectangle(cornerRadius: 14).fill(Self.part).frame(width: 92, height: 34)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.top, 34)
+    }
+  }
+
+  /// A list with the one row to tap picked out.
+  private func rows(lit name: LocalizedStringKey, symbol: String) -> some View {
+    VStack(spacing: 8) {
+      ForEach(0..<5, id: \.self) { index in
+        HStack(spacing: 8) {
+          if index == 2 {
+            Image(systemName: symbol).font(.footnote)
+            Text(name).font(.footnote.weight(.semibold))
+          } else {
+            Capsule().fill(.white.opacity(0.22)).frame(
+              width: [84, 104, 0, 70, 92][index], height: 7)
+          }
+          Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+        .background(index == 2 ? Self.lit : Self.part, in: .rect(cornerRadius: 12))
+      }
+    }
+    .padding(.top, 8)
+  }
+
+  /// The Action button's own page, swiped to Controls.
+  private var controlsPage: some View {
+    VStack(spacing: 18) {
+      HStack(spacing: 12) {
+        ForEach(["moon.fill", "camera.fill", "switch.2", "flashlight.on.fill"], id: \.self) {
+          name in
+          let isIt = name == "switch.2"
+          Image(systemName: name)
+            .font(.system(size: isIt ? 24 : 13, weight: .semibold))
+            .frame(width: isIt ? 60 : 30, height: isIt ? 60 : 30)
+            .background(isIt ? Self.lit : Self.part, in: .circle)
+        }
+      }
+      .padding(.top, 62)
+      Text("Controls").font(.headline)
+      Text("Choose a Control")
+        .font(.footnote.weight(.semibold))
+        .frame(maxWidth: .infinity, minHeight: 38)
+        .background(Self.lit, in: .capsule)
+    }
+  }
+
+  private func controls(isAdding: Bool) -> some View {
+    VStack(spacing: 14) {
+      if isAdding {
+        HStack {
+          Image(systemName: "plus").font(.headline)
+            .frame(width: 34, height: 34).background(Self.lit, in: .circle)
+          Spacer()
+        }
+      }
+      LazyVGrid(
+        columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10
+      ) {
+        ForEach(
+          ["airplane", "wifi", "flashlight.off.fill", "camera.fill", "timer", "moon.fill"],
+          id: \.self
+        ) { name in
+          Image(systemName: name).font(.system(size: 17))
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(Self.part, in: .capsule)
+        }
+      }
+      if isAdding {
+        Label("Add a Control", systemImage: "plus")
+          .font(.footnote.weight(.semibold))
+          .frame(maxWidth: .infinity, minHeight: 38)
+          .background(Self.lit, in: .capsule)
+      }
+    }
+    .padding(.top, isAdding ? 2 : 14)
+  }
+
+  private var swipe: some View {
+    Image(systemName: UIDevice.hasHomeButton ? "arrow.up" : "arrow.down")
+      .font(.system(size: 46, weight: .bold))
+      .foregroundStyle(Color(Palette.colour(0xFFD700)))
+      .phaseAnimator([-26.0, 34.0]) { arrow, y in
+        arrow.offset(x: 52, y: UIDevice.hasHomeButton ? -y : y)
+      } animation: { _ in
+        .easeInOut(duration: 1)
+      }
   }
 }
 

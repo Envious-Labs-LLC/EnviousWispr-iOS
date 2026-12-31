@@ -12,13 +12,13 @@ struct AppTabs: View {
         HomeView { place = .polish }
       }
       Tab("Dictionary", systemImage: "character.book.closed", value: Place.dictionary) {
-        NavigationStack { DictionaryView() }
+        NavigationStack { DictionaryView() }.dictationBar()
       }
       Tab("AI polish", systemImage: "sparkles", value: Place.polish) {
-        NavigationStack { PolishView() }
+        NavigationStack { PolishView() }.dictationBar()
       }
       Tab("Settings", systemImage: "gearshape", value: Place.settings) {
-        SettingsView()
+        SettingsView().dictationBar()
       }
     }
     .tint(Color(Palette.accent))

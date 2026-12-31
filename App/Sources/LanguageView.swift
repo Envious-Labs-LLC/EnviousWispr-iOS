@@ -6,136 +6,190 @@ extension LanguageList {
   static let app = LanguageList(choice: DictationSetup.choice, source: DictationSetup.languages)
 }
 
-/// A step of the first run, while the language in use is not ready.
-struct LanguageStep: View {
-  private let languages = LanguageList.app
-
-  var body: some View {
-    Card {
-      Text("Speech language").font(.headline).accessibilityAddTraits(.isHeader)
-      let name = languages.current.nameInApp
-      switch languages.need {
-      case .nothing:
-        EmptyView()
-      case .unsupported:
-        Text("Speech to text is not available for \(name) yet. Choose the language you speak.")
-        NavigationLink("Choose a language") { LanguageView() }
-          .buttonStyle(.second)
-      case .download:
-        Text("Apple's speech files for \(name) need to download once. Best on Wi-Fi.")
-        button("Download")
-      case .downloading(let progress):
-        ProgressView(value: progress) { Text("Downloading from Apple") }
-      case .failed(let problem):
-        Text(problem.explanation).foregroundStyle(Color(Palette.problem))
-        button("Try again")
-      }
-    }
-  }
-
-  private func button(_ title: LocalizedStringKey) -> some View {
-    Button(title) { Task { await languages.download(languages.current) } }
-      .buttonStyle(.second)
-  }
-}
-
-/// The languages the person speaks, and which one dictation listens in.
+/// The languages the person speaks, in the three places there are for them.
 struct LanguageView: View {
   private let languages = LanguageList.app
   @State private var isAdding = false
+  @State private var isEditing = false
   @Environment(\.dynamicTypeSize) private var textSize
 
   var body: some View {
-    Form {
-      Section {
-        ForEach(languages.yours, id: \.bcp47) { locale in
-          row(locale)
+    ScrollView {
+      VStack(spacing: 18) {
+        // Side by side, the largest text has no room for a name.
+        let row =
+          textSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+        row {
+          ForEach(languages.yours, id: \.bcp47) { tile($0) }
+          ForEach(languages.yours.count..<max(SpeechChoice.most, languages.yours.count), id: \.self)
+          {
+            place($0)
+          }
         }
-        .onDelete { rows in
-          let gone = rows.map { languages.yours[$0] }
-          Task { for locale in gone { await languages.remove(locale) } }
+        ForEach(troubles, id: \.self) { trouble in
+          Text(trouble).foregroundStyle(Color(Palette.problem))
         }
-        .deleteDisabled(!languages.canRemove)
-        // Beside the others, or large text puts it far below the note.
-        if languages.hasRoom {
-          let add = Button("Add a language", systemImage: "plus") { isAdding = true }
-          // In the largest text the plus steps back, or the second line starts under it.
-          if textSize.isAccessibilitySize { add.labelStyle(.titleOnly) } else { add }
+        if !languages.hasRoom, !isEditing {
+          Button("Replace a language") { isAdding = true }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(Palette.accent))
+            .frame(minHeight: 44)
         }
-      } header: {
-        Text("You speak").quiet()
-      } footer: {
-        Text(
-          "Tap a language to dictate in it. Up to 3. Swipe to remove one. Apple's speech files download once for each language, best on Wi-Fi. Typing and autocorrect stay in English."
-        )
-        .quiet()
+        if languages.current.language.languageCode != .english {
+          Text("Typing and autocorrect stay in English.")
+            .foregroundStyle(Color(Palette.secondaryText))
+        }
       }
-      .listRowBackground(Color(Palette.surface))
+      .font(.subheadline)
+      .multilineTextAlignment(.center)
+      .padding(16)
     }
-    .scrollContentBackground(.hidden)
     .background(Wall())
-    .navigationTitle("Speech language")
+    .navigationTitle("Languages")
     .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      if languages.canRemove {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button(isEditing ? "Done" : "Edit") { withAnimation(.snappy) { isEditing.toggle() } }
+        }
+      }
+    }
     .navigationDestination(isPresented: $isAdding) { AddLanguageView() }
     .task { await languages.refresh() }
   }
 
-  private func row(_ locale: Locale) -> some View {
+  /// One of the person's languages. A tap dictates in it.
+  private func tile(_ locale: Locale) -> some View {
     let isCurrent = locale.bcp47 == languages.current.bcp47
+    let name = Text(verbatim: locale.ownShortName)
+    let region = Text(verbatim: locale.ownRegion ?? " ")
     return Button {
-      Task { await languages.use(locale) }
+      if isEditing { remove(locale) } else { Task { await languages.use(locale) } }
     } label: {
-      HStack(spacing: 12) {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(verbatim: locale.nameInApp).foregroundStyle(Color(Palette.text))
-          if languages.hasRead { state(of: locale) }
+      VStack(spacing: 8) {
+        mark(languages.need(of: locale), isCurrent: isCurrent).frame(minHeight: 30)
+        name.font(.headline).lineLimit(1).minimumScaleFactor(0.6)
+        region.font(.footnote).lineLimit(1).minimumScaleFactor(0.7)
+          .foregroundStyle(Color(isCurrent ? Palette.onButton : Palette.secondaryText))
+      }
+      .foregroundStyle(Color(isCurrent ? Palette.onButton : Palette.text))
+      .padding(.horizontal, 8)
+      .padding(.vertical, 12)
+      .frame(maxWidth: .infinity, minHeight: 132)
+      .background(Color(isCurrent ? Palette.button : Palette.surface), in: RoundedRectangle.card)
+      .overlay(alignment: .topTrailing) {
+        if isEditing {
+          Image(systemName: "minus.circle.fill")
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, Color(Palette.problem))
+            .font(.title2)
+            .offset(x: 6, y: -6)
         }
-        Spacer(minLength: 0)
-        ChoiceMark(isChosen: isCurrent)
       }
     }
-    .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    .buttonStyle(.plain)
+    .accessibilityLabel(isEditing ? "Remove \(locale.nameInApp)" : "\(locale.nameInApp)")
+    .accessibilityAddTraits(isCurrent && !isEditing ? .isSelected : [])
   }
 
-  @ViewBuilder private func state(of locale: Locale) -> some View {
-    switch languages.need(of: locale) {
+  @ViewBuilder private func mark(_ need: LanguageList.Need, isCurrent: Bool) -> some View {
+    switch need {
     case .nothing, .unsupported:
-      EmptyView()
+      Image(systemName: isCurrent ? "checkmark.circle.fill" : "circle").font(.title2)
+        .opacity(isCurrent ? 1 : 0.45)
     case .download:
-      Text("Download").font(.footnote).foregroundStyle(Color(Palette.accent))
+      Image(systemName: "arrow.down.circle").font(.title2)
     case .downloading(let progress):
-      ProgressView(value: progress)
-      Text("Downloading from Apple").font(.footnote)
-        .foregroundStyle(Color(Palette.secondaryText))
-    case .failed(let problem):
-      Text(problem.explanation).font(.footnote).foregroundStyle(Color(Palette.problem))
-      Text("Try again").font(.footnote).foregroundStyle(Color(Palette.accent))
+      DownloadRing(progress: progress)
+    case .failed:
+      Image(systemName: "arrow.clockwise.circle").font(.title2)
+    }
+  }
+
+  /// Room for one more, drawn as such: three places say that three is the most.
+  private func place(_ index: Int) -> some View {
+    let isNext = index == languages.yours.count
+    return Button {
+      isAdding = true
+    } label: {
+      Image(systemName: "plus")
+        .font(.title2.weight(.semibold))
+        .foregroundStyle(Color(Palette.accent))
+        .opacity(isNext ? 1 : 0)
+        .frame(maxWidth: .infinity, minHeight: textSize.isAccessibilitySize ? 72 : 132)
+        .background {
+          RoundedRectangle.card.strokeBorder(
+            Color(Palette.accent).opacity(isNext ? 0.6 : 0.28),
+            style: StrokeStyle(lineWidth: 2, dash: [7, 6]))
+        }
+        .contentShape(RoundedRectangle.card)
+    }
+    .buttonStyle(.plain)
+    .disabled(!isNext)
+    .accessibilityLabel("Add a language")
+    .accessibilityHidden(!isNext)
+  }
+
+  private var troubles: [String] {
+    languages.yours.compactMap { locale in
+      if case .failed(let problem) = languages.need(of: locale) { problem.explanation } else { nil }
+    }
+  }
+
+  private func remove(_ locale: Locale) {
+    withAnimation(.snappy) { isEditing = false }
+    Task { await languages.remove(locale) }
+  }
+}
+
+/// Fills up as a language comes in.
+struct DownloadRing: View {
+  /// Nil when Apple says only that it is on its way.
+  let progress: Double?
+
+  var body: some View {
+    if let progress {
+      ZStack {
+        Circle().stroke(lineWidth: 3).opacity(0.25)
+        Circle().trim(from: 0, to: max(0.04, progress))
+          .stroke(style: StrokeStyle(lineWidth: 3, lineCap: .round))
+          .rotationEffect(.degrees(-90))
+          .animation(.linear(duration: 0.3), value: progress)
+      }
+      .frame(width: 24, height: 24)
+      .accessibilityLabel("Downloading")
+      .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
+    } else {
+      ProgressView()
     }
   }
 }
 
-/// Every other language Apple can write on this iPhone.
+/// Every other language Apple can write on this iPhone, the iPhone's own first.
 private struct AddLanguageView: View {
   private let languages = LanguageList.app
   @Environment(\.dismiss) private var dismiss
   @State private var search = ""
   @State private var isShown = false
+  /// The one to come in, while all three places are taken and one has to be given up for it.
+  @State private var newcomer: Locale?
 
   var body: some View {
+    let found = found
+    let near = search.isEmpty ? found.filter(isOnIPhone) : []
     List {
-      Section {
-        ForEach(found, id: \.bcp47) { locale in
-          Button {
-            add(locale)
-          } label: {
-            row(locale)
-          }
+      if !near.isEmpty {
+        Section {
+          ForEach(near, id: \.bcp47, content: row)
+        } header: {
+          Text("On your iPhone").quiet()
         }
-        .listRowBackground(Color(Palette.surface))
+      }
+      Section {
+        ForEach(found.filter { !near.contains($0) }, id: \.bcp47, content: row)
       } header: {
-        // A tap on a language here downloads it at once. Gone while searching: at large text
-        // it pushes the first result under the keyboard.
-        if search.isEmpty { Text("Downloads are best on Wi-Fi.").quiet() }
+        if !near.isEmpty { Text("All").quiet() }
       }
     }
     .overlay {
@@ -149,6 +203,13 @@ private struct AddLanguageView: View {
     .background(Wall())
     .navigationTitle("Add a language")
     .navigationBarTitleDisplayMode(.inline)
+    .closesForDictation(
+      Binding {
+        newcomer != nil
+      } set: {
+        if !$0 { newcomer = nil }
+      }
+    )
     .onAppear { isShown = true }
     .onDisappear { isShown = false }
   }
@@ -164,57 +225,86 @@ private struct AddLanguageView: View {
       .sorted { $0.nameInApp.localizedStandardCompare($1.nameInApp) == .orderedAscending }
   }
 
+  /// Someone who set their iPhone up in two languages most likely speaks both.
+  private func isOnIPhone(_ locale: Locale) -> Bool {
+    Locale.preferredLanguages.map(Locale.init(identifier:)).contains {
+      $0.language.languageCode == locale.language.languageCode
+        && ($0.region == nil || $0.region == locale.region)
+    }
+  }
+
   private func row(_ locale: Locale) -> some View {
     let need = languages.need(of: locale)
-    return VStack(alignment: .leading, spacing: 4) {
-      // Side by side, large text has no room.
-      ViewThatFits(in: .horizontal) {
-        HStack {
-          name(locale)
-          Spacer()
-          remark(need)
+    return Button {
+      if languages.hasRoom { add(locale) } else { newcomer = locale }
+    } label: {
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(verbatim: locale.ownName).foregroundStyle(Color(Palette.text))
+          if locale.nameInApp != locale.ownName {
+            Text(verbatim: locale.nameInApp).font(.footnote)
+              .foregroundStyle(Color(Palette.secondaryText))
+          }
+          if case .failed(let problem) = need {
+            Text(problem.explanation).font(.footnote).foregroundStyle(Color(Palette.problem))
+          }
         }
-        VStack(alignment: .leading) {
-          name(locale)
-          remark(need)
+        Spacer(minLength: 0)
+        Group {
+          switch need {
+          case .nothing: Image(systemName: "plus")
+          case .download, .unsupported: Image(systemName: "arrow.down.circle")
+          case .downloading(let progress): DownloadRing(progress: progress)
+          case .failed: Image(systemName: "arrow.clockwise.circle")
+          }
         }
+        .font(.title3)
+        .foregroundStyle(Color(Palette.accent))
       }
-      if case .failed(let problem) = need {
-        Text(problem.explanation).font(.footnote).foregroundStyle(Color(Palette.problem))
-      }
-      if case .downloading(let progress) = need {
-        ProgressView(value: progress)
+      .frame(minHeight: 44)
+    }
+    .confirmationDialog(
+      "Replace which one?",
+      isPresented: Binding {
+        newcomer == locale
+      } set: {
+        if !$0 { newcomer = nil }
+      },
+      titleVisibility: .visible
+    ) {
+      ForEach(languages.yours, id: \.bcp47) { old in
+        Button(old.nameInApp) { add(locale, insteadOf: old) }
       }
     }
-  }
-
-  private func name(_ locale: Locale) -> some View {
-    Text(verbatim: locale.nameInApp).foregroundStyle(Color(Palette.text))
-  }
-
-  private func remark(_ need: LanguageList.Need) -> some View {
-    switch need {
-    case .nothing:
-      Text("Downloaded").foregroundStyle(Color(Palette.secondaryText))
-    case .download, .unsupported:
-      Text("Download").foregroundStyle(Color(Palette.accent))
-    case .downloading:
-      Text("Downloading").foregroundStyle(Color(Palette.secondaryText))
-    case .failed:
-      Text("Try again").foregroundStyle(Color(Palette.accent))
-    }
+    .listRowBackground(Color(Palette.surface))
   }
 
   /// It downloads when it has to, also when the person leaves this page meanwhile.
-  private func add(_ locale: Locale) {
+  private func add(_ locale: Locale, insteadOf old: Locale? = nil) {
     Task {
-      // With three languages there is nothing more to do here.
-      if await languages.use(locale) || !languages.hasRoom {
+      let isInUse = await languages.use(locale, insteadOf: old)
+      let isIn = languages.yours.contains { $0.bcp47 == locale.bcp47 }
+      if isInUse || isIn && !languages.hasRoom {
         if isShown { dismiss() }
       } else if let problem = languages.problems[locale.bcp47] {
         UIAccessibility.announce(problem.explanation)
       }
     }
+  }
+}
+
+extension Locale {
+  /// The language alone, as its speakers write it, such as "Español".
+  var ownShortName: String {
+    guard let code = language.languageCode?.identifier,
+      let name = localizedString(forLanguageCode: code)
+    else { return ownName }
+    return name.prefix(1).uppercased(with: self) + name.dropFirst()
+  }
+
+  /// Where it is spoken like that, as its speakers write it, such as "España".
+  var ownRegion: String? {
+    region.flatMap { localizedString(forRegionCode: $0.identifier) }
   }
 }
 

@@ -1,6 +1,7 @@
 import XCTest
 
-/// Verifies the Dictionary tab Words/Snippets switch, starters, editing, keyword checks, empty state, and VoiceOver audit.
+/// Verifies the Dictionary tab Words/Snippets switch, examples, editing, keyword checks, the ones
+/// to begin with, and VoiceOver audit.
 @MainActor final class SnippetsUITests: XCTestCase {
   private let app = XCUIApplication()
 
@@ -32,25 +33,22 @@ import XCTest
     XCTAssertTrue(snippetsSegment.appears(within: 10))
     snippetsSegment.tap()
     XCTAssertTrue(app.buttons["Add snippet"].firstMatch.appears(within: 10))
-    XCTAssertTrue(rowContaining("Keyword").appears(within: 10))
-    XCTAssertTrue(rowContaining("backslash").appears(within: 5))
+    XCTAssertTrue(changeKeyword("backslash").appears(within: 10))
     capture("01-two-examples")
 
     // Accessibility audit passes on populated Snippets list.
     try app.audit(
       for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
 
-    XCTAssertTrue(scrollUntilExists(rowContaining("my email")))
-    XCTAssertTrue(scrollUntilExists(rowContaining("my signature")))
+    XCTAssertTrue(scrollUntilExists(card("my email")))
+    XCTAssertTrue(scrollUntilExists(card("my signature")))
     if shotPrefix == "ax5-" {
       capture("01-two-examples-scrolled")
     }
     if shotPrefix == "ax5-" {
-      XCTAssertGreaterThanOrEqual(
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Example")).count, 1)
+      XCTAssertGreaterThanOrEqual(examples, 1)
     } else {
-      XCTAssertEqual(
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Example")).count, 2)
+      XCTAssertEqual(examples, 2)
     }
 
     // 4. Add sheet with a multi-paragraph long snippet + duplicate error ("already have those words").
@@ -61,23 +59,20 @@ import XCTest
     triggerField.typeText("weekly note")
 
     let editor = app.textViews["snippet expansion"]
-    if app.toolbars.buttons["Done"].appears(within: 1) {
-      app.toolbars.buttons["Done"].tap()
-    }
-    XCTAssertTrue(scrollUntilExists(editor))
     editor.tap()
     editor.typeText(
       "Hi team,\n\nHere is our weekly status update for tomorrow morning:\n1. Finished all core tests and verified device rules.\n2. Next step is final polish review across Dark mode, compact screens, and large text.\n3. Let me know if anything should change before shipping.\n\nThanks,\nAlex Rivera "
     )
-    if app.toolbars.buttons["Done"].appears(within: 2) {
-      app.toolbars.buttons["Done"].tap()
-    }
-    let dateButton = app.buttons["Today's date"]
-    XCTAssertTrue(scrollUntilExists(dateButton))
-    dateButton.tap()
-    let timeButton = app.buttons["Time now"]
-    XCTAssertTrue(scrollUntilExists(timeButton))
-    timeButton.tap()
+    // Each stands in the text as it is now.
+    let withoutDate = editor.value as? String ?? ""
+    app.bringOnScreen(app.buttons["Date"], named: "Date")
+    app.buttons["Date"].tap()
+    let withDate = editor.value as? String ?? ""
+    XCTAssertGreaterThan(withDate.count, withoutDate.count)
+    app.buttons["Time"].tap()
+    let withBoth = editor.value as? String ?? ""
+    XCTAssertGreaterThan(withBoth.count, withDate.count)
+    XCTAssertFalse(withBoth.contains("{{"), withBoth)
     capture("02-add-long-snippet")
 
     // Verify duplicate error inline ("You already have a snippet for those words: ...").
@@ -89,37 +84,56 @@ import XCTest
       app.staticTexts.matching(
         NSPredicate(format: "label BEGINSWITH %@", "You already have a snippet for those words:")
       ).firstMatch.appears(within: 5))
-    XCTAssertFalse(app.staticTexts["Say \"backslash My Email.\" to paste this snippet."].exists)
     capture("03-duplicate-error")
 
     // Save with unique trigger and verify in list.
     _ = scrollDownUntilExists(triggerField)
     replaceText(in: triggerField, with: "weekly note", tapAtEnd: true)
     app.buttons["Save"].tap()
-    XCTAssertTrue(scrollUntilExists(rowContaining("weekly note")))
+    XCTAssertTrue(scrollUntilExists(card("weekly note")))
 
     if isPictureOnlyRun {
       return
     }
 
+    // A time is saved as what fills it in: deleting one letter of it takes it away whole.
+    app.buttons["Add snippet"].firstMatch.tap()
+    XCTAssertTrue(triggerField.appears(within: 10))
+    triggerField.tap()
+    triggerField.typeText("stamp")
+    editor.tap()
+    editor.typeText("At ")
+    app.buttons["Time"].tap()
+    app.buttons["Save"].tap()
+    XCTAssertTrue(scrollUntilExists(card("stamp")))
+    card("stamp").tap()
+    XCTAssertTrue(app.buttons["Delete"].appears(within: 10))
+    XCTAssertGreaterThan((editor.value as? String ?? "").count, "At 1:00".count)
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.9)).tap()
+    // The space after it, and then its last letter.
+    for _ in 0..<2 { editor.typeText(XCUIKeyboardKey.delete.rawValue) }
+    waitUntil("the time is gone whole") { editor.value as? String == "At " }
+    XCTAssertTrue(scrollUntilExists(app.buttons["Delete"]))
+    app.buttons["Delete"].tap()
+
     // 5. Editing starter clears Example badge and persists across app restart.
-    rowContaining("my email").tap()
+    card("my email").tap()
     let editExpansion = app.textViews["snippet expansion"]
     XCTAssertTrue(editExpansion.appears(within: 10))
     replaceText(in: editExpansion, with: "alex.rivera@example.com", tapAtEnd: true)
     app.buttons["Save"].tap()
 
-    XCTAssertTrue(rowContaining("alex.rivera@example.com").appears(within: 10))
-    XCTAssertEqual(
-      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Example")).count, 1)
+    XCTAssertTrue(card("my email, get alex.rivera@example.com").appears(within: 10))
+    XCTAssertEqual(examples, 1)
 
     reopen(app)
     app.openTab("Dictionary")
     app.buttons["Snippets"].tap()
-    XCTAssertTrue(rowContaining("alex.rivera@example.com").appears(within: 10))
+    XCTAssertTrue(card("my email, get alex.rivera@example.com").appears(within: 10))
 
     // 6. Keyword validation refuses multi-word and resets blank to backslash.
-    rowContaining("Keyword").tap()
+    XCTAssertTrue(scrollUntilExists(changeKeyword("backslash")))
+    changeKeyword("backslash").tap()
     let keywordField = app.textFields["snippet keyword"]
     XCTAssertTrue(keywordField.appears(within: 10))
     replaceText(in: keywordField, with: "hey wispr", tapAtEnd: false)
@@ -128,29 +142,42 @@ import XCTest
 
     replaceText(in: keywordField, with: "macro", tapAtEnd: false)
     app.buttons["Save"].tap()
-    XCTAssertTrue(rowContaining("macro").appears(within: 10))
+    // Every card says it.
+    XCTAssertTrue(card("my email", keyword: "macro").appears(within: 10))
 
-    rowContaining("Keyword").tap()
+    changeKeyword("macro").tap()
     XCTAssertTrue(keywordField.appears(within: 10))
     replaceText(in: keywordField, with: "", tapAtEnd: false)
     app.buttons["Save"].tap()
-    XCTAssertTrue(rowContaining("backslash").appears(within: 10))
+    XCTAssertTrue(changeKeyword("backslash").appears(within: 10))
 
-    // 7. Deleting all snippets shows empty state and survives restart.
+    // 7. Deleting all snippets leaves the ones to begin with, and survives restart.
     for trigger in ["weekly note", "my email", "my signature"] {
-      XCTAssertTrue(
-        scrollDownUntilExists(rowContaining(trigger)) || scrollUntilExists(rowContaining(trigger)))
-      rowContaining(trigger).tap()
+      XCTAssertTrue(scrollDownUntilExists(card(trigger)) || scrollUntilExists(card(trigger)))
+      card(trigger).tap()
       XCTAssertTrue(scrollUntilExists(app.buttons["Delete"]))
       app.buttons["Delete"].tap()
     }
-    XCTAssertTrue(app.staticTexts["No snippets yet"].appears(within: 10))
+    XCTAssertTrue(app.buttons["my email"].appears(within: 10))
+    XCTAssertFalse(card("").exists)
     capture("04-empty")
 
     reopen(app)
     app.openTab("Dictionary")
     app.buttons["Snippets"].tap()
-    XCTAssertTrue(app.staticTexts["No snippets yet"].appears(within: 10))
+    XCTAssertTrue(app.buttons["my email"].appears(within: 10))
+    XCTAssertFalse(card("").exists)
+
+    // 8. One to begin with opens with what to say filled in.
+    app.buttons["my email"].tap()
+    let fresh = app.textViews["snippet expansion"]
+    XCTAssertTrue(fresh.appears(within: 10))
+    XCTAssertEqual(app.textFields["snippet trigger"].value as? String, "my email")
+    fresh.tap()
+    fresh.typeText("alex.rivera@example.com")
+    app.buttons["Save"].tap()
+    XCTAssertTrue(card("my email, get alex.rivera@example.com").appears(within: 10))
+    XCTAssertFalse(app.buttons["my email"].exists)
   }
 
   func test2SnippetsDictationInAppAndKeyboard() throws {
@@ -188,33 +215,21 @@ import XCTest
     reopen(app)
     app.launchArguments = []
 
-    for verify in [
-      { (text: String) in XCTAssertEqual(text, "alex.rivera@example.com") },
-      { (text: String) in XCTAssertEqual(text, "Thanks,\nAlex Rivera") },
-      { (text: String) in
-        XCTAssertTrue(text.contains("alex.rivera@example.com"), text)
-        XCTAssertTrue(text.contains("5:00 PM"), text)
-      },
-      { (text: String) in
-        XCTAssertTrue(text.hasPrefix("Logged "), text)
-        XCTAssertFalse(text.contains("{{date}}"), text)
-        XCTAssertFalse(text.contains("{{time}}"), text)
-      },
-      { (text: String) in
-        XCTAssertEqual(text, "明日の会議の資料は alex.rivera@example.com まで送ってください。")
-      },
-      { (text: String) in XCTAssertEqual(text, "Please check my email before lunch.") },
-    ] {
-      app.openTab("Home")
+    let areRight: [@MainActor (String) -> Bool] = [
+      { $0 == "alex.rivera@example.com" },
+      { $0 == "Thanks,\nAlex Rivera" },
+      { $0.contains("alex.rivera@example.com") && $0.contains("5:00 PM") },
+      { $0.hasPrefix("Logged ") && !$0.contains("{{") },
+      { $0 == "明日の会議の資料は alex.rivera@example.com まで送ってください。" },
+      { $0 == "Please check my email before lunch." },
+    ]
+    app.openTab("Home")
+    for (phrase, isRight) in zip(appPhrases, areRight) {
       app.startDictating()
-      let finish = app.buttons["Finish"]
-      XCTAssertTrue(finish.appears(within: 10))
-      finish.tap()
-      let words = app.staticTexts["dictated words"]
-      XCTAssertTrue(words.appears(within: 20))
-      verify(words.label)
-      app.buttons["Done"].tap()
-      XCTAssertTrue(app.buttons["dictate"].appears(within: 10))
+      app.buttons["Finish"].tap()
+      XCTAssertTrue(app.dictate.appears(within: 30))
+      // What is right for one phrase is wrong for the one before it, whose words are still there.
+      waitUntil("\(phrase) at the top of the history") { isRight(self.app.newestDictation) }
     }
 
     // 3. Keyboard dictation path + verification that KeyboardLearning does not learn from snippet text.
@@ -288,8 +303,8 @@ import XCTest
   }
 
   private func ensureSnippet(trigger: String, expansion: String) {
-    if scrollDownUntilExists(rowContaining(trigger)) || scrollUntilExists(rowContaining(trigger)) {
-      rowContaining(trigger).tap()
+    if scrollDownUntilExists(card(trigger)) || scrollUntilExists(card(trigger)) {
+      card(trigger).tap()
       let editExpansion = app.textViews["snippet expansion"]
       XCTAssertTrue(editExpansion.appears(within: 10))
       if (editExpansion.value as? String) != expansion {
@@ -305,18 +320,11 @@ import XCTest
     XCTAssertTrue(triggerField.appears(within: 10))
     triggerField.tap()
     triggerField.typeText(trigger)
-    if app.toolbars.buttons["Done"].appears(within: 1) {
-      app.toolbars.buttons["Done"].tap()
-    }
     let editor = app.textViews["snippet expansion"]
-    XCTAssertTrue(scrollUntilExists(editor))
     editor.tap()
     editor.typeText(expansion)
-    if app.toolbars.buttons["Done"].appears(within: 1) {
-      app.toolbars.buttons["Done"].tap()
-    }
     app.buttons["Save"].tap()
-    XCTAssertTrue(scrollUntilExists(rowContaining(trigger)))
+    XCTAssertTrue(scrollUntilExists(card(trigger)))
   }
 
   private func ensureKeyboardReadyAndOpenPractice() {
@@ -355,8 +363,8 @@ import XCTest
     for _ in 0..<3 {
       app.activate()
       if app.buttons["Start dictation"].exists { app.buttons["Next keyboard"].firstMatch.tap() }
-      if app.buttons["EnviousWispr is not in the list"].appears(within: 2) {
-        app.buttons["EnviousWispr is not in the list"].tap()
+      if app.buttons["Not in the list?"].appears(within: 2) {
+        app.buttons["Not in the list?"].tap()
       }
       if app.buttons["Open Settings"].firstMatch.appears(within: 10) {
         app.buttons["Open Settings"].firstMatch.tap()
@@ -418,8 +426,18 @@ import XCTest
     XCTAssertTrue(result == .completed || condition(), "Timed out: \(description)")
   }
 
-  private func rowContaining(_ substring: String) -> XCUIElement {
-    app.buttons.containing(NSPredicate(format: "label CONTAINS %@", substring)).firstMatch
+  /// The card of a snippet, by how it begins: what to say, and then what one gets.
+  private func card(_ words: String, keyword: String = "backslash") -> XCUIElement {
+    app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Say \(keyword) \(words)"))
+      .firstMatch
+  }
+
+  private var examples: Int {
+    app.buttons.matching(NSPredicate(format: "value == 'Example'")).count
+  }
+
+  private func changeKeyword(_ keyword: String) -> XCUIElement {
+    app.buttons["Change \u{201C}\(keyword)\u{201D}"]
   }
 
   private func scrollUntilExists(_ element: XCUIElement, inside container: XCUIElement? = nil)

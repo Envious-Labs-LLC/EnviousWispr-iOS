@@ -15,6 +15,16 @@ enum DictationSetup {
       AppleSpeech(ownWords: ownWords)
     #endif
   }
+  /// Words while the person still speaks, for the voice note widget.
+  static var liveSpeech: any LiveTranscribing {
+    #if targetEnvironment(simulator) && DEBUG
+      SimulatorSpeech(appGroup: appGroup)
+    #elseif targetEnvironment(simulator)
+      SimulatorSpeech()
+    #else
+      AppleSpeech(ownWords: ownWords)
+    #endif
+  }
   static var languages: any SpeechLanguageSource {
     #if targetEnvironment(simulator)
       SimulatorLanguages(appGroup: appGroup)
@@ -45,10 +55,12 @@ extension DictationSession {
   /// The model on this iPhone, where this process may run it.
   convenience init(
     microphone: any Microphone, owner: DictationActorKind,
-    onDevice: (any OnDevicePolishing)? = nil, limits: Limits = Limits()
+    live: (any LiveTranscribing)? = nil, onDevice: (any OnDevicePolishing)? = nil,
+    limits: Limits = Limits()
   ) {
     self.init(
-      microphone: microphone, speech: DictationSetup.speech, cleanup: DictationSetup.cleanup,
+      microphone: microphone, speech: DictationSetup.speech, live: live,
+      cleanup: DictationSetup.cleanup,
       polisher: DictationSetup.polisher, onDevice: onDevice,
       journal: DictationJournal(
         appGroup: appGroup, owner: owner,

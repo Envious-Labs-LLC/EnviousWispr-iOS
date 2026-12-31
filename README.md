@@ -14,10 +14,11 @@ Sister project to [EnviousWispr for macOS](https://github.com/saurabhav88/Enviou
 - **A complete typing keyboard alongside voice:** Includes letters, numbers, emoji, swipe typing, suggestions, and autocorrect (English), adapted from [Hex](THIRD_PARTY_NOTICES.md). Autocorrect, automatic capitals and the double space period can each be turned off on the app's Typing page, and key vibration, which starts off, can be turned on there.
 - **Clean text by default:** Filler words go, and numbers, capitals, and punctuation are put right on your iPhone, before the words are typed. Turn cleanup off on the app's AI polish tab to get your words as your iPhone heard them.
 - **Your names, spelled your way:** Add names and words to the dictionary once, for typing and for dictation.
-- **Optional AI polish:** Turn what you said into clean writing with EG-1, our own model, which you download once (about 600 MB) and which runs on your iPhone, or with your own OpenAI, Gemini, or Claude key. EG-1 polishes what you dictate in the app, or with the Action button, Control Center, or Shortcuts, and also from the keyboard's own microphone on iPhones with room for it (on other iPhones, the keyboard types tidied words without EG-1). It comes under [its own license](THIRD_PARTY_NOTICES.md).
+- **Optional AI polish:** Turn what you said into clean writing with EG-1, our own model, which you download once (about 600 MB) and which runs on your iPhone, or with your own OpenAI, Gemini, or Claude key. EG-1 polishes what you dictate in the app, or with the widget, the Action button, Control Center, or Shortcuts, and also from the keyboard's own microphone on iPhones with room for it (on other iPhones, the keyboard types tidied words without EG-1). It comes under [its own license](THIRD_PARTY_NOTICES.md).
 - **Your words wait for you:** If you switch fields or apps while a recording finishes, the text waits behind an **Insert** button instead of landing in the wrong place. The history keeps what you dictated until you delete it, and a recording that could not become text can be tried again for seven days.
 - **Easy to read and hear:** The app follows your text size and is built for VoiceOver, and the keyboard asks VoiceOver to read out what it typed.
 - **Works without the keyboard too:** Start from the app, Control Center, or the Action button, and stop from the Dynamic Island or Lock Screen. The words go to the clipboard and wait in the keyboard.
+- **Voice notes on the Home Screen:** Put the widget there, tap it, and talk. Your words show up while you speak, and the tidy note stays on the widget and in the app's history.
 
 ## How it works
 
@@ -42,7 +43,7 @@ EnviousWispr for iPhone is in active pre-release development and is **not yet av
 - **Simulator and package coverage:** Eight end to end tests (`EnviousWisprUITests`) cover first setup, typing and dictating, cancelling, keeping words when the app is left or closed, ending a dictation from outside the keyboard or the app, deleting only after a yes, text contrast, and the names and touch areas VoiceOver needs. Package tests cover the rest: text cleanup, the dictionary, storage, polish requests and what happens when they fail, conditional keyboard EG-1 headroom gating, swipe typing, suggestions, and autocorrect.
 - **Simulator boundary:** The Xcode iOS Simulator uses a synthetic microphone and inserts `SimulatorSpeech` placeholder text because it has no Apple speech engine, and does not enforce real iOS keyboard Jetsam memory limits; macOS package tests for `AppleSpeech` require Apple's speech files to be installed.
 - **Measured on one real iPhone (TestFlight builds 119 and 125):** On an iPhone 15 Pro Max running iOS 26.6.2, keyboard microphone capture via the hidden web view worked and the measured keyboard memory limit was 176 MB (14 MB when read and 33 MB peak for one dictation without EG-1).
-- **Not yet verified on physical iPhone hardware:** Keyboard memory limits on other iPhone models, EG-1 on a real iPhone (in the app and in the keyboard extension, background download, speed, heat, and Jetsam headroom), the Action button, on-device Apple Neural Engine (ANE) speech performance, and AirPods/Bluetooth audio routing have not been verified on physical iPhones yet.
+- **Not yet verified on physical iPhone hardware:** Keyboard memory limits on other iPhone models, EG-1 on a real iPhone (in the app and in the keyboard extension, background download, speed, heat, and Jetsam headroom), the Action button, the Home Screen widget, on-device Apple Neural Engine (ANE) speech performance, and AirPods/Bluetooth audio routing have not been verified on physical iPhones yet.
 - **VoiceOver not yet heard:** It does not run in the Simulator, so what it really says has not been checked.
 - **AI polish not yet tried with a live key:** Its requests, answers, and failures are covered by package tests with made-up replies.
 
@@ -52,7 +53,7 @@ EnviousWispr for iPhone is in active pre-release development and is **not yet av
 | --- | --- |
 | `App/` | Setup flow (microphone, keyboard enablement, language download, practice field), dictating without the keyboard, the Home tab with the history, the Dictionary, AI polish and Settings tabs, and third-party notices |
 | `Keyboard/` | Keyboard extension (`EnviousWisprKeyboard`) joining the typing keys, dictation strip, and cursor insertion |
-| `Widgets/` | Control Center control and the Live Activity shown while the app records |
+| `Widgets/` | Voice note widget, Control Center control, and the Live Activity shown while the app records |
 | `Shared/` | Colors, wording, and dictation setup used by both the app and the keyboard |
 | `Packages/EnviousWisprKeyboardKit/` | Typing keyboard engine, layout, swipe typing, suggestions, autocorrect, and emoji, adapted from [Hex](THIRD_PARTY_NOTICES.md) |
 | `Packages/EnviousWisprDictation/` | Dictation session state machine, hidden `WKWebView` microphone capture (`WebMicrophone`), `AppleSpeech`, `SimulatorSpeech`, AI polish, and the history |

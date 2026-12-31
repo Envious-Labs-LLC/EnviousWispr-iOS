@@ -110,7 +110,7 @@ private struct Mouth: View {
   let height: CGFloat
 
   var body: some View {
-    StillLips(isClosed: status.outcome == .nothing, height: height)
+    StillLips(pose: status.outcome == .nothing ? .shut : .atRest, height: height)
       .accessibilityElement()
       .accessibilityLabel(status.title)
       .accessibilityAddTraits(.isImage)

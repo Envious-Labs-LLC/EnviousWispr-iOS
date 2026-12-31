@@ -48,6 +48,7 @@ Verification options:
   --signed                      Force strict signed verification during --verify-only.
   --entitlements-app <plist>    App entitlements plist for unsigned --verify-only (G8).
   --entitlements-keyboard <pl>  Keyboard entitlements plist for unsigned --verify-only (G8).
+  --entitlements-widgets <pl>   Widgets entitlements plist for unsigned --verify-only (G8).
   -h, --help                    Show this help text.
 
 Environment variables:
@@ -71,6 +72,7 @@ archive_path_arg="${ARCHIVE_PATH:-}"
 verify_only_path=""
 entitlements_app_arg=""
 entitlements_keyboard_arg=""
+entitlements_widgets_arg=""
 git_commit_arg=""
 git_branch_arg=""
 git_status_arg=""
@@ -152,6 +154,17 @@ while (($# > 0)); do
       require_nonempty_arg "--entitlements-keyboard" "$entitlements_keyboard_arg"
       shift
       ;;
+    --entitlements-widgets)
+      (($# >= 2)) || { echo "error: --entitlements-widgets requires a plist path" >&2; exit 2; }
+      require_nonempty_arg "--entitlements-widgets" "$2"
+      entitlements_widgets_arg="$2"
+      shift 2
+      ;;
+    --entitlements-widgets=*)
+      entitlements_widgets_arg="${1#--entitlements-widgets=}"
+      require_nonempty_arg "--entitlements-widgets" "$entitlements_widgets_arg"
+      shift
+      ;;
     --git-commit)
       (($# >= 2)) || { echo "error: --git-commit requires a commit SHA" >&2; exit 2; }
       require_nonempty_arg "--git-commit" "$2"
@@ -224,6 +237,9 @@ if [ -n "$entitlements_app_arg" ]; then
 fi
 if [ -n "$entitlements_keyboard_arg" ]; then
   entitlements_keyboard_arg="$(abs_from_caller "$entitlements_keyboard_arg")"
+fi
+if [ -n "$entitlements_widgets_arg" ]; then
+  entitlements_widgets_arg="$(abs_from_caller "$entitlements_widgets_arg")"
 fi
 
 if [ -n "$verify_only_path" ]; then
@@ -318,10 +334,11 @@ run_verification_and_report() {
   local expected_build="$4"
   local ent_app="$5"
   local ent_kb="$6"
-  local git_sha="$7"
-  local git_branch="$8"
-  local git_status="$9"
-  local archive_kind="${10}"
+  local ent_widgets="$7"
+  local git_sha="$8"
+  local git_branch="$9"
+  local git_status="${10}"
+  local archive_kind="${11}"
 
   local stem="${target_archive%.xcarchive}"
   local report_txt="${stem}-report.txt"
@@ -334,6 +351,7 @@ run_verification_and_report() {
     "$expected_build" \
     "$ent_app" \
     "$ent_kb" \
+    "$ent_widgets" \
     "$git_sha" \
     "$git_branch" \
     "$git_status" \
@@ -356,6 +374,7 @@ import zipfile
     expected_build,
     ent_app_path,
     ent_kb_path,
+    ent_widgets_path,
     git_sha,
     git_branch,
     git_status,
@@ -935,12 +954,11 @@ required_app_group = "group.com.enviouswispr.ios"
 expected_team = "9UT54V24XG"
 
 
-def check_entitlements_dict(label, ent, check_group, check_team):
+def check_entitlements_dict(label, ent, check_team):
     errs = []
-    if check_group:
-        groups = ent.get("com.apple.security.application-groups")
-        if not isinstance(groups, list) or required_app_group not in groups:
-            errs.append(f"{label} entitlements missing '{required_app_group}' in com.apple.security.application-groups (got {groups!r})")
+    groups = ent.get("com.apple.security.application-groups")
+    if not isinstance(groups, list) or required_app_group not in groups:
+        errs.append(f"{label} entitlements missing '{required_app_group}' in com.apple.security.application-groups (got {groups!r})")
     if check_team:
         team = ent.get("com.apple.developer.team-identifier")
         if team != expected_team:
@@ -955,10 +973,10 @@ if strict_signed:
         cs_res = run_cmd(["codesign", "--verify", "--deep", "--strict", "--verbose=2", app_bundle])
         if cs_res.returncode != 0:
             g8_errors.append(f"codesign --verify failed: {(cs_res.stderr or cs_res.stdout).strip()}")
-        for label, bpath, need_group in [
-            ("EnviousWispr.app", app_bundle, True),
-            ("EnviousWisprKeyboard.appex", kb_bundle, True),
-            ("EnviousWisprWidgets.appex", widgets_bundle, False),
+        for label, bpath in [
+            ("EnviousWispr.app", app_bundle),
+            ("EnviousWisprKeyboard.appex", kb_bundle),
+            ("EnviousWisprWidgets.appex", widgets_bundle),
         ]:
             if not os.path.exists(bpath):
                 g8_errors.append(f"missing {label} for codesign entitlements check")
@@ -972,23 +990,27 @@ if strict_signed:
                 continue
             try:
                 ent_dict = load_plist_bytes(ent_res.stdout.encode("utf-8"), label)
-                g8_errors.extend(check_entitlements_dict(label, ent_dict, need_group, True))
+                g8_errors.extend(check_entitlements_dict(label, ent_dict, True))
             except Exception as exc:
                 g8_errors.append(str(exc))
 else:
-    if ent_app_path and ent_kb_path:
-        for label, ep in [("EnviousWispr", ent_app_path), ("EnviousWisprKeyboard", ent_kb_path)]:
+    if ent_app_path and ent_kb_path and ent_widgets_path:
+        for label, ep in [
+            ("EnviousWispr", ent_app_path),
+            ("EnviousWisprKeyboard", ent_kb_path),
+            ("EnviousWisprWidgets", ent_widgets_path),
+        ]:
             if not os.path.isfile(ep):
                 g8_errors.append(f"missing {label} entitlements plist: {ep}")
                 continue
             try:
                 ent_dict = load_plist(ep)
-                g8_errors.extend(check_entitlements_dict(label, ent_dict, True, False))
+                g8_errors.extend(check_entitlements_dict(label, ent_dict, False))
             except Exception as exc:
                 g8_errors.append(str(exc))
     elif is_verify_only:
         g8_errors.append(
-            "G8 NOT VERIFIED: unsigned archive (pass --signed for signed verification or both --entitlements-app and --entitlements-keyboard)"
+            "G8 NOT VERIFIED: unsigned archive (pass --signed for signed verification, or --entitlements-app, --entitlements-keyboard and --entitlements-widgets)"
         )
     else:
         g8_errors.append("missing resolved entitlements files for live unsigned build")
@@ -999,7 +1021,7 @@ else:
     if strict_signed:
         pass_gate("G8", f"signed verification passed (team {expected_team}, app group {required_app_group})")
     else:
-        pass_gate("G8", f"unsigned entitlements verified ({required_app_group} in App and Keyboard)")
+        pass_gate("G8", f"unsigned entitlements verified ({required_app_group} in App, Keyboard and Widgets)")
 
 # --- G9: dSYM presence and Mach-O UUID match ---
 g9_errors = []
@@ -1255,6 +1277,7 @@ if [ -n "$verify_only_path" ]; then
     "$build_number_arg" \
     "$entitlements_app_arg" \
     "$entitlements_keyboard_arg" \
+    "$entitlements_widgets_arg" \
     "verify-only" \
     "verify-only" \
     "verify-only" \
@@ -1341,6 +1364,7 @@ tuist generate --no-open
 
 entitlements_app_resolved=$(resolve_target_entitlements EnviousWispr)
 entitlements_keyboard_resolved=$(resolve_target_entitlements EnviousWisprKeyboard)
+entitlements_widgets_resolved=$(resolve_target_entitlements EnviousWisprWidgets)
 
 signing_args=()
 xcodebuild_flags=()
@@ -1391,6 +1415,7 @@ run_verification_and_report \
   "$build_number" \
   "$entitlements_app_resolved" \
   "$entitlements_keyboard_resolved" \
+  "$entitlements_widgets_resolved" \
   "$git_sha" \
   "$git_branch" \
   "$git_dirty" \

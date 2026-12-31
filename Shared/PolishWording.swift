@@ -1,9 +1,6 @@
 import EnviousWisprCore
 import EnviousWisprDictation
 
-/// The folder, settings and Keychain the app and the keyboard share.
-let appGroup = "group.com.enviouswispr.ios"
-
 extension CloudPolishProvider {
   var name: String {
     switch self {

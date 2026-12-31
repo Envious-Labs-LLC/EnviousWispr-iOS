@@ -15,7 +15,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/test-archive.sh [--archive <path>] [<path/to/EnviousWispr.xcarchive>]
 
-Runs baseline positive verification and 25 negative-case mutation tests (G1-G10)
+Runs baseline positive verification and 26 negative-case mutation tests (G1-G10)
 against disposable APFS clones (cp -c) of an existing EnviousWispr.xcarchive.
 
 Options:
@@ -113,6 +113,7 @@ trap cleanup EXIT
 
 app_ent="$tmp_root/app.entitlements"
 kb_ent="$tmp_root/keyboard.entitlements"
+widgets_ent="$tmp_root/widgets.entitlements"
 
 write_entitlements_plist() {
   local dest="$1"
@@ -130,6 +131,7 @@ PY
 
 write_entitlements_plist "$app_ent" 1
 write_entitlements_plist "$kb_ent" 1
+write_entitlements_plist "$widgets_ent" 1
 
 total_cases=0
 passed_cases=0
@@ -176,6 +178,7 @@ run_negative_case() {
     "--verify-only" "$clone"
     "--entitlements-app" "$app_ent"
     "--entitlements-keyboard" "$kb_ent"
+    "--entitlements-widgets" "$widgets_ent"
   )
 
   # Mutation callback may override verify_args by setting CASE_VERIFY_ARGS_OVERRIDE=1
@@ -223,7 +226,8 @@ baseline_rc=0
 "$script_dir/archive.sh" \
   --verify-only "$baseline_clone" \
   --entitlements-app "$app_ent" \
-  --entitlements-keyboard "$kb_ent" >"$baseline_log" 2>&1 || baseline_rc=$?
+  --entitlements-keyboard "$kb_ent" \
+  --entitlements-widgets "$widgets_ent" >"$baseline_log" 2>&1 || baseline_rc=$?
 
 if [ "$baseline_rc" -ne 0 ]; then
   record_fail "BASELINE" "expected exit 0, got $baseline_rc"
@@ -498,6 +502,22 @@ mutate_g8a() {
     "--verify-only" "$clone"
     "--entitlements-app" "$app_ent"
     "--entitlements-keyboard" "$mut_kb_ent"
+    "--entitlements-widgets" "$widgets_ent"
+  )
+}
+
+# Without the shared folder the voice note widget would never show a note.
+mutate_g8d() {
+  local dir="$1"
+  local clone="$2"
+  local mut_widgets_ent="$dir/widgets-missing-group.entitlements"
+  write_entitlements_plist "$mut_widgets_ent" 0
+  CASE_VERIFY_ARGS_OVERRIDE=1
+  CASE_VERIFY_ARGS=(
+    "--verify-only" "$clone"
+    "--entitlements-app" "$app_ent"
+    "--entitlements-keyboard" "$kb_ent"
+    "--entitlements-widgets" "$mut_widgets_ent"
   )
 }
 
@@ -574,6 +594,7 @@ mutate_g10c() {
     "--tester" "--verify-only" "$clone"
     "--entitlements-app" "$app_ent"
     "--entitlements-keyboard" "$kb_ent"
+    "--entitlements-widgets" "$widgets_ent"
   )
 }
 
@@ -616,6 +637,7 @@ run_negative_case "G7b" "FAIL [G7]" mutate_g7b
 run_negative_case "G8a" "FAIL [G8]" mutate_g8a
 run_negative_case "G8b" "FAIL [G8]" mutate_g8b
 run_negative_case "G8c" "FAIL [G8]" mutate_g8c "G8 NOT VERIFIED: unsigned archive"
+run_negative_case "G8d" "FAIL [G8]" mutate_g8d "EnviousWisprWidgets entitlements missing"
 run_negative_case "G9a" "FAIL [G9]" mutate_g9a
 run_negative_case "G9b" "FAIL [G9]" mutate_g9b
 run_negative_case "G9c" "FAIL [G9]" mutate_g9c "MNN.framework.dSYM"

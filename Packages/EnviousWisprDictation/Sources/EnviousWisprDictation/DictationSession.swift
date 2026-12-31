@@ -37,6 +37,7 @@ import Observation
     case failed(Problem)
 
     public var isRecording: Bool { self == .starting || self == .listening }
+    public var isWriting: Bool { self == .transcribing || self == .polishing }
   }
 
   /// How a recording stands against the longest one may be.
@@ -58,6 +59,9 @@ import Observation
   /// How loud the voice is now, for what moves on screen: from 0 to 1, and 0 while nobody
   /// speaks and in every phase but listening.
   public private(set) var level: Float = 0
+  /// What the person seems to have said until now, for show only: the text is written afterwards,
+  /// from the whole recording. Empty where nothing listens for it.
+  public private(set) var liveWords = ""
   /// `nil` until the recorder has reported.
   public private(set) var canRecord: Bool?
   /// `nil` while there is nothing to say about the time a dictation has.
@@ -91,6 +95,7 @@ import Observation
 
   @ObservationIgnored private let microphone: any Microphone
   @ObservationIgnored private let speech: any SpeechTranscribing
+  @ObservationIgnored private let live: (any LiveTranscribing)?
   @ObservationIgnored private let cleanup: SpeechCleanup
   @ObservationIgnored private let polisher: (any TextPolishing)?
   @ObservationIgnored private let onDevice: (any OnDevicePolishing)?
@@ -117,6 +122,9 @@ import Observation
   /// Signs of life given since the last audio.
   @ObservationIgnored private var signsSinceAudio = 0
   @ObservationIgnored private var meter = VoiceMeter()
+  /// Listens for `liveWords`. It ends a little after the recording, once Apple's engine is free.
+  @ObservationIgnored private var listening: Task<Void, Never>?
+  @ObservationIgnored private var toLive: AsyncStream<Data>.Continuation?
   /// What a finished recording still waits for. Audio that arrives until then is kept.
   private var ending: Ending?
   @ObservationIgnored private var timers: [Task<Void, Never>] = []
@@ -142,6 +150,8 @@ import Observation
     /// How long the microphone stays on after the person ends the recording.
     public var lastWord: Duration = .milliseconds(300)
     public var stop: Duration = .seconds(2)
+    /// How long the writing waits for the live words to give Apple's engine back.
+    public var liveRest: Duration = .milliseconds(900)
     /// Writing may take as long as the recording lasted, which is slower than any iPhone we know
     /// of, and this much longer while the engine starts. Then it hangs.
     public var writingSeconds = 30
@@ -157,13 +167,15 @@ import Observation
 
   public init(
     microphone: any Microphone, speech: any SpeechTranscribing,
-    cleanup: SpeechCleanup = SpeechCleanup(), polisher: (any TextPolishing)? = nil,
+    live: (any LiveTranscribing)? = nil, cleanup: SpeechCleanup = SpeechCleanup(),
+    polisher: (any TextPolishing)? = nil,
     onDevice: (any OnDevicePolishing)? = nil, journal: DictationJournal? = nil,
     limits: Limits = Limits(),
     pause: @escaping Pause = { try await Task.sleep(for: $0) }
   ) {
     self.microphone = microphone
     self.speech = speech
+    self.live = live
     self.cleanup = cleanup
     self.polisher = polisher
     self.onDevice = onDevice
@@ -182,7 +194,7 @@ import Observation
   public var isRecording: Bool { phase.isRecording }
   /// Also in the moment after the person finished, while it still hears the last word.
   public var isMicrophoneOn: Bool { isRecording || ending != nil }
-  public var isWriting: Bool { phase == .transcribing || phase == .polishing }
+  public var isWriting: Bool { phase.isWriting }
   private var isBusy: Bool { isRecording || isWriting }
 
   public func start(locale: Locale) {
@@ -220,6 +232,7 @@ import Observation
     unfinishedAudio = nil
     polishProblem = nil
     signsSinceAudio = 0
+    liveWords = ""
     phase = .starting
     microphone.start()
     startTimers()
@@ -240,6 +253,7 @@ import Observation
       attempt?.language = locale.identifier
     #endif
     journal?.changeLanguage(locale.identifier)
+    if toLive != nil { listenLive() }
   }
 
   /// Ends the recording and turns what was said into text. People tap while they still say their
@@ -248,6 +262,7 @@ import Observation
   public func finish(atOnce: Bool = false) {
     if isRecording {
       stopTimers()
+      stopLive()
       // Even before the first audio arrives, the microphone may hold a short word.
       phase = .transcribing
       ending = .lastWord
@@ -272,6 +287,8 @@ import Observation
     #endif
     run += 1
     stopTimers()
+    stopLive()
+    liveWords = ""
     polishing?.cancel()
     polishProblem = nil
     ending = nil
@@ -536,6 +553,7 @@ import Observation
       }
       audio.append(piece)
       journal?.add(piece)
+      if isFirst { listenLive() } else { toLive?.yield(piece) }
       if phase == .listening {
         level = meter.hear(piece)
         watchTheTime()
@@ -557,6 +575,53 @@ import Observation
     }
   }
 
+  /// Hears the recording from its beginning, also when another language was chosen meanwhile.
+  private func listenLive() {
+    stopLive()
+    guard let live else { return }
+    let before = listening
+    let (pieces, toLive) = AsyncStream.makeStream(of: Data.self)
+    toLive.yield(audio)
+    self.toLive = toLive
+    let current = run
+    listening = Task { [weak self, locale] in
+      await before?.value
+      await live.listen(to: pieces, locale: locale) { [weak self] words in
+        await self?.show(words, of: current, in: locale)
+      }
+    }
+  }
+
+  private func show(_ words: String, of dictation: Int, in language: Locale) {
+    guard dictation == run, language == locale, isRecording else { return }
+    liveWords = words
+  }
+
+  private func stopLive() {
+    toLive?.finish()
+    toLive = nil
+    listening?.cancel()
+  }
+
+  /// Apple's engine may not serve two at once. The live words can be missed and the text cannot,
+  /// so it waits only this long and is then written anyway. False when the time ran out.
+  private func liveHasEnded() async -> Bool {
+    guard let listening else { return true }
+    let (end, ended) = AsyncStream.makeStream(of: Bool.self)
+    let giveUp = Task { [pause, limits] in
+      try? await pause(limits.liveRest)
+      ended.yield(false)
+    }
+    Task {
+      await listening.value
+      ended.yield(true)
+    }
+    var ends = end.makeAsyncIterator()
+    let hasEnded = await ends.next()
+    giveUp.cancel()
+    return hasEnded == true
+  }
+
   /// The limit counts the audio itself, so the warning and the stop share one clock.
   private func watchTheTime() {
     let second = SpeechAudio.bytesPerSecond
@@ -572,6 +637,7 @@ import Observation
 
   private func transcribe() {
     stopTimers()
+    stopLive()
     ending = nil
     // The microphone is off from here on.
     if endedByLimit { timeLimit = .reached } else if timeLimit == .near { timeLimit = nil }
@@ -595,8 +661,16 @@ import Observation
     #endif
     let writing = Task {
       let result: Result<Transcript, any Error>
+      let isEngineFree = await liveHasEnded()
       do {
-        let heard = try await speech.transcribe(recording, locale: locale)
+        let heard: String
+        do {
+          heard = try await speech.transcribe(recording, locale: locale)
+        } catch  where !isEngineFree && !Task.isCancelled {
+          // Perhaps for want of an engine: once more when the live words have given theirs back.
+          await listening?.value
+          heard = try await speech.transcribe(recording, locale: locale)
+        }
         result = .success(await cleanup.clean(heard, locale: locale))
       } catch {
         result = .failure(error)
@@ -775,6 +849,7 @@ import Observation
 
   private func fail(_ problem: Problem) {
     stopTimers()
+    stopLive()
     ending = nil
     if timeLimit == .near { timeLimit = nil }
     endedByLimit = false

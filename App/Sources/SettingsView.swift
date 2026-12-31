@@ -58,12 +58,13 @@ struct SettingsView: View {
         Text("Dictate from anywhere").font(.headline(20, like: .title3))
         Group {
           if UIDevice.hasActionButton {
-            Text("With the Action button or Control Center.")
+            Text("With the Action button, Control Center, or a widget.")
           } else {
-            Text("With Control Center.")
+            Text("With Control Center or a widget.")
           }
         }
         .font(.subheadline)
+        .multilineTextAlignment(.leading)
         .foregroundStyle(Color(Palette.secondaryText))
       }
       .contentShape(.rect)

@@ -31,4 +31,7 @@ struct FinishDictationIntent: LiveActivityIntent {
   typealias OpenApp = @MainActor () async throws -> Void
   static var toggle: (@MainActor (_ openApp: OpenApp) async throws -> Void)?
   static var finish: (@MainActor () -> Void)?
+  /// The two buttons of the voice note widget.
+  static var recordNote: (@MainActor (_ openApp: OpenApp) async throws -> Void)?
+  static var finishNote: (@MainActor () async -> Void)?
 }

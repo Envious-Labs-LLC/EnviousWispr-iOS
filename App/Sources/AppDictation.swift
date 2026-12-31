@@ -18,6 +18,14 @@ import UniformTypeIdentifiers
     case failed(DictationSession.Problem)
   }
 
+  /// Where a dictation was started.
+  enum Origin {
+    case app
+    /// The Action button, Control Center, Shortcuts or Siri.
+    case outside
+    case widget
+  }
+
   let session: DictationSession
   private(set) var page = Page.closed
   private(set) var isCopied = false
@@ -25,13 +33,14 @@ import UniformTypeIdentifiers
   private(set) var isInserted = false
   /// Why it was not polished.
   private(set) var note: String?
-  /// Words have come from a dictation started by the Action button, Control Center, Shortcuts or
-  /// Siri since the app began to run. The page that says how to set them up says so.
-  private(set) var hasWorkedFromOutside = false
+  /// Words have come from there since the app began to run. The page that says how to set it up
+  /// says so.
+  private(set) var workedFrom: Set<Origin> = []
 
   @ObservationIgnored private let indicator = DictationIndicator()
-  /// The dictation going on was started that way.
-  @ObservationIgnored private var isFromOutside = false
+  @ObservationIgnored private let board = VoiceNoteBoard()
+  /// Of the dictation going on.
+  @ObservationIgnored private var origin = Origin.app
   /// Words that nobody has been told about.
   @ObservationIgnored private var news: String?
   @ObservationIgnored private var backgroundTime: BackgroundTime?
@@ -64,7 +73,8 @@ import UniformTypeIdentifiers
       if warning > 0 { limits.warningSeconds = warning }
     #endif
     session = DictationSession(
-      microphone: microphone, owner: .app, onDevice: OnDevicePolish.choice, limits: limits)
+      microphone: microphone, owner: .app, live: WidgetSpeech(speech: DictationSetup.liveSpeech),
+      onDevice: OnDevicePolish.choice, limits: limits)
     session.deliver = { [weak self] text, _ in
       self?.take(text)
       // They also wait for the keyboard.
@@ -79,7 +89,7 @@ import UniformTypeIdentifiers
   func prepare() {
     #if TESTER
       TesterReports.watch(session, as: .app) { [weak self] in
-        self?.isFromOutside == true ? "external_intent" : "in_app"
+        self?.origin == .app ? "in_app" : "external_intent"
       }
       Task {
         let shown = NotificationCenter.default.notifications(
@@ -98,9 +108,15 @@ import UniformTypeIdentifiers
     }
     Announcement.appAsked.whenPosted { [weak self] in Task { await self?.obeyKeyboard() } }
     DictationCommands.toggle = { [weak self] in
-      try await self?.toggle(openApp: $0, isFromOutside: true)
+      try await self?.toggle(openApp: $0, from: .outside)
     }
     DictationCommands.finish = { [weak self] in self?.finish() }
+    DictationCommands.recordNote = { [weak self] openApp in
+      guard let self, !session.isRecording else { return }
+      try await toggle(openApp: openApp, from: .widget)
+    }
+    DictationCommands.finishNote = { [weak self] in await self?.finishNote() }
+    board.start(with: .app)
     // Whatever an app that iOS closed left on the Lock Screen.
     indicator.clear()
     indicator.onRemoved = { [weak self] in self?.finishIfUnseen() }
@@ -154,8 +170,7 @@ import UniformTypeIdentifiers
       : String(localized: "Ready to insert from the keyboard.")
   }
 
-  /// `isFromOutside` when the press came from outside the app's own buttons.
-  func toggle(openApp: DictationCommands.OpenApp = {}, isFromOutside: Bool = false) async throws {
+  func toggle(openApp: DictationCommands.OpenApp = {}, from origin: Origin = .app) async throws {
     guard !session.isRecording else { return finish() }
     guard !session.isWriting, !isAskingKeyboard else { return }
     // One dictation at a time: while a keyboard records, this finishes that one.
@@ -184,10 +199,39 @@ import UniformTypeIdentifiers
       // The same recording again, so it keeps where it came from.
       session.retry()
     } else {
-      self.isFromOutside = isFromOutside
+      self.origin = origin
       session.start(locale: DictationSetup.choice.current)
       await session.hasStarted()
+      try await startOnScreen(openApp)
     }
+  }
+
+  /// Once more, if iOS did not let the app record from where it was: on screen it does.
+  private func startOnScreen(_ openApp: DictationCommands.OpenApp) async throws {
+    guard session.phase == .failed(.cannotRecord),
+      UIApplication.shared.applicationState != .active
+    else { return }
+    try await openApp()
+    guard session.phase == .failed(.cannotRecord) else { return }
+    indicator.show(.starting)
+    session.start(locale: DictationSetup.choice.current)
+    await session.hasStarted()
+  }
+
+  /// Returns once the note is on the widget. iOS then draws it once more by itself, even when it
+  /// draws nothing else today. After this long the words still come, but iOS may end the button's
+  /// work.
+  private func finishNote() async {
+    finish()
+    let written = Task { [board] in
+      for await isBusy in Observations({ board.isBusy }) where !isBusy { return }
+    }
+    let giveUp = Task {
+      try? await Task.sleep(for: .seconds(25))
+      written.cancel()
+    }
+    await written.value
+    giveUp.cancel()
   }
 
   /// The keyboard's microphone key and cross, for the dictation going on here.
@@ -259,7 +303,7 @@ import UniformTypeIdentifiers
 
   private func take(_ text: String) {
     news = text
-    if isFromOutside { hasWorkedFromOutside = true }
+    workedFrom.insert(origin)
     isInserted = false
     let clipboard = UIPasteboard.general
     let before = clipboard.changeCount
@@ -291,6 +335,9 @@ import UniformTypeIdentifiers
     let isAway = UIApplication.shared.applicationState == .background
     switch now.phase {
     case .idle where news != nil:
+      // Asked before the words are the keyboard's.
+      let id = session.appWords?.id
+      Task { [board] in await board.save(id) }
       note = session.leaveWaitingTextToTheKeyboard().map {
         String(localized: "Written without AI polish. \($0.explanation)")
       }
@@ -301,23 +348,40 @@ import UniformTypeIdentifiers
       end(with: .ready(isCopied: isCopied, note: note, limit: limit))
     case .idle:
       page = .closed
+      board.show(.ready)
       indicator.clear()
       stopRunning()
     case .starting:
       page = .running
+      board.show(.starting(.now))
     case .listening:
       page = .running
       if before.phase != .listening { listeningSince = .now }
       let warning = now.limit == .near ? LimitWording.near : nil
       indicator.show(.listening(since: listeningSince, warning: warning), alert: alert)
+      board.follow(since: listeningSince, isEnding: warning != nil) { [weak self] in
+        guard let self else { return ("", 0) }
+        #if targetEnvironment(simulator)
+          // The made-up voice ends with the made-up words.
+          if (DictationSetup.liveSpeech as? SimulatorSpeech)?.isAllSaid(session.liveWords) == true {
+            return (session.liveWords, 0)
+          }
+        #endif
+        return (session.liveWords, level)
+      }
     case .transcribing, .polishing:
       page = .running
       keepRunning()
       indicator.show(.writing(limit: limit), alert: alert)
+      if !before.phase.isWriting {
+        board.show(.writing(.now, words: VoiceNote.end(of: session.liveWords)))
+      }
     case .failed(let problem):
       // What can still be saved is worth showing when the person comes back.
       page = isAway && session.unfinishedAudio == nil ? .closed : .failed(problem)
-      end(with: .failed(LimitWording.before(problem.explanation, now.limit)))
+      let message = LimitWording.before(problem.explanation, now.limit)
+      board.show(.failed(.now, message, canRetry: session.unfinishedAudio != nil))
+      end(with: .failed(message))
     }
   }
 

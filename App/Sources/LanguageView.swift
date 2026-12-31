@@ -68,13 +68,14 @@ struct LanguageView: View {
       if isEditing { remove(locale) } else { Task { await languages.use(locale) } }
     } label: {
       VStack(spacing: 8) {
-        mark(languages.need(of: locale), isCurrent: isCurrent).frame(height: 30)
+        mark(languages.need(of: locale), isCurrent: isCurrent).frame(minHeight: 30)
         name.font(.headline).lineLimit(1).minimumScaleFactor(0.6)
         region.font(.footnote).lineLimit(1).minimumScaleFactor(0.7)
           .foregroundStyle(Color(isCurrent ? Palette.onButton : Palette.secondaryText))
       }
       .foregroundStyle(Color(isCurrent ? Palette.onButton : Palette.text))
       .padding(.horizontal, 8)
+      .padding(.vertical, 12)
       .frame(maxWidth: .infinity, minHeight: 132)
       .background(Color(isCurrent ? Palette.button : Palette.surface), in: RoundedRectangle.card)
       .overlay(alignment: .topTrailing) {

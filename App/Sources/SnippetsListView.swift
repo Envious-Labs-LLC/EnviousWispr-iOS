@@ -156,6 +156,8 @@ private struct SnippetCard: View {
         Text(
           "\(Text(verbatim: keyword).fontWeight(.regular)) \(Text(verbatim: snippet.trigger).bold())"
         )
+        // A row that has just come in can measure this one line short.
+        .fixedSize(horizontal: false, vertical: true)
       }
       .foregroundStyle(Color(Palette.accent))
       .padding(.horizontal, 14)
@@ -306,7 +308,12 @@ private struct SnippetEditView: View {
 
   /// The word that goes first is already in it, and is not for changing here.
   private var say: some View {
-    HStack(spacing: 10) {
+    // Side by side, the largest text has no room for the words.
+    let row =
+      textSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+      : AnyLayout(HStackLayout(spacing: 10))
+    return row {
       Text(verbatim: store.keyword)
         .foregroundStyle(Color(Palette.accent))
         .padding(.horizontal, 12)
@@ -327,6 +334,7 @@ private struct SnippetEditView: View {
     .font(.headline)
     .padding(.leading, 12)
     .padding(.trailing, 18)
+    .padding(.vertical, textSize.isAccessibilitySize ? 14 : 0)
     .frame(minHeight: 56)
     .background(Color(Palette.field), in: RoundedRectangle.card)
     .contentShape(.rect)
@@ -341,7 +349,7 @@ private struct SnippetEditView: View {
         .focused($typing, equals: .expansion)
         .accessibilityLabel("Get")
         .accessibilityIdentifier("snippet expansion")
-      HStack(spacing: 8) {
+      Wrap(spacing: 8) {
         fillIn("Date", .date)
         fillIn("Time", .time)
       }
@@ -356,6 +364,7 @@ private struct SnippetEditView: View {
       expansion.replaceSelection(&selection, with: one + AttributedString(" "))
     }
     .font(.subheadline.weight(.semibold))
+    .lineLimit(1)
     .foregroundStyle(Color(Palette.accent))
     .padding(.horizontal, 14)
     .frame(minHeight: 44)

@@ -218,6 +218,8 @@ struct FirstRunView: View {
             .coaching()
           }
         }
+        // Any larger, and on a small iPhone the keys cover the end of it.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
       } else {
         layout {
           Text("Hold \(Image(systemName: "globe")) and choose EnviousWispr")
@@ -290,6 +292,8 @@ struct FirstRunView: View {
   private func title(_ words: LocalizedStringKey, size: CGFloat = 28) -> some View {
     Text(words)
       .font(.headline(size, like: .title))
+      // Any larger, and a word of it no longer fits across a small iPhone.
+      .dynamicTypeSize(...DynamicTypeSize.accessibility3)
       // Never cut short to make room for a picture.
       .fixedSize(horizontal: false, vertical: true)
       .accessibilityAddTraits(.isHeader)

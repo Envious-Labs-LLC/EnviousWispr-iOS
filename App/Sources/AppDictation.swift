@@ -40,6 +40,8 @@ import UniformTypeIdentifiers
   private(set) var listeningSince = Date.now
   /// Waiting for a keyboard to say that it finishes its own dictation.
   @ObservationIgnored private var isAskingKeyboard = false
+  /// The download that the recording on the page waits for, by the person's wish.
+  private var awaitedDownload: UUID?
 
   private struct Moment: Equatable, Sendable {
     var phase: DictationSession.Phase
@@ -202,10 +204,34 @@ import UniformTypeIdentifiers
     session.finish(atOnce: atOnce)
   }
 
+  /// Whether the words follow by themselves once the language is here.
+  var isAwaitingLanguage: Bool { awaitedDownload != nil }
+
+  /// Downloads the language of the recording that has no words yet, and then writes them.
+  func downloadLanguageAndFinish() async {
+    let id = UUID()
+    awaitedDownload = id
+    await LanguageList.app.download(session.locale)
+    // The recording was put away or tried again meanwhile, or this download was.
+    guard awaitedDownload == id else { return }
+    awaitedDownload = nil
+    if isLanguageHere { session.retry() }
+  }
+
+  /// What came of a dictation has been seen. Never ends one that has begun meanwhile.
+  func putResultAway() {
+    guard !session.isRecording, !session.isWriting else { return }
+    switch page {
+    case .words, .failed(.nothingHeard): close()
+    case .closed, .running, .failed: break
+    }
+  }
+
   /// Puts the page away. Whatever still runs is thrown away, and a recording that failed stays in
   /// the history.
   func close() {
     page = .closed
+    awaitedDownload = nil
     // Words that came in this very moment are thrown away too, and do not open the page again.
     news = nil
     if session.phase == .idle { session.forgetTimeLimit() } else { session.cancel() }
@@ -245,6 +271,7 @@ import UniformTypeIdentifiers
   private func show(_ now: Moment) {
     let before = shown
     shown = now
+    if now.phase != before.phase { awaitedDownload = nil }
     // Nobody touches the screen while they speak, and a locked iPhone hides how to finish.
     UIApplication.shared.isIdleTimerDisabled = now.phase.isRecording
     // The last minute has begun, or the limit has turned the microphone off.

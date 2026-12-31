@@ -28,9 +28,11 @@ struct SnippetsList: View {
       }
       .sheet(item: $adding) { new in
         ClosableSheet { SnippetEditView(store: store, snippet: nil, trigger: new.trigger) }
+          .dictationBar()
       }
       .sheet(isPresented: $isChangingKeyword) {
         ClosableSheet { SnippetKeywordView(store: store) }
+          .dictationBar()
           .presentationDetents([.medium, .large])
       }
   }
@@ -240,10 +242,12 @@ private struct SnippetEditView: View {
     self.store = store
     self.snippet = snippet
     _trigger = State(initialValue: snippet?.trigger ?? trigger)
-    _expansion = State(initialValue: FillIn.shown(snippet?.expansion ?? ""))
+    var text = SnippetDraft.text(of: snippet?.expansion ?? "", using: .current())
+    Self.tidy(&text)
+    _expansion = State(initialValue: text)
   }
 
-  private var written: String { FillIn.written(expansion) }
+  private var written: String { SnippetDraft.expansion(of: expansion) }
 
   private var canSave: Bool {
     !trigger.allSatisfy(\.isWhitespace) && !written.allSatisfy(\.isWhitespace)
@@ -260,10 +264,11 @@ private struct SnippetEditView: View {
         heading("Get").padding(.top, 18)
         get
         if snippet != nil {
-          Button("Delete", role: .destructive, action: delete)
-            .buttonStyle(.second)
-            .foregroundStyle(Color(Palette.problem))
-            .padding(.top, 24)
+          Button(role: .destructive, action: delete) {
+            Text("Delete").foregroundStyle(Color(Palette.problem))
+          }
+          .buttonStyle(.second)
+          .padding(.top, 24)
         }
       }
       .padding(20)
@@ -284,8 +289,11 @@ private struct SnippetEditView: View {
     .onChange(of: trigger) { problem = nil }
     .onChange(of: expansion) { _, now in
       problem = nil
-      let whole = FillIn.withoutBroken(now)
-      if whole != now { expansion = whole }
+      var tidied = now
+      Self.tidy(&tidied)
+      guard tidied != now else { return }
+      // With the selection, or the cursor would jump to the end.
+      expansion.transform(updating: &selection) { Self.tidy(&$0) }
     }
   }
 
@@ -344,7 +352,8 @@ private struct SnippetEditView: View {
 
   private func fillIn(_ title: LocalizedStringKey, _ placeholder: SnippetPlaceholder) -> some View {
     Button(title, systemImage: placeholder == .date ? "calendar" : "clock") {
-      expansion.replaceSelection(&selection, with: FillIn.token(placeholder))
+      let one = SnippetDraft.fillIn(placeholder, using: .current())
+      expansion.replaceSelection(&selection, with: one + AttributedString(" "))
     }
     .font(.subheadline.weight(.semibold))
     .foregroundStyle(Color(Palette.accent))
@@ -352,6 +361,15 @@ private struct SnippetEditView: View {
     .frame(minHeight: 44)
     .background(Color(Palette.tint), in: .capsule)
     .buttonStyle(.plain)
+  }
+
+  /// A date and a time stand out from the words around them, and are there whole or not at all.
+  private static func tidy(_ text: inout AttributedString) {
+    SnippetDraft.removeBroken(from: &text)
+    for (fillIn, range) in text.runs[SnippetDraft.Key.self] {
+      text[range].foregroundColor = fillIn == nil ? nil : Color(Palette.accent)
+      text[range].backgroundColor = fillIn == nil ? nil : Color(Palette.tint)
+    }
   }
 
   private func save() {
@@ -368,67 +386,6 @@ private struct SnippetEditView: View {
     guard let snippet else { return }
     problem = store.remove([snippet.id])
     if problem == nil { dismiss() }
-  }
-}
-
-/// The date and the time in a snippet, shown as they are now and kept as what fills them in.
-private enum FillIn {
-  /// Which one a stretch of the text stands for. What is typed after it is plain text again.
-  struct Key: CodableAttributedStringKey {
-    typealias Value = String
-    static let name = "enviouswispr.fillIn"
-    static let inheritedByAddedText = false
-  }
-
-  static func token(_ placeholder: SnippetPlaceholder) -> AttributedString {
-    var token = AttributedString(shape(placeholder))
-    token[Key.self] = placeholder.rawValue
-    token.foregroundColor = Color(Palette.accent)
-    token.backgroundColor = Color(Palette.tint)
-    return token + AttributedString(" ")
-  }
-
-  private static func shape(_ placeholder: SnippetPlaceholder) -> String {
-    SnippetPlaceholder.resolve(placeholder.token, using: .current())
-  }
-
-  static func shown(_ text: String) -> AttributedString {
-    var shown = AttributedString()
-    var rest = Substring(text)
-    while true {
-      let next = SnippetPlaceholder.allCases
-        .compactMap { kind in rest.range(of: kind.token).map { (kind, $0) } }
-        .min { $0.1.lowerBound < $1.1.lowerBound }
-      guard let (kind, range) = next else { break }
-      shown += AttributedString(rest[..<range.lowerBound])
-      var one = AttributedString(shape(kind))
-      one[Key.self] = kind.rawValue
-      one.foregroundColor = Color(Palette.accent)
-      one.backgroundColor = Color(Palette.tint)
-      shown += one
-      rest = rest[range.upperBound...]
-    }
-    return shown + AttributedString(rest)
-  }
-
-  static func written(_ text: AttributedString) -> String {
-    text.runs[Key.self].reduce(into: "") { written, run in
-      if let kind = run.0.flatMap(SnippetPlaceholder.init) {
-        written += kind.token
-      } else {
-        written += String(text[run.1].characters)
-      }
-    }
-  }
-
-  /// One tap on delete takes a date away whole: what is left of it would no longer fill in.
-  static func withoutBroken(_ text: AttributedString) -> AttributedString {
-    var whole = text
-    for (kind, range) in text.runs[Key.self].reversed() {
-      guard let kind = kind.flatMap(SnippetPlaceholder.init) else { continue }
-      if String(text[range].characters) != shape(kind) { whole.removeSubrange(range) }
-    }
-    return whole
   }
 }
 

@@ -202,6 +202,13 @@ private struct AddLanguageView: View {
     .background(Wall())
     .navigationTitle("Add a language")
     .navigationBarTitleDisplayMode(.inline)
+    .closesForDictation(
+      Binding {
+        newcomer != nil
+      } set: {
+        if !$0 { newcomer = nil }
+      }
+    )
     .onAppear { isShown = true }
     .onDisappear { isShown = false }
   }
@@ -265,36 +272,22 @@ private struct AddLanguageView: View {
       titleVisibility: .visible
     ) {
       ForEach(languages.yours, id: \.bcp47) { old in
-        Button(old.nameInApp) { replace(old, with: locale) }
+        Button(old.nameInApp) { add(locale, insteadOf: old) }
       }
     }
     .listRowBackground(Color(Palette.surface))
   }
 
   /// It downloads when it has to, also when the person leaves this page meanwhile.
-  private func add(_ locale: Locale) {
+  private func add(_ locale: Locale, insteadOf old: Locale? = nil) {
     Task {
-      if await languages.use(locale) || !languages.hasRoom {
+      let isInUse = await languages.use(locale, insteadOf: old)
+      let isIn = languages.yours.contains { $0.bcp47 == locale.bcp47 }
+      if isInUse || isIn && !languages.hasRoom {
         if isShown { dismiss() }
       } else if let problem = languages.problems[locale.bcp47] {
         UIAccessibility.announce(problem.explanation)
       }
-    }
-  }
-
-  /// The old one goes only once the new one is here.
-  private func replace(_ old: Locale, with new: Locale) {
-    Task {
-      if !languages.usable.contains(new.bcp47) {
-        guard await languages.download(new) else {
-          if let problem = languages.problems[new.bcp47] {
-            UIAccessibility.announce(problem.explanation)
-          }
-          return
-        }
-      }
-      await languages.remove(old)
-      add(new)
     }
   }
 }

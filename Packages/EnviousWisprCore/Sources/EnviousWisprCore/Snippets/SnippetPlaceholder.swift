@@ -2,7 +2,7 @@ import Foundation
 
 /// Supported fire-time snippet fill-ins (`{{date}}` and `{{time}}` on iOS v1).
 /// Unrecognized `{{...}}` tokens such as `{{clipboard}}` stay literal.
-public enum SnippetPlaceholder: String, CaseIterable, Sendable {
+public enum SnippetPlaceholder: String, CaseIterable, Codable, Sendable {
   case date
   case time
 
@@ -62,24 +62,26 @@ extension SnippetPlaceholder {
     spans(in: text).contains { $0.placeholder == nil }
   }
 
-  /// Resolves supported fill-ins in a single left-to-right pass without re-scanning replacements.
-  public static func resolve(_ text: String, using values: SnippetDynamicValues) -> String {
-    let found = spans(in: text)
-    guard !found.isEmpty else { return text }
-
-    var out = ""
+  /// The whole text in order: its supported fill-ins, and the stretches between them.
+  static func pieces(
+    of text: String
+  ) -> [(text: Substring, placeholder: SnippetPlaceholder?)] {
+    var pieces: [(text: Substring, placeholder: SnippetPlaceholder?)] = []
     var cursor = text.startIndex
-    for span in found {
-      out += text[cursor..<span.range.lowerBound]
-      if let placeholder = span.placeholder {
-        out += value(of: placeholder, using: values)
-      } else {
-        out += text[span.range]
-      }
+    for span in spans(in: text) where span.placeholder != nil {
+      pieces.append((text[cursor..<span.range.lowerBound], nil))
+      pieces.append((text[span.range], span.placeholder))
       cursor = span.range.upperBound
     }
-    out += text[cursor...]
-    return out
+    pieces.append((text[cursor...], nil))
+    return pieces
+  }
+
+  /// Resolves supported fill-ins in a single left-to-right pass without re-scanning replacements.
+  public static func resolve(_ text: String, using values: SnippetDynamicValues) -> String {
+    pieces(of: text).reduce(into: "") { out, piece in
+      out += piece.placeholder.map { value(of: $0, using: values) } ?? String(piece.text)
+    }
   }
 
   private static func value(

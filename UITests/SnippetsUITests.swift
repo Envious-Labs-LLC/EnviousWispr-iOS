@@ -96,6 +96,26 @@ import XCTest
       return
     }
 
+    // A time is saved as what fills it in: deleting one letter of it takes it away whole.
+    app.buttons["Add snippet"].firstMatch.tap()
+    XCTAssertTrue(triggerField.appears(within: 10))
+    triggerField.tap()
+    triggerField.typeText("stamp")
+    editor.tap()
+    editor.typeText("At ")
+    app.buttons["Time"].tap()
+    app.buttons["Save"].tap()
+    XCTAssertTrue(scrollUntilExists(card("stamp")))
+    card("stamp").tap()
+    XCTAssertTrue(app.buttons["Delete"].appears(within: 10))
+    XCTAssertGreaterThan((editor.value as? String ?? "").count, "At 1:00".count)
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.9)).tap()
+    // The space after it, and then its last letter.
+    for _ in 0..<2 { editor.typeText(XCUIKeyboardKey.delete.rawValue) }
+    waitUntil("the time is gone whole") { editor.value as? String == "At " }
+    XCTAssertTrue(scrollUntilExists(app.buttons["Delete"]))
+    app.buttons["Delete"].tap()
+
     // 5. Editing starter clears Example badge and persists across app restart.
     card("my email").tap()
     let editExpansion = app.textViews["snippet expansion"]

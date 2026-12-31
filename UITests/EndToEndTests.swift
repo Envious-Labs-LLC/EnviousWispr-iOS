@@ -168,6 +168,32 @@ import notify
       app.openTab("Home")
       XCTAssertTrue(app.dictation(reading: "Said in Settings.").appears(within: 10))
     }
+    part("one from outside leaves an unsaved snippet as it is", hearing: "Said meanwhile.") {
+      app.launchArguments = ["-simulatorDictateAfter", "20"]
+      reopen(app)
+      app.launchArguments = []
+      app.openTab("Dictionary")
+      app.buttons["Snippets"].tap()
+      app.buttons["Add snippet"].firstMatch.tap()
+      let trigger = app.textFields["snippet trigger"]
+      XCTAssertTrue(trigger.appears(within: 10))
+      trigger.tap()
+      trigger.typeText("half done")
+      let finish = app.buttons.matching(identifier: "Finish")
+      XCTAssertTrue(finish.firstMatch.appears(within: 40))
+      // The tab under the page has one too, out of reach.
+      var inReach: XCUIElement?
+      eventually("the button is in reach") {
+        inReach = finish.allElementsBoundByIndex.first { self.isOnScreen($0) }
+        return inReach != nil
+      }
+      inReach?.tap()
+      XCTAssertTrue(finish.firstMatch.waitForNonExistence(timeout: 20))
+      XCTAssertEqual(trigger.value as? String, "half done")
+      app.buttons["Close"].firstMatch.tap()
+      app.openTab("Home")
+      XCTAssertTrue(app.dictation(reading: "Said meanwhile.").appears(within: 10))
+    }
     part("words whose language is missing come once it is here", hearing: "Worth the wait.") {
       app.launchArguments = ["-simulatorNoLanguage", "YES"]
       reopen(app)
@@ -182,6 +208,24 @@ import notify
       // Nothing more is asked.
       XCTAssertTrue(words.appears(within: 30))
       XCTAssertTrue(app.dictate.appears(within: 5))
+    }
+    part("a language fetched for itself leaves the recording alone", hearing: "Only when asked.") {
+      // Another English: the first one is here since the last part.
+      app.launchArguments = ["-simulatorNoLanguage", "YES", "-AppleLanguages", "(en-GB)"]
+      reopen(app)
+      app.launchArguments = []
+      app.startDictating()
+      app.buttons["Finish"].tap()
+      XCTAssertTrue(app.buttons["Download English and finish"].appears(within: 20))
+      app.openLanguages()
+      app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'English ('")).firstMatch.tap()
+      app.openTab("Home")
+      let again = app.buttons["Try again"].firstMatch
+      XCTAssertTrue(again.appears(within: 30))
+      let words = app.dictation(reading: "Only when asked.")
+      XCTAssertFalse(words.exists)
+      again.tap()
+      XCTAssertTrue(words.appears(within: 30))
     }
     part("a turned iPhone keeps the words") {
       // In the keyboard it goes on listening, and the words are typed sideways.

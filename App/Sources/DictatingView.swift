@@ -25,16 +25,11 @@ struct AppView: View {
       case .words, .failed(.nothingHeard):
         // Seen, and the words are in the history. Nobody has to put them away.
         try? await Task.sleep(for: .seconds(4))
-        // Never one that has begun meanwhile.
-        if !Task.isCancelled, !dictation.session.isRecording { dictation.close() }
+        if !Task.isCancelled { dictation.putResultAway() }
       // Whether the files are missing, or have come meanwhile.
       case .failed(.languageNotReady): await languages.refresh()
       case .closed, .running, .failed: break
       }
-    }
-    // The person asked for the download to get these words, so nothing more is asked of them.
-    .onChange(of: dictation.isLanguageHere) { _, isHere in
-      if isHere, page == .failed(.languageNotReady) { dictation.session.retry() }
     }
   }
 }
@@ -68,8 +63,6 @@ struct DictationBar: View {
   @Environment(\.accessibilityReduceMotion) private var reducesMotion
   @Environment(\.openURL) private var openURL
   @State private var isChoosingLanguage = false
-  /// The words follow by themselves once it is here, so nothing in between asks to try again.
-  @State private var isDownloading = false
   private let dictation = AppDictation.shared
   private let languages = LanguageList.app
   private var session: DictationSession { dictation.session }
@@ -109,10 +102,7 @@ struct DictationBar: View {
     .animation(reducesMotion ? nil : .snappy(duration: 0.35), value: phase)
     .sheet(isPresented: $isChoosingLanguage) { ClosableSheet { LanguageView() } }
     // The Action button can start one while the languages are open.
-    .onChange(of: session.phase) {
-      isChoosingLanguage = false
-      isDownloading = false
-    }
+    .onChange(of: session.phase) { isChoosingLanguage = false }
   }
 
   // MARK: The button, and the lips it turns into
@@ -241,7 +231,8 @@ struct DictationBar: View {
       VStack(spacing: 14) {
         if let sound = session.unfinishedAudio { KeptRecording(sound: sound) }
         // The recording and the button under it say it all.
-        if problem != .languageNotReady || dictation.isLanguageHere && !isDownloading {
+        if problem != .languageNotReady || dictation.isLanguageHere && !dictation.isAwaitingLanguage
+        {
           Text(dictation.title(of: problem))
             .font(.headline)
             .accessibilityAddTraits(.isHeader)
@@ -279,16 +270,13 @@ struct DictationBar: View {
         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
       }
       .buttonStyle(.main)
-    case .languageNotReady where isDownloading || !dictation.isLanguageHere:
+    // Nothing asks to try again in the moment before the words follow by themselves.
+    case .languageNotReady where dictation.isAwaitingLanguage || !dictation.isLanguageHere:
       let locale = session.locale
       DownloadButton(
         title: "Download \(locale.shortName) and finish", progress: progress(of: locale)
       ) {
-        isDownloading = true
-        Task {
-          await languages.download(locale)
-          if !dictation.isLanguageHere { isDownloading = false }
-        }
+        Task { await dictation.downloadLanguageAndFinish() }
       }
     case .languageNotSupported:
       Button("Choose a language") { isChoosingLanguage = true }.buttonStyle(.main)

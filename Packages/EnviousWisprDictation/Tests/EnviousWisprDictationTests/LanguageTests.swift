@@ -556,6 +556,62 @@ private final class FakeLanguages: SpeechLanguageSource {
     #expect(saved.choice().languages.isEmpty)
   }
 
+  @Test func anotherLanguageTakesThePlaceOfOneAndIsListenedIn() async {
+    let list = listOfThree(FakeLanguages(downloaded: [english, spanish, german, british]))
+    await list.refresh()
+    #expect(await list.use(british, insteadOf: spanish))
+    #expect(list.yours.map(\.bcp47) == ["en-US", "en-GB", "de-DE"])
+    #expect(list.current.bcp47 == "en-GB")
+  }
+
+  @Test func theOldLanguageStaysWhenTheNewOneDoesNotDownload() async {
+    let source = FakeLanguages(downloaded: [english, spanish, german])
+    let list = listOfThree(source)
+    await list.refresh()
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    #expect(await list.use(british, insteadOf: spanish) == false)
+    #expect(list.yours.map(\.bcp47) == ["en-US", "es-ES", "de-DE"])
+    #expect(list.current.bcp47 == "de-DE")
+  }
+
+  @Test(arguments: [
+    // The one chosen meanwhile stays in use, unless it is the one that goes.
+    (chosen: english, current: "en-US"), (chosen: spanish, current: "en-GB"),
+  ])
+  func aLaterChoiceWinsOverASlowReplacement(chosen: Locale, current: String) async {
+    let pause = ManualPause()
+    let list = listOfThree(FakeLanguages(downloaded: [english, spanish, german], pause: pause))
+    await list.refresh()
+    let slow = Task { await list.use(british, insteadOf: spanish) }
+    #expect(await eventually { list.need(of: british) == .downloading(0.5) })
+    #expect(list.yours.map(\.bcp47) == ["en-US", "es-ES", "de-DE"])
+    #expect(await list.use(chosen))
+    pause.elapse(.seconds(1))
+    _ = await slow.value
+    #expect(list.yours.map(\.bcp47) == ["en-US", "en-GB", "de-DE"])
+    #expect(list.current.bcp47 == current)
+  }
+
+  @Test func theLastPlaceChosenForADownloadingLanguageIsTheOneItTakes() async {
+    let pause = ManualPause()
+    let list = listOfThree(FakeLanguages(downloaded: [english, spanish, german], pause: pause))
+    await list.refresh()
+    let slow = Task { await list.use(british, insteadOf: spanish) }
+    #expect(await eventually { list.need(of: british) == .downloading(0.5) })
+    #expect(await list.use(british, insteadOf: german) == false)
+    pause.elapse(.seconds(1))
+    #expect(await slow.value)
+    #expect(list.yours.map(\.bcp47) == ["en-US", "es-ES", "en-GB"])
+  }
+
+  /// English, Spanish and German, listening in German.
+  private func listOfThree(_ source: FakeLanguages) -> LanguageList {
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(german)
+    return list(source)
+  }
+
   @Test func aLanguageAddedAgainDoesNotTakeOver() async {
     let choice = saved.choice()
     choice.use(spanish, beside: english)

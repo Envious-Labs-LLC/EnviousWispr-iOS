@@ -111,9 +111,10 @@ private struct Face: View {
         .foregroundStyle(tint)
         .lineLimit(1)
         .minimumScaleFactor(0.7)
+        // Says that the tap has arrived, while the app wakes up. Only on the word: around the lips
+        // too, iOS took the taps in the middle for itself and opened the app.
+        .invalidatableContent()
     }
-    // Says that the tap has arrived, while the app wakes up.
-    .invalidatableContent()
     .padding(.horizontal, isWide ? 8 : edge)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isWide ? .center : .leading)
   }

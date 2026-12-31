@@ -22,7 +22,8 @@ import XCTest
     let note = "Call the landlord about the boiler. It gets fixed on Friday morning."
     // The first one is for the microphone's permission.
     app.launchArguments = [
-      "-simulatorFirstRun", "finished", "-simulatorSpeech", "Hello there.|||\(said)",
+      "-simulatorFirstRun", "finished", "-simulatorSpeech",
+      "Hello there.|||\(said)|||The other way round.",
     ]
     reopen(app)
     app.launchArguments = []
@@ -51,8 +52,9 @@ import XCTest
       tap("Hello there.", in: small, until: "Back to your notes")
     }
 
-    // The app is closed. A double tap starts one recording, and does not end it.
-    button(record, in: small)?.doubleTap()
+    // The app is closed. A double tap in the middle of the button starts one recording, and does
+    // not end it.
+    button(record, in: wide)?.doubleTap()
     XCTAssertTrue(shows(stop, in: wide, within: 30))
     XCTAssertEqual(app.state, .runningBackground, "nothing but the Home Screen is on screen")
     // The words come while the person talks.
@@ -104,6 +106,12 @@ import XCTest
     XCTAssertTrue(shows("Hello there.", in: small))
     XCTAssertNil(button("Back to your notes", in: small), "the list, not what was open long ago")
     take("10 one left")
+
+    // The other two buttons.
+    tap(record, in: small, until: stop)
+    tap(stop, in: wide, until: "The other way round.")
+    XCTAssertNotEqual(app.state, .runningForeground, "still nothing but the Home Screen")
+    take("11 the other way round")
   }
 
   private let record = "Record a voice note"

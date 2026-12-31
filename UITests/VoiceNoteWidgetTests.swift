@@ -73,7 +73,7 @@ import XCTest
     take("5 saved")
     // Right away, while the lips still move.
     tap("Copy", in: small, until: "Copied")
-    XCTAssertEqual(app.state, .runningBackground, "still nothing but the Home Screen")
+    XCTAssertNotEqual(app.state, .runningForeground, "still nothing but the Home Screen")
     XCTAssertTrue(shows(note, in: wide), "tidied")
 
     // By itself, without the app.

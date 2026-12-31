@@ -13,6 +13,8 @@ struct WavingLips: View {
   let height: CGFloat
   /// How long they have been moving. At rest without it.
   let time: TimeInterval?
+  /// Hidden they stay in the widget, or iOS would take them for new ones when they are back.
+  let isShown: Bool
 
   @Environment(\.accessibilityReduceMotion) private var reducesMotion
   @Environment(\.isLuminanceReduced) private var isDimmed
@@ -25,16 +27,22 @@ struct WavingLips: View {
         let behind = 0.7 * Double(LipsShape.columns.count - 1 - index) / (2 * .pi)
         // Both lips grow away from where they meet.
         bar(column.upper, unit: unit)
-          .modifier(Ripple(step: step, behind: behind, anchor: .bottom))
+          .modifier(Ripple(step: step, behind: behind, anchor: .bottom, isShown: isShown))
           .offset(x: column.x * unit, y: column.upper.y * unit)
         bar(column.lower, unit: unit)
-          .modifier(Ripple(step: step, behind: behind, anchor: .top))
+          .modifier(Ripple(step: step, behind: behind, anchor: .top, isShown: isShown))
           .offset(x: column.x * unit, y: column.lower.y * unit)
       }
     }
     .frame(
       width: height * LipsShape.size.width / LipsShape.size.height, height: height,
-      alignment: .topLeading)
+      alignment: .topLeading
+    )
+    // As one group they appear at once. Without it each bar would do so in its own time.
+    .compositingGroup()
+    // iOS drops what is quite gone.
+    .opacity(isShown ? 1 : 0.001)
+    .animation(isShown ? .easeOut(duration: 0.15) : nil, value: isShown)
   }
 
   private func bar(_ bar: LipsShape.Bar, unit: CGFloat) -> some View {
@@ -56,6 +64,7 @@ private struct Ripple: ViewModifier {
   /// How much later than the first bar it moves, in periods.
   let behind: Double
   let anchor: UnitPoint
+  let isShown: Bool
 
   /// The website takes 1.2 seconds. Here the three swings of a step and the longest wait before
   /// them, 1.95 periods, have to fit into the two seconds.
@@ -69,8 +78,11 @@ private struct Ripple: ViewModifier {
     let swing: Double = isAtRest ? 0 : step.isMultiple(of: 2) == isOpposite ? 1 : -1
     // Three swings in one curve. In a widget iOS does not end a movement that repeats after so many
     // times: all bars go on until the last one is through, and are then cut off.
-    let movement: Animation =
-      if isAtRest {
+    let movement: Animation? =
+      if !isShown {
+        // With any movement iOS 27 can leave the lips on screen, behind the clock.
+        nil
+      } else if isAtRest {
         .easeInOut(duration: Self.period / 2)
       } else if step == 1 {
         // iOS shows the next step one to two seconds after this one. The bars slow down together
@@ -82,6 +94,6 @@ private struct Ripple: ViewModifier {
       }
     content
       .scaleEffect(y: 1 + 0.24 * swing, anchor: anchor)
-      .animation(movement.delay(wait * Self.period), value: swing)
+      .animation(movement?.delay(wait * Self.period), value: swing)
   }
 }

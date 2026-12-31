@@ -144,16 +144,9 @@ private struct Face: View {
     let height = (isWide ? 57 : 40) * LipsShape.size.height / LipsShape.size.width
     let (isShown, ripple): (Bool, TimeInterval?) =
       if case .shown(let ripple) = lips { (true, ripple) } else { (false, nil) }
-    if case .shut = lips {
-      StillLips(isClosed: true, height: height).transition(.identity)
-    } else {
-      // Never quite gone, or iOS would take them for new ones when they are back. As one group they
-      // appear at once. Without it each bar would do so in its own time.
-      WavingLips(height: height, time: ripple)
-        .compositingGroup()
-        .opacity(isShown ? 1 : 0.01)
-        .animation(isShown ? .easeOut(duration: 0.15) : nil, value: isShown)
-        .transition(.identity)
+    ZStack {
+      WavingLips(height: height, time: ripple, isShown: isShown)
+      if case .shut = lips { StillLips(isClosed: true, height: height).transition(.identity) }
     }
   }
 }

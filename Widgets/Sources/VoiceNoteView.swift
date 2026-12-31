@@ -359,11 +359,14 @@ private struct FinishedNote: View {
 
 /// Shows all of it, or as much as there is room for from `end`, fading out on the other side.
 private struct Fitting<Content: View>: View {
+  @Environment(\.widgetRenderingMode) private var mode
   let end: VerticalEdge
   @ViewBuilder let content: Content
 
   var body: some View {
     let isFromTop = end == .top
+    // With clear icons only the line that is cut in half fades: a faint whole one would be lost.
+    let fade = mode == .fullColor ? 0.35 : 0.15
     ViewThatFits(in: .vertical) {
       content
       content
@@ -373,7 +376,7 @@ private struct Fitting<Content: View>: View {
         .clipped()
         .mask {
           LinearGradient(
-            stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.35)],
+            stops: [.init(color: .clear, location: 0), .init(color: .black, location: fade)],
             startPoint: isFromTop ? .bottom : .top, endPoint: isFromTop ? .top : .bottom)
         }
     }

@@ -342,7 +342,7 @@ private struct OpenNote: View {
       let page = min(max(0, page), pages.count - 1)
       let isLast = page == pages.count - 1
       Zone(intent: turn(to: isLast ? 0 : page + 1)) { Page(lines: pages[page], fit: fit) }
-        .accessibilityLabel(pages[page].joined())
+        .accessibilityLabel(pages[page].spoken)
         .accessibilityValue(pages.count > 1 ? "Page \(page + 1) of \(pages.count)" : "")
         .accessibilityHint(pages.count > 1 ? "Turns the page" : "")
         .privacySensitive()
@@ -406,11 +406,12 @@ private struct LiveWords: View {
       let first = min(max(0, firstLine ?? newest), newest)
       let shown =
         words.isEmpty
-        ? [String(localized: "Listening")] : Array(lines[first...].prefix(fit.count))
+        ? [TextLines.Line(text: String(localized: "Listening"))]
+        : Array(lines[first...].prefix(fit.count))
       Zone(intent: StayIntent()) {
         Page(lines: shown, fit: fit).quiet(words.isEmpty ? 0.62 : 1)
       }
-      .accessibilityLabel(shown.joined())
+      .accessibilityLabel(shown.spoken)
       .accessibilityRemoveTraits(.isButton)
       .privacySensitive()
       HStack(spacing: 0) {
@@ -518,7 +519,7 @@ private struct Sheet<Content: View>: View {
 }
 
 private struct Page: View {
-  let lines: [String]
+  let lines: [TextLines.Line]
   let fit: Fit
 
   @Environment(\.isWide) private var isWide
@@ -528,7 +529,7 @@ private struct Page: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       ForEach(lines.indices, id: \.self) { index in
-        Text(lines[index].trimmingCharacters(in: .whitespacesAndNewlines))
+        Text(lines[index].alone)
           .letters(Self.letters(isWide))
           .lineLimit(1)
           // One that comes out wider than measured is not cut.

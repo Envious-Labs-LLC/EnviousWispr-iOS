@@ -21,6 +21,8 @@ import XCTest
     app.openDictionary()
 
     app.addToDictionary("PostHog")
+    dismissSystemKeyboardIfPresent()
+
     let postHogRow = app.buttons["PostHog"]
     scrollToElement(postHogRow)
     postHogRow.tap()
@@ -43,9 +45,7 @@ import XCTest
     XCTAssertEqual(heardAsField.value as? String, "post hog")
 
     app.buttons["Save"].tap()
-    if app.keyboards.firstMatch.exists {
-      app.typeText("\n")
-    }
+    dismissSystemKeyboardIfPresent()
     let savedRow = app.buttons["PostHog, Instead of post hog"]
     scrollToElement(savedRow)
     XCTAssertTrue(savedRow.appears(within: 5))
@@ -58,10 +58,13 @@ import XCTest
       "-simulatorCustomWords", "EnviousWispr=envy, envy us;OtherBrand=dev ops",
     ]
     reopen(app)
-    app.openDictionary()
+    app.openTab("Dictionary")
+    XCTAssertTrue(app.navigationBars["Dictionary"].appears(within: 10))
+    scrollToElement(app.dictionaryField)
 
     // 1. Cross-word alias collision: "dev ops" belongs to OtherBrand, so DevOps must not suggest it.
     app.type("DevOps\n\n", into: app.dictionaryField)
+    dismissSystemKeyboardIfPresent()
     let devOpsRow = app.buttons["DevOps"]
     scrollToElement(devOpsRow)
     XCTAssertTrue(devOpsRow.appears(within: 10))
@@ -95,6 +98,7 @@ import XCTest
     XCTAssertEqual(fieldValue, "envy, envy us\nenvious wispr")
 
     app.buttons["Save"].tap()
+    dismissSystemKeyboardIfPresent()
     let predicate = NSPredicate(
       format: "label CONTAINS 'EnviousWispr' AND label CONTAINS 'envious wispr'"
     )
@@ -104,14 +108,38 @@ import XCTest
     capture("\(shotPrefix)ax5-02-dictionary-saved")
   }
 
-  private func scrollToElement(_ element: XCUIElement, maxSwipes: Int = 6) {
+  private func dismissSystemKeyboardIfPresent() {
+    if app.keyboards.firstMatch.exists {
+      app.typeText("\n")
+    }
+    _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
+  }
+
+  private func scrollToElement(_ element: XCUIElement, maxSwipes: Int = 10) {
+    if element.exists && element.isHittable { return }
     for _ in 0..<maxSwipes {
+      gentleSwipeUp()
       if element.exists && element.isHittable { return }
-      app.swipeUp()
+    }
+    for _ in 0..<maxSwipes {
+      gentleSwipeDown()
+      if element.exists && element.isHittable { return }
     }
     XCTAssertTrue(
       element.exists && element.isHittable, "Element not reachable after scrolling: \(element)"
     )
+  }
+
+  private func gentleSwipeUp() {
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
+    start.press(forDuration: 0.02, thenDragTo: end)
+  }
+
+  private func gentleSwipeDown() {
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+    start.press(forDuration: 0.02, thenDragTo: end)
   }
 
   private func capture(_ name: String) {

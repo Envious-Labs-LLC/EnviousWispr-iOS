@@ -929,7 +929,7 @@ private struct WordView: View {
       }
       .listRowBackground(Color(Palette.surface))
       Section {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
           TextField("Envious whisper, envy us whisper", text: $heardAs, axis: .vertical)
             .accessibilityLabel("Heard as")
             .accessibilityIdentifier("heard as")

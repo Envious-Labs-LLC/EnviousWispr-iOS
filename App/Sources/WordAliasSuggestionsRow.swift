@@ -60,13 +60,20 @@ struct WordAliasSuggestionsRow: View {
         .map { Self.collapseWhitespace($0).lowercased() }
         .filter { !$0.isEmpty }
     )
+    let excludedSpaceFolded = Set(
+      exclusions
+        .map { Self.stripWhitespace($0).lowercased() }
+        .filter { !$0.isEmpty }
+    )
 
     for candidate in offline + activeAI {
       let normalized = Self.collapseWhitespace(candidate)
       let lower = normalized.lowercased()
+      let folded = Self.stripWhitespace(normalized).lowercased()
       guard !normalized.isEmpty,
         lower != canonicalLower,
         !excludedLower.contains(lower),
+        !excludedSpaceFolded.contains(folded),
         seen.insert(lower).inserted
       else { continue }
       combined.append(normalized)
@@ -79,10 +86,46 @@ struct WordAliasSuggestionsRow: View {
     let suggestions = computeDisplayedSuggestions()
     let showAI = aiOption != nil && !trimmedWord.isEmpty
 
-    Group {
+    VStack(alignment: .leading, spacing: 0) {
+      // Persistent 0x0 anchor keeps `.task` and notification observers mounted even when hidden.
+      Color.clear
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+        .task(id: refreshToken) {
+          await refreshAIAvailability()
+        }
+        .task {
+          let changes = NotificationCenter.default.notifications(
+            named: PolishSetup.didChangeNotification
+          )
+          for await _ in changes {
+            refreshToken += 1
+          }
+        }
+        .onChange(of: scenePhase) { _, phase in
+          if phase == .active {
+            refreshToken += 1
+          }
+        }
+        .onChange(of: trimmedWord) {
+          aiTask?.cancel()
+          aiTask = nil
+          isLoadingAI = false
+          didFindNoNewAI = false
+          if aiTargetWord.caseInsensitiveCompare(trimmedWord) != .orderedSame {
+            aiSuggestions = []
+            aiTargetWord = ""
+          }
+        }
+        .onDisappear {
+          aiTask?.cancel()
+          aiTask = nil
+          isLoadingAI = false
+        }
+
       if !suggestions.isEmpty || showAI {
-        Divider()
         VStack(alignment: .leading, spacing: 10) {
+          Divider()
           if !suggestions.isEmpty {
             Text("Suggestions")
               .font(.footnote.weight(.medium))
@@ -155,44 +198,17 @@ struct WordAliasSuggestionsRow: View {
             }
           }
         }
-        .padding(.top, 2)
+        .padding(.top, 10)
       }
-    }
-    .task(id: refreshToken) {
-      await refreshAIAvailability()
-    }
-    .task {
-      let changes = NotificationCenter.default.notifications(
-        named: PolishSetup.didChangeNotification
-      )
-      for await _ in changes {
-        refreshToken += 1
-      }
-    }
-    .onChange(of: scenePhase) { _, phase in
-      if phase == .active {
-        refreshToken += 1
-      }
-    }
-    .onChange(of: trimmedWord) {
-      aiTask?.cancel()
-      aiTask = nil
-      isLoadingAI = false
-      didFindNoNewAI = false
-      if aiTargetWord.caseInsensitiveCompare(trimmedWord) != .orderedSame {
-        aiSuggestions = []
-        aiTargetWord = ""
-      }
-    }
-    .onDisappear {
-      aiTask?.cancel()
-      aiTask = nil
-      isLoadingAI = false
     }
   }
 
   private static func collapseWhitespace(_ text: String) -> String {
     text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+
+  private static func stripWhitespace(_ text: String) -> String {
+    String(text.filter { !$0.isWhitespace })
   }
 
   private func appendSuggestion(_ suggestion: String) {
@@ -242,14 +258,8 @@ struct WordAliasSuggestionsRow: View {
     let requestedWord = trimmedWord
     guard !requestedWord.isEmpty, !isLoadingAI else { return }
     let exclusions = excludingSet
-    let offlineLower = Set(
-      AliasSuggester.suggestOffline(for: requestedWord, excluding: exclusions)
-        .map { Self.collapseWhitespace($0).lowercased() }
-    )
-    let excludedLower = Set(
-      exclusions
-        .map { Self.collapseWhitespace($0).lowercased() }
-        .filter { !$0.isEmpty }
+    let visibleBefore = Set(
+      computeDisplayedSuggestions().map { Self.collapseWhitespace($0).lowercased() }
     )
 
     aiTask?.cancel()
@@ -268,14 +278,10 @@ struct WordAliasSuggestionsRow: View {
       else { return }
       aiTargetWord = requestedWord
       aiSuggestions = suggestions
-      let hasNewSuggestion = suggestions.contains { candidate in
-        let lower = Self.collapseWhitespace(candidate).lowercased()
-        return !lower.isEmpty
-          && lower != requestedWord.lowercased()
-          && !excludedLower.contains(lower)
-          && !offlineLower.contains(lower)
-      }
-      didFindNoNewAI = !hasNewSuggestion
+      let visibleAfter = Set(
+        computeDisplayedSuggestions().map { Self.collapseWhitespace($0).lowercased() }
+      )
+      didFindNoNewAI = visibleAfter.subtracting(visibleBefore).isEmpty
       isLoadingAI = false
     }
   }

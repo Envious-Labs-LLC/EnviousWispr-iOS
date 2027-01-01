@@ -174,67 +174,83 @@ public enum AliasSuggester {
 
     var candidates: [String] = []
 
-    // 1. CamelCase / PascalCase / separator split across the phrase.
     let possessiveWords = words.map { splitPossessive($0) }
-    let stemWords = possessiveWords.map(\.stem)
-    let hasAnyPossessive = possessiveWords.contains { $0.hasPossessive }
 
-    let splitParts = stemWords.flatMap { splitCompoundToken($0) }
-    if splitParts.count > 1 {
-      let base = splitParts.map { $0.lowercased() }.joined(separator: " ")
-      if hasAnyPossessive {
-        candidates.append("\(base)'s")
-        candidates.append("\(base) s")
+    // 1. CamelCase / PascalCase / separator split per word (keeping possessives on their word).
+    let splitPerWord = possessiveWords.map { entry -> (parts: [String], hasPossessive: Bool) in
+      (splitCompoundToken(entry.stem).map { $0.lowercased() }, entry.hasPossessive)
+    }
+    let hasCompoundSplit = splitPerWord.contains { $0.parts.count > 1 }
+    if hasCompoundSplit {
+      candidates.append(joinWordParts(splitPerWord, possessiveAsSpacedS: false))
+      if possessiveWords.contains(where: \.hasPossessive) {
+        candidates.append(joinWordParts(splitPerWord, possessiveAsSpacedS: true))
       }
-      candidates.append(base)
     }
 
     // 2. Digit-to-word expansion for short mixed tokens such as "k8s" -> "k eights".
-    let digitExpandedParts = stemWords.flatMap { expandShortAlphanumericToken($0) }
-    if digitExpandedParts.count > 1 {
-      let base = digitExpandedParts.map { $0.lowercased() }.joined(separator: " ")
-      if hasAnyPossessive {
-        candidates.append("\(base)'s")
-      }
-      candidates.append(base)
+    let digitPerWord = possessiveWords.map { entry -> (parts: [String], hasPossessive: Bool) in
+      (expandShortAlphanumericToken(entry.stem).map { $0.lowercased() }, entry.hasPossessive)
+    }
+    if digitPerWord.contains(where: { $0.parts.count > 1 }) {
+      candidates.append(joinWordParts(digitPerWord, possessiveAsSpacedS: false))
     }
 
     // 3. Initialism letter-spacing for uppercase acronyms (such as "SQL" -> "s q l",
-    //    "URLs" -> "u r l s", "gRPC" -> "g r p c").
-    let spacedInitialismWords = possessiveWords.flatMap { entry -> [String] in
-      let spaced = spaceInitialismsInToken(entry.stem)
-      if entry.hasPossessive {
-        return spaced + ["s"]
-      }
-      return spaced
+    //    "URLs" -> "u r l s", "NASA’s Artemis" -> "n a s a's artemis").
+    let spacedPerWord = possessiveWords.map { entry -> (parts: [String], hasPossessive: Bool) in
+      (spaceInitialismsInToken(entry.stem).map { $0.lowercased() }, entry.hasPossessive)
     }
-    if spacedInitialismWords.count > 1 {
-      if hasAnyPossessive, spacedInitialismWords.count > 2 {
-        let prefix = spacedInitialismWords.dropLast().map { $0.lowercased() }.joined(separator: " ")
-        candidates.append("\(prefix)'s")
+    if spacedPerWord.contains(where: { $0.parts.count > 1 }) {
+      candidates.append(joinWordParts(spacedPerWord, possessiveAsSpacedS: false))
+      if possessiveWords.contains(where: \.hasPossessive) {
+        candidates.append(joinWordParts(spacedPerWord, possessiveAsSpacedS: true))
       }
-      candidates.append(spacedInitialismWords.map { $0.lowercased() }.joined(separator: " "))
     }
 
     // 4. Whole phrase with all initialisms spaced after splitting compounds.
-    let fullySpacedParts = splitParts.flatMap { part -> [String] in
-      if let plural = pluralUppercaseInitialism(part) {
-        return plural
+    let fullySpacedPerWord = splitPerWord.map { entry -> (parts: [String], hasPossessive: Bool) in
+      let expanded = entry.parts.flatMap { part -> [String] in
+        if let plural = pluralUppercaseInitialism(part) {
+          return plural
+        }
+        if isUppercaseInitialism(part) {
+          return part.map { String($0).lowercased() }
+        }
+        return [part]
       }
-      if isUppercaseInitialism(part) {
-        return part.map { String($0).lowercased() }
-      }
-      return [part.lowercased()]
+      return (expanded, entry.hasPossessive)
     }
-    if fullySpacedParts.count > 1 {
-      let base = fullySpacedParts.joined(separator: " ")
-      if hasAnyPossessive {
-        candidates.append("\(base)'s")
+    if fullySpacedPerWord.contains(where: { $0.parts.count > 1 }) {
+      candidates.append(joinWordParts(fullySpacedPerWord, possessiveAsSpacedS: false))
+      if possessiveWords.contains(where: \.hasPossessive) {
+        candidates.append(joinWordParts(fullySpacedPerWord, possessiveAsSpacedS: true))
       }
-      candidates.append(base)
     }
 
     return candidates
+  }
+
+  private static func joinWordParts(
+    _ entries: [(parts: [String], hasPossessive: Bool)],
+    possessiveAsSpacedS: Bool
+  ) -> String {
+    var tokens: [String] = []
+    for entry in entries where !entry.parts.isEmpty {
+      if entry.hasPossessive {
+        if possessiveAsSpacedS {
+          tokens.append(contentsOf: entry.parts)
+          tokens.append("s")
+        } else {
+          var adjusted = entry.parts
+          adjusted[adjusted.count - 1] += "'s"
+          tokens.append(contentsOf: adjusted)
+        }
+      } else {
+        tokens.append(contentsOf: entry.parts)
+      }
+    }
+    return tokens.joined(separator: " ")
   }
 
   private static func splitPossessive(_ token: String) -> (stem: String, hasPossessive: Bool) {
@@ -366,9 +382,9 @@ public enum AliasSuggester {
 
   // MARK: - Shared Sanitizer
 
-  private static let forbiddenCandidateScalars: Set<Unicode.Scalar> = [
-    ",", "\r", "\n", "\u{0085}", "\u{2028}", "\u{2029}",
-  ]
+  private static let forbiddenCharacters = CharacterSet.newlines.union(
+    CharacterSet(charactersIn: ",")
+  )
 
   /// Filters candidates through the strict noise and ordinary-English guard, deduplicates
   /// case-insensitively, and caps at `limit`.
@@ -387,13 +403,18 @@ public enum AliasSuggester {
         .map { collapseWhitespace($0).lowercased() }
         .filter { !$0.isEmpty }
     )
+    let excludedSpaceFolded = Set(
+      excluding
+        .map { stripWhitespace($0).lowercased() }
+        .filter { !$0.isEmpty }
+    )
     let ordinaryWords = OrdinaryEnglishWords.shared
 
     var results: [String] = []
     var seen: Set<String> = []
 
     for raw in candidates {
-      guard !raw.unicodeScalars.contains(where: forbiddenCandidateScalars.contains) else {
+      guard raw.rangeOfCharacter(from: forbiddenCharacters) == nil else {
         continue
       }
       let cleaned = collapseWhitespace(raw)
@@ -402,7 +423,10 @@ public enum AliasSuggester {
       guard cleaned.caseInsensitiveCompare(normalizedCanonical) != .orderedSame else { continue }
 
       let lower = cleaned.lowercased()
-      guard !excludedLowercased.contains(lower) else { continue }
+      let folded = stripWhitespace(cleaned).lowercased()
+      guard !excludedLowercased.contains(lower),
+        !excludedSpaceFolded.contains(folded)
+      else { continue }
       guard ordinaryWords?.contains(lower) != true else { continue }
       guard seen.insert(lower).inserted else { continue }
 
@@ -415,6 +439,10 @@ public enum AliasSuggester {
 
   private static func collapseWhitespace(_ text: String) -> String {
     text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+
+  private static func stripWhitespace(_ text: String) -> String {
+    String(text.filter { !$0.isWhitespace })
   }
 
   // MARK: - Prompt & JSON Parsing

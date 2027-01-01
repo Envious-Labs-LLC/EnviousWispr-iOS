@@ -100,6 +100,14 @@ struct AliasSuggesterTests {
 
     let nonbreaking = AliasSuggester.suggestOffline(for: "Post\u{2011}Hog")
     #expect(nonbreaking.contains("post hog"))
+
+    let multiWordPossessive = AliasSuggester.suggestOffline(for: "NASA\u{2019}s Artemis")
+    #expect(multiWordPossessive.contains("n a s a's artemis"))
+    #expect(multiWordPossessive.contains("n a s a s artemis"))
+    #expect(!multiWordPossessive.contains("n a s a s artemi's"))
+    #expect(!multiWordPossessive.contains("nasa artemis's"))
+
+    #expect(AliasSuggester.suggestOffline(for: "k8s", excluding: ["keights"]).isEmpty)
   }
 
   @Test("Sanitizer rejects ordinary English words, short tokens, canonical matches, and exclusions")
@@ -156,6 +164,22 @@ struct AliasSuggesterTests {
         "six variant",
       ]
     )
+
+    let newlineFiltered = AliasSuggester.sanitize(
+      [
+        "valid\nalias",
+        "valid\u{000B}alias",
+        "valid\u{000C}alias",
+        "valid\u{0085}alias",
+        "valid\u{2028}alias",
+        "valid\u{2029}alias",
+        "valid\r\nalias",
+        "valid alias",
+      ],
+      canonical: "PostHog",
+      excluding: []
+    )
+    #expect(newlineFiltered == ["valid alias"])
   }
 
   @Test("Offline pass honors excluding set and returns empty for blank or short inputs")

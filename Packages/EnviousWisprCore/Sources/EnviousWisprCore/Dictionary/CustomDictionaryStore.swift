@@ -224,7 +224,7 @@ public final class CustomDictionaryStore: Sendable {
     word: String,
     aliases: [String] = [],
     caseSensitive: Bool = false,
-    strictness: CustomWordMatchStrictness? = nil
+    strictness: CustomWordMatchStrictness?? = nil
   ) throws -> CustomWordRecord {
     let normalized = try Self.normalize(word: word, aliases: aliases)
 
@@ -240,12 +240,13 @@ public final class CustomDictionaryStore: Sendable {
       }
 
       let existing = file.words[index]
+      let resolvedStrictness = strictness ?? existing.strictness
       let updated = CustomWordRecord(
         id: existing.id,
         word: normalized.word,
         aliases: normalized.aliases,
         caseSensitive: caseSensitive,
-        strictness: strictness,
+        strictness: resolvedStrictness,
         createdAt: existing.createdAt,
         updatedAt: now(),
         learned: existing.learned

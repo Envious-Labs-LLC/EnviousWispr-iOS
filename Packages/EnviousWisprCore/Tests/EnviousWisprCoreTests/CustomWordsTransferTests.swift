@@ -405,4 +405,27 @@ struct CustomWordsTransferTests {
       ]
     )
   }
+
+  @Test("Alias editor formatting and parsing preserve comma-containing aliases and handle CRLF")
+  func aliasEditorPreservesCommaAliasesAndHandlesCRLF() {
+    let commaFormatted = CustomWordsTransfer.formatAliasesForEditing(["Smith, Jr.", "Johnny"])
+    #expect(commaFormatted.usesNewlineSeparation == true)
+    #expect(commaFormatted.text == "Smith, Jr.\nJohnny")
+    #expect(
+      CustomWordsTransfer.parseEditedAliases(
+        "Smith, Jr.\r\nJonny",
+        usesNewlineSeparation: commaFormatted.usesNewlineSeparation
+      ) == ["Smith, Jr.", "Jonny"]
+    )
+
+    let plainFormatted = CustomWordsTransfer.formatAliasesForEditing(["shivon", "shavonne"])
+    #expect(plainFormatted.usesNewlineSeparation == false)
+    #expect(plainFormatted.text == "shivon, shavonne")
+    #expect(
+      CustomWordsTransfer.parseEditedAliases(
+        "shivon, shavonne\r\nshevon",
+        usesNewlineSeparation: plainFormatted.usesNewlineSeparation
+      ) == ["shivon", " shavonne", "shevon"]
+    )
+  }
 }

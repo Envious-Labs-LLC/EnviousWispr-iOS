@@ -213,6 +213,24 @@ public enum CustomWordsTransfer {
     records.map(\.word).joined(separator: "\n")
   }
 
+  public static func formatAliasesForEditing(_ aliases: [String]) -> (
+    text: String, usesNewlineSeparation: Bool
+  ) {
+    let usesNewlines = aliases.contains { $0.contains(",") }
+    let separator = usesNewlines ? "\n" : ", "
+    return (aliases.joined(separator: separator), usesNewlines)
+  }
+
+  public static func parseEditedAliases(
+    _ text: String,
+    usesNewlineSeparation: Bool
+  ) -> [String] {
+    if usesNewlineSeparation {
+      return text.split(whereSeparator: \.isNewline).map(String.init)
+    }
+    return text.split(whereSeparator: { $0 == "," || $0.isNewline }).map(String.init)
+  }
+
   // MARK: - Import
 
   public static func parse(

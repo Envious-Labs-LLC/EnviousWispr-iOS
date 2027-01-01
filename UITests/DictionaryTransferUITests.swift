@@ -14,48 +14,83 @@ import XCTest
 
   override func setUp() async throws {
     continueAfterFailure = false
-    reopen(app)
   }
 
   func testStrictnessPersistenceAndPasteImport() throws {
+    reopen(app)
+    try runStrictnessAndPasteFlow(
+      word: "Zephyrly",
+      heardAs: "zefirly",
+      pasteBatch: "Siobhan, Kubernetes, zephyrly",
+      firstImported: "Kubernetes",
+      secondImported: "Siobhan",
+      prefix: shotPrefix
+    )
+  }
+
+  func testAccessibility5StrictnessAndPasteImport() throws {
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    reopen(app)
+    try runStrictnessAndPasteFlow(
+      word: "Aardvark",
+      heardAs: "ardvark",
+      pasteBatch: "Bumblebee, Catamaran, aardvark",
+      firstImported: "Bumblebee",
+      secondImported: "Catamaran",
+      prefix: "ax5-"
+    )
+  }
+
+  private func runStrictnessAndPasteFlow(
+    word: String,
+    heardAs: String,
+    pasteBatch: String,
+    firstImported: String,
+    secondImported: String,
+    prefix: String
+  ) throws {
     app.openDictionary()
 
     // 1. Add a word and verify existing DictionarySteps edit flow remains intact.
-    app.addToDictionary("Zephyrly")
-    app.changeInDictionary("Zephyrly", heardAs: "zefirly")
+    app.addToDictionary(word)
+    app.changeInDictionary(word, heardAs: heardAs)
     dismissSystemKeyboardIfPresent()
-    capture("01-dictionary-list")
+    capture("\(prefix)01-dictionary-list")
 
     try app.audit(
       for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
     )
 
     // 2. Open word editor, set Match strictness to Strict, save, and verify across relaunch.
-    let zephyrlyRow = app.buttons["Zephyrly, Instead of zefirly"]
-    XCTAssertTrue(zephyrlyRow.appears(within: 10))
-    scrollToElement(zephyrlyRow)
-    zephyrlyRow.tap()
+    let wordRow = app.buttons["\(word), Instead of \(heardAs)"]
+    scrollToElement(wordRow)
+    XCTAssertTrue(wordRow.appears(within: 10))
+    wordRow.tap()
 
+    XCTAssertTrue(app.navigationBars[word].appears(within: 10))
     let strictButton = app.buttons["Strict"]
-    XCTAssertTrue(strictButton.appears(within: 10))
     scrollToElement(strictButton)
+    XCTAssertTrue(strictButton.appears(within: 10))
     strictButton.tap()
-    capture("02-word-strictness-editor")
+    capture("\(prefix)02-word-strictness-editor")
 
     try app.audit(
       for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
     )
 
     app.buttons["Save"].tap()
-    XCTAssertTrue(zephyrlyRow.appears(within: 10))
+    XCTAssertTrue(app.dictionaryField.appears(within: 10))
 
     reopen(app)
     app.openDictionary()
-    XCTAssertTrue(zephyrlyRow.appears(within: 10))
-    scrollToElement(zephyrlyRow)
-    zephyrlyRow.tap()
-    XCTAssertTrue(strictButton.appears(within: 10))
+    scrollToElement(wordRow)
+    XCTAssertTrue(wordRow.appears(within: 10))
+    wordRow.tap()
+    XCTAssertTrue(app.navigationBars[word].appears(within: 10))
     scrollToElement(strictButton)
+    XCTAssertTrue(strictButton.appears(within: 10))
     XCTAssertTrue(strictButton.isSelected)
     app.navigationBars.buttons.element(boundBy: 0).tap()
 
@@ -74,17 +109,19 @@ import XCTest
     let editor = app.textViews["paste words editor"]
     XCTAssertTrue(editor.appears(within: 10))
     XCTAssertTrue(app.buttons["Paste"].appears(within: 5))
-    app.type("Siobhan, Kubernetes, zephyrly", into: editor)
+    app.type(pasteBatch, into: editor)
     if app.buttons["Done"].appears(within: 2) {
       app.buttons["Done"].tap()
     }
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
 
     let previewLabel = app.staticTexts["2 to add, 1 already saved."]
+    scrollToElement(previewLabel)
     XCTAssertTrue(previewLabel.appears(within: 5))
     let importButton = app.buttons["Import"]
     scrollToElement(importButton)
-    capture("03-paste-words-sheet")
+    XCTAssertTrue(importButton.appears(within: 5))
+    capture("\(prefix)03-paste-words-sheet")
 
     try app.audit(
       for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
@@ -93,14 +130,14 @@ import XCTest
     importButton.tap()
     let addedBanner = app.staticTexts["Added 2 words (1 already saved)."]
     XCTAssertTrue(addedBanner.appears(within: 5))
-    capture("04-dictionary-after-import")
+    capture("\(prefix)04-dictionary-after-import")
 
-    let siobhanRow = app.buttons["Siobhan"]
-    XCTAssertTrue(siobhanRow.appears(within: 10))
-    scrollToElement(siobhanRow)
-    let kubernetesRow = app.buttons["Kubernetes"]
-    XCTAssertTrue(kubernetesRow.appears(within: 10))
-    scrollToElement(kubernetesRow)
+    let firstRow = app.buttons[firstImported]
+    scrollToElement(firstRow)
+    XCTAssertTrue(firstRow.appears(within: 10))
+    let secondRow = app.buttons[secondImported]
+    scrollToElement(secondRow)
+    XCTAssertTrue(secondRow.appears(within: 10))
   }
 
   private func scrollToElement(_ element: XCUIElement, maxSwipes: Int = 5) {
@@ -123,7 +160,7 @@ import XCTest
     guard let dir = shotsDirectory else { return }
     let folder = URL(fileURLWithPath: dir, isDirectory: true)
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let file = folder.appendingPathComponent("\(shotPrefix)\(name).png")
+    let file = folder.appendingPathComponent("\(name).png")
     let data = XCUIScreen.main.screenshot().pngRepresentation
     try? data.write(to: file)
   }

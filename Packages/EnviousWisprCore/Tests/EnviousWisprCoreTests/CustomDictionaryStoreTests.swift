@@ -241,11 +241,21 @@ struct CustomDictionaryStoreTests {
       #expect(updated.strictness == .strict)
       #expect(updated.cleanupEntry.minSimilarityOverride == CustomWordStrictness.strict)
 
+      // Omitting strictness preserves existing strictness (e.g. DictionaryLearning alias updates).
+      let preserved = try store.update(
+        id: loose.id,
+        word: "Zephyrly",
+        aliases: ["zefirly", "zeffirly"]
+      )
+      #expect(preserved.strictness == .strict)
+      #expect(preserved.cleanupEntry.minSimilarityOverride == CustomWordStrictness.strict)
+
+      // Passing .some(nil) explicitly resets strictness back to default (nil).
       let reset = try store.update(
         id: loose.id,
         word: "Zephyrly",
         aliases: ["zefirly"],
-        strictness: nil
+        strictness: .some(nil)
       )
       #expect(reset.strictness == nil)
       #expect(reset.cleanupEntry.minSimilarityOverride == nil)

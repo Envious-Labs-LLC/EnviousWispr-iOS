@@ -542,6 +542,7 @@ private struct WordView: View {
   let record: CustomWordRecord
   let words: OwnWordList
   private let initialHeardAs: String
+  private let usesNewlineAliases: Bool
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var textSize
@@ -563,10 +564,11 @@ private struct WordView: View {
   init(record: CustomWordRecord, words: OwnWordList) {
     self.record = record
     self.words = words
-    let joinedAliases = record.aliases.joined(separator: ", ")
-    self.initialHeardAs = joinedAliases
+    let formatted = CustomWordsTransfer.formatAliasesForEditing(record.aliases)
+    self.initialHeardAs = formatted.text
+    self.usesNewlineAliases = formatted.usesNewlineSeparation
     _word = State(initialValue: record.word)
-    _heardAs = State(initialValue: joinedAliases)
+    _heardAs = State(initialValue: formatted.text)
     _strictness = State(initialValue: record.strictness ?? .standard)
   }
 
@@ -586,12 +588,15 @@ private struct WordView: View {
       Button("Save") {
         let chosenStrictness: CustomWordMatchStrictness? =
           strictness == .standard ? nil : strictness
-        let preservedAliases: [String]? = heardAs == initialHeardAs ? record.aliases : nil
+        let trimmedHeardAs = heardAs.trimmingCharacters(in: .whitespacesAndNewlines)
+        let preservedAliases: [String]? =
+          trimmedHeardAs == initialHeardAs ? record.aliases : nil
         problem = words.change(
           record,
           to: word,
           heardAs: heardAs,
           aliasesOverride: preservedAliases,
+          usesNewlineAliases: usesNewlineAliases,
           strictness: chosenStrictness
         )
         if problem == nil { dismiss() }
@@ -620,7 +625,9 @@ private struct WordView: View {
         Text("Heard as").quiet()
       } footer: {
         Text(
-          "If EnviousWispr still writes it another way, add that here. Put a comma between two of them."
+          usesNewlineAliases
+            ? "If EnviousWispr still writes it another way, add that here. Put each one on its own line."
+            : "If EnviousWispr still writes it another way, add that here. Put a comma between two of them."
         )
         .quiet()
       }
@@ -691,18 +698,22 @@ private struct WordView: View {
     to word: String,
     heardAs: String,
     aliasesOverride: [String]? = nil,
+    usesNewlineAliases: Bool = false,
     strictness: CustomWordMatchStrictness? = nil
   ) -> String? {
     let aliases =
       aliasesOverride
-      ?? heardAs.split(whereSeparator: { ",\n".contains($0) }).map(String.init)
+      ?? CustomWordsTransfer.parseEditedAliases(
+        heardAs,
+        usesNewlineSeparation: usesNewlineAliases
+      )
     return save {
       _ = try $0.update(
         id: record.id,
         word: word,
         aliases: aliases,
         caseSensitive: record.caseSensitive,
-        strictness: strictness
+        strictness: .some(strictness)
       )
     }
   }

@@ -477,10 +477,17 @@ struct CursorJointTests {
       #expect(joint(words, after: "", then: "to the office") == words)
     }
 
-    // Period-terminated sentence before an uppercase sentence keeps its period and word.
+    // Period-terminated sentence before an uppercase or numeric sentence keeps its period and word.
     #expect(joint("I said no.", after: "", then: "No one listened.") == "I said no.")
     #expect(joint("I said no.", after: "Earlier, ", then: "No one listened.") == "I said no.")
     #expect(joint("Tell them no.", after: "can you ", then: "No one listened.") == "tell them no.")
+    #expect(
+      joint("The final count was 10.", after: "", then: "10 people signed up.")
+        == "The final count was 10.")
+    #expect(
+      joint("The final count was 10.", after: "Earlier, ", then: "10 people signed up.")
+        == "The final count was 10.")
+    #expect(joint("The count was 10", after: "", then: "10 more arrived") == "The count was")
 
     // Left-seam dedup leaving a single word must not be emptied by right-seam dedup.
     #expect(joint("Send to.", after: "can you send ", then: "to the office") == "to.")

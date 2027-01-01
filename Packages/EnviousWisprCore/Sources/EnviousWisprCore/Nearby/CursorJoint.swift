@@ -144,7 +144,7 @@ public enum CursorJoint {
   private static func droppingTrailing(_ right: String, from words: String) -> String? {
     var body = words.reversed().drop { isHorizontalWhitespace($0) }
     if body.first == "." {
-      guard right.first?.isUppercase != true else { return nil }
+      guard let first = right.first, !first.isUppercase, !first.isNumber else { return nil }
       body = body.dropFirst()
     }
     let last = body.prefix { isWordCharacter($0) }

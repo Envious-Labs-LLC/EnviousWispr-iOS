@@ -73,6 +73,36 @@ struct EmailEnvelopeTests {
         "Buonasera Marco,\n\nPuoi mandare il file?\n\nGrazie mille,\nLuca"
       ),
       (
+        "it",
+        "Gentile Sig.ra Rossi, allego il file. Cordiali saluti, Sig.ra Bianchi.",
+        "Gentile Sig.ra Rossi,\n\nAllego il file.\n\nCordiali saluti,\nSig.ra Bianchi"
+      ),
+      (
+        "it",
+        "Gentile Dott.ssa Bianchi, allego il file. Cordiali saluti, Prof.ssa Verdi.",
+        "Gentile Dott.ssa Bianchi,\n\nAllego il file.\n\nCordiali saluti,\nProf.ssa Verdi"
+      ),
+      (
+        "it",
+        "Caro Prof. Rossi, la riunione è spostata. Cordiali saluti, Prof. Conti.",
+        "Caro Prof. Rossi,\n\nLa riunione è spostata.\n\nCordiali saluti,\nProf. Conti"
+      ),
+      (
+        "it",
+        "Egregio Avv. Conti, allego la bozza. Distinti saluti, Avv. Rossi.",
+        "Egregio Avv. Conti,\n\nAllego la bozza.\n\nDistinti saluti,\nAvv. Rossi"
+      ),
+      (
+        "it",
+        "Ciao Marco, ho sentito il Dott. Conti questa mattina presto, grazie Dott. Luca.",
+        "Ciao Marco,\n\nHo sentito il Dott. Conti questa mattina presto.\n\nGrazie,\nDott. Luca"
+      ),
+      (
+        "it",
+        "Ciao Marco, ti mando il file. A domani!",
+        "Ciao Marco,\n\nTi mando il file.\n\nA domani!"
+      ),
+      (
         "pt-BR",
         "Olá Ana, envio o relatório hoje. Atenciosamente, João.",
         "Olá Ana,\n\nEnvio o relatório hoje.\n\nAtenciosamente,\nJoão"
@@ -86,6 +116,46 @@ struct EmailEnvelopeTests {
         "pt",
         "Prezada Sra. Silva, envio o contrato. Com os melhores cumprimentos, Dra. Costa.",
         "Prezada Sra. Silva,\n\nEnvio o contrato.\n\nCom os melhores cumprimentos,\nDra. Costa"
+      ),
+      (
+        "pt",
+        "Prezada Sr.ª Silva, envio o contrato hoje. Atenciosamente, Dr.ª Costa.",
+        "Prezada Sr.ª Silva,\n\nEnvio o contrato hoje.\n\nAtenciosamente,\nDr.ª Costa"
+      ),
+      (
+        "pt",
+        "Prezada Prof.a Silva, envio o resumo. Atenciosamente, Eng.º Costa.",
+        "Prezada Prof.a Silva,\n\nEnvio o resumo.\n\nAtenciosamente,\nEng.º Costa"
+      ),
+      (
+        "pt",
+        "Prezada Eng.ª, envio o contrato hoje. Atenciosamente, João.",
+        "Prezada Eng.ª,\n\nEnvio o contrato hoje.\n\nAtenciosamente,\nJoão"
+      ),
+      (
+        "pt",
+        "Prezado Eng.o Mendes, segue o ficheiro. Com os melhores cumprimentos, Eng.a Alves.",
+        "Prezado Eng.o Mendes,\n\nSegue o ficheiro.\n\nCom os melhores cumprimentos,\nEng.a Alves"
+      ),
+      (
+        "pt",
+        "Ola Ana, envio o relatorio hoje. Ate breve, Joao.",
+        "Ola Ana,\n\nEnvio o relatorio hoje.\n\nAte breve,\nJoao"
+      ),
+      (
+        "pt",
+        "Oi pessoal, tudo bem? Um abraco, Pedro.",
+        "Oi pessoal,\n\nTudo bem?\n\nUm abraco,\nPedro"
+      ),
+      (
+        "pt",
+        "Bom dia Marcos, envio o documento. Muito obrigado desde ja, Lucas.",
+        "Bom dia Marcos,\n\nEnvio o documento.\n\nMuito obrigado desde ja,\nLucas"
+      ),
+      (
+        "pt",
+        "Olá Ana, envio os dados. Até amanhã!",
+        "Olá Ana,\n\nEnvio os dados.\n\nAté amanhã!"
       ),
       (
         "pt",
@@ -116,15 +186,21 @@ struct EmailEnvelopeTests {
     arguments: [
       ("it", "No, grazie."),
       ("it", "Sì, grazie."),
+      ("it", "Va bene, vengo anch'io domani mattina. Sì, grazie."),
+      ("it", "Ho già deciso che rispondo di sì, grazie."),
       ("it", "Quando me l'hanno offerto ho detto no, grazie."),
       ("it", "Potete mandare i documenti, a presto."),
       ("it", "Caro prezzo, è troppo alto."),
       ("it", "Ciao Marco,\n\nCome stai?\n\nCordiali saluti,\nLuca"),
+      ("it", "Gentile Sig.ra Rossi,\n\nAllego il file. Cordiali saluti, Sig.ra Rossi."),
       ("pt", "Não, obrigado."),
       ("pt", "Não, obrigada."),
       ("pt", "Sim, obrigada."),
+      ("pt", "Tudo certo, pode deixar assim mesmo. Sim, obrigada."),
+      ("pt", "Tudo certo, pode confirmar que sim, obrigada."),
       ("pt", "Quando ofereceram eu disse não, obrigado."),
       ("pt", "Podem enviar os documentos, até amanhã."),
+      ("pt", "Podem enviar os documentos, ate amanha."),
       ("pt", "Caro amigo, isso custa muito."),
     ])
   func leavesNonEmailsAlone(code: String, text: String) throws {
@@ -152,6 +228,14 @@ struct EmailEnvelopeTests {
       EmailEnvelope.layout(
         "Olá Ana, envie os meus cumprimentos, Pedro.", language: .portuguese)?.text
         == "Olá Ana,\n\nEnvie os meus cumprimentos, Pedro.")
+
+    // Signing with the addressee's own name (even with a title) is not treated as a sign-off.
+    #expect(
+      EmailEnvelope.layout(
+        "Gentile Sig.ra Rossi, allego il file. Cordiali saluti, Sig.ra Rossi.", language: .italian)
+        == EmailEnvelope.Layout(
+          text: "Gentile Sig.ra Rossi,\n\nAllego il file. Cordiali saluti, Sig.ra Rossi.",
+          hasSignOff: false))
   }
 
   @Test func nearbyWritingRequiresGreetingAndSignOffForItalianAndPortuguese() {

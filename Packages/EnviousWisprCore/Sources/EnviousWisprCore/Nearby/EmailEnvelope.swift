@@ -172,6 +172,7 @@ package enum EmailEnvelope {
       let first = addressee.prefix(while: \.isLetter).lowercased()
       if (1...5).contains(count), !words.notNames.contains(first),
         !addressee.contains(where: { ".!?:\n".contains($0) })
+          || strippingTitles(from: addressee, words).isEmpty
       {
         return closed(rest[comma...], name: addressee)
       }
@@ -268,7 +269,13 @@ package enum EmailEnvelope {
         return nil
       }
       // "Hi Maria Lopez ... thanks, Maria": still speaking to Maria, not signed by her.
-      if let to = reader.name, sharesWord(to, String(signature)) { return nil }
+      if let to = reader.name,
+        sharesWord(
+          String(strippingTitles(from: to[...], words)),
+          String(strippingTitles(from: signature, words)))
+      {
+        return nil
+      }
       // "See you tomorrow, Maria" says goodbye to Maria, unless someone else was greeted.
       if phrase.kind == .goodbye, reader.name == nil { return nil }
       name = signature
@@ -298,7 +305,10 @@ package enum EmailEnvelope {
         guard let comma = sentence.firstIndex(of: ",") else { return false }
         let opening = sentence[..<comma]
         return opening.split(whereSeparator: \.isWhitespace).count <= 5
-          && nameRun(in: opening, words) != nil && sharesWord(String(opening), String(name))
+          && nameRun(in: opening, words) != nil
+          && sharesWord(
+            String(strippingTitles(from: opening, words)),
+            String(strippingTitles(from: name, words)))
       })
     {
       return nil
@@ -314,7 +324,8 @@ package enum EmailEnvelope {
     }
     // "Omar fixed it, thanks Omar" thanks Omar.
     if let name, phrase.kind == .thanks || phrase.kind == .goodbye,
-      !".!?…".contains(lead[end]), sharesWord(before, String(name))
+      !".!?…".contains(lead[end]),
+      sharesWord(before, String(strippingTitles(from: name, words)))
     {
       return nil
     }
@@ -395,16 +406,21 @@ package enum EmailEnvelope {
 
   private static let marks: Set<Character> = [",", ".", "!", ":"]
 
-  /// The capitalised words at the start, one to three, with an optional title before them.
-  private static func nameRun(
-    in text: Substring, _ words: Phrases
-  ) -> (count: Int, rest: Substring)? {
-    var rest = text
-    var count = 0
+  private static func strippingTitles(from text: Substring, _ words: Phrases) -> Substring {
+    var rest = text.drop(while: \.isInlineSpace)
     // "Herr Prof. Dr. Müller".
     while let after = words.titles.lazy.compactMap({ matching($0, atStartOf: rest) }).first {
       rest = (after.first == "." ? after.dropFirst() : after).drop(while: \.isInlineSpace)
     }
+    return rest
+  }
+
+  /// The capitalised words at the start, one to three, with an optional title before them.
+  private static func nameRun(
+    in text: Substring, _ words: Phrases
+  ) -> (count: Int, rest: Substring)? {
+    var rest = strippingTitles(from: text, words)
+    var count = 0
     while count < 3 {
       let start = count == 0 ? rest : rest.drop(while: \.isInlineSpace)
       if count > 0, start.startIndex == rest.startIndex { break }
@@ -885,14 +901,16 @@ extension EmailEnvelope {
       titles: [
         "sr.ª", "sr.a", "sra", "srta", "senhora", "senhorita", "senhor", "sr",
         "dr.ª", "dr.a", "dra", "doutora", "doutor", "dr",
-        "prof.ª", "profa", "professora", "professor", "prof",
-        "eng",
+        "prof.ª", "prof.a", "profa", "professora", "professor", "prof",
+        "eng.ª", "eng.a", "eng.º", "eng.o", "enga", "engo", "eng",
       ],
       signOffs: signOffs(
         .thanks,
         [
-          "muito obrigado desde já", "muito obrigada desde já",
-          "obrigado desde já", "obrigada desde já",
+          "muito obrigado desde já", "muito obrigado desde ja",
+          "muito obrigada desde já", "muito obrigada desde ja",
+          "obrigado desde já", "obrigado desde ja",
+          "obrigada desde já", "obrigada desde ja",
           "muito obrigado", "muito obrigada",
           "obrigado", "obrigada",
         ])
@@ -901,19 +919,22 @@ extension EmailEnvelope {
           [
             "com os melhores cumprimentos", "os melhores cumprimentos", "melhores cumprimentos",
             "atenciosamente", "cordialmente", "cumprimentos",
-            "um grande abraço", "um abraço", "abraços", "abraço",
+            "um grande abraço", "um grande abraco",
+            "um abraço", "um abraco",
+            "abraços", "abracos",
+            "abraço", "abraco",
           ])
         + signOffs(
           .goodbye,
-          ["até breve", "até logo", "até amanhã"]),
+          ["até breve", "ate breve", "até logo", "ate logo", "até amanhã", "ate amanha"]),
       notNames: [
-        "eu", "tu", "ele", "ela", "nós", "você", "vocês", "eles", "elas", "o", "a", "os", "as",
-        "um", "uma", "uns", "umas", "este", "esta", "isto", "esse", "essa", "isso", "é", "são",
-        "está", "podes", "pode", "podem", "poderia", "poderíamos", "posso", "podemos", "que",
-        "quando", "onde", "como", "porque", "quem", "se", "em", "no", "na",
-        "para", "por", "com", "de", "e", "mas", "ou", "obrigado", "obrigada", "sim", "não",
-        "nao", "aqui", "ali", "hoje", "amanhã", "ontem", "cumprimentos", "segunda", "terça",
-        "quarta", "quinta", "sexta", "sábado", "domingo",
+        "eu", "tu", "ele", "ela", "nós", "nos", "você", "voce", "vocês", "voces", "eles", "elas",
+        "o", "a", "os", "as", "um", "uma", "uns", "umas", "este", "esta", "isto", "esse", "essa",
+        "isso", "é", "são", "sao", "está", "podes", "pode", "podem", "poderia", "poderíamos",
+        "posso", "podemos", "que", "quando", "onde", "como", "porque", "quem", "se", "em", "no",
+        "na", "para", "por", "com", "de", "e", "mas", "ou", "obrigado", "obrigada", "sim", "não",
+        "nao", "aqui", "ali", "hoje", "amanhã", "amanha", "ontem", "cumprimentos", "segunda",
+        "terça", "terca", "quarta", "quinta", "sexta", "sábado", "sabado", "domingo",
       ],
       and: "e", joins: ["e", "mas", "então", "entao", "portanto"],
       refusals: [
@@ -921,11 +942,12 @@ extension EmailEnvelope {
         "um", "uma", "os", "as", "meus", "minhas", "nossos", "nossas", "só", "apenas",
         "mande", "envie", "dê", "de",
       ],
-      deadlines: ["até breve", "até logo", "até amanhã"],
+      deadlines: ["até breve", "ate breve", "até logo", "ate logo", "até amanhã", "ate amanha"],
       sends: ["envio", "envie", "mando", "mande", "transmita", "apresento"],
       questions: [
         "podes", "podem", "poderia", "poderiam", "podemos", "posso", "poderíamos",
-        "você pode", "você poderia", "vocês podem", "tens", "têm", "sabes", "sabem",
+        "você pode", "voce pode", "você poderia", "voce poderia", "vocês podem", "voces podem",
+        "tens", "têm", "sabes", "sabem",
       ],
       statements: [
         "eu", "tenho", "temos", "nós", "envio", "mando", "gostaria", "queria",

@@ -44,7 +44,8 @@ import XCTest
 
     XCTAssertEqual(keyboardStatus.label, "Not used yet")
     XCTAssertTrue(app.buttons["setup.keyboard.settings"].appears(within: 5))
-    XCTAssertTrue(app.descendants(matching: .any)["practice"].appears(within: 5))
+    let practice = app.descendants(matching: .any)["practice"]
+    XCTAssertTrue(practice.appears(within: 5))
 
     eventually("Speech language finishes initial read") {
       languageStatus.exists && languageStatus.label != "Checking..."
@@ -120,14 +121,15 @@ import XCTest
     let polishStatus = app.staticTexts["setup.polish.status"]
 
     XCTAssertTrue(micStatus.appears(within: 10))
-    XCTAssertEqual(keyboardStatus.label, "Ready")
-    eventually("Speech language finishes read at AX5") {
-      languageStatus.exists && languageStatus.label != "Checking..."
-    }
-    XCTAssertTrue(languageStatus.label.hasPrefix("Ready ("))
+    XCTAssertEqual(keyboardStatus.label, "Used before")
+    XCTAssertTrue(app.buttons["setup.keyboard.settings"].appears(within: 5))
 
     app.bringOnScreen(micStatus, named: "Microphone")
     capture("ax5-top")
+
+    eventually("Speech language finishes read at AX5") {
+      languageStatus.exists && languageStatus.label.hasPrefix("Ready (")
+    }
 
     app.bringOnScreen(polishStatus, named: "AI polish")
     eventually("AI polish finishes Keychain check at AX5") {
@@ -180,20 +182,52 @@ import XCTest
 
     ensureOurKeyboardOpensInInlinePractice()
 
-    eventually("Keyboard card updates live to Ready") {
-      keyboardStatus.exists && keyboardStatus.label == "Ready"
+    eventually("Keyboard card updates live to Used before") {
+      keyboardStatus.exists && keyboardStatus.label == "Used before"
     }
-    XCTAssertTrue(app.buttons["setup.keyboard.settings"].waitForNonExistence(timeout: 5))
+    // Honest past-use state preserves the Open Settings recovery action.
+    XCTAssertTrue(app.buttons["setup.keyboard.settings"].appears(within: 5))
 
-    // Dismiss keyboard before tapping Refresh and taking final screenshot.
-    if app.keyboards.firstMatch.exists {
-      app.buttons["setup.refresh"].tap()
-    }
+    // Dismiss the keyboard via Refresh (which clears focus) so all 4 cards are unobstructed.
+    app.buttons["setup.refresh"].tap()
+    eventually("keyboard dismissed before screenshot") { !self.app.keyboards.firstMatch.exists }
     eventually("AI polish settled") {
       polishStatus.exists && polishStatus.label != "Checking..."
     }
     app.bringOnScreen(micStatus, named: "Microphone")
-    capture("light-ready")
+    capture("light-ready-top")
+    app.bringOnScreen(polishStatus, named: "AI polish")
+    capture("light-ready-bottom")
+  }
+
+  func test4DelayedSpeechReadShowsCheckingThenReady() throws {
+    app.launchArguments = [
+      "-simulatorFirstRun", "pending",
+      "-simulatorAnswerAfter", "12",
+    ]
+    reopen(app, showingFirstRun: true)
+    app.launchArguments = []
+
+    let help = app.buttons["Help"]
+    XCTAssertTrue(help.appears(within: 10))
+    help.tap()
+    XCTAssertTrue(app.navigationBars["Help and privacy"].appears(within: 10))
+
+    let checkSetup = app.buttons["Check setup"]
+    XCTAssertTrue(checkSetup.appears(within: 5))
+    checkSetup.tap()
+    XCTAssertTrue(app.navigationBars["Check setup"].appears(within: 10))
+
+    let languageStatus = app.staticTexts["setup.language.status"]
+    XCTAssertTrue(languageStatus.appears(within: 5))
+    XCTAssertEqual(languageStatus.label, "Checking...")
+    XCTAssertFalse(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Needs download"))
+        .firstMatch.exists)
+
+    eventually("Speech language transitions from Checking... to Ready", timeout: 25) {
+      languageStatus.exists && languageStatus.label.hasPrefix("Ready (")
+    }
   }
 
   private func openCheckSetup() {
@@ -222,6 +256,14 @@ import XCTest
     app.bringOnScreen(practice, named: "Try keyboard")
     XCTAssertTrue(practice.appears(within: 10))
 
+    // Verify tapping near the outer edge of the 44pt PracticeField container focuses it.
+    practice.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+      .withOffset(CGVector(dx: 0, dy: 16))
+      .tap()
+    eventually("tapping near PracticeField edge focuses field") {
+      (practice.value(forKey: "hasKeyboardFocus") as? Bool) == true
+    }
+
     let next = app.buttons["Next keyboard"]
     let dictation = app.buttons["Start dictation"]
     let either = app.buttons.matching(
@@ -248,7 +290,6 @@ import XCTest
     settings.terminate()
     let openSettings = app.buttons["setup.keyboard.settings"]
     if !openSettings.isHittable, app.keyboards.firstMatch.exists {
-      // Scroll gently above the keyboard so Open Settings is unobstructed.
       app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
         .press(
           forDuration: 0.05,
@@ -281,7 +322,7 @@ import XCTest
     if (fullAccess.value as? String) == "0" {
       fullAccess.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
       let allow = settings.alerts.buttons["Allow"].firstMatch
-      XCTAssertTrue(allow.waitForExistence(timeout: 10))
+      XCTAssertTrue(allow.appears(within: 10))
       allow.tap()
     }
     eventually("Allow Full Access is on") { (fullAccess.value as? String) != "0" }
@@ -311,13 +352,15 @@ import XCTest
   }
 
   private func eventually(
-    _ what: String, _ condition: @escaping @MainActor () -> Bool
+    _ what: String,
+    timeout: TimeInterval = 15,
+    _ condition: @escaping @MainActor () -> Bool
   ) {
     if condition() { return }
     let predicate = NSPredicate { _, _ in MainActor.assumeIsolated { condition() } }
     let holds = XCTNSPredicateExpectation(predicate: predicate, object: nil)
     // deadline-fallback: the signal is the condition itself, polled by XCTest
-    let result = XCTWaiter.wait(for: [holds], timeout: 15)
+    let result = XCTWaiter.wait(for: [holds], timeout: timeout)
     XCTAssertTrue(
       result == .completed || condition(), "Never happened: \(what)\n\(app.debugDescription)")
   }

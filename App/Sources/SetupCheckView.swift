@@ -1,6 +1,7 @@
 import AVFAudio
 import EnviousWisprCore
 import EnviousWisprDictation
+import EnviousWisprModels
 import SwiftUI
 
 /// Live checklist of microphone, keyboard, speech language, and AI polish readiness.
@@ -13,11 +14,15 @@ struct SetupCheckView: View {
   @State private var microphone = AVAudioApplication.shared.recordPermission
   @State private var isKeyboardReady = KeyboardSetup.isDone
   @State private var practice = ""
+  @FocusState private var isPractising: Bool
   @State private var polishState: PolishCardState?
   @State private var isRefreshing = false
+  @State private var refreshGeneration = 0
+  @State private var polishGeneration = 0
 
   private let languages = LanguageList.app
   private let eg1 = OnDevicePolish.choice
+  private let download = ModelDownload.eg1
 
   #if targetEnvironment(simulator)
     private static let resetKeyboardIfAsked: Void = {
@@ -43,7 +48,7 @@ struct SetupCheckView: View {
       }
       .padding(16)
     }
-    .scrollDismissesKeyboard(.interactively)
+    .scrollDismissesKeyboard(.immediately)
     .background(Wall())
     .foregroundStyle(Color(Palette.text))
     .navigationTitle("Check setup")
@@ -51,6 +56,7 @@ struct SetupCheckView: View {
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Button {
+          isPractising = false
           Task { await refresh() }
         } label: {
           Label("Refresh", systemImage: "arrow.clockwise")
@@ -81,6 +87,12 @@ struct SetupCheckView: View {
       Task { await refreshPolish() }
     }
     .onChange(of: eg1.isReady) { _, _ in
+      Task { await refreshPolish() }
+    }
+    .onChange(of: eg1.trouble) { _, _ in
+      Task { await refreshPolish() }
+    }
+    .onChange(of: download.state) { _, _ in
       Task { await refreshPolish() }
     }
   }
@@ -124,19 +136,27 @@ struct SetupCheckView: View {
       title: "Keyboard",
       tone: isKeyboardReady ? .ready : .attention,
       status: isKeyboardReady
-        ? String(localized: "Ready") : String(localized: "Not used yet"),
+        ? String(localized: "Used before") : String(localized: "Not used yet"),
       statusIdentifier: "setup.keyboard.status"
     ) {
-      if !isKeyboardReady {
-        actionButton("Open Settings", identifier: "setup.keyboard.settings") {
-          openAppSettings()
-        }
+      actionButton(
+        "Open Settings",
+        identifier: "setup.keyboard.settings",
+        prominent: !isKeyboardReady
+      ) {
+        openAppSettings()
       }
       PracticeField(text: $practice, prompt: "Try keyboard")
-        .foregroundStyle(Color(Palette.text))
+        .focused($isPractising)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Color(Palette.field), in: .rect(cornerRadius: 14, style: .continuous))
+        .foregroundStyle(Color(Palette.text))
+        .background {
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(Color(Palette.field))
+            .onTapGesture { isPractising = true }
+        }
+        .contentShape(.rect(cornerRadius: 14, style: .continuous))
     }
   }
 
@@ -181,17 +201,15 @@ struct SetupCheckView: View {
       switch polishState {
       case .unreadable:
         actionButton("Refresh", identifier: "setup.polish.refresh") {
+          isPractising = false
           Task { await refresh() }
         }
-      case .incomplete:
+      case .incomplete, .eg1Issue:
         actionLink("Open AI polish", identifier: "setup.polish.open") {
           PolishView()
         }
-      case .eg1Trouble:
-        actionLink("Open AI polish", identifier: "setup.polish.open") {
-          PolishView()
-        }
-      case .checking, .eg1Ready, .eg1Preparing, .cloudReady, .offNoKey, .offKeySaved, nil:
+      case .checking, .eg1Ready, .eg1Preparing, .eg1Downloading, .cloudReady, .offNoKey,
+        .offKeySaved, nil:
         EmptyView()
       }
     }
@@ -258,38 +276,42 @@ struct SetupCheckView: View {
   }
 
   private func actionButton(
-    _ title: LocalizedStringKey, identifier: String, action: @escaping () -> Void
+    _ title: LocalizedStringKey,
+    identifier: String,
+    prominent: Bool = true,
+    action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
-      actionLabel(title)
+      actionLabel(title, prominent: prominent)
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier(identifier)
   }
 
   private func actionLink<Destination: View>(
-    _ title: LocalizedStringKey, identifier: String,
+    _ title: LocalizedStringKey,
+    identifier: String,
     @ViewBuilder destination: () -> Destination
   ) -> some View {
     NavigationLink {
       destination()
     } label: {
-      actionLabel(title)
+      actionLabel(title, prominent: true)
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier(identifier)
   }
 
-  private func actionLabel(_ title: LocalizedStringKey) -> some View {
+  private func actionLabel(_ title: LocalizedStringKey, prominent: Bool) -> some View {
     Text(title)
       .font(.subheadline.weight(.semibold))
-      .foregroundStyle(Color(Palette.onButton))
+      .foregroundStyle(Color(prominent ? Palette.onButton : Palette.accent))
       .multilineTextAlignment(.center)
       .fixedSize(horizontal: false, vertical: true)
       .padding(.horizontal, 18)
       .padding(.vertical, 10)
       .frame(minHeight: 44)
-      .background(Color(Palette.button), in: .capsule)
+      .background(Color(prominent ? Palette.button : Palette.tint), in: .capsule)
       .contentShape(.capsule)
   }
 
@@ -307,7 +329,8 @@ struct SetupCheckView: View {
     case checking
     case eg1Ready
     case eg1Preparing
-    case eg1Trouble
+    case eg1Downloading
+    case eg1Issue(tone: StatusTone, message: String)
     case cloudReady(CloudPolishProvider)
     case incomplete(PolishSetup.IncompleteReason)
     case unreadable
@@ -355,8 +378,10 @@ struct SetupCheckView: View {
       (.ready, String(localized: "Ready (On-device EG-1)"))
     case .eg1Preparing:
       (.checking, String(localized: "Preparing on-device EG-1"))
-    case .eg1Trouble:
-      (.problem, EG1Words.couldNotStart)
+    case .eg1Downloading:
+      (.checking, String(localized: "Downloading EG-1"))
+    case .eg1Issue(let tone, let message):
+      (tone, message)
     case .cloudReady(let provider):
       (.ready, String(localized: "Ready (\(provider.name))"))
     case .incomplete(let reason):
@@ -380,10 +405,17 @@ struct SetupCheckView: View {
   // MARK: - Refresh
 
   private func refresh() async {
+    refreshGeneration &+= 1
+    let generation = refreshGeneration
     isRefreshing = true
-    defer { isRefreshing = false }
+    defer {
+      if refreshGeneration == generation {
+        isRefreshing = false
+      }
+    }
     refreshMicrophoneAndKeyboard()
     await languages.refresh()
+    guard !Task.isCancelled, refreshGeneration == generation else { return }
     await refreshPolish()
   }
 
@@ -397,40 +429,25 @@ struct SetupCheckView: View {
   }
 
   private func refreshPolish() async {
-    #if targetEnvironment(simulator)
-      if UserDefaults.standard.bool(forKey: "simulatorSetupUnreadableKeychain") {
-        withAnimation(reducesMotion ? nil : .snappy) {
-          polishState = .unreadable
-        }
-        return
-      }
-    #endif
+    polishGeneration &+= 1
+    let generation = polishGeneration
 
-    if ModelOffer.isOn {
-      if eg1.isChosen {
-        let next: PolishCardState =
-          eg1.trouble != nil ? .eg1Trouble : (eg1.isReady ? .eg1Ready : .eg1Preparing)
-        withAnimation(reducesMotion ? nil : .snappy) {
-          polishState = next
-        }
-        return
+    if ModelOffer.isOn, eg1.choice != nil {
+      let next = currentEG1State()
+      withAnimation(reducesMotion ? nil : .snappy) {
+        polishState = next
       }
-      if eg1.choice != nil {
-        let next: PolishCardState = eg1.trouble != nil ? .eg1Trouble : .eg1Preparing
-        withAnimation(reducesMotion ? nil : .snappy) {
-          polishState = next
-        }
-        return
-      }
+      return
     }
 
     // Read non-Sendable PolishSettings on @MainActor before async Keychain IPC.
     let suite = UserDefaults(suiteName: appGroup)
     let settings = PolishSettings(appGroup: appGroup)
     let activeProvider = settings?.provider
-    let keys = PolishKeys(appGroup: appGroup)
+    let keys = polishKeys()
+
     let status = await PolishSetup.currentStatus(settings: settings, keys: keys, defaults: suite)
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, polishGeneration == generation else { return }
 
     let next: PolishCardState
     if status.unreadable != nil {
@@ -440,7 +457,9 @@ struct SetupCheckView: View {
     } else if let activeProvider {
       next = .cloudReady(activeProvider)
     } else {
-      switch await PolishSetup.cloudKeyAbsence(keys: keys) {
+      let keyAbsence = await PolishSetup.cloudKeyAbsence(keys: keys)
+      guard !Task.isCancelled, polishGeneration == generation else { return }
+      switch keyAbsence {
       case nil:
         next = .unreadable
       case true:
@@ -450,10 +469,49 @@ struct SetupCheckView: View {
       }
     }
 
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, polishGeneration == generation else { return }
     withAnimation(reducesMotion ? nil : .snappy) {
       polishState = next
     }
+  }
+
+  private func currentEG1State() -> PolishCardState {
+    if eg1.trouble != nil {
+      return .eg1Issue(tone: .problem, message: EG1Words.couldNotStart)
+    }
+    if eg1.isChosen, eg1.isReady {
+      return .eg1Ready
+    }
+    switch download.state {
+    case .ready, .checking:
+      return .eg1Preparing
+    case .downloading:
+      return .eg1Downloading
+    case .notDownloaded:
+      return .eg1Issue(tone: .attention, message: String(localized: "EG-1 needs download"))
+    case .paused:
+      return .eg1Issue(tone: .attention, message: String(localized: "EG-1 download paused"))
+    case .waiting(.internet, _):
+      return .eg1Issue(tone: .attention, message: String(localized: "Waiting for internet"))
+    case .waiting(.wifi, _):
+      return .eg1Issue(tone: .attention, message: String(localized: "Waiting for Wi-Fi"))
+    case .waiting:
+      return .eg1Issue(tone: .attention, message: String(localized: "Download waiting"))
+    case .notEnoughSpace:
+      return .eg1Issue(tone: .problem, message: String(localized: "Not enough free space"))
+    case .damaged, .failed:
+      return .eg1Issue(tone: .problem, message: String(localized: "EG-1 download stopped"))
+    }
+  }
+
+  private func polishKeys() -> any PolishKeyKeeping {
+    let base = PolishKeys(appGroup: appGroup)
+    #if targetEnvironment(simulator)
+      if UserDefaults.standard.bool(forKey: "simulatorSetupUnreadableKeychain") {
+        return SimulatorUnreadableKeys(base: base)
+      }
+    #endif
+    return base
   }
 
   private func openAppSettings() {
@@ -462,5 +520,27 @@ struct SetupCheckView: View {
     }
   }
 }
+
+#if targetEnvironment(simulator)
+  private struct SimulatorUnreadableKeys: PolishKeyKeeping {
+    let base: PolishKeys
+
+    func presence(for provider: CloudPolishProvider) async -> KeyPresence {
+      .unreadable(.interactionNotAllowed)
+    }
+
+    func readKey(for provider: CloudPolishProvider) async -> KeyReadResult {
+      .unreadable(.interactionNotAllowed)
+    }
+
+    func save(_ key: String, for provider: CloudPolishProvider) async throws {
+      try await base.save(key, for: provider)
+    }
+
+    func remove(for provider: CloudPolishProvider) async throws {
+      try await base.remove(for: provider)
+    }
+  }
+#endif
 
 #Preview { NavigationStack { SetupCheckView() } }

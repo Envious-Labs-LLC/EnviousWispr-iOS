@@ -1,4 +1,6 @@
+import EnviousWisprCore
 import Foundation
+import UIKit
 import notify
 
 /// What the app and the keyboard tell each other while both are running. A message carries nothing:
@@ -19,6 +21,8 @@ enum Announcement: String {
   case appAsked = "app-asked"
   /// The app asked the keyboard to finish the dictation it records.
   case keyboardAsked = "keyboard-asked"
+  /// The app's appearance setting changed between System, Light, and Dark.
+  case appearanceChanged = "appearance-changed"
 
   private var name: String { "com.enviouswispr.ios.\(rawValue)" }
 
@@ -43,6 +47,16 @@ enum Announcement: String {
       notify_register_dispatch(name, &token, .main) { _ in continuation.yield() }
       let registered = token
       continuation.onTermination = { _ in notify_cancel(registered) }
+    }
+  }
+}
+
+extension AppearancePreference {
+  var userInterfaceStyle: UIUserInterfaceStyle {
+    switch self {
+    case .system: .unspecified
+    case .light: .light
+    case .dark: .dark
     }
   }
 }

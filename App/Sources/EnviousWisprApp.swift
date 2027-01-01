@@ -44,16 +44,95 @@ import SwiftUI
 
   private var scene: some Scene {
     WindowGroup {
-      // A download that an earlier run left goes on by itself, and so does a new model.
-      AppView()
-        .asksAboutCellularData()
-        .task { await OnDevicePolish.look() }
+      AppRootView()
     }
     // iOS runs this when it wakes the app for the download.
     .backgroundTask(
       .urlSession(matching: { $0.hasPrefix(ModelDownload.Environment.defaultSessionName) })
     ) { name in
       await ModelDownload.eg1.handleBackgroundEvents(session: name)
+    }
+  }
+}
+
+struct AppearanceControl {
+  var preference: AppearancePreference
+  var problem: String?
+  var select: @MainActor (AppearancePreference) -> Void
+}
+
+private struct AppearanceControlKey: EnvironmentKey {
+  static let defaultValue = AppearanceControl(preference: .system, problem: nil) { _ in }
+}
+
+extension EnvironmentValues {
+  var appearanceControl: AppearanceControl {
+    get { self[AppearanceControlKey.self] }
+    set { self[AppearanceControlKey.self] = newValue }
+  }
+}
+
+private struct AppRootView: View {
+  @Environment(\.scenePhase) private var scenePhase
+  private let store = AppearanceSettingsStore(appGroup: appGroup)
+  @State private var appearance =
+    AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
+  @State private var appearanceProblem: String?
+
+  var body: some View {
+    // A download that an earlier run left goes on by itself, and so does a new model.
+    AppView()
+      .asksAboutCellularData()
+      .environment(
+        \.appearanceControl,
+        AppearanceControl(
+          preference: appearance, problem: appearanceProblem, select: selectAppearance)
+      )
+      .preferredColorScheme(appearance.colorScheme)
+      .onAppear { applyWindowStyle(appearance) }
+      .onChange(of: scenePhase) { _, phase in
+        if phase == .active { applyWindowStyle(appearance) }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) {
+        _ in
+        applyWindowStyle(appearance)
+      }
+      .task { await OnDevicePolish.look() }
+  }
+
+  @MainActor
+  private func selectAppearance(_ next: AppearancePreference) {
+    guard next != appearance else { return }
+    do {
+      guard let store else { throw CocoaError(.fileNoSuchFile) }
+      try store.write(AppearanceSettings(preference: next))
+      appearance = next
+      appearanceProblem = nil
+      applyWindowStyle(next)
+      Announcement.appearanceChanged.post()
+    } catch {
+      appearanceProblem = String(localized: "Could not save. Try again.")
+    }
+  }
+
+  @MainActor
+  private func applyWindowStyle(_ preference: AppearancePreference) {
+    let style = preference.userInterfaceStyle
+    for scene in UIApplication.shared.connectedScenes {
+      guard let windowScene = scene as? UIWindowScene else { continue }
+      for window in windowScene.windows where window.overrideUserInterfaceStyle != style {
+        window.overrideUserInterfaceStyle = style
+      }
+    }
+  }
+}
+
+extension AppearancePreference {
+  var colorScheme: ColorScheme? {
+    switch self {
+    case .system: nil
+    case .light: .light
+    case .dark: .dark
     }
   }
 }

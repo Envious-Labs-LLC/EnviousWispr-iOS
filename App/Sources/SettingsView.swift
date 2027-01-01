@@ -1,9 +1,11 @@
+import EnviousWisprCore
 import EnviousWisprDictation
 import SwiftUI
 
-/// Everything that is set once, in four panels.
+/// Everything that is set once, in five panels.
 struct SettingsView: View {
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.appearanceControl) private var appearanceControl
   private let languages = LanguageList.app
 
   var body: some View {
@@ -24,6 +26,7 @@ struct SettingsView: View {
             }
           }
           .fixedSize(horizontal: false, vertical: true)
+          appearanceCard
           panel(
             "Help and privacy", symbol: "questionmark.circle",
             note: Text("Your audio is never sent anywhere.")
@@ -44,6 +47,7 @@ struct SettingsView: View {
       .foregroundStyle(Color(Palette.text))
       .navigationTitle("Settings")
       .toolbarTitleDisplayMode(.inlineLarge)
+      .announcing(appearanceControl.problem)
     }
     .task { await languages.refresh() }
   }
@@ -89,6 +93,38 @@ struct SettingsView: View {
       .contentShape(.rect)
     }
     .accessibilityIdentifier(title.key)
+  }
+
+  private var appearanceCard: some View {
+    Card(spacing: 10) {
+      HStack(spacing: CardSymbol.gap) {
+        if !textSize.isAccessibilitySize { CardSymbol(name: "circle.lefthalf.filled") }
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Appearance").font(.headline)
+          Text("App and keyboard look")
+            .font(.subheadline)
+            .foregroundStyle(Color(Palette.secondaryText))
+        }
+      }
+      Picker(
+        "Appearance",
+        selection: Binding(
+          get: { appearanceControl.preference },
+          set: { appearanceControl.select($0) }
+        )
+      ) {
+        Text("System").tag(AppearancePreference.system)
+        Text("Light").tag(AppearancePreference.light)
+        Text("Dark").tag(AppearancePreference.dark)
+      }
+      .pickerStyle(.segmented)
+      .accessibilityIdentifier("Appearance")
+      if let problem = appearanceControl.problem {
+        Text(problem)
+          .font(.footnote)
+          .foregroundStyle(Color(Palette.problem))
+      }
+    }
   }
 }
 

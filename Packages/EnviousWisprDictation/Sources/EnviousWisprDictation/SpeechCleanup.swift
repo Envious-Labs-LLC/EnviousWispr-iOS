@@ -27,12 +27,16 @@ struct Transcript: Sendable, Equatable {
     text: String, snippets: SnippetPresence, didPolish: Bool,
     fallbackReason: CloudPolishFallbackReason?
   ) {
+    let polishedText =
+      result.didPolish
+      ? EmojiRestorer().restore(prePolish: textForPolish, polished: result.text)
+      : result.text
     guard !snippetRecords.isEmpty else {
-      return (result.text, snippets, result.didPolish, result.fallbackReason)
+      return (polishedText, snippets, result.didPolish, result.fallbackReason)
     }
     let finalized = SnippetFinalizer.resolve(
       deterministicText: maskedText,
-      polishedText: result.didPolish ? result.text : nil,
+      polishedText: result.didPolish ? polishedText : nil,
       records: snippetRecords
     )
     if result.didPolish, finalized.rejectedPolish {

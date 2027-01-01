@@ -496,11 +496,102 @@ private final class FakeEngine: EG1Running {
     #expect(phone.settings.chosenModel == nil)
     choice.choose(other)
     #expect(choice.choice == nil)
+    #expect(phone.engine.stops == 1)
     #expect(phone.settings.chosenModel == (other == nil ? nil : phone.company))
     // Its files stay: chosen again, it needs no download.
     await choice.choose()
     #expect(choice.isChosen)
     #expect(phone.files.fetches == 0)
+  }
+
+  @Test(arguments: [CloudPolishProvider.openAI, nil])
+  func choosingAwayFromWaitingEG1StopsEngineWithoutRemovingFiles(
+    other: CloudPolishProvider?
+  ) async throws {
+    let phone = try Phone()
+    let choice = phone.choice()
+    await choice.choose()
+    #expect(choice.choice == .waiting)
+    choice.choose(other)
+    #expect(choice.choice == nil)
+    #expect(phone.engine.stops == 1)
+    #expect(phone.files.removals == 0)
+  }
+
+  @Test(arguments: [CloudPolishProvider.claude, .openAI, nil])
+  func choosingCloudOrOffWhenEG1WasNotChosenDoesNotStopEngine(
+    other: CloudPolishProvider?
+  ) throws {
+    let phone = try Phone(company: .openAI)
+    let choice = phone.choice()
+    #expect(choice.choice == nil)
+    choice.choose(other)
+    #expect(phone.engine.stops == 0)
+  }
+
+  @Test(arguments: [CloudPolishProvider.openAI, nil])
+  func choosingAwayFromAlwaysKeepEG1UnloadsRealEngineImmediately(
+    other: CloudPolishProvider?
+  ) async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let modelDir = root.appending(path: "revision-1")
+    try FileManager.default.createDirectory(at: modelDir, withIntermediateDirectories: true)
+    for name in EG1Folders.modelFiles {
+      try Data(name.utf8).write(to: modelDir.appending(path: name))
+    }
+
+    let gone = AsyncStream.makeStream(of: Void.self)
+    final class ProofModel: EG1Model {
+      private let gone: AsyncStream<Void>.Continuation
+      private var answerText = ""
+      init(gone: AsyncStream<Void>.Continuation) { self.gone = gone }
+      deinit { gone.yield() }
+      func start(system: String, user: String, maxTokens: Int) -> Bool {
+        answerText = EG1Engine.testText
+        return true
+      }
+      func step() -> EG1Step { .stopped }
+      var answer: String { answerText }
+    }
+
+    let folders = EG1Folders(cacheRoot: root, key: "test")
+    let continuation = gone.continuation
+    let engine = EG1Engine(
+      folders: folders,
+      loader: { _, prepared in
+        FileManager.default.createFile(
+          atPath: prepared.appending(path: "weights.static").path, contents: Data("copy".utf8))
+        return ProofModel(gone: continuation)
+      },
+      idleDuration: { nil },
+      allowsKeepLoaded: true)
+    let polish = EG1Polish(engine: engine)
+    let phone = try Phone()
+    phone.files.folder = modelDir
+    let choice = EG1Choice(
+      engine: polish, files: phone.files, settings: phone.settings,
+      isDictating: { phone.isDictating })
+
+    await choice.choose()
+    #expect(choice.choice == .on)
+    #expect(await engine.isLoaded)
+
+    var unloaded = gone.stream.makeAsyncIterator()
+    // The load that only wrote the copy.
+    await unloaded.next()
+
+    let giveUp = Task {
+      try await Task.sleep(for: .seconds(30))  // deadline-fallback: bounds the wait below
+      continuation.finish()
+    }
+    defer { giveUp.cancel() }
+
+    choice.choose(other)
+    #expect(choice.choice == nil)
+    #expect(await unloaded.next() != nil)
+    #expect(await !engine.isLoaded)
   }
 
   /// Its copy cannot be made: what polished before goes on, the page says which, a second try says

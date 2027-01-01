@@ -322,15 +322,16 @@ final class KeyboardViewController: UIInputViewController {
     keys.withReportedField {
       let field = keys.reportedField
       guard !field.isPrivate else { return }
+      let spellings = CustomDictionaryStore.words(in: appGroup).map(\.word)
       if !snippets.any {
         written = NearbyWriting.text(
           text,
           in: NearbyWriting.Surroundings(
             before: before ?? "", selected: textDocumentProxy.selectedText ?? "",
             after: field.after, takesLetters: takesLetters),
-          locale: locale ?? dictation.session?.locale ?? .current)
+          locale: locale ?? dictation.session?.locale ?? .current,
+          savedWords: spellings)
       }
-      let spellings = CustomDictionaryStore.words(in: appGroup).map(\.word)
       let rawLanguage = locale?.language.languageCode?.identifier ?? locale?.identifier
       let oracle: ContinuationCasing.OrdinaryWordOracle?
       if !snippets.atStart,

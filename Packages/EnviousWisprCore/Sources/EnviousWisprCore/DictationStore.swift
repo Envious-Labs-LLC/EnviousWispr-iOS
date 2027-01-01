@@ -3,11 +3,16 @@ import Foundation
 public final class DictationStore: Sendable {
   public let rootURL: URL
   public let staleAfter: TimeInterval
-  public let retentionInterval: TimeInterval
   public let lockTimeout: TimeInterval
 
+  private let retentionIntervalProvider: @Sendable () -> TimeInterval
   private let expiringActivityRunner: ExpiringActivityRunner
   private let now: @Sendable () -> Date
+
+  /// How long failed recordings are kept before `purgeExpired` removes them.
+  public var retentionInterval: TimeInterval {
+    retentionIntervalProvider()
+  }
 
   /// The clock the records are dated by.
   public var currentDate: Date {
@@ -29,7 +34,24 @@ public final class DictationStore: Sendable {
   ) {
     self.rootURL = rootURL
     self.staleAfter = staleAfter
-    self.retentionInterval = retentionInterval
+    self.retentionIntervalProvider = { retentionInterval }
+    self.lockTimeout = lockTimeout
+    self.expiringActivityRunner = DurableFileIO.defaultExpiringActivityRunner
+    self.now = now
+
+    try? ensureBaseDirectories()
+  }
+
+  public init(
+    rootURL: URL,
+    staleAfter: TimeInterval = 10,
+    retentionIntervalProvider: @escaping @Sendable () -> TimeInterval,
+    lockTimeout: TimeInterval = 1.0,
+    now: @escaping @Sendable () -> Date = Date.init
+  ) {
+    self.rootURL = rootURL
+    self.staleAfter = staleAfter
+    self.retentionIntervalProvider = retentionIntervalProvider
     self.lockTimeout = lockTimeout
     self.expiringActivityRunner = DurableFileIO.defaultExpiringActivityRunner
     self.now = now
@@ -47,7 +69,7 @@ public final class DictationStore: Sendable {
   ) {
     self.rootURL = rootURL
     self.staleAfter = staleAfter
-    self.retentionInterval = retentionInterval
+    self.retentionIntervalProvider = { retentionInterval }
     self.lockTimeout = lockTimeout
     self.expiringActivityRunner = expiringActivityRunner
     self.now = now
@@ -774,6 +796,7 @@ public final class DictationStore: Sendable {
   @discardableResult
   public func purgeExpired(now: Date? = nil) throws -> Int {
     let currentNow = now ?? self.now()
+    let activeRetentionInterval = retentionIntervalProvider()
     let fileManager = FileManager.default
     var cleanedCount = 0
 
@@ -907,7 +930,7 @@ public final class DictationStore: Sendable {
           }
           shouldInspectUnderLock =
             (preflightRecord.state == .failed
-              && currentNow.timeIntervalSince(preflightRecord.updatedAt) >= retentionInterval)
+              && currentNow.timeIntervalSince(preflightRecord.updatedAt) >= activeRetentionInterval)
             || preflightRecord.state == .delivered
         }
         guard shouldInspectUnderLock else { continue }
@@ -938,7 +961,7 @@ public final class DictationStore: Sendable {
 
           switch record.state {
           case .failed:
-            guard currentNow.timeIntervalSince(record.updatedAt) >= retentionInterval else {
+            guard currentNow.timeIntervalSince(record.updatedAt) >= activeRetentionInterval else {
               return false
             }
             _ = try Self.removeFileIfPresent(at: pendingURL)

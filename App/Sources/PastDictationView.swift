@@ -4,10 +4,23 @@ import SwiftUI
 
 extension PastDictations {
   /// One for the app, so Home and each dictation's page show the same.
-  static let app = PastDictations(
-    history: DictationHistory(appGroup: appGroup), speech: DictationSetup.speech,
-    cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher,
-    onDevice: OnDevicePolish.choice)
+  static let app: PastDictations = {
+    let history: DictationHistory? = {
+      guard
+        let container = FileManager.default.containerURL(
+          forSecurityApplicationGroupIdentifier: appGroup)
+      else { return nil }
+      let retentionStore = AudioRetentionSettingsStore(rootURL: container)
+      let store = DictationStore(
+        rootURL: container.appendingPathComponent("Dictations", isDirectory: true),
+        retentionIntervalProvider: { retentionStore.retentionInterval })
+      return DictationHistory(store: store)
+    }()
+    return PastDictations(
+      history: history, speech: DictationSetup.speech,
+      cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher,
+      onDevice: OnDevicePolish.choice)
+  }()
 }
 
 /// One dictation, and what can still be done with it.
@@ -25,6 +38,10 @@ struct PastDictationView: View {
   @State private var version: PastDictations.NewVersion?
   @State private var availableCloudProviders: [CloudPolishProvider] = []
   @State private var polishRefreshToken = 0
+  @State private var player = SavedAudioPlayer()
+  @State private var retention =
+    AudioRetentionSettingsStore(appGroup: appGroup)?.read().retention ?? .sevenDays
+  @State private var retentionProblem: String?
   @State private var note: String? {
     didSet { if let note { UIAccessibility.announce(note) } }
   }
@@ -49,6 +66,7 @@ struct PastDictationView: View {
           }
           .foregroundStyle(Color(Palette.problem))
           .asksBeforeDeleting($isDeleting) {
+            player.stop()
             Task {
               if await past.delete([id]) {
                 dismiss()
@@ -65,6 +83,7 @@ struct PastDictationView: View {
     .foregroundStyle(Color(Palette.text))
     .navigationTitle("Dictation")
     .navigationBarTitleDisplayMode(.inline)
+    .announcing(retentionProblem)
     .task(id: polishRefreshToken) { await refreshPolishChoices() }
     .task {
       let changes = NotificationCenter.default.notifications(
@@ -72,8 +91,15 @@ struct PastDictationView: View {
       for await _ in changes { polishRefreshToken += 1 }
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { polishRefreshToken += 1 }
+      if phase == .active {
+        polishRefreshToken += 1
+        retention = AudioRetentionSettingsStore(appGroup: appGroup)?.read().retention ?? .sevenDays
+      }
     }
+    .onChange(of: AppDictation.shared.session.phase) { _, phase in
+      if phase != .idle { player.stop() }
+    }
+    .onDisappear { player.stop() }
   }
 
   private func refreshPolishChoices() async {
@@ -222,19 +248,136 @@ struct PastDictationView: View {
       Group {
         if let note {
           Text(note).quiet()
-        } else if let end = item.audioExpiresAt {
+        } else if let playbackError = player.errorMessage {
+          Text(playbackError).foregroundStyle(Color(Palette.problem))
+        } else if item.audioExpiresAt != nil {
+          let end = item.record.updatedAt.addingTimeInterval(retention.interval)
           Text("It is kept until \(end, format: .dateTime.day().month(.wide)).").quiet()
         }
       }
       .font(.footnote)
-    }
-    if item.canRetryTranscription {
-      again("Try again") {
-        note = await past.tryAgain(item).map(explanation)
+      if player.isPlaying {
+        ProgressView(value: player.progress)
+          .tint(Color(Palette.accent))
+          .accessibilityLabel("Playback progress")
       }
-      .buttonStyle(.main)
-      progress
     }
+    if item.hasSavedAudio && item.canRetryTranscription {
+      ButtonPair {
+        listenButton(for: item)
+      } main: {
+        tryAgainButton(for: item)
+      }
+    } else if item.hasSavedAudio {
+      listenButton(for: item)
+    } else if item.canRetryTranscription {
+      tryAgainButton(for: item)
+    }
+    progress
+    Card(spacing: 4) {
+      retentionControl
+    }
+  }
+
+  private func listenButton(for item: DictationHistoryItem) -> some View {
+    Button(
+      player.isPlaying ? "Stop" : "Listen",
+      systemImage: player.isPlaying ? "stop.fill" : "play.fill"
+    ) {
+      note = nil
+      player.togglePlay(id: item.id)
+    }
+    .buttonStyle(.second)
+    .disabled(past.writing.contains(id))
+    .accessibilityIdentifier("listen")
+  }
+
+  private func tryAgainButton(for item: DictationHistoryItem) -> some View {
+    again("Try again") {
+      player.stop()
+      note = await past.tryAgain(item).map(explanation)
+    }
+    .buttonStyle(.main)
+  }
+
+  private var retentionControl: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          retentionTitle
+          Spacer()
+          retentionPicker
+        }
+        .lineLimit(1)
+        VStack(alignment: .leading, spacing: 2) {
+          retentionTitle
+          retentionPicker.padding(.leading, -12)
+        }
+      }
+      if let retentionProblem {
+        Text(retentionProblem)
+          .font(.footnote)
+          .foregroundStyle(Color(Palette.problem))
+      }
+    }
+  }
+
+  private var retentionTitle: some View {
+    Text("Keep unsent recordings").foregroundStyle(Color(Palette.text))
+  }
+
+  private var retentionPicker: some View {
+    Picker(
+      "Keep unsent recordings",
+      selection: Binding(
+        get: { retention },
+        set: { selectRetention($0) }
+      )
+    ) {
+      Text("1 day").tag(AudioRetention.oneDay)
+      Text("7 days").tag(AudioRetention.sevenDays)
+      Text("30 days").tag(AudioRetention.thirtyDays)
+    }
+    .pickerStyle(.menu)
+    .labelsHidden()
+    // UIKit-backed menu pickers clip multi-line titles at extreme accessibility sizes.
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    .tint(Color(Palette.accent))
+    .frame(minHeight: 44)
+    .accessibilityIdentifier("Keep unsent recordings")
+  }
+
+  private func selectRetention(_ next: AudioRetention) {
+    guard next != retention else { return }
+    do {
+      guard let store = AudioRetentionSettingsStore(appGroup: appGroup) else {
+        throw CocoaError(.fileNoSuchFile)
+      }
+      try store.write(AudioRetentionSettings(retention: next))
+      retention = next
+      retentionProblem = nil
+      Task {
+        await Self.purgeExpired(with: next.interval)
+        await past.refresh()
+        if past.all?.contains(where: { $0.id == id }) == false {
+          player.stop()
+          dismiss()
+        }
+      }
+    } catch {
+      retentionProblem = String(localized: "Could not save. Try again.")
+    }
+  }
+
+  @concurrent private static func purgeExpired(with interval: TimeInterval) async {
+    guard
+      let container = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: appGroup)
+    else { return }
+    let store = DictationStore(
+      rootURL: container.appendingPathComponent("Dictations", isDirectory: true),
+      retentionInterval: interval)
+    _ = try? store.purgeExpired()
   }
 
   private func again(

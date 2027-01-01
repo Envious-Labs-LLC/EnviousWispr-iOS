@@ -86,9 +86,11 @@ public actor DictationJournal {
       let folder = FileManager.default.containerURL(
         forSecurityApplicationGroupIdentifier: appGroup)
     else { return nil }
-    self.init(
-      store: DictationStore(rootURL: folder.appending(path: "Dictations")), owner: owner,
-      onChange: onChange)
+    let retentionStore = AudioRetentionSettingsStore(rootURL: folder)
+    let store = DictationStore(
+      rootURL: folder.appending(path: "Dictations"),
+      retentionIntervalProvider: { retentionStore.retentionInterval })
+    self.init(store: store, owner: owner, onChange: onChange)
   }
 
   // MARK: - The dictation going on

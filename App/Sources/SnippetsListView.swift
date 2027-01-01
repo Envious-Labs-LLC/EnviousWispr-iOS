@@ -507,6 +507,9 @@ private struct SnippetEditView: View {
       Wrap(spacing: 8) {
         fillIn("Date", .date)
         fillIn("Time", .time)
+        fillIn("Day", .day)
+        fillIn("Month", .month)
+        fillIn("Year", .year)
       }
     }
     .padding(16)
@@ -514,17 +517,29 @@ private struct SnippetEditView: View {
   }
 
   private func fillIn(_ title: LocalizedStringKey, _ placeholder: SnippetPlaceholder) -> some View {
-    Button(title, systemImage: placeholder == .date ? "calendar" : "clock") {
+    let symbol: String
+    switch placeholder {
+    case .date: symbol = "calendar"
+    case .time: symbol = "clock"
+    case .day: symbol = "calendar.day.timeline.left"
+    case .month: symbol = "calendar"
+    case .year: symbol = "calendar"
+    }
+    return Button {
       let one = SnippetDraft.fillIn(placeholder, using: .current())
       expansion.replaceSelection(&selection, with: one + AttributedString(" "))
+    } label: {
+      Label(title, systemImage: symbol)
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(1)
+        .foregroundStyle(Color(Palette.accent))
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .background(Color(Palette.tint), in: .capsule)
+        .contentShape(.capsule)
     }
-    .font(.subheadline.weight(.semibold))
-    .lineLimit(1)
-    .foregroundStyle(Color(Palette.accent))
-    .padding(.horizontal, 14)
-    .frame(minHeight: 44)
-    .background(Color(Palette.tint), in: .capsule)
     .buttonStyle(.plain)
+    .accessibilityIdentifier("snippet fill-in \(placeholder.rawValue)")
   }
 
   /// A date and a time stand out from the words around them, and are there whole or not at all.

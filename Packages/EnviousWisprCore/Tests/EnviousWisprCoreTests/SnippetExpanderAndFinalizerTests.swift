@@ -174,7 +174,7 @@ struct SnippetExpanderAndFinalizerTests {
     let outcome = expander.expand("backslash one", using: vocab, values: frozenValues)
     #expect(outcome.records[0].sentinel == secondToken)
 
-    // Exhaustion falls back to EWSNIPfallback<N>.
+    // Exhaustion falls back to EWSNIPfallback<N>_end.
     let degenerate = SnippetExpander { fixedToken }
     let alwaysCollides = Snippet(trigger: "two", expansion: "text \(fixedToken)")
     let fallbackOutcome = degenerate.expand(
@@ -182,7 +182,7 @@ struct SnippetExpanderAndFinalizerTests {
       using: SnippetVocabulary(snippets: [alwaysCollides], keyword: "backslash"),
       values: frozenValues
     )
-    #expect(fallbackOutcome.records[0].sentinel == "EWSNIPfallback0")
+    #expect(fallbackOutcome.records[0].sentinel == "EWSNIPfallback0_end")
   }
 
   @Test(

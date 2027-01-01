@@ -113,4 +113,148 @@ struct SnippetTextAndPlaceholderTests {
     #expect(SnippetPlaceholder.carriesUnsupportedPlaceholder("Today {{date}} {{time}}") == false)
     #expect(SnippetPlaceholder.resolve("{{{{date}}}}", using: values) == "{{{{date}}}}")
   }
+
+  @Test(
+    "Extended placeholders format day, month, and year with explicit locale and timeZone and expand safely"
+  )
+  func extendedDatePlaceholdersAndExpanderSafety() throws {
+    let calendar = Calendar(identifier: .gregorian)
+    let newYork = try #require(TimeZone(identifier: "America/New_York"))
+    let gmt = TimeZone.gmt
+    // 2027-01-01 02:00:00 UTC is 2026-12-31 21:00:00 in America/New_York (different day, month, year).
+    var components = DateComponents()
+    components.calendar = calendar
+    components.timeZone = gmt
+    components.year = 2027
+    components.month = 1
+    components.day = 1
+    components.hour = 2
+    components.minute = 0
+    let instant = try #require(calendar.date(from: components))
+
+    let nyValues = SnippetDynamicValues(
+      now: instant, locale: Locale(identifier: "en_US"), timeZone: newYork)
+    let gmtValues = SnippetDynamicValues(
+      now: instant, locale: Locale(identifier: "en_US"), timeZone: gmt)
+
+    let template = "{{DAY}}, {{month}} ({{year}})"
+    #expect(SnippetPlaceholder.resolve(template, using: nyValues) == "Thursday, December (2026)")
+    #expect(SnippetPlaceholder.resolve(template, using: gmtValues) == "Friday, January (2027)")
+
+    #expect(SnippetPlaceholder.placeholders(in: template) == [.day, .month, .year])
+    #expect(SnippetPlaceholder.carriesUnsupportedPlaceholder("{{day}} {{month}} {{year}}") == false)
+    #expect(SnippetPlaceholder.carriesUnsupportedPlaceholder("{{clipboard}}") == true)
+    #expect(
+      SnippetPlaceholder.resolve("{{clipboard}} {{day}}", using: gmtValues)
+        == "{{clipboard}} Friday")
+
+    let draftText = SnippetDraft.text(of: "{{day}} {{month}} {{year}}", using: gmtValues)
+    #expect(String(draftText.characters) == "Friday January 2027")
+    #expect(SnippetDraft.expansion(of: draftText) == "{{day}} {{month}} {{year}}")
+
+    let snippet = Snippet(
+      trigger: "date parts",
+      expansion: "EWSNIP00000001 {{day}} {{month}} {{year}}"
+    )
+    let vocab = SnippetVocabulary(snippets: [snippet], keyword: "backslash")
+    let expander = SnippetExpander { "EWSNIP00000001" }
+    let outcome = expander.expand("backslash date parts", using: vocab, values: gmtValues)
+    #expect(outcome.didFire)
+    #expect(outcome.usedPlaceholders == [.day, .month, .year])
+    #expect(outcome.records.first?.sentinel != "EWSNIP00000001")
+
+    let finalized = SnippetFinalizer.resolve(
+      deterministicText: outcome.text,
+      polishedText: nil,
+      records: outcome.records
+    )
+    #expect(finalized.finalText == "EWSNIP00000001 Friday January 2027")
+  }
+
+  @Test(
+    "Extended placeholders respect non-English and non-Gregorian locales and calendars"
+  )
+  func nonEnglishAndNonGregorianLocales() throws {
+    let gregorian = Calendar(identifier: .gregorian)
+    let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+    let paris = try #require(TimeZone(identifier: "Europe/Paris"))
+    var components = DateComponents()
+    components.calendar = gregorian
+    components.timeZone = tokyo
+    components.year = 2027
+    components.month = 1
+    components.day = 1
+    components.hour = 9
+    components.minute = 0
+    let instant = try #require(gregorian.date(from: components))
+
+    let frValues = SnippetDynamicValues(
+      now: instant, locale: Locale(identifier: "fr_FR"), timeZone: paris)
+    #expect(
+      SnippetPlaceholder.resolve("{{day}} {{month}} {{year}}", using: frValues)
+        == "vendredi janvier 2027")
+
+    let jaJapaneseCalendar = SnippetDynamicValues(
+      now: instant,
+      locale: Locale(identifier: "ja_JP@calendar=japanese"),
+      timeZone: tokyo
+    )
+    let jaResolved = SnippetPlaceholder.resolve(
+      "{{day}} {{month}} {{year}}", using: jaJapaneseCalendar)
+    let expectedJaDay = instant.formatted(
+      Date.FormatStyle(
+        date: nil, time: nil, locale: jaJapaneseCalendar.locale,
+        calendar: jaJapaneseCalendar.locale.calendar, timeZone: tokyo
+      ).weekday(.wide))
+    let expectedJaMonth = instant.formatted(
+      Date.FormatStyle(
+        date: nil, time: nil, locale: jaJapaneseCalendar.locale,
+        calendar: jaJapaneseCalendar.locale.calendar, timeZone: tokyo
+      ).month(.wide))
+    let expectedJaYear = instant.formatted(
+      Date.FormatStyle(
+        date: nil, time: nil, locale: jaJapaneseCalendar.locale,
+        calendar: jaJapaneseCalendar.locale.calendar, timeZone: tokyo
+      ).year(.defaultDigits))
+    #expect(jaResolved == "\(expectedJaDay) \(expectedJaMonth) \(expectedJaYear)")
+    #expect(jaResolved.contains("令和9"))
+    #expect(jaResolved.contains("金曜日"))
+  }
+
+  @Test(
+    "Forced fallback sentinels stay prefix-free across 12+ expansions in one dictation"
+  )
+  func forcedFallbackSentinelsDoNotPrefixCollide() throws {
+    let fixedToken = "EWSNIP00000000000000000000000000000001"
+    let values = SnippetDynamicValues(
+      now: Date(timeIntervalSinceReferenceDate: 810_000_000),
+      locale: Locale(identifier: "en_US"),
+      timeZone: .gmt
+    )
+    let snippet = Snippet(
+      trigger: "stamp",
+      expansion: "\(fixedToken) {{year}}"
+    )
+    let vocab = SnippetVocabulary(snippets: [snippet], keyword: "backslash")
+    let expander = SnippetExpander { fixedToken }
+    let input = Array(repeating: "backslash stamp", count: 12).joined(separator: " ")
+
+    let outcome = expander.expand(input, using: vocab, values: values)
+    #expect(outcome.records.count == 12)
+    let sentinels = outcome.records.map(\.sentinel)
+    #expect(Set(sentinels).count == 12)
+    #expect(sentinels[1] == "EWSNIPfallback1_end")
+    #expect(sentinels[10] == "EWSNIPfallback10_end")
+    #expect(sentinels[10].hasPrefix(sentinels[1]) == false)
+
+    let finalized = SnippetFinalizer.resolve(
+      deterministicText: outcome.text,
+      polishedText: outcome.text,
+      records: outcome.records
+    )
+    #expect(finalized.rejectedPolish == false)
+    let expectedExpansion = SnippetPlaceholder.resolve(snippet.expansion, using: values)
+    let expectedOutput = Array(repeating: expectedExpansion, count: 12).joined(separator: " ")
+    #expect(finalized.finalText == expectedOutput)
+  }
 }

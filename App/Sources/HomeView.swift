@@ -6,6 +6,7 @@ import SwiftUI
 enum HomePlace: Hashable {
   case dictation(UUID)
   case languages
+  case transcribeFile
 }
 
 /// The first page: what was dictated, day by day, the button that dictates, and at most one thing
@@ -58,11 +59,12 @@ struct HomeView: View {
       .foregroundStyle(Color(Palette.text))
       .navigationTitle("EnviousWispr")
       .toolbarTitleDisplayMode(.inlineLarge)
-      .toolbar { if past.all?.isEmpty == false { more } }
+      .toolbar { more }
       .navigationDestination(for: HomePlace.self) { place in
         switch place {
         case .dictation(let id): PastDictationView(id: id, past: past)
         case .languages: LanguageView()
+        case .transcribeFile: TranscribeFileView()
         }
       }
     }
@@ -234,7 +236,12 @@ struct HomeView: View {
   private var more: some ToolbarContent {
     ToolbarItem(placement: .topBarTrailing) {
       Menu("More", systemImage: "ellipsis") {
-        Button("Delete all", systemImage: "trash", role: .destructive) { isDeletingAll = true }
+        Button("Transcribe a file", systemImage: "waveform") {
+          path.append(.transcribeFile)
+        }
+        if past.all?.isEmpty == false {
+          Button("Delete all", systemImage: "trash", role: .destructive) { isDeletingAll = true }
+        }
       }
       .confirmationDialog(
         "Delete everything you dictated from this iPhone?", isPresented: $isDeletingAll,

@@ -13,13 +13,29 @@ public enum ContinuationCasing {
 
   static let keepCapitalFrom = 0.02
 
-  private static let edgePunctuation = CharacterSet(charactersIn: ".!?,;:")
+  private static let edgePunctuation: Set<Character> = [".", "!", "?", ",", ";", ":"]
   private static let maxTaggerContextCharacters = 120
   private static let nameTags: Set<NLTag> = [.personalName, .placeName, .organizationName]
   private static let politeForms: [String: Set<String>] = [
     "de": ["sie", "ihr", "ihnen", "ihre", "ihrer", "ihres", "ihrem", "ihren"],
     "sv": ["ni", "er", "ert", "era"],
   ]
+
+  private struct CapabilityProfile {
+    let requiresNameType: Bool
+    let requiresLexicalClass: Bool
+
+    static func forLanguage(_ baseCode: String) -> CapabilityProfile {
+      switch baseCode {
+      case "de":
+        return CapabilityProfile(requiresNameType: true, requiresLexicalClass: true)
+      case "fr", "it":
+        return CapabilityProfile(requiresNameType: true, requiresLexicalClass: false)
+      default:
+        return CapabilityProfile(requiresNameType: false, requiresLexicalClass: false)
+      }
+    }
+  }
 
   /// Normalizes hyphen and underscore BCP-47 tags to one of `supportedLanguages`, or `nil` when
   /// missing or unsupported.
@@ -101,13 +117,24 @@ public enum ContinuationCasing {
   private static func candidateToken(
     in stripped: Substring, baseCode: String
   ) -> CandidateToken? {
+    guard stripped.first?.isUppercase == true else { return nil }
     let first = stripped.prefix { !$0.isWhitespace }
-    let bare = String(first).trimmingCharacters(in: edgePunctuation)
+    let bare = trimTrailingEdgePunctuation(first)
     guard bare.first?.isUppercase == true else { return nil }
     let opensWithDutchIJ = isDutchIJDigraph(bare, baseCode: baseCode)
     guard !bare.dropFirst().contains(where: \.isUppercase) || opensWithDutchIJ else { return nil }
     guard !bare.contains(where: \.isNumber) else { return nil }
     return CandidateToken(bare: bare, opensWithDutchIJ: opensWithDutchIJ)
+  }
+
+  private static func trimTrailingEdgePunctuation(_ token: Substring) -> String {
+    var end = token.endIndex
+    while end > token.startIndex {
+      let prev = token.index(before: end)
+      guard edgePunctuation.contains(token[prev]) else { break }
+      end = prev
+    }
+    return String(token[..<end])
   }
 
   private static func isDutchIJDigraph(_ bare: String, baseCode: String) -> Bool {
@@ -119,8 +146,9 @@ public enum ContinuationCasing {
   private static func mayLowerEnglish(
     _ words: String, before: String, spellings: [String]
   ) -> Bool {
+    guard words.first?.isUppercase == true else { return false }
     let first = words.prefix { !$0.isWhitespace }
-    let bare = first.trimmingCharacters(in: edgePunctuation)
+    let bare = trimTrailingEdgePunctuation(first)
     // GitHub, USA, iPhone, V2.
     guard bare.first?.isUppercase == true, !bare.dropFirst().contains(where: \.isUppercase),
       !bare.contains(where: \.isNumber),
@@ -145,27 +173,44 @@ public enum ContinuationCasing {
   private static func isProtectedByNLTagger(
     before: String, stripped: Substring, baseCode: String
   ) -> Bool {
+    let nlLanguage = NLLanguage(baseCode)
+    let schemes = NLTagger.availableTagSchemes(for: .word, language: nlLanguage)
+    let profile = CapabilityProfile.forLanguage(baseCode)
+    let hasNameType = schemes.contains(.nameType)
+    let hasLexicalClass = schemes.contains(.lexicalClass)
+
+    if profile.requiresNameType, !hasNameType {
+      return true
+    }
+    if profile.requiresLexicalClass, !hasLexicalClass {
+      return true
+    }
+    guard hasNameType || profile.requiresLexicalClass else {
+      return false
+    }
+
     let leftSuffix = String(before.suffix(maxTaggerContextCharacters))
     let rightPrefix = String(stripped.prefix(maxTaggerContextCharacters))
     let prefix = leftSuffix + " "
     let joined = prefix + rightPrefix
     let targetIndex = joined.index(joined.startIndex, offsetBy: prefix.count)
-    let nlLanguage = NLLanguage(baseCode)
 
-    let tagger = NLTagger(tagSchemes: [.lexicalClass, .nameType])
+    let requestedSchemes: [NLTagScheme] =
+      (profile.requiresLexicalClass ? [.lexicalClass] : [])
+      + (hasNameType ? [.nameType] : [])
+    let tagger = NLTagger(tagSchemes: requestedSchemes)
     tagger.string = joined
     tagger.setLanguage(nlLanguage, range: joined.startIndex..<joined.endIndex)
 
-    if let nameTag = tagger.tag(at: targetIndex, unit: .word, scheme: .nameType).0,
+    if hasNameType,
+      let nameTag = tagger.tag(at: targetIndex, unit: .word, scheme: .nameType).0,
       nameTags.contains(nameTag)
     {
       return true
     }
 
-    if baseCode == "de" {
-      let schemes = NLTagger.availableTagSchemes(for: .word, language: nlLanguage)
-      guard schemes.contains(.lexicalClass),
-        let lexicalTag = tagger.tag(at: targetIndex, unit: .word, scheme: .lexicalClass).0,
+    if profile.requiresLexicalClass {
+      guard let lexicalTag = tagger.tag(at: targetIndex, unit: .word, scheme: .lexicalClass).0,
         lexicalTag != .noun
       else {
         return true

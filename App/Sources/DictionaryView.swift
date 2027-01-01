@@ -849,6 +849,7 @@ private struct WordView: View {
   let words: OwnWordList
   private let initialHeardAs: String
   private let usesNewlineAliases: Bool
+  private let otherDictionaryTerms: Set<String>
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var textSize
@@ -873,6 +874,12 @@ private struct WordView: View {
     let formatted = CustomWordsTransfer.formatAliasesForEditing(record.aliases)
     self.initialHeardAs = formatted.text
     self.usesNewlineAliases = formatted.usesNewlineSeparation
+    var excludedTerms: Set<String> = []
+    for entry in words.records where entry.id != record.id {
+      excludedTerms.insert(entry.word)
+      excludedTerms.formUnion(entry.aliases)
+    }
+    self.otherDictionaryTerms = excludedTerms
     _word = State(initialValue: record.word)
     _heardAs = State(initialValue: formatted.text)
     _strictness = State(initialValue: record.strictness ?? .standard)
@@ -922,11 +929,19 @@ private struct WordView: View {
       }
       .listRowBackground(Color(Palette.surface))
       Section {
-        TextField("Envious whisper, envy us whisper", text: $heardAs, axis: .vertical)
-          .accessibilityLabel("Heard as")
-          .accessibilityIdentifier("heard as")
-          .focused($typing, equals: .heardAs)
-          .id(Field.heardAs)
+        VStack(alignment: .leading, spacing: 0) {
+          TextField("Envious whisper, envy us whisper", text: $heardAs, axis: .vertical)
+            .accessibilityLabel("Heard as")
+            .accessibilityIdentifier("heard as")
+            .focused($typing, equals: .heardAs)
+            .id(Field.heardAs)
+          WordAliasSuggestionsRow(
+            word: word,
+            heardAs: $heardAs,
+            usesNewlineAliases: usesNewlineAliases,
+            existingDictionaryTerms: otherDictionaryTerms
+          )
+        }
       } header: {
         Text("Heard as").quiet()
       } footer: {
@@ -995,7 +1010,35 @@ private struct WordView: View {
   private(set) var records: [CustomWordRecord] = []
   private(set) var isUnreadable = false
 
-  init() { refresh() }
+  init() {
+    #if targetEnvironment(simulator)
+      seedSimulatorWordsIfNeeded()
+    #endif
+    refresh()
+  }
+
+  #if targetEnvironment(simulator)
+    private func seedSimulatorWordsIfNeeded() {
+      guard let raw = UserDefaults.standard.string(forKey: "simulatorCustomWords"),
+        !raw.isEmpty,
+        let store
+      else { return }
+      let entries: [CustomWordsTransferEntry] = raw.split(separator: ";").compactMap { chunk in
+        let parts = chunk.split(separator: "=", maxSplits: 1)
+        let word = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty else { return nil }
+        let aliases: [String] =
+          parts.count > 1
+          ? parts[1].split(separator: "|")
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+          : []
+        return CustomWordsTransferEntry(word: word, aliases: aliases)
+      }
+      guard !entries.isEmpty else { return }
+      _ = try? store.importRecords(entries)
+    }
+  #endif
 
   func add(_ word: String) -> String? { save { _ = try $0.add(word: word) } }
 

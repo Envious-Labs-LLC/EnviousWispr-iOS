@@ -104,6 +104,22 @@ public final class DictationHistory: Sendable {
     return try buildItem(for: record, now: currentNow)
   }
 
+  public func latestDelivered() throws -> DictationHistoryItem? {
+    let records = try store.allRecords()
+    for record in records where record.state == .delivered {
+      let item = DictationHistoryItem(
+        record: record,
+        status: .delivered,
+        hasSavedAudio: false,
+        audioExpiresAt: nil
+      )
+      if !item.displayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        return item
+      }
+    }
+    return nil
+  }
+
   public func beginAudioRetry(
     id: UUID
   ) throws -> (claim: DictationClaim, audio: Data, language: String) {

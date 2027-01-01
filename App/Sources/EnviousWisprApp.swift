@@ -2,6 +2,8 @@ import AppIntents
 import EnviousWisprCore
 import EnviousWisprModels
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 #if targetEnvironment(simulator) && DEBUG
   import EnviousWisprDictation
 #endif
@@ -23,6 +25,19 @@ import SwiftUI
       TesterTraces.remove()
     #endif
     AppDictation.shared.prepare()
+    DictationCommands.copyLastDictation = {
+      let text = try await Task.detached(priority: .userInitiated) {
+        try DictationHistory(appGroup: appGroup)?.latestDelivered()?.displayText
+      }.value
+      guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return false
+      }
+      UIPasteboard.general.setItems(
+        [[UTType.plainText.identifier: text]],
+        options: [.localOnly: true]
+      )
+      return true
+    }
     OnDevicePolish.start()
     AppTabs.setTitleLetters()
     Task.detached(priority: .utility) {
@@ -143,5 +158,12 @@ struct EnviousWisprShortcuts: AppShortcutsProvider {
     AppShortcut(
       intent: DictateIntent(), phrases: ["Dictate with \(.applicationName)"],
       shortTitle: "Dictate", systemImageName: "mic.fill")
+    AppShortcut(
+      intent: CopyLastDictationIntent(),
+      phrases: [
+        "Copy last dictation with \(.applicationName)",
+        "Copy my last dictation from \(.applicationName)",
+      ],
+      shortTitle: "Copy last dictation", systemImageName: "doc.on.doc")
   }
 }

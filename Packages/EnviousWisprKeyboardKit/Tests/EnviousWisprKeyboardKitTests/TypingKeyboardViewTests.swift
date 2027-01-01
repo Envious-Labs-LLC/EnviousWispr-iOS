@@ -499,6 +499,83 @@ final class TypingKeyboardViewTests: XCTestCase {
     XCTAssertFalse(words(in: view).contains("Undo dictation"))
   }
 
+  func testInsertLastDictationPillShowsOnlyWhenIdleStripIsEmptyAndYieldsToOtherStripStates()
+    async throws
+  {
+    let target = FixtureTextTarget(text: "")
+    let view = makeKeyboard(target)
+    var inserts = 0
+    view.onInsertLastDictation = { inserts += 1 }
+
+    // Off by default: starter predictions show when field is empty.
+    XCTAssertFalse(words(in: view).contains("Insert last dictation"))
+    XCTAssertEqual(words(in: view), ["I", "The", "I'm"])
+
+    // Shown when idle field has no typed text, no undo, and no stripContent.
+    view.offersLastDictation = true
+    view.layoutIfNeeded()
+    XCTAssertEqual(words(in: view), ["Insert last dictation"])
+
+    let pill = try XCTUnwrap(
+      view.strip.subviews.compactMap { $0 as? UIControl }
+        .first { $0.accessibilityLabel == "Insert last dictation" })
+    XCTAssertFalse(pill.isHidden)
+    XCTAssertTrue(pill.isAccessibilityElement)
+    pill.sendActions(for: .touchUpInside)
+    XCTAssertEqual(inserts, 1)
+
+    // Undo takes priority over Insert last.
+    view.undoChip = .offered
+    view.layoutIfNeeded()
+    XCTAssertFalse(words(in: view).contains("Insert last dictation"))
+    XCTAssertTrue(pill.isHidden)
+    XCTAssertEqual(words(in: view).first, "Undo dictation")
+
+    view.undoChip = .hidden
+    view.layoutIfNeeded()
+    XCTAssertEqual(words(in: view), ["Insert last dictation"])
+    XCTAssertFalse(pill.isHidden)
+
+    // DictationStrip (stripContent) takes priority over Insert last.
+    let status = UIView()
+    view.stripContent = status
+    view.layoutIfNeeded()
+    XCTAssertFalse(words(in: view).contains("Insert last dictation"))
+    XCTAssertTrue(pill.isHidden)
+
+    view.stripContent = nil
+    view.layoutIfNeeded()
+    XCTAssertEqual(words(in: view), ["Insert last dictation"])
+    XCTAssertFalse(pill.isHidden)
+
+    // Typing suggestions take priority over Insert last.
+    try press(.character("w"), in: view)
+    try press(.character("o"), in: view)
+    try press(.character("r"), in: view)
+    await finishSuggestions(view)
+    XCTAssertFalse(view.engine.suggestions.isEmpty)
+    XCTAssertFalse(words(in: view).contains("Insert last dictation"))
+    XCTAssertTrue(pill.isHidden)
+
+    // Direct non-empty suggestions in SuggestionStripView also hide the pill.
+    target.empty()
+    view.fieldChanged()
+    view.layoutIfNeeded()
+    XCTAssertEqual(words(in: view), ["Insert last dictation"])
+    view.strip.show([
+      KeyboardSuggestion(displayText: "hello", replacement: "hello", kind: .nextWord)
+    ])
+    view.layoutIfNeeded()
+    XCTAssertFalse(words(in: view).contains("Insert last dictation"))
+    XCTAssertTrue(pill.isHidden)
+
+    // Turning offersLastDictation off restores starter predictions when empty.
+    view.offersLastDictation = false
+    view.layoutIfNeeded()
+    XCTAssertFalse(words(in: view).contains("Insert last dictation"))
+    XCTAssertTrue(pill.isHidden)
+  }
+
   // MARK: Own words
 
   func testYourOwnWordsAreOfferedAndNeverCorrectedAway() async throws {

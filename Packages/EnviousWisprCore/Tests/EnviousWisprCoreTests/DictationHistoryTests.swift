@@ -759,4 +759,79 @@ struct DictationHistoryTests {
       #expect(deliveredLeft.isEmpty)
     }
   }
+
+  @Test(
+    "latestDelivered() returns newest non-empty .delivered item, ignores other states, and never purges expired records"
+  )
+  func latestDeliveredFilteringAndNoPurge() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let retention: TimeInterval = 7 * 86_400
+      let store = DictationStore(
+        rootURL: rootURL,
+        staleAfter: 10,
+        retentionInterval: retention,
+        now: { clock.now }
+      )
+      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
+      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-1")
+
+      // Empty store returns nil.
+      #expect(try history.latestDelivered() == nil)
+
+      // Expired failed record with audio must stay untouched (latestDelivered must not purge).
+      let expiredFailed = try store.begin(owner: kbOwner, language: "en")
+      try store.appendAudio(makeEvenPCM(byte: 0x05, byteCount: 16), claim: expiredFailed)
+      try store.fail(reason: "offline", claim: expiredFailed)
+
+      clock.advance(by: retention + 10)
+
+      // Older delivered record.
+      let olderDelivered = try store.begin(owner: kbOwner, language: "en-GB")
+      try store.finishCapture(claim: olderDelivered)
+      try store.saveText(
+        raw: "Older raw words.", final: "Older final words.", claim: olderDelivered)
+      try store.finishDelivery(claim: olderDelivered)
+
+      // Newer delivered record with finalText.
+      clock.advance(by: 1)
+      let newerDelivered = try store.begin(owner: kbOwner, language: "en-US")
+      try store.finishCapture(claim: newerDelivered)
+      try store.saveText(raw: "newer raw", final: "Newest delivered words.", claim: newerDelivered)
+      try store.finishDelivery(claim: newerDelivered)
+
+      // Even newer delivered record with empty / whitespace-only displayText must be skipped.
+      clock.advance(by: 1)
+      let whitespaceDelivered = try store.begin(owner: kbOwner, language: "en")
+      try store.finishCapture(claim: whitespaceDelivered)
+      try store.saveText(raw: "ignored", final: "   \n ", claim: whitespaceDelivered)
+      try store.finishDelivery(claim: whitespaceDelivered)
+
+      // Even newer ready, delivering, failed, and active records must all be ignored.
+      clock.advance(by: 1)
+      let readyClaim = try store.begin(owner: kbOwner, language: "en")
+      try store.finishCapture(claim: readyClaim)
+      try store.saveText(raw: "ready", final: "Ready to insert.", claim: readyClaim)
+
+      clock.advance(by: 1)
+      let deliveringClaim = try store.begin(owner: kbOwner, language: "en")
+      try store.finishCapture(claim: deliveringClaim)
+      try store.saveText(raw: "delivering", final: "Delivering.", claim: deliveringClaim)
+      try store.beginDelivery(claim: deliveringClaim)
+
+      clock.advance(by: 1)
+      let activeClaim = try store.begin(owner: kbOwner, language: "en")
+      try store.appendAudio(makeEvenPCM(byte: 0x06, byteCount: 16), claim: activeClaim)
+
+      let latest = try #require(try history.latestDelivered())
+      #expect(latest.id == newerDelivered.recordID)
+      #expect(latest.status == .delivered)
+      #expect(latest.displayText == "Newest delivered words.")
+      #expect(latest.hasSavedAudio == false)
+      #expect(latest.audioExpiresAt == nil)
+
+      // Verify expired .failed record was not purged by latestDelivered().
+      #expect(try store.record(id: expiredFailed.recordID)?.state == .failed)
+    }
+  }
 }

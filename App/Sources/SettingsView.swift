@@ -2,16 +2,21 @@ import EnviousWisprCore
 import EnviousWisprDictation
 import SwiftUI
 
-/// Everything that is set once, in six panels.
+/// Everything that is set once, in settings panels.
 struct SettingsView: View {
   var openPlace: (AppTabs.Place) -> Void = { _ in }
 
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.appearanceControl) private var appearanceControl
+  @Environment(\.scenePhase) private var scenePhase
   @State private var path: [SettingsSearchDestination] = []
   @State private var search = ""
   @State private var pendingScrollTarget: String?
+  @State private var otherAudio =
+    OtherAudioSettingsStore(appGroup: appGroup)?.read().mode ?? .pause
+  @State private var otherAudioProblem: String?
   private let languages = LanguageList.app
+  private let otherAudioStore = OtherAudioSettingsStore(appGroup: appGroup)
 
   private var trimmedSearch: String {
     search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,11 +53,15 @@ struct SettingsView: View {
         .foregroundStyle(Color(Palette.text))
         .navigationTitle("Settings")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .announcing(appearanceControl.problem)
+        .announcing(appearanceControl.problem ?? otherAudioProblem)
         .navigationDestination(for: SettingsSearchDestination.self) { destination in
           destinationView(for: destination)
         }
       }
+    }
+    .onAppear { refreshOtherAudio() }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { refreshOtherAudio() }
     }
     .task { await languages.refresh() }
   }
@@ -78,6 +87,8 @@ struct SettingsView: View {
       .fixedSize(horizontal: false, vertical: true)
       appearanceCard
         .id("appearance")
+      otherAudioCard
+        .id("otherAudio")
       pair {
         panel(
           "Words it learns", symbol: "character.book.closed",
@@ -121,6 +132,8 @@ struct SettingsView: View {
       openPlace(.polish)
     case .appearance:
       pendingScrollTarget = "appearance"
+    case .otherAudio:
+      pendingScrollTarget = "otherAudio"
     case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements:
       path.append(entry.destination)
     }
@@ -142,7 +155,7 @@ struct SettingsView: View {
       WhenOpened { HelpView() }
     case .acknowledgements:
       WhenOpened { AcknowledgementsView() }
-    case .appearance, .tabHome, .tabDictionary, .tabAIPolish:
+    case .appearance, .otherAudio, .tabHome, .tabDictionary, .tabAIPolish:
       EmptyView()
     }
   }
@@ -215,6 +228,89 @@ struct SettingsView: View {
           .font(.footnote)
           .foregroundStyle(Color(Palette.problem))
       }
+    }
+  }
+
+  private var otherAudioCard: some View {
+    Card(spacing: 10) {
+      HStack(spacing: CardSymbol.gap) {
+        if !textSize.isAccessibilitySize { CardSymbol(name: "speaker.wave.2") }
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Other audio while dictating").font(.headline)
+          Group {
+            if UIDevice.hasActionButton {
+              Text("Applies to dictations started in the app, Action button, or widgets.")
+            } else {
+              Text("Applies to dictations started in the app, Control Center, or widgets.")
+            }
+          }
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+          .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      Menu {
+        ForEach(OtherAudioMode.allCases, id: \.self) { mode in
+          Button {
+            selectOtherAudio(mode)
+          } label: {
+            Text(mode.title)
+            if otherAudio == mode { Image(systemName: "checkmark") }
+          }
+        }
+      } label: {
+        HStack {
+          Text(otherAudio.title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(Palette.text))
+            .multilineTextAlignment(.leading)
+          Spacer(minLength: 8)
+          Image(systemName: "chevron.up.chevron.down")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color(Palette.accent))
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(Color(Palette.field), in: .rect(cornerRadius: 14, style: .continuous))
+        .contentShape(.rect)
+      }
+      .accessibilityLabel("Other audio while dictating")
+      .accessibilityValue(otherAudio.title)
+      .accessibilityIdentifier("Other audio while dictating")
+      if let otherAudioProblem {
+        Text(otherAudioProblem)
+          .font(.footnote)
+          .foregroundStyle(Color(Palette.problem))
+      }
+    }
+  }
+
+  private func refreshOtherAudio() {
+    if let otherAudioStore {
+      otherAudio = otherAudioStore.read().mode
+    }
+  }
+
+  private func selectOtherAudio(_ next: OtherAudioMode) {
+    guard next != otherAudio else { return }
+    do {
+      guard let otherAudioStore else { throw CocoaError(.fileNoSuchFile) }
+      otherAudio = try otherAudioStore.save(next).mode
+      otherAudioProblem = nil
+    } catch {
+      otherAudioProblem = String(localized: "Could not save. Try again.")
+    }
+  }
+}
+
+extension OtherAudioMode {
+  fileprivate var title: String {
+    switch self {
+    case .pause: String(localized: "Pause")
+    case .duck: String(localized: "Turn down")
+    case .mix: String(localized: "Keep playing")
     }
   }
 }

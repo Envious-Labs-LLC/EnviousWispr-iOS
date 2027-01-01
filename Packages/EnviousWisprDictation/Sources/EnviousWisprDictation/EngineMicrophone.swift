@@ -1,4 +1,5 @@
 import AVFAudio
+import EnviousWisprCore
 
 /// Records in the app, where iOS allows a whole audio engine, also while another app is on screen.
 @MainActor public final class EngineMicrophone: Microphone {
@@ -8,7 +9,11 @@ import AVFAudio
   private var take = 0
 
   #if os(iOS)
-    public convenience init() { self.init(EngineRecorder(session: SystemAudioSession())) }
+    public convenience init(
+      otherAudioMode: @escaping @Sendable () -> OtherAudioMode = { .pause }
+    ) {
+      self.init(EngineRecorder(session: SystemAudioSession(mode: otherAudioMode)))
+    }
   #endif
 
   init(_ recorder: EngineRecorder) { self.recorder = recorder }

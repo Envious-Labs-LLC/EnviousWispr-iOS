@@ -12,6 +12,7 @@ struct SettingsSearchCatalogTests {
       .language,
       .typing,
       .appearance,
+      .otherAudio,
       .selfLearning,
       .help,
       .acknowledgements,
@@ -57,6 +58,11 @@ struct SettingsSearchCatalogTests {
   func synonymQueriesRankExpectedDestinationsFirst() throws {
     let cases: [(query: String, expected: SettingsSearchDestination)] = [
       ("dark", .appearance),
+      ("turn down", .otherAudio),
+      ("podcast", .otherAudio),
+      ("music", .otherAudio),
+      ("keep playing", .otherAudio),
+      ("other audio", .otherAudio),
       ("vibration", .typing),
       ("api key", .tabAIPolish),
       ("learned", .selfLearning),

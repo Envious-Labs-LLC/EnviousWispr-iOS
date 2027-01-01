@@ -6,6 +6,7 @@ public enum SettingsSearchDestination: Equatable, Hashable, Sendable {
   case language
   case typing
   case appearance
+  case otherAudio
   case selfLearning
   case help
   case acknowledgements
@@ -91,6 +92,17 @@ public enum SettingsSearchCatalog: Sendable {
         keywords: [
           "theme", "dark", "dark mode", "light", "light mode", "system", "night", "look",
           "colors", "colours",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "other-audio",
+        title: "Other audio while dictating",
+        subtitle: "Pause, turn down, or keep playing podcasts and music",
+        symbol: "speaker.wave.2",
+        destination: .otherAudio,
+        keywords: [
+          "other audio", "audio", "pause", "turn down", "duck", "keep playing", "mix",
+          "podcast", "podcasts", "music", "spotify", "media", "background audio", "volume",
         ]
       ),
       SettingsSearchEntry(

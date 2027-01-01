@@ -25,6 +25,22 @@ struct FinishDictationIntent: LiveActivityIntent {
   }
 }
 
+/// Copies the most recent finished dictation to the local clipboard without opening the app.
+struct CopyLastDictationIntent: AppIntent {
+  static let title: LocalizedStringResource = "Copy last dictation"
+  static let description = IntentDescription(
+    "Copies your most recent finished dictation to this iPhone's clipboard."
+  )
+  static let supportedModes: IntentModes = [.background]
+
+  @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+    if try await DictationCommands.copyLastDictation?() == true {
+      return .result(dialog: "Copied your last dictation.")
+    }
+    return .result(dialog: "No dictation to copy yet.")
+  }
+}
+
 /// iOS runs these intents in the app, which fills this in as it launches. The widgets only name
 /// them.
 @MainActor enum DictationCommands {
@@ -34,4 +50,5 @@ struct FinishDictationIntent: LiveActivityIntent {
   /// The two buttons of the voice note widget.
   static var recordNote: (@MainActor (_ openApp: OpenApp) async throws -> Void)?
   static var finishNote: (@MainActor () async -> Void)?
+  static var copyLastDictation: (@MainActor () async throws -> Bool)?
 }

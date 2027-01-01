@@ -580,6 +580,7 @@ enum OutsideNote: Equatable {
   /// iOS is short of memory: the model goes at once.
   func memoryWarning() {
     eg1?.memoryWarning()
+    TextCleanup.rest()
   }
 
   /// A soft tap, so a person can talk without looking. The web view records in a process of its
@@ -606,6 +607,7 @@ enum OutsideNote: Equatable {
   /// iOS ends a keyboard that uses too much memory, even in the middle of a sentence.
   private func hasRoomToRecord() -> Bool {
     if DictationSession.fits(inBytesLeft: os_proc_available_memory()) { return true }
+    TextCleanup.rest()
     keyboard?.makeRoom()
     return DictationSession.fits(inBytesLeft: os_proc_available_memory())
   }

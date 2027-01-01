@@ -67,6 +67,16 @@ public final class TypingKeyboardView: UIView {
 
   public var onUndo: (() -> Void)?
 
+  /// Offers an idle pill to insert the most recent completed dictation when the strip is empty.
+  public var offersLastDictation = false {
+    didSet {
+      guard offersLastDictation != oldValue else { return }
+      refreshStrip()
+    }
+  }
+
+  public var onInsertLastDictation: (() -> Void)?
+
   /// While set, no key, button or suggestion takes a touch. Touches made then are dropped, not
   /// typed afterwards.
   public var isHeld = false {
@@ -204,6 +214,11 @@ public final class TypingKeyboardView: UIView {
     strip.onUndo = { [weak self] in
       self?.feedback.keyDown()
       self?.onUndo?()
+    }
+    strip.onInsertLastDictation = { [weak self] in
+      self?.feedback.keyDown()
+      self?.onTouch?()
+      self?.onInsertLastDictation?()
     }
     microphone.onTap = { [weak self] in
       self?.plane.dropSpaceName()
@@ -417,10 +432,12 @@ extension TypingKeyboardView {
     onEdit = nil
     onTouch = nil
     onUndo = nil
+    onInsertLastDictation = nil
     onPreferredHeightChange = nil
     strip.hostContent = nil
     strip.onSelect = nil
     strip.onUndo = nil
+    strip.onInsertLastDictation = nil
     microphone.onTap = nil
     microphone.onHoldEnd = nil
     microphone.yieldsTouch = nil
@@ -592,7 +609,19 @@ extension TypingKeyboardView {
   }
 
   func refreshStrip() {
-    strip.show(withStripEmoji(engine.suggestions))
+    let offered = withStripEmoji(engine.suggestions)
+    strip.offersLastDictation =
+      offersLastDictation
+      && !engine.target.hasText
+      && !engine.hasSelection
+      && (engine.typingContext ?? "").isEmpty
+      && engine.field.takesWords
+      && offered.allSatisfy({ $0.kind == .nextWord })
+    if strip.offersLastDictation {
+      strip.show([])
+    } else {
+      strip.show(offered)
+    }
   }
 
   private func pick(_ suggestion: KeyboardSuggestion) {

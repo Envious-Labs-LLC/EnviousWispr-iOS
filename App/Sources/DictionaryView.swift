@@ -53,8 +53,11 @@ private struct WordList: View {
   @State private var isExportingFile = false
   @State private var exportDocument: DictionaryExportDocument?
   @State private var exportFilename = "EnviousWispr Words.json"
+  @State private var enabledPackCount =
+    VocabularyPackSettingsStore(appGroup: appGroup)?.read().enabled.count ?? 0
   @FocusState private var isAdding: Bool
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.scenePhase) private var scenePhase
 
   private var isBlank: Bool { newWord.allSatisfy(\.isWhitespace) }
 
@@ -94,6 +97,14 @@ private struct WordList: View {
         }
       }
       // Or iOS brings the keyboard back up when the person returns from a word.
+      .onAppear {
+        refreshPackCount()
+      }
+      .onChange(of: scenePhase) { _, phase in
+        if phase == .active {
+          refreshPackCount()
+        }
+      }
       .onDisappear {
         isAdding = false
         isSelecting = false
@@ -245,7 +256,11 @@ private struct WordList: View {
         }
         if words.records.isEmpty {
           example
-        } else if visibleRecords.isEmpty {
+        }
+        if !isSelecting, trimmedQuery.isEmpty {
+          vocabularyPacksRow
+        }
+        if !words.records.isEmpty, visibleRecords.isEmpty {
           noSearchResults
         }
         ForEach(visibleRecords) { record in
@@ -257,6 +272,47 @@ private struct WordList: View {
     }
     .listStyle(.plain)
     .environment(\.defaultMinListRowHeight, 1)
+  }
+
+  private var vocabularyPacksRow: some View {
+    NavigationLink {
+      VocabularyPacksView {
+        refreshPackCount()
+      }
+    } label: {
+      HStack(spacing: CardSymbol.gap) {
+        if CardSymbol.inset(in: textSize) > 0 {
+          CardSymbol(name: "books.vertical")
+        }
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Vocabulary packs")
+            .font(.headline)
+            .foregroundStyle(Color(Palette.text))
+          Text(vocabularyPacksSubtitle)
+            .font(.subheadline)
+            .foregroundStyle(Color(Palette.secondaryText))
+        }
+      }
+      .frame(minHeight: 44)
+    }
+    .accessibilityIdentifier("Vocabulary packs")
+    .cardListRow()
+  }
+
+  private var vocabularyPacksSubtitle: String {
+    switch enabledPackCount {
+    case 0:
+      String(localized: "Off by default")
+    case 1:
+      String(localized: "1 pack on")
+    default:
+      String(localized: "\(enabledPackCount) packs on")
+    }
+  }
+
+  private func refreshPackCount() {
+    enabledPackCount =
+      VocabularyPackSettingsStore(appGroup: appGroup)?.read().enabled.count ?? 0
   }
 
   @ViewBuilder private func wordRow(for record: CustomWordRecord) -> some View {

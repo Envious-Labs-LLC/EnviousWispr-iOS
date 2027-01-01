@@ -94,6 +94,7 @@ struct Transcript: Sendable, Equatable {
 /// person's own words get their spelling.
 public struct SpeechCleanup: Sendable {
   private let ownWords: @Sendable () -> [CustomWordEntry]
+  private let packWords: @Sendable () -> [CustomWordEntry]
   private let isOn: @Sendable () -> Bool
   private let cleanupSettings: (@Sendable () -> CleanupSettings)?
   private let snippets: @Sendable () -> SnippetVocabulary
@@ -103,12 +104,14 @@ public struct SpeechCleanup: Sendable {
   /// switches from the moment they are flipped.
   public init(
     ownWords: @escaping @Sendable () -> [CustomWordEntry] = { [] },
+    packWords: @escaping @Sendable () -> [CustomWordEntry] = { [] },
     isOn: @escaping @Sendable () -> Bool = { true },
     cleanupSettings: (@Sendable () -> CleanupSettings)? = nil,
     snippets: @escaping @Sendable () -> SnippetVocabulary = { .empty },
     now: @escaping @Sendable () -> SnippetDynamicValues = { .current() }
   ) {
     self.ownWords = ownWords
+    self.packWords = packWords
     self.isOn = isOn
     self.cleanupSettings = cleanupSettings
     self.snippets = snippets
@@ -160,6 +163,10 @@ public struct SpeechCleanup: Sendable {
       return Transcript(heard: heard, text: "")
     }
     let words = ownWords()
+    let packs = packWords()
+    let makeCleanup = { (options: TextCleanupOptions) in
+      TextCleanup(dictionary: words, packWords: packs, options: options)
+    }
     let settings = activeSettings()
     let useCleanup = forceCleanup || settings.isOn
     let useSpokenPunctuation = useCleanup && settings.spokenPunctuation
@@ -167,9 +174,8 @@ public struct SpeechCleanup: Sendable {
     let expansion = SnippetExpander().expand(heard, using: snippets(), values: now())
     let input = expansion.text
     let snippetSentinels = expansion.records.map(\.sentinel)
-    let tidiedResult = TextCleanup(
-      dictionary: words,
-      options: Self.tidying(
+    let tidiedResult = makeCleanup(
+      Self.tidying(
         locale,
         spokenPunctuation: useSpokenPunctuation,
         protectedSentinels: snippetSentinels
@@ -185,7 +191,7 @@ public struct SpeechCleanup: Sendable {
       let asHeard = TextCleanupOptions(
         language: locale.identifier, removeFillers: false, spokenPunctuation: false,
         normalizeText: false, protectedSentinels: snippetSentinels)
-      maskedText = TextCleanup(dictionary: words, options: asHeard).clean(input)
+      maskedText = makeCleanup(asHeard).clean(input)
       spokenFinalFullStop = false
     }
     guard expansion.didFire else {
@@ -204,9 +210,8 @@ public struct SpeechCleanup: Sendable {
     if useCleanup, useSpokenPunctuation,
       expansion.records.contains(where: \.suppressFollowingSentenceEnding)
     {
-      let unspokenMasked = TextCleanup(
-        dictionary: words,
-        options: Self.tidying(
+      let unspokenMasked = makeCleanup(
+        Self.tidying(
           locale,
           spokenPunctuation: false,
           protectedSentinels: snippetSentinels

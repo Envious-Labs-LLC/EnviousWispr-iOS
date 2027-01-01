@@ -304,6 +304,58 @@ struct CustomDictionaryStoreTests {
     }
   }
 
+  @Test(
+    "removeMany removes matching records atomically and handles empty, missing, and non-matching sets"
+  )
+  func removeManyAtomicBatchRemoval() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let missingDir = rootURL.appendingPathComponent("Missing", isDirectory: true)
+      let missingStore = CustomDictionaryStore(rootURL: missingDir)
+
+      // Empty IDs or missing file return 0 without creating directories or lock files.
+      #expect(try missingStore.removeMany(ids: []) == 0)
+      #expect(try missingStore.removeMany(ids: [UUID()]) == 0)
+      #expect(FileManager.default.fileExists(atPath: missingDir.path) == false)
+
+      let fileURL = rootURL.appendingPathComponent("custom-words.json")
+      let store = CustomDictionaryStore(fileURL: fileURL, lockTimeout: 0.05)
+
+      let alpha = try store.add(word: "Alpha")
+      let beta = try store.add(word: "Beta")
+      let gamma = try store.add(word: "Gamma")
+      let delta = try store.add(word: "Delta")
+
+      // Empty set and unknown IDs leave all records untouched and return 0.
+      #expect(try store.removeMany(ids: []) == 0)
+      #expect(try store.removeMany(ids: [UUID(), UUID()]) == 0)
+      #expect(try store.readRecords().map(\.word) == ["Alpha", "Beta", "Delta", "Gamma"])
+
+      // Held lock still raises .busy for non-empty removeMany against an existing file.
+      let lockURL = fileURL.appendingPathExtension("lock")
+      let fd = lockURL.path.withCString { path in
+        Foundation.open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+      }
+      try #require(fd >= 0)
+      defer { close(fd) }
+      try #require(flock(fd, LOCK_EX) == 0)
+      expectDictionaryError(.busy) {
+        _ = try store.removeMany(ids: [alpha.id])
+      }
+      #expect(flock(fd, LOCK_UN) == 0)
+
+      // Partial match removes matching IDs atomically in one write and returns removed count.
+      let removed = try store.removeMany(ids: [alpha.id, gamma.id, UUID()])
+      #expect(removed == 2)
+      #expect(try store.readRecords().map(\.word) == ["Beta", "Delta"])
+      #expect(beta.word == "Beta")
+      #expect(delta.word == "Delta")
+
+      // Removing remaining records leaves an empty sorted store.
+      #expect(try store.removeMany(ids: [beta.id, delta.id]) == 2)
+      #expect(try store.readRecords().isEmpty)
+    }
+  }
+
   @Test("Fail-closed on corrupt or wrong-schema file and quarantineCorruptedFile moves sidecar")
   func failClosedCorruptionAndQuarantine() throws {
     try withTemporaryStoreDirectory { rootURL in
@@ -345,6 +397,9 @@ struct CustomDictionaryStoreTests {
         }
         expectDictionaryError(.corruptedFile) {
           _ = try store.remove(id: validRecord.id)
+        }
+        expectDictionaryError(.corruptedFile) {
+          _ = try store.removeMany(ids: [validRecord.id])
         }
 
         // Corrupt bytes must never be overwritten by failed mutations.

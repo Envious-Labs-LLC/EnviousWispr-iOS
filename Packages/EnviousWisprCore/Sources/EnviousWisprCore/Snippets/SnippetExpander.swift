@@ -200,7 +200,7 @@ public struct SnippetExpander: Sendable {
 
     var suffix = 0
     while true {
-      let candidate = "\(Self.prefix)fallback\(suffix)"
+      let candidate = "\(Self.prefix)fallback\(suffix)_end"
       let collides =
         alreadyIssued.contains(candidate)
         || (domainCanCollide

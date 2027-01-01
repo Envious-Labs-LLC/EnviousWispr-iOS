@@ -49,7 +49,12 @@ import XCTest
     for id in ["snippet fill-in day", "snippet fill-in month", "snippet fill-in year"] {
       let chip = app.buttons[id]
       app.bringOnScreen(chip, named: id)
-      chip.tap()
+      if id == "snippet fill-in day" {
+        // Verify the leading capsule padding activates the chip too.
+        chip.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
+      } else {
+        chip.tap()
+      }
     }
 
     let now = Date()
@@ -157,8 +162,27 @@ import XCTest
       chip.tap()
     }
 
+    let now = Date()
+    let expectedDay = now.formatted(
+      Date.FormatStyle(
+        date: nil, time: nil, locale: .current, calendar: Locale.current.calendar,
+        timeZone: .current
+      ).weekday(.wide))
+    let expectedMonth = now.formatted(
+      Date.FormatStyle(
+        date: nil, time: nil, locale: .current, calendar: Locale.current.calendar,
+        timeZone: .current
+      ).month(.wide))
+    let expectedYear = now.formatted(
+      Date.FormatStyle(
+        date: nil, time: nil, locale: .current, calendar: Locale.current.calendar,
+        timeZone: .current
+      ).year(.defaultDigits))
+
     let editedText = editor.value as? String ?? ""
-    XCTAssertFalse(editedText.isEmpty)
+    XCTAssertTrue(editedText.contains(expectedDay), "Expected \(expectedDay) in \(editedText)")
+    XCTAssertTrue(editedText.contains(expectedMonth), "Expected \(expectedMonth) in \(editedText)")
+    XCTAssertTrue(editedText.contains(expectedYear), "Expected \(expectedYear) in \(editedText)")
     XCTAssertFalse(editedText.contains("{{"), editedText)
     dismissKeyboardAndShowTop()
     app.bringOnScreen(app.buttons["snippet fill-in year"], named: "Year")
@@ -171,6 +195,11 @@ import XCTest
     app.buttons["Save"].tap()
     let savedCard = card("ax5 date parts")
     XCTAssertTrue(scrollUntilExists(savedCard), "Saved ax5 card not found")
+    let cardLabel = savedCard.label
+    XCTAssertTrue(cardLabel.contains(expectedDay), "AX5 card missing day: \(cardLabel)")
+    XCTAssertTrue(cardLabel.contains(expectedMonth), "AX5 card missing month: \(cardLabel)")
+    XCTAssertTrue(cardLabel.contains(expectedYear), "AX5 card missing year: \(cardLabel)")
+    XCTAssertFalse(cardLabel.contains("{{"), cardLabel)
     capture("06-list-ax5")
 
     savedCard.tap()

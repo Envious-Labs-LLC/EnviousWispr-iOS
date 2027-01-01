@@ -1,5 +1,7 @@
 import Foundation
+import NaturalLanguage
 import Testing
+import os
 
 @testable import EnviousWisprCore
 
@@ -7,11 +9,12 @@ import Testing
 struct CursorJointTests {
   private func joint(
     _ words: String, after before: String?, then after: String = "", spellings: [String] = [],
-    language: String? = "en", keepStart: Bool = false, keepEnd: Bool = false
+    language: String? = "en", keepStart: Bool = false, keepEnd: Bool = false,
+    isOrdinaryLowercaseWord: ContinuationCasing.OrdinaryWordOracle? = nil
   ) -> String {
     CursorJoint.text(
       words, before: before, after: after, spellings: spellings, language: language,
-      keepStart: keepStart, keepEnd: keepEnd)
+      keepStart: keepStart, keepEnd: keepEnd, isOrdinaryLowercaseWord: isOrdinaryLowercaseWord)
   }
 
   @Test(
@@ -157,5 +160,251 @@ struct CursorJointTests {
       joint(
         "Meet at 420 Pine Street.", after: "We should ", then: ".", keepStart: false, keepEnd: true)
         == "meet at 420 Pine Street.")
+  }
+
+  @Test("Language tag normalization accepts the 12 casing languages and rejects others")
+  func languageNormalization() {
+    #expect(
+      ContinuationCasing.supportedLanguages == [
+        "da", "de", "en", "es", "fi", "fr", "it", "nl", "pt", "ru", "sv", "tr",
+      ])
+    #expect(ContinuationCasing.normalizeLanguage("es-MX") == "es")
+    #expect(ContinuationCasing.normalizeLanguage("es_MX") == "es")
+    #expect(ContinuationCasing.normalizeLanguage("de-AT") == "de")
+    #expect(ContinuationCasing.normalizeLanguage("EN_GB") == "en")
+    #expect(ContinuationCasing.normalizeLanguage("pt-BR") == "pt")
+    for unsupported in [nil, "", "und", "ja", "zh", "zh-Hans", "ko", "ar", "pl"] {
+      #expect(ContinuationCasing.normalizeLanguage(unsupported) == nil)
+    }
+  }
+
+  @Test("All 12 supported languages and BCP-47 region tags lower ordinary continuations")
+  func allTwelveLanguagesAndRegionTags() {
+    let rows:
+      [(language: String, before: String, words: String, expected: String, oracleWord: String)] =
+        [
+          ("da", "Han bor ", "I København.", "i København.", "i"),
+          ("de", "Ich komme ", "Später nach Hause.", "später nach Hause.", "später"),
+          ("de-AT", "Ich komme ", "Später nach Hause.", "später nach Hause.", "später"),
+          ("en", "Can you ", "Ask them later.", "ask them later.", ""),
+          ("EN_GB", "Can you ", "Ask them later.", "ask them later.", ""),
+          ("es", "Tenemos que ", "Ir hoy.", "ir hoy.", "ir"),
+          ("es_MX", "Tenemos que ", "Ir hoy.", "ir hoy.", "ir"),
+          ("es-MX", "Tenemos que ", "Ir hoy.", "ir hoy.", "ir"),
+          ("fi", "Haluan ", "Mennä kotiin.", "mennä kotiin.", "mennä"),
+          ("fr", "Nous devons ", "Aller vite.", "aller vite.", "aller"),
+          ("it", "Dobbiamo ", "Andare via.", "andare via.", "andare"),
+          ("nl", "Dat is ", "Mijn fiets.", "mijn fiets.", "mijn"),
+          ("pt-BR", "Eu quero ", "Fazer isso hoje.", "fazer isso hoje.", "fazer"),
+          ("ru", "Мне нужно ", "Сделать это.", "сделать это.", "сделать"),
+          ("sv", "Vi ska ", "Gå hem nu.", "gå hem nu.", "gå"),
+          ("tr", "Bu ", "İnsan iyi.", "insan iyi.", "insan"),
+        ]
+    for row in rows {
+      let base = ContinuationCasing.normalizeLanguage(row.language)
+      let actual = joint(
+        row.words, after: row.before, language: row.language,
+        isOrdinaryLowercaseWord: { word, lang in
+          lang == base && word == row.oracleWord
+        })
+      let expected: String =
+        switch base {
+        case "de":
+          NLTagger.availableTagSchemes(for: .word, language: .german)
+            .contains(where: { $0 == .nameType })
+            && NLTagger.availableTagSchemes(for: .word, language: .german)
+              .contains(where: { $0 == .lexicalClass })
+            ? row.expected : row.words
+        case "fr":
+          NLTagger.availableTagSchemes(for: .word, language: .french).contains(.nameType)
+            ? row.expected : row.words
+        case "it":
+          NLTagger.availableTagSchemes(for: .word, language: .italian).contains(.nameType)
+            ? row.expected : row.words
+        default:
+          row.expected
+        }
+      #expect(actual == expected, "language=\(row.language)")
+    }
+  }
+
+  @Test("Turkish I lowercases to dotless ı for both lookup and output")
+  func turkishDotlessI() {
+    let queriedWords = OSAllocatedUnfairLock(initialState: [String]())
+    let result = CursorJoint.text(
+      "Işıkları kapat.",
+      before: "Yarın ",
+      after: "",
+      spellings: [],
+      language: "tr",
+      isOrdinaryLowercaseWord: { word, lang in
+        queriedWords.withLock { $0.append("\(lang):\(word)") }
+        return lang == "tr" && word == "ışıkları"
+      })
+    #expect(result == "ışıkları kapat.")
+    #expect(queriedWords.withLock { $0 } == ["tr:ışıkları"])
+  }
+
+  @Test("German nouns and polite forms keep their capitals")
+  func germanNounsAndPoliteForms() {
+    let allowAll: ContinuationCasing.OrdinaryWordOracle = { _, _ in true }
+    #expect(
+      joint(
+        "Haus am See.", after: "Das ist das ", language: "de",
+        isOrdinaryLowercaseWord: allowAll) == "Haus am See.")
+    #expect(
+      joint(
+        "Essen heute.", after: "Das ist das ", language: "de",
+        isOrdinaryLowercaseWord: allowAll) == "Essen heute.")
+    for polite in ["Sie", "Ihr", "Ihnen", "Ihre", "Ihrer", "Ihres", "Ihrem", "Ihren"] {
+      #expect(
+        joint(
+          "\(polite) dort?", after: "Siehst du ", language: "de",
+          isOrdinaryLowercaseWord: allowAll) == "\(polite) dort?")
+    }
+  }
+
+  @Test("Swedish polite pronouns keep their capitals")
+  func swedishPoliteForms() {
+    let allowAll: ContinuationCasing.OrdinaryWordOracle = { _, _ in true }
+    for polite in ["Ni", "Er", "Ert", "Era"] {
+      #expect(
+        joint(
+          "\(polite) här?", after: "Har ", language: "sv",
+          isOrdinaryLowercaseWord: allowAll) == "\(polite) här?")
+    }
+  }
+
+  @Test(
+    "Dutch IJ digraph lowers as two characters while standalone IJ and acronyms stay capitalized")
+  func dutchIJDigraph() {
+    let allowAll: ContinuationCasing.OrdinaryWordOracle = { _, _ in true }
+    #expect(
+      joint(
+        "IJs eten.", after: "Ik wil graag ", language: "nl",
+        isOrdinaryLowercaseWord: { word, lang in lang == "nl" && word == "ijs" }) == "ijs eten.")
+    #expect(
+      joint(
+        "IJ naar Amsterdam.", after: "We varen over het ", language: "nl",
+        isOrdinaryLowercaseWord: allowAll) == "IJ naar Amsterdam.")
+    #expect(
+      joint(
+        "IJsland morgen.", after: "Ik ga naar ", language: "nl",
+        isOrdinaryLowercaseWord: { word, lang in lang == "nl" && word != "ijsland" })
+        == "IJsland morgen.")
+    #expect(
+      joint(
+        "USA.", after: "Van de ", language: "nl",
+        isOrdinaryLowercaseWord: allowAll) == "USA.")
+  }
+
+  @Test(
+    "Named entities, acronyms, spellings, unavailable dictionaries, and unsupported languages keep capitals"
+  )
+  func nonEnglishGuardsAndFailClosed() {
+    let allowAll: ContinuationCasing.OrdinaryWordOracle = { _, _ in true }
+
+    // Realistic dictionary oracle keeps "Carlos hoy." even when .nameType is absent.
+    #expect(
+      joint(
+        "Carlos hoy.", after: "Hablo con ", language: "es",
+        isOrdinaryLowercaseWord: { word, _ in word == "ir" }) == "Carlos hoy.")
+    // NLTagger protects personal and place names even when the oracle would allow them.
+    if NLTagger.availableTagSchemes(for: .word, language: .spanish).contains(.nameType) {
+      #expect(
+        joint(
+          "Carlos hoy.", after: "Hablo con ", language: "es",
+          isOrdinaryLowercaseWord: allowAll) == "Carlos hoy.")
+    }
+    #expect(
+      joint(
+        "Pierre demain.", after: "Je parle avec ", language: "fr",
+        isOrdinaryLowercaseWord: allowAll) == "Pierre demain.")
+    #expect(
+      joint(
+        "Roma domani.", after: "Vado a ", language: "it",
+        isOrdinaryLowercaseWord: allowAll) == "Roma domani.")
+
+    // Acronyms, mixed case, digits, and user spellings stay intact.
+    #expect(
+      joint(
+        "GitHub hoy.", after: "Usa ", language: "es",
+        isOrdinaryLowercaseWord: allowAll) == "GitHub hoy.")
+    #expect(
+      joint(
+        "V2 works.", after: "Version ", language: "de",
+        isOrdinaryLowercaseWord: allowAll) == "V2 works.")
+    #expect(
+      joint(
+        "Aller vite.", after: "Nous devons ", spellings: ["Aller"], language: "fr",
+        isOrdinaryLowercaseWord: allowAll) == "Aller vite.")
+
+    // Nil or false oracle fails closed for every non-English supported language.
+    for (lang, before, words) in [
+      ("da", "Han bor ", "I København."),
+      ("de", "Ich komme ", "Später nach Hause."),
+      ("es", "Tenemos que ", "Ir hoy."),
+      ("fi", "Haluan ", "Mennä kotiin."),
+      ("fr", "Nous devons ", "Aller vite."),
+      ("it", "Dobbiamo ", "Andare via."),
+      ("nl", "Dat is ", "Mijn fiets."),
+      ("pt", "Eu quero ", "Fazer isso hoje."),
+      ("ru", "Мне нужно ", "Сделать это."),
+      ("sv", "Vi ska ", "Gå hem nu."),
+      ("tr", "Yarın ", "Işıkları kapat."),
+    ] {
+      #expect(joint(words, after: before, language: lang, isOrdinaryLowercaseWord: nil) == words)
+      #expect(
+        joint(words, after: before, language: lang, isOrdinaryLowercaseWord: { _, _ in false })
+          == words)
+    }
+
+    // Unsupported languages never lowercase even with a permissive oracle.
+    for unsupported in ["ja", "zh", "ko", "ar", "pl", nil] as [String?] {
+      #expect(
+        joint(
+          "The folder.", after: "I will bring ", language: unsupported,
+          isOrdinaryLowercaseWord: allowAll) == "The folder.")
+    }
+  }
+
+  @Test("Ordinary word query extracts normalized candidate only when pre-checks allow")
+  func ordinaryWordQueryExtraction() {
+    #expect(
+      ContinuationCasing.ordinaryWordQuery(for: "Işıkları kapat.", language: "tr") == "ışıkları")
+    #expect(ContinuationCasing.ordinaryWordQuery(for: "IJs eten.", language: "nl") == "ijs")
+    #expect(ContinuationCasing.ordinaryWordQuery(for: "Sie dort?", language: "de") == nil)
+    #expect(ContinuationCasing.ordinaryWordQuery(for: "Ni här?", language: "sv") == nil)
+    #expect(ContinuationCasing.ordinaryWordQuery(for: "GitHub hoy.", language: "es") == nil)
+    #expect(ContinuationCasing.ordinaryWordQuery(for: "Ask them.", language: "en") == nil)
+    #expect(ContinuationCasing.ordinaryWordQuery(for: "Hello.", language: "pl") == nil)
+    #expect(ContinuationCasing.ordinaryWordQuery(for: ".IJs", language: "nl") == nil)
+    #expect(ContinuationCasing.ordinaryWordQuery(for: ",IJs", language: "nl") == nil)
+    #expect(ContinuationCasing.ordinaryWordQuery(for: ".Haus", language: "de") == nil)
+  }
+
+  @Test("Leading edge punctuation keeps capitals intact and never corrupts Dutch IJ")
+  func leadingEdgePunctuationPreservesCapital() {
+    let allowAll: ContinuationCasing.OrdinaryWordOracle = { _, _ in true }
+    #expect(
+      joint(
+        ".IJs", after: "Ik wil graag ", language: "nl",
+        isOrdinaryLowercaseWord: allowAll) == ".IJs")
+    #expect(
+      joint(
+        ",IJs", after: "Ik wil graag ", language: "nl",
+        isOrdinaryLowercaseWord: allowAll) == ",IJs")
+    #expect(
+      joint(
+        ".Haus", after: "Ich sehe ", language: "de",
+        isOrdinaryLowercaseWord: allowAll) == ".Haus")
+    #expect(
+      joint(
+        ".The folder.", after: "I will bring ", language: "en",
+        isOrdinaryLowercaseWord: allowAll) == ".The folder.")
+    #expect(
+      joint(
+        "IJs,", after: "Ik wil graag ", language: "nl",
+        isOrdinaryLowercaseWord: { word, lang in lang == "nl" && word == "ijs" }) == "ijs,")
   }
 }

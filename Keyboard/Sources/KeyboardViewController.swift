@@ -10,6 +10,7 @@ final class KeyboardViewController: UIInputViewController {
   private let strip = DictationStrip()
   private let dictation = KeyboardDictation.shared
   private let learning = KeyboardLearning()
+  private let continuationChecker = KeyboardContinuationChecker()
   /// The strip shows the pill about a learned word, so its buttons are for that.
   private var showsPill = false
   var currentDocumentIdentifier: UUID? { keys.currentDocumentIdentifier }
@@ -156,7 +157,10 @@ final class KeyboardViewController: UIInputViewController {
     makeRoom()
   }
 
-  func makeRoom() { keys.handleMemoryWarning() }
+  func makeRoom() {
+    keys.handleMemoryWarning()
+    continuationChecker.clearCache()
+  }
 
   /// The field as the keys read it, for watching it.
   var fieldReading: FieldReading {
@@ -259,12 +263,28 @@ final class KeyboardViewController: UIInputViewController {
             after: field.after, takesLetters: takesLetters),
           locale: locale ?? dictation.session?.locale ?? .current)
       }
+      let spellings = CustomDictionaryStore.words(in: appGroup).map(\.word)
+      let rawLanguage = locale?.language.languageCode?.identifier ?? locale?.identifier
+      let oracle: ContinuationCasing.OrdinaryWordOracle?
+      if !snippets.atStart,
+        let baseCode = ContinuationCasing.normalizeLanguage(rawLanguage),
+        baseCode != "en",
+        let queryWord = ContinuationCasing.ordinaryWordQuery(for: written, language: baseCode)
+      {
+        let isOrdinary = continuationChecker.isOrdinaryLowercaseWord(queryWord, language: baseCode)
+        oracle = { queriedWord, queriedLanguage in
+          queriedWord == queryWord && queriedLanguage == baseCode && isOrdinary
+        }
+      } else {
+        oracle = nil
+      }
       written = CursorJoint.text(
         written, before: before, after: field.after,
         // The dictionary's words keep their capitals.
-        spellings: CustomDictionaryStore.words(in: appGroup).map(\.word),
-        language: locale?.language.languageCode?.identifier,
-        keepStart: snippets.atStart, keepEnd: snippets.atEnd)
+        spellings: spellings,
+        language: rawLanguage,
+        keepStart: snippets.atStart, keepEnd: snippets.atEnd,
+        isOrdinaryLowercaseWord: oracle)
     }
     return written
   }

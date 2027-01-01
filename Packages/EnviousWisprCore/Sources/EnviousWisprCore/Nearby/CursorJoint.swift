@@ -4,13 +4,11 @@ import Foundation
 /// that would stand in the middle of a sentence, a word said twice at the joint, two full stops
 /// touching. Spacing is `InsertionSpacing`'s and names are `NearbyWriting`'s.
 ///
-/// The rules and their order are the Mac's (`CursorInsertionRepair.swift`); the Android app's word
-/// list and model stand in for Apple's spell checker and name detector. Every doubt leaves the
-/// words as dictated.
+/// The rules and their order are the Mac's (`CursorInsertionRepair.swift`); English uses the
+/// bundled word list and context model, while the other supported languages use `ContinuationCasing`
+/// with a caller-supplied `@Sendable` dictionary oracle. Every doubt leaves the words as dictated.
 public enum CursorJoint {
-  /// From which keep-probability on the capital stays. Much stricter than Android's, which also
-  /// has a list that says which words are names as well; chosen on made-up sentences.
-  static let keepCapitalFrom = 0.02
+  static let keepCapitalFrom = ContinuationCasing.keepCapitalFrom
 
   private static let marksThatGoOn: Set<Character> = [",", ";", ":", "-", "\u{2013}", "\u{2014}"]
   private static let dashes: Set<Character> = ["-", "\u{2013}", "\u{2014}"]
@@ -20,21 +18,24 @@ public enum CursorJoint {
 
   /// `before` is nil where iOS did not report it, and then nothing changes. `spellings` are the
   /// words written the person's way, which keep their capital. `language` is the one dictated,
-  /// as "en"; capitals are only decided for English. `keepStart` and `keepEnd` protect the edges
-  /// of a saved snippet from lowercasing, first-word deduplication, and touching-full-stop removal.
+  /// as "en" or "es-MX". `keepStart` and `keepEnd` protect the edges of a saved snippet from
+  /// lowercasing, first-word deduplication, and touching-full-stop removal.
   public static func text(
     _ words: String, before: String?, after: String, spellings: [String], language: String?,
-    keepStart: Bool = false, keepEnd: Bool = false
+    keepStart: Bool = false, keepEnd: Bool = false,
+    isOrdinaryLowercaseWord: ContinuationCasing.OrdinaryWordOracle? = nil
   ) -> String {
     guard let before, let anchor = anchor(of: before), !isInsideWord(before, after) else {
       return words
     }
     var words = words
     if !keepStart {
-      if language == "en", continues(before, anchor: anchor),
-        mayLower(words, before: before, spellings: spellings), let first = words.first
+      if continues(before, anchor: anchor),
+        let lowered = ContinuationCasing.loweredContinuation(
+          words, before: before, spellings: spellings, language: language,
+          ordinaryWordOracle: isOrdinaryLowercaseWord)
       {
-        words = first.lowercased() + words.dropFirst()
+        words = lowered
       }
       if let left = completeLastWord(of: before), let shorter = dropping(left, from: words) {
         words = shorter
@@ -74,39 +75,6 @@ public enum CursorJoint {
       return beyond.isLetter || beyond.isNumber
     }
     return joins(before.last, before.dropLast().last) && joins(after.first, after.dropFirst().first)
-  }
-
-  // MARK: - The capital
-
-  private static func mayLower(_ words: String, before: String, spellings: [String]) -> Bool {
-    let first = words.prefix { !$0.isWhitespace }
-    let bare = first.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;:"))
-    // GitHub, USA, iPhone, V2.
-    guard bare.first?.isUppercase == true, !bare.dropFirst().contains(where: \.isUppercase),
-      !bare.contains(where: \.isNumber),
-      !spellings.contains(where: { starts(words, withWhole: $0) })
-    else { return false }
-    let word = bare.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
-    let parts = word.split { $0 == "'" || $0 == "-" }.map(String.init)
-    // "I", "I'm", days and months.
-    guard let head = parts.first, head != "i",
-      !TextCleanup.englishCalendarWords.contains(word),
-      !TextCleanup.englishCalendarWords.contains(head),
-      // A name, a foreign word: whatever is not an ordinary word in small letters.
-      let ordinary = OrdinaryEnglishWords.shared,
-      ordinary.contains(word)
-        || (parts.count > 1 && parts.allSatisfy { $0.count == 1 || ordinary.contains($0) }),
-      // A word that is also a name is told by the words around it.
-      let model = CapitalModel.shared
-    else { return false }
-    return model.keepProbability(left: before, words: words) < keepCapitalFrom
-  }
-
-  /// "The Who are" starts with "The Who"; "Storefront" does not start with "Store".
-  private static func starts(_ words: String, withWhole spelling: String) -> Bool {
-    guard !spelling.isEmpty, words.hasPrefix(spelling) else { return false }
-    let next = words.dropFirst(spelling.count).first
-    return next.map { !$0.isLetter && !$0.isNumber } ?? true
   }
 
   // MARK: - A word said twice

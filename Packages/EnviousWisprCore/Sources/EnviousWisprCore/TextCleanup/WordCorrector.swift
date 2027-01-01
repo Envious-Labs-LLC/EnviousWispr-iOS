@@ -1526,19 +1526,10 @@ package struct WordCorrector: Sendable {
         return token
       }
 
-      // `.alreadyCorrect` carries its own isPack, exactly like `.replace`,
-      // so it participates in the SAME four-slot priority order rather than
-      // short-circuiting unconditionally the instant either attempt hits
-      // it. A PACK's own self-alias (canonical "GitHub.com", alias
-      // "GitHub.com") being byte-for-byte correct on the unpeeled attempt
-      // does not get to outrank a higher-authority NON-PACK alias reachable
-      // only by peeling ("github" -> "Other") -- "non-pack always wins over
-      // pack" is exactly as absolute for "leave it alone" as it is for
-      // "replace it" (Codex cloud review, PR #2298, round 13). Only a
-      // NON-PACK `.alreadyCorrect` is the unconditional "stop here" signal:
-      // a deliberate user registration confirming the token is already
-      // correct outranks everything else in this retry by construction.
-      //
+      // Step 1 + 2: non-pack EXACT match to completion (unpeeled, then peeled)
+      // before any fuzzy pass runs. Pack exact matches run only after non-pack
+      // fuzzy matching misses, so a user's fuzzy match (for example personal
+      // "Clark" for "clarka") still beats a pack alias ("clarka" -> "Clarke").
       // Slot 1: unpeeled, non-pack.
       if case .alreadyCorrect(false) = unpeeledExact { return acceptAlreadyCorrect() }
       if case .replace(let canonical, false) = unpeeledExact {
@@ -1547,16 +1538,6 @@ package struct WordCorrector: Sendable {
       // Slot 2: peeled, non-pack.
       if case .alreadyCorrect(false) = peeledExact { return acceptAlreadyCorrect() }
       if case .replace(let canonical, false) = peeledExact {
-        return acceptExact(unpeeled: false, canonical: canonical)
-      }
-      // Slot 3: unpeeled, pack.
-      if case .alreadyCorrect = unpeeledExact { return acceptAlreadyCorrect() }
-      if case .replace(let canonical, _) = unpeeledExact {
-        return acceptExact(unpeeled: true, canonical: canonical)
-      }
-      // Slot 4: peeled, pack.
-      if case .alreadyCorrect = peeledExact { return acceptAlreadyCorrect() }
-      if case .replace(let canonical, _) = peeledExact {
         return acceptExact(unpeeled: false, canonical: canonical)
       }
 
@@ -1729,6 +1710,17 @@ package struct WordCorrector: Sendable {
         return token
       case .noCandidate:
         break
+      }
+
+      // Slot 3: unpeeled, pack exact (after non-pack fuzzy misses).
+      if case .alreadyCorrect = unpeeledExact { return acceptAlreadyCorrect() }
+      if case .replace(let canonical, _) = unpeeledExact {
+        return acceptExact(unpeeled: true, canonical: canonical)
+      }
+      // Slot 4: peeled, pack exact (after non-pack fuzzy misses).
+      if case .alreadyCorrect = peeledExact { return acceptAlreadyCorrect() }
+      if case .replace(let canonical, _) = peeledExact {
+        return acceptExact(unpeeled: false, canonical: canonical)
       }
 
       // Step 5 + 6: pack fuzzy, the same unpeeled-then-peeled shape (step 5

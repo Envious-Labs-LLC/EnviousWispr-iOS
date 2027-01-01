@@ -80,6 +80,12 @@ struct HelpView: View {
           "If it still cannot record, tap Dictate on that page. Your words are copied, ready to paste."
         )
       }
+      NavigationLink {
+        BluetoothGuideView()
+      } label: {
+        HelpRow(symbol: "headphones", title: "Using Bluetooth earbuds")
+      }
+      .accessibilityIdentifier("Using Bluetooth earbuds")
     } header: {
       Text("If something goes wrong").quiet()
     }

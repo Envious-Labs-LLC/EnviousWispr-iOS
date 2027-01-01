@@ -15,6 +15,8 @@ package enum EmailEnvelope {
     case german = "de"
     case french = "fr"
     case spanish = "es"
+    case italian = "it"
+    case portuguese = "pt"
 
     /// Accepts a bare code or a regional one ("en-GB").
     package init?(code: String?) {
@@ -551,6 +553,8 @@ extension EmailEnvelope {
       case .german: german
       case .french: french
       case .spanish: spanish
+      case .italian: italian
+      case .portuguese: portuguese
       }
     }
 
@@ -804,5 +808,134 @@ extension EmailEnvelope {
       deadlines: ["hasta mañana"],
       questions: ["puedes", "podemos", "podrías"],
       statements: ["quería", "necesito", "gracias por"])
+
+    private static let italian = Phrases(
+      greetings: plain([
+        "buongiorno", "buon giorno", "buon pomeriggio", "buonasera", "buona sera", "ciao", "salve",
+      ])
+        + formal(["gentile", "gentili", "egregio", "egregia", "spettabile"], anyAddressee: true)
+        + formal(["caro", "cara", "cari", "care"], anyAddressee: false),
+      groups: [
+        "a tutti e a tutte", "a tutte e a tutti", "a tutti e tutte", "a tutte e tutti",
+        "a tutti", "a tutte", "ragazzi", "ragazze", "colleghi", "colleghe", "squadra",
+        "tutti", "tutte",
+      ],
+      titles: [
+        "sig.ra", "sig.na", "signorina", "signora", "signor", "sig",
+        "dott.ssa", "dottoressa", "dottore", "dott",
+        "prof.ssa", "professoressa", "professore", "prof",
+        "avv", "ing", "arch", "geom",
+      ],
+      signOffs: signOffs(
+        .thanks,
+        [
+          "grazie mille in anticipo", "grazie in anticipo", "grazie di tutto", "grazie mille",
+          "molte grazie", "tante grazie", "grazie ancora", "grazie",
+        ])
+        + signOffs(
+          .regards,
+          [
+            "con i migliori saluti", "i migliori saluti", "cordiali saluti", "distinti saluti",
+            "cari saluti", "un caro saluto", "un cordiale saluto", "un saluto", "saluti",
+          ])
+        + signOffs(
+          .goodbye,
+          ["a presto", "a domani", "buona giornata", "buona serata", "arrivederci"]),
+      notNames: [
+        "io", "tu", "lui", "lei", "noi", "voi", "loro", "il", "lo", "la", "i", "gli", "le",
+        "un", "uno", "una", "questo", "questa", "questi", "queste", "quello", "quella",
+        "è", "sono", "siamo", "puoi", "può", "potete", "potrei", "potresti", "potrebbe",
+        "potremmo", "potreste", "posso", "possiamo", "che", "cosa", "quando", "dove", "come",
+        "perché", "chi", "se", "in", "per", "con", "su", "da", "di", "a", "e", "ma", "o",
+        "grazie", "prego", "sì", "si", "no", "non", "qui", "lì", "oggi", "domani", "ieri",
+        "saluti", "arrivederci", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì",
+        "sabato", "domenica",
+      ],
+      and: "e", joins: ["e", "ma", "quindi", "allora"],
+      refusals: [
+        "no", "sì", "si", "detto", "dice", "dicono", "e", "o", "ma", "grazie",
+        "un", "il", "la", "i", "gli", "le", "solo", "miei", "nostri",
+      ],
+      deadlines: ["a presto", "a domani"],
+      sends: ["mando", "mandi", "invio", "invii", "porgo", "porga"],
+      questions: [
+        "puoi", "potete", "potresti", "potreste", "possiamo", "posso", "potremmo",
+        "hai", "avete", "sai", "sapete",
+      ],
+      statements: [
+        "io", "ti", "vi", "mi", "ho", "abbiamo", "noi", "vorrei", "volevo", "devo", "dobbiamo",
+        "grazie per", "scusa", "per favore", "per cortesia", "ecco",
+      ],
+      otherQuestions: [
+        "come stai", "come va", "che ne pensi", "quando", "dove", "come", "quanto",
+        "quanti", "quante", "quale", "quali", "cosa", "che cosa", "perché", "chi",
+        "è possibile", "si può", "c'è", "ci sono",
+      ],
+      openGroups: ["a tutti", "a tutte", "ragazzi", "ragazze", "colleghi", "squadra"])
+
+    private static let portuguese = Phrases(
+      greetings: plain(["bom dia", "boa tarde", "boa noite", "olá", "ola", "oi"])
+        + formal(["prezado", "prezada", "prezados", "prezadas"], anyAddressee: true)
+        + formal(["caro", "cara", "caros", "caras"], anyAddressee: false),
+      groups: [
+        "a todos e a todas", "a todas e a todos", "a todos e todas", "a todas e todos",
+        "a todos", "a todas", "pessoal", "equipa", "equipe", "galera", "malta",
+        "todos", "todas",
+      ],
+      titles: [
+        "sr.ª", "sr.a", "sra", "srta", "senhora", "senhorita", "senhor", "sr",
+        "dr.ª", "dr.a", "dra", "doutora", "doutor", "dr",
+        "prof.ª", "profa", "professora", "professor", "prof",
+        "eng",
+      ],
+      signOffs: signOffs(
+        .thanks,
+        [
+          "muito obrigado desde já", "muito obrigada desde já",
+          "obrigado desde já", "obrigada desde já",
+          "muito obrigado", "muito obrigada",
+          "obrigado", "obrigada",
+        ])
+        + signOffs(
+          .regards,
+          [
+            "com os melhores cumprimentos", "os melhores cumprimentos", "melhores cumprimentos",
+            "atenciosamente", "cordialmente", "cumprimentos",
+            "um grande abraço", "um abraço", "abraços", "abraço",
+          ])
+        + signOffs(
+          .goodbye,
+          ["até breve", "até logo", "até amanhã"]),
+      notNames: [
+        "eu", "tu", "ele", "ela", "nós", "você", "vocês", "eles", "elas", "o", "a", "os", "as",
+        "um", "uma", "uns", "umas", "este", "esta", "isto", "esse", "essa", "isso", "é", "são",
+        "está", "podes", "pode", "podem", "poderia", "poderíamos", "posso", "podemos", "que",
+        "quando", "onde", "como", "porque", "quem", "se", "em", "no", "na",
+        "para", "por", "com", "de", "e", "mas", "ou", "obrigado", "obrigada", "sim", "não",
+        "nao", "aqui", "ali", "hoje", "amanhã", "ontem", "cumprimentos", "segunda", "terça",
+        "quarta", "quinta", "sexta", "sábado", "domingo",
+      ],
+      and: "e", joins: ["e", "mas", "então", "entao", "portanto"],
+      refusals: [
+        "não", "nao", "sim", "disse", "diz", "dito", "e", "ou", "mas", "obrigado", "obrigada",
+        "um", "uma", "os", "as", "meus", "minhas", "nossos", "nossas", "só", "apenas",
+        "mande", "envie", "dê", "de",
+      ],
+      deadlines: ["até breve", "até logo", "até amanhã"],
+      sends: ["envio", "envie", "mando", "mande", "transmita", "apresento"],
+      questions: [
+        "podes", "podem", "poderia", "poderiam", "podemos", "posso", "poderíamos",
+        "você pode", "você poderia", "vocês podem", "tens", "têm", "sabes", "sabem",
+      ],
+      statements: [
+        "eu", "tenho", "temos", "nós", "envio", "mando", "gostaria", "queria",
+        "preciso", "precisamos", "obrigado por", "obrigada por", "desculpa", "desculpe",
+        "por favor", "segue", "seguem",
+      ],
+      otherQuestions: [
+        "tudo bem", "como está", "como estás", "quando", "onde", "como", "quanto",
+        "quantos", "quantas", "qual", "quais", "por que", "quem", "é possível",
+      ],
+      openGroups: ["a todos", "a todas", "pessoal", "equipa", "equipe"])
   }
 }

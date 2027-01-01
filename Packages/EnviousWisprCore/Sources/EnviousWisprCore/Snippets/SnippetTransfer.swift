@@ -410,9 +410,36 @@ public enum SnippetTransfer {
       // '{' followed by '"' or '}' is a JSON object (even if truncated); '{date} => ...' is not.
       return second == 0x22 || second == 0x7D
     }
+    if firstLineContainsPlainSeparator(in: data, from: index),
+      !SnippetTransferDocument.isJSON(data)
+    {
+      return false
+    }
     // '[' followed by '{', '[', '"', ']', '-', or digit is a JSON array; '[tag] => ...' is not.
     return second == 0x7B || second == 0x5B || second == 0x22 || second == 0x5D
       || second == 0x2D || (second >= 0x30 && second <= 0x39)
+  }
+
+  private static func firstLineContainsPlainSeparator(in data: Data, from start: Data.Index) -> Bool
+  {
+    var cursor = start
+    while cursor < data.endIndex {
+      let byte = data[cursor]
+      if byte == 0x0A || byte == 0x0D {
+        return false
+      }
+      if byte == 0x09 {
+        return true
+      }
+      if byte == 0x3D {
+        let next = data.index(after: cursor)
+        if next < data.endIndex && data[next] == 0x3E {
+          return true
+        }
+      }
+      cursor = data.index(after: cursor)
+    }
+    return false
   }
 
   private static func looksLikeJSONText(_ trimmed: String) -> Bool {
@@ -423,8 +450,14 @@ public enum SnippetTransfer {
     if first == "{" {
       return second == "\"" || second == "}"
     }
+    let firstLine = trimmed.prefix(while: { !$0.isNewline })
+    if firstLine.contains("=>") || firstLine.contains("\t"),
+      !SnippetTransferDocument.isJSON(Data(trimmed.utf8))
+    {
+      return false
+    }
     return second == "{" || second == "[" || second == "\"" || second == "]" || second == "-"
-      || second.isASCII && second.isNumber
+      || (second.isASCII && second.isNumber)
   }
 
   private static func shouldParseAsCSV(trimmedLines: [String]) -> Bool {

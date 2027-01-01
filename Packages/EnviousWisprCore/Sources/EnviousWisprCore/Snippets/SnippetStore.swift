@@ -124,14 +124,15 @@ public final class SnippetStore: Sendable {
 
   // MARK: - Lock-free Reads (Keyboard Extension Safe)
 
-  public func readState() -> SnippetStoreReadState {
+  public func readState(maxBytes: Int? = nil) -> SnippetStoreReadState {
     guard FileManager.default.fileExists(atPath: fileURL.path) else {
       return .missing
     }
 
-    if let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+    if let maxBytes,
+      let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
       let fileSize = attributes[.size] as? Int,
-      fileSize > Self.maxFileBytes
+      fileSize > maxBytes
     {
       return .unreadable
     }
@@ -169,8 +170,8 @@ public final class SnippetStore: Sendable {
     return .loaded(SnippetVocabulary(snippets: file.snippets, keyword: keyword))
   }
 
-  public func readVocabulary() throws -> SnippetVocabulary {
-    switch readState() {
+  public func readVocabulary(maxBytes: Int? = nil) throws -> SnippetVocabulary {
+    switch readState(maxBytes: maxBytes) {
     case .missing:
       return .empty
     case .loaded(let vocabulary):
@@ -186,7 +187,11 @@ public final class SnippetStore: Sendable {
     guard let store = SnippetStore(appGroup: appGroup) else {
       return .empty
     }
-    return (try? store.readVocabulary()) ?? .empty
+    return vocabulary(using: store)
+  }
+
+  package static func vocabulary(using store: SnippetStore) -> SnippetVocabulary {
+    (try? store.readVocabulary(maxBytes: maxFileBytes)) ?? .empty
   }
 
   // MARK: - Locked App Mutations
@@ -297,7 +302,10 @@ public final class SnippetStore: Sendable {
         }
         var snippets = vocabulary.snippets
         snippets.remove(at: index)
-        try saveFile(StoredSnippetsFile(keyword: vocabulary.keyword, snippets: snippets))
+        try saveFile(
+          StoredSnippetsFile(keyword: vocabulary.keyword, snippets: snippets),
+          enforcingLimits: false
+        )
         return true
       }
     }
@@ -483,15 +491,19 @@ public final class SnippetStore: Sendable {
     }
   }
 
-  private func saveFile(_ file: StoredSnippetsFile) throws {
-    guard file.snippets.count <= Self.maxSnippets else {
-      throw SnippetStoreError.libraryLimitReached
+  private func saveFile(_ file: StoredSnippetsFile, enforcingLimits: Bool = true) throws {
+    if enforcingLimits {
+      guard file.snippets.count <= Self.maxSnippets else {
+        throw SnippetStoreError.libraryLimitReached
+      }
     }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     let data = try encoder.encode(file)
-    guard data.count <= Self.maxFileBytes else {
-      throw SnippetStoreError.libraryLimitReached
+    if enforcingLimits {
+      guard data.count <= Self.maxFileBytes else {
+        throw SnippetStoreError.libraryLimitReached
+      }
     }
     try DurableFileIO.writeAtomically(
       data: data,

@@ -861,6 +861,8 @@ private struct PasteSnippetsView: View {
       )
       return
     }
+    // Clear any stale preview immediately so Import disables while the debounced parse runs.
+    cachedEvaluation = nil
     parseTask = Task {
       try? await Task.sleep(for: .milliseconds(120))
       guard !Task.isCancelled else { return }

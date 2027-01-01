@@ -78,6 +78,24 @@ struct SnippetTransferTests {
       _ = try SnippetTransfer.parse(data: truncatedAutoJSON)
     }
 
+    let numericArrayJSON = Data("[1, 2, 3]".utf8)
+    #expect(throws: SnippetTransferError.notAnEnviousWisprSnippetsFile) {
+      _ = try SnippetTransfer.parse(data: numericArrayJSON)
+    }
+
+    let bracketLedPlainData = Data("[2027] report => The report is ready.".utf8)
+    let bracketParsed = try SnippetTransfer.parse(data: bracketLedPlainData, format: .auto)
+    #expect(
+      bracketParsed.entries == [
+        SnippetTransferEntry(trigger: "[2027] report", expansion: "The report is ready.")
+      ]
+    )
+    let bracketTextParsed = try SnippetTransfer.parse(
+      text: "[2027] report => The report is ready.",
+      format: .auto
+    )
+    #expect(bracketTextParsed == bracketParsed)
+
     let zeroVersion = Data(#"{"version": 0, "keyword": "backslash", "snippets": []}"#.utf8)
     #expect(throws: SnippetTransferError.malformed) {
       _ = try SnippetTransfer.parse(data: zeroVersion)
@@ -254,6 +272,29 @@ struct SnippetTransferTests {
       #expect(throws: SnippetStoreError.libraryLimitReached) {
         _ = try store.add(trigger: "big 4", expansion: hugeExpansion)
       }
+    }
+
+    // Legacy oversized files (> 8 MiB) remain readable, exportable, and trimmable in the app,
+    // while the Keyboard Extension vocabulary reader fails closed without loading them.
+    try withTemporaryStoreDirectory { rootURL in
+      let store = SnippetStore(rootURL: rootURL)
+      let hugeExpansion = String(repeating: "y", count: 1_800_000)
+      let legacySnippets = (0..<5).map { idx in
+        Snippet(trigger: "legacy \(idx)", expansion: hugeExpansion)
+      }
+      let legacyData = try SnippetTransfer.exportJSON(snippets: legacySnippets, keyword: "macro")
+      #expect(legacyData.count > SnippetStore.maxFileBytes)
+      try legacyData.write(to: store.fileURL)
+
+      let appVocab = try store.readVocabulary()
+      #expect(appVocab.snippets.count == 5)
+      #expect(SnippetStore.vocabulary(using: store) == .empty)
+      #expect(store.readState(maxBytes: SnippetStore.maxFileBytes) == .unreadable)
+
+      // Deleting in the app shrinks the legacy library cleanly back under the cap.
+      #expect(try store.remove(id: legacySnippets[0].id))
+      #expect(try store.readVocabulary().snippets.count == 4)
+      #expect(SnippetStore.vocabulary(using: store).snippets.count == 4)
     }
   }
 

@@ -28,10 +28,12 @@ struct NextStep: View {
   }
 
   private var activeBannerStatus: PolishSetup.SetupStatus? {
-    guard hasNoKey != nil, !isShowingEG1Card, let polishStatus,
+    guard !isShowingEG1Card, let polishStatus,
       let episodeKey = polishStatus.episodeKey,
       episodeKey != dismissedEpisode
     else { return nil }
+    if polishStatus.unreadable != nil { return polishStatus }
+    guard hasNoKey != nil else { return nil }
     return polishStatus
   }
 
@@ -79,10 +81,11 @@ struct NextStep: View {
   private func refreshChecks() async {
     let suite = UserDefaults(suiteName: appGroup)
     dismissedEpisode = PolishSetup.dismissedEpisode(in: suite)
-    let noKey = await EG1SetupCard.noKeyIsSaved()
+    let keys = PolishKeys(appGroup: appGroup)
+    let noKey = await PolishSetup.cloudKeyAbsence(keys: keys)
     let status = await PolishSetup.currentStatus(
       settings: PolishSettings(appGroup: appGroup),
-      keys: PolishKeys(appGroup: appGroup),
+      keys: keys,
       defaults: suite)
     hasNoKey = noKey
     polishStatus = status

@@ -230,7 +230,10 @@ struct PolishView: View {
     EG1SetupCard.dismiss()
     setup.clearIncompleteProvider()
     setup.close()
-    Task { await eg1.choose() }
+    Task {
+      await eg1.choose()
+      NotificationCenter.default.post(name: PolishSetup.didChangeNotification, object: nil)
+    }
   }
 
   /// What AI polish does now, under the choice it is about.

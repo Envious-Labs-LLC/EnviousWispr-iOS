@@ -157,14 +157,16 @@ extension PolishKeys: PolishKeyKeeping {}
   public var isOn: Bool { keyPresence == .present && model != nil && isAllowed }
 
   public var incompleteReason: IncompleteReason? {
-    guard settings?.onDevice != .on, settings?.chosenModel == nil else { return nil }
+    guard settings?.onDevice == nil else { return nil }
     if let provider {
+      guard settings?.chosenModel == nil || settings?.provider == provider else { return nil }
       guard let keyPresence else { return nil }
       return Self.evaluate(
         provider: provider, presence: keyPresence, hasSavedProvider: settings?.provider == provider,
         model: model, isAllowed: isAllowed
       ).incomplete
     }
+    guard settings?.chosenModel == nil else { return nil }
     if let candidate = storedLastEditedProvider, let presence = lastEditedKeyPresence {
       return Self.evaluate(
         provider: candidate, presence: presence, hasSavedProvider: false,
@@ -195,8 +197,7 @@ extension PolishKeys: PolishKeyKeeping {}
   public static func currentStatus(
     settings: PolishSettings?, keys: any PolishKeyKeeping, defaults: UserDefaults? = nil
   ) async -> SetupStatus {
-    guard let settings else { return SetupStatus(incomplete: nil, unreadable: nil) }
-    guard settings.onDevice != .on, settings.chosenModel == nil else {
+    guard let settings, settings.onDevice == nil else {
       return SetupStatus(incomplete: nil, unreadable: nil)
     }
     if let active = settings.provider {
@@ -205,13 +206,27 @@ extension PolishKeys: PolishKeyKeeping {}
         provider: active, presence: presence, hasSavedProvider: true,
         model: settings.model(for: active), isAllowed: settings.isAllowed(active))
     }
-    if let candidate = lastEditedProvider(in: defaults) {
-      let presence = await keys.presence(for: candidate)
-      return evaluate(
-        provider: candidate, presence: presence, hasSavedProvider: false,
-        model: settings.model(for: candidate), isAllowed: settings.isAllowed(candidate))
+    guard settings.chosenModel == nil, let candidate = lastEditedProvider(in: defaults) else {
+      return SetupStatus(incomplete: nil, unreadable: nil)
     }
-    return SetupStatus(incomplete: nil, unreadable: nil)
+    let presence = await keys.presence(for: candidate)
+    return evaluate(
+      provider: candidate, presence: presence, hasSavedProvider: false,
+      model: settings.model(for: candidate), isAllowed: settings.isAllowed(candidate))
+  }
+
+  /// Three-valued Keychain absence check across all cloud providers: `nil` if any item is
+  /// unreadable, `false` if any key is present, `true` only when every provider is absent.
+  public static func cloudKeyAbsence(keys: any PolishKeyKeeping) async -> Bool? {
+    var hasUnreadable = false
+    for company in CloudPolishProvider.allCases {
+      switch await keys.presence(for: company) {
+      case .present: return false
+      case .unreadable: hasUnreadable = true
+      case .absent: break
+      }
+    }
+    return hasUnreadable ? nil : true
   }
 
   private static func evaluate(
@@ -361,49 +376,49 @@ extension PolishKeys: PolishKeyKeeping {}
   public func saveKey() async {
     guard let provider, hasUnsavedTypedKey else { return }
     let key = typedKey
-    await changeKey(of: provider, to: .present, orSay: couldNot.save) {
+    let didChange = await changeKey(of: provider, to: .present, orSay: couldNot.save) {
       try await keys.save(key, for: provider)
     }
-    if keyProblem == nil {
-      storedDismissedEpisode = nil
-      if !isOn, settings?.onDevice != .on {
-        storedLastEditedProvider = provider
-        lastEditedKeyPresence = .present
-      }
-      notifyDidChange()
+    guard didChange else { return }
+    storedDismissedEpisode = nil
+    if !isOn, settings?.onDevice == nil {
+      storedLastEditedProvider = provider
+      lastEditedKeyPresence = .present
     }
+    notifyDidChange()
   }
 
   /// Polish without a key would only fail, so its model goes as well.
   public func removeKey() async {
     guard let provider else { return }
-    await changeKey(of: provider, to: .absent, orSay: couldNot.remove) {
+    let didChange = await changeKey(of: provider, to: .absent, orSay: couldNot.remove) {
       try await keys.remove(for: provider)
       settings?.choose(nil, for: provider)
     }
-    if keyProblem == nil {
-      storedDismissedEpisode = nil
-      if settings?.provider == nil, storedLastEditedProvider == provider {
-        storedLastEditedProvider = nil
-        lastEditedKeyPresence = nil
-      }
-      notifyDidChange()
+    guard didChange else { return }
+    storedDismissedEpisode = nil
+    if settings?.provider == nil, storedLastEditedProvider == provider {
+      storedLastEditedProvider = nil
+      lastEditedKeyPresence = nil
     }
+    notifyDidChange()
   }
 
   /// Another company may be chosen before the Keychain answers. The answer is not about that one.
   private func changeKey(
     of changed: CloudPolishProvider, to newPresence: KeyPresence, orSay problem: String,
     _ change: () async throws -> Void
-  ) async {
-    guard !isChangingKey else { return }
+  ) async -> Bool {
+    guard !isChangingKey else { return false }
     isChangingKey = true
     defer { isChangingKey = false }
     do {
       try await change()
       if changed == provider { show(keyPresence: newPresence) }
+      return true
     } catch {
       if changed == provider { keyProblem = problem }
+      return false
     }
   }
 
@@ -421,7 +436,7 @@ extension PolishKeys: PolishKeyKeeping {}
   private func refresh() {
     show(keyPresence: nil)
     guard let provider else {
-      if let candidate = storedLastEditedProvider, settings?.onDevice != .on,
+      if let candidate = storedLastEditedProvider, settings?.onDevice == nil,
         settings?.chosenModel == nil
       {
         Task {
@@ -437,7 +452,7 @@ extension PolishKeys: PolishKeyKeeping {}
       let presence = await keys.presence(for: provider)
       if provider == self.provider, keyPresence == nil {
         keyPresence = presence
-        if presence == .present, !isOn, settings?.onDevice != .on {
+        if presence == .present, !isOn, settings?.onDevice == nil {
           storedLastEditedProvider = provider
           lastEditedKeyPresence = presence
         }

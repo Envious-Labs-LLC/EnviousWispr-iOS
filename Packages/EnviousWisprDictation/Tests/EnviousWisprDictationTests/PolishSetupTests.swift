@@ -284,6 +284,93 @@ private final class FakeKeys: PolishKeyKeeping {
     await setup.removeKey()
     #expect(PolishSetup.dismissedEpisode(in: page.defaults) == nil)
   }
+
+  @Test func restoredChosenModelWithMissingOrUnreadableKeyReportsRecovery() async throws {
+    let absentPage = try Page.usingClaude()
+    absentPage.keys.setPresence(.absent, for: .claude)
+    #expect(absentPage.settings.chosenModel != nil)
+    let absentSetup = absentPage.setup()
+    #expect(await eventually { absentSetup.keyPresence == .absent })
+    #expect(absentSetup.incompleteReason == .missingKey(.claude))
+    let absentStatus = await PolishSetup.currentStatus(
+      settings: absentPage.settings, keys: absentPage.keys, defaults: absentPage.defaults)
+    #expect(absentStatus.incomplete == .missingKey(.claude))
+    #expect(absentStatus.unreadable == nil)
+
+    let unreadablePage = try Page.usingClaude()
+    unreadablePage.keys.setPresence(.unreadable(.interactionNotAllowed), for: .claude)
+    #expect(unreadablePage.settings.chosenModel != nil)
+    let unreadableSetup = unreadablePage.setup()
+    #expect(
+      await eventually { unreadableSetup.keyPresence == .unreadable(.interactionNotAllowed) })
+    #expect(unreadableSetup.incompleteReason == nil)
+    #expect(unreadableSetup.keychainError == .interactionNotAllowed)
+    let unreadableStatus = await PolishSetup.currentStatus(
+      settings: unreadablePage.settings, keys: unreadablePage.keys,
+      defaults: unreadablePage.defaults)
+    #expect(unreadableStatus.incomplete == nil)
+    #expect(unreadableStatus.unreadable == .unreadable(.claude, .interactionNotAllowed))
+  }
+
+  @Test func onDeviceWaitingSuppressesCloudIncompleteBannerAndLastEditedState() async throws {
+    let page = try Page()
+    let setup = page.setup()
+    setup.pick(.openAI)
+    #expect(await eventually { setup.keyPresence == .absent })
+    setup.typedKey = "sk-openai"
+    await setup.saveKey()
+    #expect(setup.incompleteReason == .missingModel(.openAI))
+
+    page.settings.save(provider: nil, onDevice: .waiting)
+    setup.reload()
+    #expect(setup.incompleteReason == nil)
+    let status = await PolishSetup.currentStatus(
+      settings: page.settings, keys: page.keys, defaults: page.defaults)
+    #expect(status == PolishSetup.SetupStatus(incomplete: nil, unreadable: nil))
+
+    // Even saving a key while EG-1 is downloading does not record a stale incomplete cloud state.
+    setup.pick(.claude)
+    #expect(await eventually { setup.keyPresence == .absent })
+    setup.typedKey = "sk-claude"
+    await setup.saveKey()
+    #expect(PolishSetup.lastEditedProvider(in: page.defaults) == nil)
+    #expect(setup.incompleteReason == nil)
+  }
+
+  @Test func unreadableWithNoSavedProviderPreservesThreeValuedAbsenceAndUnreadableBanner()
+    async throws
+  {
+    let keys = FakeKeys()
+    keys.setPresence(.unreadable(.interactionNotAllowed), for: .openAI)
+    #expect(await PolishSetup.cloudKeyAbsence(keys: keys) == nil)
+
+    keys.setPresence(.present, for: .claude)
+    #expect(await PolishSetup.cloudKeyAbsence(keys: keys) == false)
+
+    let allAbsent = FakeKeys()
+    #expect(await PolishSetup.cloudKeyAbsence(keys: allAbsent) == true)
+
+    let page = try Page(keys: keys)
+    PolishSetup.setLastEditedProvider(.openAI, in: page.defaults)
+    let status = await PolishSetup.currentStatus(
+      settings: page.settings, keys: keys, defaults: page.defaults)
+    #expect(status.incomplete == nil)
+    #expect(status.unreadable == .unreadable(.openAI, .interactionNotAllowed))
+  }
+
+  @Test func failedKeychainChangeDoesNotMutateLastEditedOrDismissedState() async throws {
+    let page = try Page()
+    page.keys.refuse()
+    PolishSetup.dismissEpisode("missingModel:claude", in: page.defaults)
+    let setup = page.setup()
+    setup.pick(.claude)
+    #expect(await eventually { setup.keyPresence == .absent })
+    setup.typedKey = "sk-fail"
+    await setup.saveKey()
+    #expect(setup.keyProblem == "not saved")
+    #expect(PolishSetup.lastEditedProvider(in: page.defaults) == nil)
+    #expect(PolishSetup.dismissedEpisode(in: page.defaults) == "missingModel:claude")
+  }
 }
 
 /// A yes to sending words goes with the key it was given for.

@@ -4,23 +4,10 @@ import SwiftUI
 
 extension PastDictations {
   /// One for the app, so Home and each dictation's page show the same.
-  static let app: PastDictations = {
-    let history: DictationHistory? = {
-      guard
-        let container = FileManager.default.containerURL(
-          forSecurityApplicationGroupIdentifier: appGroup)
-      else { return nil }
-      let retentionStore = AudioRetentionSettingsStore(rootURL: container)
-      let store = DictationStore(
-        rootURL: container.appendingPathComponent("Dictations", isDirectory: true),
-        retentionIntervalProvider: { retentionStore.retentionInterval })
-      return DictationHistory(store: store)
-    }()
-    return PastDictations(
-      history: history, speech: DictationSetup.speech,
-      cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher,
-      onDevice: OnDevicePolish.choice)
-  }()
+  static let app = PastDictations(
+    history: DictationHistory(appGroup: appGroup), speech: DictationSetup.speech,
+    cleanup: DictationSetup.cleanup, polisher: DictationSetup.polisher,
+    onDevice: OnDevicePolish.choice)
 }
 
 /// One dictation, and what can still be done with it.
@@ -42,6 +29,7 @@ struct PastDictationView: View {
   @State private var retention =
     AudioRetentionSettingsStore(appGroup: appGroup)?.read().retention ?? .sevenDays
   @State private var retentionProblem: String?
+  @State private var retentionTask: Task<Void, Never>?
   @State private var note: String? {
     didSet { if let note { UIAccessibility.announce(note) } }
   }
@@ -99,7 +87,10 @@ struct PastDictationView: View {
     .onChange(of: AppDictation.shared.session.phase) { _, phase in
       if phase != .idle { player.stop() }
     }
-    .onDisappear { player.stop() }
+    .onDisappear {
+      retentionTask?.cancel()
+      player.stop()
+    }
   }
 
   private func refreshPolishChoices() async {
@@ -250,8 +241,7 @@ struct PastDictationView: View {
           Text(note).quiet()
         } else if let playbackError = player.errorMessage {
           Text(playbackError).foregroundStyle(Color(Palette.problem))
-        } else if item.audioExpiresAt != nil {
-          let end = item.record.updatedAt.addingTimeInterval(retention.interval)
+        } else if let end = item.audioExpiresAt {
           Text("It is kept until \(end, format: .dateTime.day().month(.wide)).").quiet()
         }
       }
@@ -262,7 +252,7 @@ struct PastDictationView: View {
           .accessibilityLabel("Playback progress")
       }
     }
-    if item.hasSavedAudio && item.canRetryTranscription {
+    if item.canRetryTranscription {
       ButtonPair {
         listenButton(for: item)
       } main: {
@@ -270,8 +260,6 @@ struct PastDictationView: View {
       }
     } else if item.hasSavedAudio {
       listenButton(for: item)
-    } else if item.canRetryTranscription {
-      tryAgainButton(for: item)
     }
     progress
     Card(spacing: 4) {
@@ -356,9 +344,12 @@ struct PastDictationView: View {
       try store.write(AudioRetentionSettings(retention: next))
       retention = next
       retentionProblem = nil
-      Task {
-        await Self.purgeExpired(with: next.interval)
+      retentionTask?.cancel()
+      retentionTask = Task {
+        // `past.refresh()` purges expired recordings and reloads `item.audioExpiresAt`
+        // dynamically via `DictationStore(appGroup:)`.
         await past.refresh()
+        guard !Task.isCancelled else { return }
         if past.all?.contains(where: { $0.id == id }) == false {
           player.stop()
           dismiss()
@@ -367,17 +358,6 @@ struct PastDictationView: View {
     } catch {
       retentionProblem = String(localized: "Could not save. Try again.")
     }
-  }
-
-  @concurrent private static func purgeExpired(with interval: TimeInterval) async {
-    guard
-      let container = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: appGroup)
-    else { return }
-    let store = DictationStore(
-      rootURL: container.appendingPathComponent("Dictations", isDirectory: true),
-      retentionInterval: interval)
-    _ = try? store.purgeExpired()
   }
 
   private func again(

@@ -176,4 +176,59 @@ struct AudioRetentionSettingsTests {
       #expect(try store.record(id: recordB.recordID) == nil)
     }
   }
+
+  @Test(
+    "abandoned recording and captured records expire under retentionInterval and expose audioExpiresAt"
+  )
+  func abandonedRecordingAndCapturedExpireUnderRetention() throws {
+    try withFolder { folder in
+      let settingsStore = AudioRetentionSettingsStore(rootURL: folder)
+      try settingsStore.write(AudioRetentionSettings(retention: .oneDay))
+      let storeRoot = folder.appendingPathComponent("Dictations", isDirectory: true)
+      let clock = TestClock()
+      let store = DictationStore(
+        rootURL: storeRoot,
+        staleAfter: 10,
+        retentionIntervalProvider: { settingsStore.retentionInterval },
+        now: { clock.now }
+      )
+      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-abandoned")
+
+      // Abandoned .recording at t=0
+      let abandonedRecording = try store.begin(owner: owner, language: "en-US")
+      try store.appendAudio(Data([0x01, 0x02, 0x03, 0x04]), claim: abandonedRecording)
+      let recordingUpdatedAt = clock.now
+
+      // Abandoned .captured at t=0
+      let abandonedCaptured = try store.begin(owner: owner, language: "en-US")
+      try store.appendAudio(Data([0x05, 0x06, 0x07, 0x08]), claim: abandonedCaptured)
+      try store.finishCapture(claim: abandonedCaptured)
+      let capturedUpdatedAt = clock.now
+
+      // Advance past staleAfter (10s) but before 1 day retention.
+      clock.advance(by: 60)
+      let itemsBeforeExpiry = try history.items(now: clock.now)
+      let recItem = try #require(itemsBeforeExpiry.first { $0.id == abandonedRecording.recordID })
+      let capItem = try #require(itemsBeforeExpiry.first { $0.id == abandonedCaptured.recordID })
+      #expect(recItem.status == .interrupted)
+      #expect(recItem.audioExpiresAt == recordingUpdatedAt.addingTimeInterval(86_400))
+      #expect(capItem.status == .interrupted)
+      #expect(capItem.audioExpiresAt == capturedUpdatedAt.addingTimeInterval(86_400))
+      #expect(try store.purgeExpired() == 0)
+
+      // Advance to t = 1 day while creating a fresh active .recording right before purging.
+      clock.advance(by: 86_400 - 60)
+      let activeRecording = try store.begin(owner: owner, language: "en-US")
+      try store.appendAudio(Data([0x09, 0x0A, 0x0B, 0x0C]), claim: activeRecording)
+      let activeRecord = try #require(try store.record(id: activeRecording.recordID))
+      #expect(store.expirationDate(for: activeRecord, at: clock.now) == nil)
+      #expect(!store.isExpired(activeRecord, at: clock.now))
+
+      #expect(try store.purgeExpired() == 2)
+      #expect(try store.record(id: abandonedRecording.recordID) == nil)
+      #expect(try store.record(id: abandonedCaptured.recordID) == nil)
+      #expect(try store.record(id: activeRecording.recordID) != nil)
+    }
+  }
 }

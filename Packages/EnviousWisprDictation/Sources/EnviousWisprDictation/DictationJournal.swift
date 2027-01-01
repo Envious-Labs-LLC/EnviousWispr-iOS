@@ -65,7 +65,6 @@ public actor DictationJournal {
   /// The dictation going on, or the one that failed and can be tried again.
   private var current: DictationClaim?
   private var unsavedAudio = Data()
-  private var hasPurged = false
   /// Whether the last draft is where a later process would find the words.
   private var isDraftKept = false
 
@@ -82,14 +81,7 @@ public actor DictationJournal {
   public init?(
     appGroup: String, owner: DictationActorKind, onChange: (@Sendable () -> Void)? = nil
   ) {
-    guard
-      let folder = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: appGroup)
-    else { return nil }
-    let retentionStore = AudioRetentionSettingsStore(rootURL: folder)
-    let store = DictationStore(
-      rootURL: folder.appending(path: "Dictations"),
-      retentionIntervalProvider: { retentionStore.retentionInterval })
+    guard let store = DictationStore(appGroup: appGroup) else { return nil }
     self.init(store: store, owner: owner, onChange: onChange)
   }
 
@@ -315,10 +307,7 @@ public actor DictationJournal {
   func leftovers(
     besides mine: Set<UUID>, clipboardWordsWait: TimeInterval = .infinity
   ) -> Leftovers {
-    if !hasPurged {
-      hasPurged = true
-      _ = try? store.purgeExpired()
-    }
+    _ = try? store.purgeExpired()
     // The store lists the newest first; words belong in the order they were said.
     let records = ((try? store.records()) ?? []).reversed().filter {
       $0.id != current?.recordID && !mine.contains($0.id)

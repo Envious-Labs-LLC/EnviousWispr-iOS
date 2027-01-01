@@ -64,16 +64,10 @@ public final class DictationHistory: Sendable {
     appGroup: String,
     owner: DictationOwner = DictationOwner(kind: .app)
   ) {
-    let trimmedGroup = appGroup.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedGroup.isEmpty,
-      let containerURL = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: trimmedGroup
-      )
-    else {
+    guard let store = DictationStore(appGroup: appGroup) else {
       return nil
     }
-    let rootURL = containerURL.appendingPathComponent("Dictations", isDirectory: true)
-    self.init(store: DictationStore(rootURL: rootURL), owner: owner)
+    self.init(store: store, owner: owner)
   }
 
   public func items(now: Date? = nil) throws -> [DictationHistoryItem] {
@@ -201,10 +195,8 @@ public final class DictationHistory: Sendable {
     }
 
     let hasSavedAudio = !pieces.isEmpty
-    let audioExpiresAt: Date? =
-      (record.state == .failed && hasSavedAudio)
-      ? record.updatedAt.addingTimeInterval(store.retentionInterval)
-      : nil
+    let audioExpiresAt =
+      hasSavedAudio ? store.expirationDate(for: record, at: currentNow) : nil
 
     return DictationHistoryItem(
       record: record,

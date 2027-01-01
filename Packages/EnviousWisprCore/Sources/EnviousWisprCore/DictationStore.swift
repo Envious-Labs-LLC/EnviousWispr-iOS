@@ -31,6 +31,67 @@ public final class DictationStore: Sendable {
     abs((date ?? now()).timeIntervalSince(record.heartbeatAt)) >= staleAfter
   }
 
+  /// When a failed or abandoned recording expires (`updatedAt + retentionInterval`), or nil when it
+  /// is active, ready for delivery, or already delivered.
+  public func expirationDate(
+    for record: DictationRecord,
+    at date: Date? = nil,
+    retentionInterval: TimeInterval? = nil
+  ) -> Date? {
+    guard canExpire(record, at: date ?? now()) else { return nil }
+    return record.updatedAt.addingTimeInterval(retentionInterval ?? retentionIntervalProvider())
+  }
+
+  /// Whether `record` has reached or passed its retention expiry at `date`.
+  public func isExpired(
+    _ record: DictationRecord,
+    at date: Date? = nil,
+    retentionInterval: TimeInterval? = nil
+  ) -> Bool {
+    let currentNow = date ?? now()
+    guard canExpire(record, at: currentNow) else { return false }
+    return currentNow.timeIntervalSince(record.updatedAt)
+      >= (retentionInterval ?? retentionIntervalProvider())
+  }
+
+  private func canExpire(_ record: DictationRecord, at currentNow: Date) -> Bool {
+    switch record.state {
+    case .failed:
+      return true
+    case .recording, .captured:
+      return isAbandoned(record, at: currentNow)
+    case .ready, .delivering, .delivered:
+      return false
+    }
+  }
+
+  /// Opens the shared `Dictations` store in `appGroup`, wired to `AudioRetentionSettingsStore` so
+  /// retention policy updates take effect dynamically across the app and keyboard.
+  public convenience init?(
+    appGroup: String,
+    staleAfter: TimeInterval = 10,
+    lockTimeout: TimeInterval = 1.0,
+    now: @escaping @Sendable () -> Date = Date.init
+  ) {
+    let trimmedGroup = appGroup.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedGroup.isEmpty,
+      let containerURL = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: trimmedGroup
+      )
+    else {
+      return nil
+    }
+    let retentionStore = AudioRetentionSettingsStore(rootURL: containerURL)
+    let rootURL = containerURL.appendingPathComponent("Dictations", isDirectory: true)
+    self.init(
+      rootURL: rootURL,
+      staleAfter: staleAfter,
+      retentionIntervalProvider: { retentionStore.retentionInterval },
+      lockTimeout: lockTimeout,
+      now: now
+    )
+  }
+
   public init(
     rootURL: URL,
     staleAfter: TimeInterval = 10,
@@ -915,7 +976,8 @@ public final class DictationStore: Sendable {
       }
     }
 
-    // (c) Expired .failed records and crash-leftover duplicates in records/ (never walks delivered/).
+    // (c) Expired .failed and abandoned .recording/.captured records, plus crash-leftover
+    // duplicates in records/ (never walks delivered/).
     if fileManager.fileExists(atPath: recordsDirectoryURL.path) {
       let recordEntries = try fileManager.contentsOfDirectory(
         at: recordsDirectoryURL,
@@ -946,9 +1008,11 @@ public final class DictationStore: Sendable {
             continue
           }
           shouldInspectUnderLock =
-            (preflightRecord.state == .failed
-              && currentNow.timeIntervalSince(preflightRecord.updatedAt) >= activeRetentionInterval)
-            || preflightRecord.state == .delivered
+            isExpired(
+              preflightRecord,
+              at: currentNow,
+              retentionInterval: activeRetentionInterval
+            ) || preflightRecord.state == .delivered
         }
         guard shouldInspectUnderLock else { continue }
 
@@ -977,8 +1041,14 @@ public final class DictationStore: Sendable {
           }
 
           switch record.state {
-          case .failed:
-            guard currentNow.timeIntervalSince(record.updatedAt) >= activeRetentionInterval else {
+          case .failed, .recording, .captured:
+            guard
+              isExpired(
+                record,
+                at: currentNow,
+                retentionInterval: activeRetentionInterval
+              )
+            else {
               return false
             }
             _ = try Self.removeFileIfPresent(at: pendingURL)
@@ -992,7 +1062,7 @@ public final class DictationStore: Sendable {
               return true
             }
             return false
-          case .recording, .captured, .ready, .delivering:
+          case .ready, .delivering:
             return false
           }
         }

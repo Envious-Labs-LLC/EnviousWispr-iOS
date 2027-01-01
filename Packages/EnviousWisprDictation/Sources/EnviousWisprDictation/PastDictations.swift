@@ -83,7 +83,7 @@ public enum PolishChoiceOverride: Equatable, Sendable {
 
   public func refresh() async {
     let found: [DictationHistoryItem]? =
-      if let history { await Self.read(history, purging: all == nil) } else { nil }
+      if let history { await Self.read(history) } else { nil }
     all = found ?? all ?? []
     timesRead += 1
   }
@@ -193,9 +193,9 @@ public enum PolishChoiceOverride: Equatable, Sendable {
   // MARK: - Off the main thread
 
   @concurrent private static func read(
-    _ history: DictationHistory, purging: Bool
+    _ history: DictationHistory
   ) async -> [DictationHistoryItem]? {
-    if purging { _ = try? history.purgeExpired() }
+    _ = try? history.purgeExpired()
     return try? history.items()
   }
 

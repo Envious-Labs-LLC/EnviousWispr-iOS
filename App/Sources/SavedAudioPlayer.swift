@@ -81,7 +81,10 @@ import Observation
 
     if isSessionActive {
       isSessionActive = false
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      let session = AppDictation.shared.session
+      if !session.isRecording && !session.isWriting {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      }
     }
   }
 
@@ -174,14 +177,9 @@ import Observation
   }
 
   @concurrent private static func loadPCM(id: UUID, in appGroup: String) async throws -> Data {
-    guard
-      let container = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: appGroup)
-    else {
+    guard let store = DictationStore(appGroup: appGroup) else {
       throw CocoaError(.fileNoSuchFile)
     }
-    let store = DictationStore(
-      rootURL: container.appendingPathComponent("Dictations", isDirectory: true))
     return try store.audio(id: id)
   }
 

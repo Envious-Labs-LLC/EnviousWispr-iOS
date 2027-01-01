@@ -224,6 +224,42 @@ final class AppleParityAutocorrectTests: XCTestCase {
       try tap(.space, on: engine)
       XCTAssertEqual(SmartPunctuation.plain(target.text), "we start ")
     }
+
+    // 5. Slice-indexed extraTapCosts invariance: a bounced letter in the first word of a
+    //    missed-space run (`wertake`, `topfink`) must not leak into `range` (`2..<n`) of the
+    //    second word via `costs[tap]` vs `costs[range.lowerBound + tap]`.
+    do {
+      let model = try XCTUnwrap(TypingDecoderModel.bundled)
+      let decoder = TypingDecoder(model: model)
+      let keys = try XCTUnwrap(TypingDecoder.Keys(layout: KeyboardLayout(width: 402)))
+
+      func decideRun(_ word: String, shiftIndex: Int, toward targetChar: Character) throws
+        -> TypingDecoder.Decision?
+      {
+        let chars = Array(word)
+        var taps = try chars.map { try XCTUnwrap(keys.centres[$0]) }
+        let from = taps[shiftIndex]
+        let to = try XCTUnwrap(keys.centres[targetChar])
+        taps[shiftIndex] = CGPoint(
+          x: from.x + (to.x - from.x) * 0.45,
+          y: from.y + (to.y - from.y) * 0.45
+        )
+        return decoder.decide(
+          taps: taps, typed: word, previous: nil, literalIsValid: false, keys: keys)
+      }
+
+      let wertakeClean = decoder.decide(
+        taps: try "wertake".map { try XCTUnwrap(keys.centres[$0]) },
+        typed: "wertake", previous: nil, literalIsValid: false, keys: keys)
+      let wertakeBounced = try decideRun("wertake", shiftIndex: 1, toward: "r")
+      XCTAssertEqual(wertakeBounced, wertakeClean)
+
+      let topfinkClean = decoder.decide(
+        taps: try "topfink".map { try XCTUnwrap(keys.centres[$0]) },
+        typed: "topfink", previous: nil, literalIsValid: false, keys: keys)
+      let topfinkBounced = try decideRun("topfink", shiftIndex: 1, toward: "p")
+      XCTAssertEqual(topfinkBounced, topfinkClean)
+    }
   }
 
   // MARK: - 3. Long-Field Sliding-Window Echo Test
@@ -286,9 +322,10 @@ final class AppleParityAutocorrectTests: XCTestCase {
     let h = try XCTUnwrap(engine.layout.key(.character("h"))).frame
     let gOffset = CGPoint(x: (h.midX - g.midX) * 0.3, y: 0)
 
-    // Step 1: `t` with 1-char lag + 4-char left window trim, then caught-up + duplicate echo.
+    // Step 1: `t` with 1-char lag + 1-char left window trim (keeping 239 >= 240 - 2), then
+    // caught-up + duplicate echo.
     target.lagDropAfterWrite = 1
-    target.trimLeftOnLag = 4
+    target.trimLeftOnLag = 1
     try tap(.character("t"), on: engine)
     XCTAssertTrue(engine.hostIsBehind)
     XCTAssertTrue(engine.isOwnEditEcho)
@@ -318,6 +355,35 @@ final class AppleParityAutocorrectTests: XCTestCase {
     // Step 3: Space must still see `decoderTaps` and fix `tge ` -> `the `!
     try tap(.space, on: engine)
     XCTAssertEqual(SmartPunctuation.plain(target.text), longPrefix + "the ")
+
+    // Step 4: Genuine beginning-of-field deletion (`"draft "` deleted from `"draft draft ..."`)
+    // shrinks the reported prefix beyond the window-slide tolerance and MUST clear `tokenTaps`.
+    let draftPrefix = String(repeating: "draft ", count: 35)  // 210 chars >= 180
+    let draftTarget = FixtureTextTarget(text: draftPrefix)
+    draftTarget.autocapitalizationType = UITextAutocapitalizationType.none
+    let draftAutocorrect = AutocorrectEngine(checker: SystemTextChecker())
+    draftAutocorrect.contextModel = model
+    draftAutocorrect.decoder = TypingDecoder(model: model)
+    let draftEngine = TypingEngine(
+      suggestionExecution: .immediate, target: draftTarget, autocorrect: draftAutocorrect)
+    draftEngine.width = 402
+    draftEngine.letterOdds = model
+    draftEngine.clock = { [unowned self] in now }
+    draftEngine.configureForField()
+
+    try tap(.character("t"), on: draftEngine)
+    try tap(.character("g"), on: draftEngine, offset: gOffset)
+    XCTAssertEqual(draftEngine.autocorrect.decoderTaps?.count, 2)
+
+    // External deletion removes leading `"draft "` (6 chars), leaving a suffix of `expected`.
+    let remaining = String(draftTarget.text.dropFirst("draft ".count))
+    draftTarget.empty()
+    draftTarget.insertText(remaining)
+    XCTAssertFalse(draftEngine.isOwnEditEcho)
+    draftEngine.textDidChange()
+    XCTAssertNil(
+      draftEngine.autocorrect.decoderTaps,
+      "genuine beginning-of-field deletion must clear tokenTaps")
   }
 
   // MARK: - 4. Negative Controls & #185/#190 Guards
@@ -350,17 +416,44 @@ final class AppleParityAutocorrectTests: XCTestCase {
     XCTAssertEqual(try typedOutcome("independant", ending: " ", before: "ok,"), "independant ")
     XCTAssertEqual(try typedOutcome("alot", ending: "/", before: "say "), "alot/")
 
-    // 3. ALL-CAPS acronyms stay untouched (while DONT -> DON'T, TEH -> THE)
-    for acronym in ["CNA", "LSAT", "API", "HELO", "WHOD", "HOWD", "TIHS", "KEPP"] {
+    // 3. ALL-CAPS acronyms and Title-Case/ALL-CAPS proper nouns stay untouched
+    //    (while DONT -> DON'T, TEH -> THE, and lowercase wellcome/batchelor fix).
+    for acronym in [
+      "CNA", "LSAT", "API", "HELO", "WHOD", "HOWD", "TIHS", "KEPP", "WELLCOME", "BATCHELOR",
+    ] {
       XCTAssertEqual(try typedOutcome(acronym, ending: " ", before: "use "), acronym + " ", acronym)
     }
+    XCTAssertEqual(try typedOutcome("Wellcome", ending: " ", before: ""), "Wellcome ")
+    XCTAssertEqual(try typedOutcome("Batchelor", ending: " ", before: "Ask "), "Batchelor ")
+    XCTAssertEqual(try typedOutcome("wellcome", ending: " ", before: "you are "), "welcome ")
+    XCTAssertEqual(try typedOutcome("batchelor", ending: " ", before: "a "), "bachelor ")
     XCTAssertEqual(try typedOutcome("DONT", ending: " ", before: ""), "DON'T ")
     XCTAssertEqual(try typedOutcome("TEH", ending: " ", before: ""), "THE ")
 
+    // 3b. Centered 4-letter trailing-repeat slang keeps full shortDoubt (`heyy`, `byee`, `broo`,
+    //     `nahh`, `yooo` stay literal; `yess` keeps full 9.0-nat `short` + 1.2 far-reading
+    //     excess = 10.2 nats per #190 baseline).
+    for slang in ["heyy", "byee", "broo", "nahh", "yooo"] {
+      XCTAssertEqual(try typedOutcome(slang, ending: " ", before: "say "), slang + " ", slang)
+    }
+    do {
+      let model = try XCTUnwrap(TypingDecoderModel.bundled)
+      let decoder = TypingDecoder(model: model)
+      let keys = try XCTUnwrap(TypingDecoder.Keys(layout: KeyboardLayout(width: 402)))
+      let taps = try "yess".map { try XCTUnwrap(keys.centres[$0]) }
+      let decision = try XCTUnwrap(
+        decoder.decide(taps: taps, typed: "yess", previous: nil, literalIsValid: false, keys: keys)
+      )
+      let yesReading = try XCTUnwrap(decision.readings.first { $0.text == "yes" })
+      XCTAssertEqual(yesReading.doubt, 10.2, accuracy: 0.01)
+    }
+
     // 4. #185 AutocorrectEngine.misspelled boundary controls (MisspellingTests:44, 47, 50)
+    //    vs Space-commit deterministic entry in unambiguousFixes (`lisence` -> `license`).
     XCTAssertNil(AutocorrectEngine.misspelled("buisy", among: [("busy", 13)]))
     XCTAssertNil(AutocorrectEngine.misspelled("dunkin", among: [("duncan", 11)]))
     XCTAssertNil(AutocorrectEngine.misspelled("lisence", among: [("license", 15)]))
+    XCTAssertEqual(AutocorrectEngine.unambiguousFixes["lisence"], "license")
 
     // 5. Ambiguous valid words
     XCTAssertEqual(try typedOutcome("ill", ending: " ", before: "I feel "), "ill ")
@@ -414,9 +507,10 @@ final class AppleParityAutocorrectTests: XCTestCase {
       let (engine, target, _) = try makeHarness(before: "we ")
       try typeCentered("occassion ", on: engine)
       XCTAssertEqual(SmartPunctuation.plain(target.text), "we occasion ")
-      while SmartPunctuation.plain(target.text) != "we " {
+      for _ in 0..<24 where SmartPunctuation.plain(target.text) != "we " {
         try tap(.delete, on: engine)
       }
+      XCTAssertEqual(SmartPunctuation.plain(target.text), "we ")
       try typeCentered("occassion ", on: engine)
       XCTAssertEqual(SmartPunctuation.plain(target.text), "we occassion ")
     }

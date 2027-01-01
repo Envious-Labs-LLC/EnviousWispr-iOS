@@ -347,7 +347,7 @@ extension TypingEngine {
   }
 
   private func isTrimmedCatchUp(reported: String, shadow: HostShadowText) -> Bool {
-    guard let old = shadow.reported, old.count >= 64, reported.count >= 64,
+    guard let old = shadow.reported, old.count >= 180, reported.count >= old.count - 2,
       shadow.expected.count > reported.count
     else { return false }
     return shadow.expected.hasSuffix(reported)
@@ -355,7 +355,7 @@ extension TypingEngine {
   }
 
   private func isTrimmedLag(reported: String, shadow: HostShadowText) -> Bool {
-    guard let old = shadow.reported, old.count >= 64, reported.count >= 64,
+    guard let old = shadow.reported, old.count >= 180, reported.count >= old.count - 2,
       shadow.expected.count > reported.count
     else { return false }
     let maxLag = min(32, shadow.expected.count - min(old.count, shadow.kept.count))

@@ -835,15 +835,22 @@ nonisolated struct TypingDecoder: Sendable {
       }
     }
     for k in bestIndices {
-      if (k > 0 && letters[k] == letters[k - 1])
+      let isRepeated =
+        (k > 0 && letters[k] == letters[k - 1])
         || (k + 1 < letters.count && letters[k] == letters[k + 1])
-      {
+      let isTrailingFourLetterRepeat =
+        letters.count == 4
+        && (k == letters.count - 1
+          || (k == letters.count - 2 && letters[k] == letters[letters.count - 1]))
+      if isRepeated && (letters.count >= 5 || !isTrailingFourLetterRepeat) {
         return true
       }
       let droppedBase = Int(model.baseCodes[Int(letters[k])])
       for neighbor in [k - 1, k + 1] where letters.indices.contains(neighbor) {
         let neighborBase = Int(model.baseCodes[Int(letters[neighbor])])
-        if costs[k][neighborBase] <= 3.6 || costs[neighbor][droppedBase] <= 3.6 {
+        if neighborBase != droppedBase,
+          costs[k][neighborBase] <= 3.6 || costs[neighbor][droppedBase] <= 3.6
+        {
           return true
         }
       }
@@ -1032,7 +1039,9 @@ nonisolated struct TypingDecoder: Sendable {
             if otherKey == key {
               return parameters.insertionCost
             }
-            if costs[tap][Int(otherKey)] <= 3.6 || costs[neighbor][Int(key)] <= 3.6 {
+            if costs[range.lowerBound + tap][Int(otherKey)] <= 3.6
+              || costs[range.lowerBound + neighbor][Int(key)] <= 3.6
+            {
               neighborBounce = true
             }
           }

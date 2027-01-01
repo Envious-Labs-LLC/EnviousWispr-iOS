@@ -40,6 +40,10 @@ extension AutocorrectEngine {
   /// or identifiers).
   static let allCapsProtectedKeys: Set<String> = ["tihs", "kepp", "whod", "howd"]
 
+  /// Entries in `unambiguousFixes` that also exist as real-world surnames or institutions in
+  /// Title Case (`Wellcome Trust`, `Batchelor`) and therefore apply only when typed lowercase.
+  static let lowercaseOnlyFixes: Set<String> = ["batchelor", "wellcome"]
+
   /// Unambiguous missing-apostrophe contractions, high-frequency QWERTY transpositions, and
   /// everyday verified misspellings.
   static let unambiguousFixes: [String: String] = [

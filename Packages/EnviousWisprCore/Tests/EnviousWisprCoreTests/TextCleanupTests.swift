@@ -770,4 +770,62 @@ struct TextCleanupTests {
       }
     }
   #endif
+
+  // MARK: - 7. Metadata, Spoken Final Period, and Protected Sentinels
+
+  @Test("cleanWithMetadata reports spoken final full stop across English and non-English routes")
+  func cleanWithMetadataReportsSpokenFinalFullStop() {
+    let englishNormalized = TextCleanup(
+      options: TextCleanupOptions(language: "en-US", spokenPunctuation: true, normalizeText: true)
+    )
+    let barePeriod = englishNormalized.cleanWithMetadata("hello comma world period")
+    #expect(barePeriod.text == "hello, world.")
+    #expect(barePeriod.spokenFinalFullStop)
+
+    let periodBeforeBreak = englishNormalized.cleanWithMetadata("hello full stop new line")
+    #expect(periodBeforeBreak.text == "hello.")
+    #expect(periodBeforeBreak.spokenFinalFullStop)
+
+    let midPeriod = englishNormalized.cleanWithMetadata("hello period world.")
+    #expect(midPeriod.text == "hello. World.")
+    #expect(midPeriod.spokenFinalFullStop == false)
+
+    let englishPunctOnly = TextCleanup(
+      options: TextCleanupOptions(language: "en-US", spokenPunctuation: true, normalizeText: false)
+    )
+    let punctOnlyEnd = englishPunctOnly.cleanWithMetadata("twenty three period")
+    #expect(punctOnlyEnd.text == "twenty three.")
+    #expect(punctOnlyEnd.spokenFinalFullStop)
+
+    let punctOnlyMid = englishPunctOnly.cleanWithMetadata("hello period world.")
+    #expect(punctOnlyMid.text == "hello. World.")
+    #expect(punctOnlyMid.spokenFinalFullStop == false)
+
+    let german = TextCleanup(
+      options: TextCleanupOptions(language: "de-DE", spokenPunctuation: true, normalizeText: true)
+    )
+    let germanEnd = german.cleanWithMetadata("Hallo Diktiere Punkt")
+    #expect(germanEnd.text == "Hallo.")
+    #expect(germanEnd.spokenFinalFullStop)
+
+    let germanMid = german.cleanWithMetadata("Hallo Diktiere Punkt welt")
+    #expect(germanMid.text == "Hallo. Welt")
+    #expect(germanMid.spokenFinalFullStop == false)
+  }
+
+  @Test("Non-English start-word punctuation keeps protectedSentinels untouched")
+  func nonEnglishForwardsProtectedSentinels() {
+    let sentinel = "ewsnip1234"
+    let german = TextCleanup(
+      options: TextCleanupOptions(
+        language: "de-DE",
+        spokenPunctuation: true,
+        normalizeText: true,
+        protectedSentinels: [sentinel]
+      )
+    )
+    let result = german.cleanWithMetadata("Hallo Diktiere Punkt \(sentinel)")
+    #expect(result.text == "Hallo. \(sentinel)")
+    #expect(result.spokenFinalFullStop == false)
+  }
 }

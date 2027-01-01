@@ -27,10 +27,46 @@ struct CleanupSettingsStoreTests {
   @Test("what is written is read back")
   func writtenChoiceIsReadBack() throws {
     try withFolder { folder in
+      let store = CleanupSettingsStore(rootURL: folder)
       var chosen = CleanupSettings()
       chosen.isOn = false
-      try CleanupSettingsStore(rootURL: folder).write(chosen)
-      #expect(CleanupSettingsStore(rootURL: folder).read() == chosen)
+      chosen.spokenPunctuation = true
+      chosen.casualMode = true
+      try store.write(chosen)
+      #expect(store.read() == chosen)
+    }
+  }
+
+  @Test("legacy JSON without new fields keeps cleanup on and new options off")
+  func legacyJSONDecodesWithExpectedDefaults() throws {
+    try withFolder { folder in
+      let fileURL = folder.appendingPathComponent("cleanup-settings.json")
+      try Data(#"{"isOn":false}"#.utf8).write(to: fileURL)
+      let store = CleanupSettingsStore(rootURL: folder)
+      let offLegacy = store.read()
+      #expect(
+        offLegacy == CleanupSettings(isOn: false, spokenPunctuation: false, casualMode: false))
+
+      try Data("{}".utf8).write(to: fileURL)
+      let emptyLegacy = store.read()
+      #expect(
+        emptyLegacy == CleanupSettings(isOn: true, spokenPunctuation: false, casualMode: false))
+    }
+  }
+
+  @Test("saving one toggle preserves the other saved toggles")
+  func saveUpdatesSingleKeyPath() throws {
+    try withFolder { folder in
+      let store = CleanupSettingsStore(rootURL: folder)
+      let afterPunct = try store.save(true, to: \.spokenPunctuation)
+      #expect(afterPunct == CleanupSettings(isOn: true, spokenPunctuation: true, casualMode: false))
+
+      let afterCasual = try store.save(true, to: \.casualMode)
+      #expect(afterCasual == CleanupSettings(isOn: true, spokenPunctuation: true, casualMode: true))
+
+      let afterMain = try store.save(false, to: \.isOn)
+      #expect(afterMain == CleanupSettings(isOn: false, spokenPunctuation: true, casualMode: true))
+      #expect(store.read() == afterMain)
     }
   }
 }

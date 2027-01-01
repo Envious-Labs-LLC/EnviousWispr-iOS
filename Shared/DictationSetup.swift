@@ -38,7 +38,7 @@ enum DictationSetup {
   }
   static let cleanup = SpeechCleanup(
     ownWords: ownWords,
-    isOn: { CleanupSettingsStore(appGroup: appGroup)?.read().isOn ?? true },
+    cleanupSettings: { CleanupSettingsStore(appGroup: appGroup)?.read() ?? CleanupSettings() },
     snippets: { SnippetStore.vocabulary(in: appGroup) })
   static let polisher = AIPolish(appGroup: appGroup)
 }

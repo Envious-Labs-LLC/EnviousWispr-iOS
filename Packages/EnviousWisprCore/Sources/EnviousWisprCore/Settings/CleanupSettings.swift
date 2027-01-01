@@ -1,11 +1,29 @@
 import Foundation
 
-/// The "Clean up my words" switch on the app's Cleanup and AI polish page. On until the person turns
-/// it off.
+/// The switches on the app's Cleanup and AI polish page. Cleanup is on until the person turns it
+/// off; spoken punctuation and casual mode start off.
 public struct CleanupSettings: Codable, Equatable, Sendable {
   public var isOn = true
+  public var spokenPunctuation = false
+  public var casualMode = false
 
-  public init() {}
+  public init(
+    isOn: Bool = true,
+    spokenPunctuation: Bool = false,
+    casualMode: Bool = false
+  ) {
+    self.isOn = isOn
+    self.spokenPunctuation = spokenPunctuation
+    self.casualMode = casualMode
+  }
+
+  /// A choice the file does not name keeps its starting value.
+  public init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    isOn = try values.decodeIfPresent(Bool.self, forKey: .isOn) ?? true
+    spokenPunctuation = try values.decodeIfPresent(Bool.self, forKey: .spokenPunctuation) ?? false
+    casualMode = try values.decodeIfPresent(Bool.self, forKey: .casualMode) ?? false
+  }
 }
 
 /// The switch's choice, in a small file in the folder the app and the keyboard share. The app writes
@@ -35,5 +53,16 @@ public struct CleanupSettingsStore: Sendable {
 
   public func write(_ settings: CleanupSettings) throws {
     try DurableFileIO.writeJSONAtomically(settings, to: fileURL, tempPrefix: "cleanup-settings")
+  }
+
+  /// Saves one switch and leaves the others as they are saved now, whatever a page was showing.
+  /// Gives back what is saved after.
+  public func save(
+    _ isOn: Bool, to key: WritableKeyPath<CleanupSettings, Bool>
+  ) throws -> CleanupSettings {
+    var next = read()
+    next[keyPath: key] = isOn
+    try write(next)
+    return next
   }
 }

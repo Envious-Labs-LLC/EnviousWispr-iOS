@@ -40,7 +40,8 @@ import Testing
       CustomWordEntry(word: "Zephyrly"), CustomWordEntry(word: "flex"),
     ]
     let words = await SpeechCleanup { own }.clean(heard, locale: Locale(identifier: "en_US"))
-    #expect(words == Transcript(heard: heard, text: written, tidied: written))
+    #expect(
+      words == Transcript(heard: heard, text: written, tidied: written, languageCode: "en_US"))
   }
 
   @Test(arguments: ["Please send this to Christine.", "Daniel is here.", "March is cold."])
@@ -122,5 +123,107 @@ import Testing
     session.finish()
     microphone.send(.stopped)
     #expect(await eventually { session.phase == .failed(.nothingHeard) })
+  }
+
+  @Test func spokenPunctuationAndCasualModeSettingsApplyAndRespectMainCleanupSwitch() async {
+    let settings = Mutex(CleanupSettings(isOn: true, spokenPunctuation: true, casualMode: true))
+    let cleanup = SpeechCleanup(cleanupSettings: { settings.withLock { $0 } })
+    let locale = Locale(identifier: "en_US")
+
+    // Spoken comma + recognizer period: Casual mode drops the non-spoken trailing period.
+    let commaAndAutoPeriod = await cleanup.clean("hello comma world.", locale: locale)
+    #expect(commaAndAutoPeriod.text == "hello, world")
+    let autoPeriodPolished = commaAndAutoPeriod.resolvingPolish(
+      CloudPolishResult(text: "Hello, world.", didPolish: true)
+    )
+    #expect(autoPeriodPolished.text == "Hello, world")
+    let autoPeriodFallback = commaAndAutoPeriod.resolvingPolish(
+      CloudPolishResult(text: "hello, world.", didPolish: false, fallbackReason: .timedOut)
+    )
+    #expect(autoPeriodFallback.text == "hello, world")
+
+    // Explicit spoken period is preserved even when Casual mode is on, across polish and fallback.
+    let explicitPeriod = await cleanup.clean("hello comma world period", locale: locale)
+    #expect(explicitPeriod.text == "hello, world.")
+    let explicitPeriodPolished = explicitPeriod.resolvingPolish(
+      CloudPolishResult(text: "Hello, world.", didPolish: true)
+    )
+    #expect(explicitPeriodPolished.text == "Hello, world.")
+
+    // Question mark stays intact under Casual mode.
+    let question = await cleanup.clean("how are you question mark", locale: locale)
+    #expect(question.text == "how are you?")
+
+    // Turning main cleanup off disables both spoken punctuation and Casual mode.
+    settings.withLock { $0.isOn = false }
+    let disabled = await cleanup.clean("Um, hello comma world.", locale: locale)
+    #expect(disabled.text == "Um, hello comma world.")
+  }
+
+  @Test func casualModeAppliesAcrossPolishedAndFallbackOutputsWithoutTouchingEndSnippets()
+    async throws
+  {
+    let vocab = SnippetVocabulary(
+      snippets: [
+        Snippet(trigger: "my email", expansion: "alex@example.com"),
+        Snippet(trigger: "sign off", expansion: "Best regards."),
+      ],
+      keyword: "backslash"
+    )
+    let cleanup = SpeechCleanup(
+      cleanupSettings: { CleanupSettings(isOn: true, spokenPunctuation: true, casualMode: true) },
+      snippets: { vocab },
+      now: { .current() }
+    )
+    let locale = Locale(identifier: "en_US")
+
+    // 1. Snippet in the middle: deterministic, polished, and fallback outputs drop trailing dot,
+    // while maskedText sent to AI keeps its sentinel intact.
+    let midTranscript = await cleanup.clean(
+      "Hello backslash my email today.",
+      locale: locale
+    )
+    let midSentinel = try #require(midTranscript.snippetRecords.first).sentinel
+    #expect(midTranscript.maskedText == "Hello \(midSentinel) today.")
+    #expect(midTranscript.text == "Hello alex@example.com today")
+
+    let midPolished = midTranscript.resolvingPolish(
+      CloudPolishResult(text: "Hello, \(midSentinel) today.", didPolish: true)
+    )
+    #expect(midPolished.didPolish)
+    #expect(midPolished.text == "Hello, alex@example.com today")
+
+    let midFallback = midTranscript.resolvingPolish(
+      CloudPolishResult(
+        text: midTranscript.textForPolish,
+        didPolish: false,
+        fallbackReason: .timedOut
+      )
+    )
+    #expect(!midFallback.didPolish)
+    #expect(midFallback.text == "Hello alex@example.com today")
+
+    // 2. Snippet at the end: snippets.atEnd keeps the snippet's own final period.
+    let endTranscript = await cleanup.clean(
+      "See you soon backslash sign off",
+      locale: locale
+    )
+    let endSentinel = try #require(endTranscript.snippetRecords.first).sentinel
+    #expect(endTranscript.snippets.atEnd)
+    #expect(endTranscript.text == "See you soon Best regards.")
+
+    let endPolished = endTranscript.resolvingPolish(
+      CloudPolishResult(text: "See you soon, \(endSentinel)", didPolish: true)
+    )
+    #expect(endPolished.text == "See you soon, Best regards.")
+
+    let endFallback = endTranscript.resolvingPolish(
+      CloudPolishResult(
+        text: endTranscript.textForPolish,
+        didPolish: false,
+        fallbackReason: .timedOut
+      )
+    )
+    #expect(endFallback.text == "See you soon Best regards.")
   }
 }

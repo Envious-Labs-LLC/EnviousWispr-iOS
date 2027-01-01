@@ -24,17 +24,20 @@ public struct TextCleanupOptions: Equatable, Sendable {
   public let spokenPunctuation: Bool
   public let normalizeText: Bool
   public let language: String
+  public let protectedSentinels: [String]
 
   public init(
     language: String,
     removeFillers: Bool = true,
     spokenPunctuation: Bool = false,
-    normalizeText: Bool = true
+    normalizeText: Bool = true,
+    protectedSentinels: [String] = []
   ) {
     self.language = language
     self.removeFillers = removeFillers
     self.spokenPunctuation = spokenPunctuation
     self.normalizeText = normalizeText
+    self.protectedSentinels = protectedSentinels
   }
 }
 
@@ -90,8 +93,12 @@ public struct TextCleanup: Sendable {
   public static func rest() { forgetPatterns() }
 
   public func clean(_ raw: String) -> String {
+    cleanWithMetadata(raw).text
+  }
+
+  public func cleanWithMetadata(_ raw: String) -> (text: String, spokenFinalFullStop: Bool) {
     if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return ""
+      return ("", false)
     }
 
     var text = raw
@@ -166,15 +173,17 @@ public struct TextCleanup: Sendable {
     let normalizer = InverseTextNormalizer(
       loadOrdinaryEnglishWords: loadOrdinaryEnglishWords
     )
+    var spokenFinalFullStop = false
     if isEnglishRoute {
       if options.normalizeText {
-        return normalizer.normalize(
+        return normalizer.normalizeReportingFinalFullStop(
           text,
-          spokenPunctuation: options.spokenPunctuation,
+          spokenPunctuation: InverseTextNormalizer.bareEnglishSettings(
+            enabled: options.spokenPunctuation),
           restoreSentinels: finalize
         )
       } else if options.spokenPunctuation {
-        return normalizer.normalizeSpokenPunctuationOnly(
+        return normalizer.normalizeSpokenPunctuationOnlyReportingFinalFullStop(
           text,
           restoreSentinels: finalize
         )
@@ -193,23 +202,26 @@ public struct TextCleanup: Sendable {
         let startWord = SpokenPunctuationRules.defaultStartWord(for: baseLanguage),
         !startWord.isEmpty
       {
-        let sentinels = protectedValues.indices.map { "\(sentinelPrefix)\($0)\(sentinelSuffix)" }
-        text =
-          normalizer.applyStartWordPunctuation(
-            text,
-            language: baseLanguage,
-            startWord: startWord,
-            englishPeriodWord: true,
-            protectedSentinels: sentinels
-          ).text
+        let sentinels =
+          protectedValues.indices.map { "\(sentinelPrefix)\($0)\(sentinelSuffix)" }
+          + options.protectedSentinels
+        let result = normalizer.applyStartWordPunctuation(
+          text,
+          language: baseLanguage,
+          startWord: startWord,
+          englishPeriodWord: true,
+          protectedSentinels: sentinels
+        )
+        text = result.text
+        spokenFinalFullStop = result.spokenFinalFullStop
         text =
           normalizer
-          .capitalizingSentenceStarts(text)
+          .capitalizingSentenceStarts(text, protectedSentinels: sentinels)
           .trimmingCharacters(in: .whitespacesAndNewlines)
       }
     }
 
-    return finalize(text)
+    return (finalize(text), spokenFinalFullStop)
   }
 
   private static func restoreLeadingCapital(in text: String, like heard: String) -> String {

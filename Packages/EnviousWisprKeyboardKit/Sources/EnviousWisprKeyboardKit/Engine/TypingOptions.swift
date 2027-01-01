@@ -6,15 +6,19 @@ public nonisolated struct TypingOptions: Equatable, Sendable {
   /// Shifts by itself at the start of a sentence, or of each word where the field asks.
   public var capitalizes: Bool
   public var typesPeriodOnDoubleSpace: Bool
+  public var swipes: Bool
+  public var smartPunctuation: Bool
   public var vibrates: Bool
 
   public init(
     autocorrects: Bool = true, capitalizes: Bool = true, typesPeriodOnDoubleSpace: Bool = true,
-    vibrates: Bool = false
+    swipes: Bool = true, smartPunctuation: Bool = true, vibrates: Bool = false
   ) {
     self.autocorrects = autocorrects
     self.capitalizes = capitalizes
     self.typesPeriodOnDoubleSpace = typesPeriodOnDoubleSpace
+    self.swipes = swipes
+    self.smartPunctuation = smartPunctuation
     self.vibrates = vibrates
   }
 }

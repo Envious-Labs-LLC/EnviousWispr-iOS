@@ -139,13 +139,14 @@ extension TypingEngine {
     target.documentContextBeforeInput.map(SmartPunctuation.plain)
   }
 
-  /// Smart quotes in this field: one that takes words and doesn't turn them off.
+  /// Smart quotes in this field: when smart punctuation is on, in one that takes words and
+  /// doesn't turn them off.
   var smartQuotes: Bool {
-    field.takesWords && SmartPunctuation.isOn(target.smartQuotesType)
+    options.smartPunctuation && field.takesWords && SmartPunctuation.isOn(target.smartQuotesType)
   }
 
   var smartDashes: Bool {
-    field.takesWords && SmartPunctuation.isOn(target.smartDashesType)
+    options.smartPunctuation && field.takesWords && SmartPunctuation.isOn(target.smartDashesType)
   }
 
   /// `text` as it goes into the field, after `previous` (the last character of

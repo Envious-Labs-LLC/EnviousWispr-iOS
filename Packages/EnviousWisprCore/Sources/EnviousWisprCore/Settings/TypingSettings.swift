@@ -6,6 +6,8 @@ public struct TypingSettings: Codable, Equatable, Sendable {
   public var autocorrect = true
   public var automaticCapitals = true
   public var doubleSpacePeriod = true
+  public var swipeTyping = true
+  public var smartPunctuation = true
   public var keyVibration = false
 
   public init() {}
@@ -16,6 +18,8 @@ public struct TypingSettings: Codable, Equatable, Sendable {
     autocorrect = try values.decodeIfPresent(Bool.self, forKey: .autocorrect) ?? true
     automaticCapitals = try values.decodeIfPresent(Bool.self, forKey: .automaticCapitals) ?? true
     doubleSpacePeriod = try values.decodeIfPresent(Bool.self, forKey: .doubleSpacePeriod) ?? true
+    swipeTyping = try values.decodeIfPresent(Bool.self, forKey: .swipeTyping) ?? true
+    smartPunctuation = try values.decodeIfPresent(Bool.self, forKey: .smartPunctuation) ?? true
     keyVibration = try values.decodeIfPresent(Bool.self, forKey: .keyVibration) ?? false
   }
 }

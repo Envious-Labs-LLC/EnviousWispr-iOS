@@ -374,7 +374,8 @@ final class KeyboardViewController: UIInputViewController {
     let settings = TypingSettingsStore(appGroup: appGroup)?.read() ?? TypingSettings()
     return TypingOptions(
       autocorrects: settings.autocorrect, capitalizes: settings.automaticCapitals,
-      typesPeriodOnDoubleSpace: settings.doubleSpacePeriod, vibrates: settings.keyVibration)
+      typesPeriodOnDoubleSpace: settings.doubleSpacePeriod, swipes: settings.swipeTyping,
+      smartPunctuation: settings.smartPunctuation, vibrates: settings.keyVibration)
   }
 
   /// For a page of the app that points at our microphone: busy when the key shows it is, with our

@@ -74,4 +74,40 @@ extension TypingEngineTests {
     tap(.space)
     XCTAssertEqual(target.text, "hi. so  ")
   }
+
+  func testSwipeTypingOffStopsSwipesAndKeepsTapTyping() throws {
+    let (onField, onPlane) = try swipeKeyboard()
+    XCTAssertTrue(onPlane.engine.allowsSwipes)
+    swipe("hello", on: onPlane)
+    XCTAssertEqual(onField.text, "hello")
+
+    let (offField, offPlane) = try swipeKeyboard()
+    offPlane.engine.options = TypingOptions(swipes: false)
+    XCTAssertFalse(offPlane.engine.allowsSwipes)
+    swipe("hello", on: offPlane)
+    XCTAssertFalse(offPlane.engine.isSwiping)
+    XCTAssertNotEqual(offField.text, "hello")
+
+    let (tapField, tapPlane) = try swipeKeyboard()
+    tapPlane.engine.options = TypingOptions(swipes: false)
+    for letter in "hi" { tap(.character(String(letter)), on: tapPlane) }
+    XCTAssertEqual(tapField.text, "hi")
+  }
+
+  func testSmartPunctuationOffKeepsQuotesStraightAndDashesLiteral() {
+    smartField(quotes: .yes, dashes: .yes)
+    keys("'hi' \"yes\" a--b ")
+    XCTAssertEqual(target.text, "‘hi’ “yes” a\u{2014}b ")
+
+    smartField(quotes: .yes, dashes: .yes)
+    engine.options = TypingOptions(smartPunctuation: false)
+    keys("'hi' it's \"yes\" well--known ")
+    type("dont ")
+    XCTAssertEqual(target.text, "'hi' it's \"yes\" well--known don't ")
+
+    type("im")
+    XCTAssertTrue(
+      engine.suggestions.contains { $0.displayText == "I'm" && $0.replacement == "I'm" },
+      "the strip keeps straight apostrophes too")
+  }
 }

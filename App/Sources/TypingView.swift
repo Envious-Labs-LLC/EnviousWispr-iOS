@@ -41,6 +41,12 @@ struct TypingView: View {
           "Double space period", \.doubleSpacePeriod,
           note: "Two quick spaces type a period.")
         choice(
+          "Swipe typing", \.swipeTyping,
+          note: "Slide your finger across letters to type a word.")
+        choice(
+          "Smart punctuation", \.smartPunctuation,
+          note: "Turns straight quotes and double hyphens into smart ones.")
+        choice(
           "Key vibration", \.keyVibration,
           note:
             "iOS does not tell us your iPhone's setting, so choose it here. Vibration needs Allow Full Access."

@@ -16,7 +16,9 @@ struct TypingSettingsStoreTests {
   @Test("all is on but key vibration when nothing was chosen or the file is damaged")
   func missingOrDamagedFileReadsAsDefaults() throws {
     let start = TypingSettings()
-    #expect(start.autocorrect && start.automaticCapitals && start.doubleSpacePeriod)
+    #expect(
+      start.autocorrect && start.automaticCapitals && start.doubleSpacePeriod
+        && start.swipeTyping && start.smartPunctuation)
     #expect(!start.keyVibration)
     try withFolder { folder in
       let store = TypingSettingsStore(rootURL: folder)
@@ -34,11 +36,16 @@ struct TypingSettingsStoreTests {
         .write(to: folder.appendingPathComponent("typing-settings.json"))
       var expected = TypingSettings()
       expected.autocorrect = false
-      #expect(TypingSettingsStore(rootURL: folder).read() == expected)
+      let decoded = TypingSettingsStore(rootURL: folder).read()
+      #expect(decoded == expected)
+      #expect(decoded.swipeTyping && decoded.smartPunctuation)
 
-      try Data(#"{"keyVibration":true}"#.utf8)
+      try Data(#"{"keyVibration":true,"swipeTyping":false,"smartPunctuation":false}"#.utf8)
         .write(to: folder.appendingPathComponent("typing-settings.json"))
-      #expect(TypingSettingsStore(rootURL: folder).read().keyVibration)
+      let updated = TypingSettingsStore(rootURL: folder).read()
+      #expect(updated.keyVibration)
+      #expect(!updated.swipeTyping)
+      #expect(!updated.smartPunctuation)
     }
   }
 
@@ -48,6 +55,8 @@ struct TypingSettingsStoreTests {
       var chosen = TypingSettings()
       chosen.automaticCapitals = false
       chosen.doubleSpacePeriod = false
+      chosen.swipeTyping = false
+      chosen.smartPunctuation = false
       chosen.keyVibration = true
       try TypingSettingsStore(rootURL: folder).write(chosen)
       #expect(TypingSettingsStore(rootURL: folder).read() == chosen)
@@ -61,12 +70,13 @@ struct TypingSettingsStoreTests {
       // Saved after a page had read the settings, which the page does not know.
       var meanwhile = TypingSettings()
       meanwhile.autocorrect = false
+      meanwhile.smartPunctuation = false
       try store.write(meanwhile)
 
-      let saved = try store.save(true, to: \.keyVibration)
+      let saved = try store.save(false, to: \.swipeTyping)
 
       var expected = meanwhile
-      expected.keyVibration = true
+      expected.swipeTyping = false
       #expect(saved == expected)
       #expect(store.read() == expected)
     }

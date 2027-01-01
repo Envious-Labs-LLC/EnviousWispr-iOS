@@ -95,7 +95,7 @@ import Observation
   /// Writes a dictation again from what was heard, with the dictionary and the AI polish of today,
   /// and saves nothing: `keep` does that. Nil when it cannot be written again, or is being now.
   public func writeAgain(_ item: DictationHistoryItem) async -> Rewrite? {
-    guard let history, item.canBeWrittenAgain, let heard = item.record.rawText,
+    guard history != nil, item.canBeWrittenAgain, let heard = item.record.rawText,
       writing.insert(item.id).inserted
     else { return nil }
     defer { writing.remove(item.id) }

@@ -595,4 +595,131 @@ import Testing
   @Test func waitingGivesUp() async {
     #expect(await eventually(within: .milliseconds(20)) { false } == false)
   }
+
+  @Test(arguments: ["", "   \n"])
+  func sustainedZeroPcmWithEmptyAsrReportsSilentMicrophone(asrText: String) async {
+    let session = session(FakeSpeech(.success(asrText)))
+    session.start(locale: english)
+    microphone.speak(seconds: 0.5)
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.microphoneSilent) })
+  }
+
+  @Test func subFloorDeadPcmWithEmptyAsrReportsSilentMicrophone() async {
+    let session = session(FakeSpeech(.success("")))
+    session.start(locale: english)
+    let sampleCount = SpeechAudio.bytesPerSecond / 4
+    var pcm = Data(capacity: sampleCount * 2)
+    for index in 0..<sampleCount {
+      let value: Int16 = (index % 2 == 0) ? 2 : -2
+      var le = value.littleEndian
+      withUnsafeBytes(of: &le) { pcm.append(contentsOf: $0) }
+    }
+    microphone.send(.audio(pcm))
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.microphoneSilent) })
+  }
+
+  @Test func shortZeroPcmBelowMinimumReportsNothingHeard() async {
+    let session = session(FakeSpeech(.success("")))
+    session.start(locale: english)
+    microphone.send(.audio(Data(count: session.limits.minZeroAudioBytes - 2)))
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+  }
+
+  @Test(arguments: [Int16(30), Int16(3), Int16.min])
+  func nonSilentRoomToneOrExtremeSampleWithEmptyAsrReportsNothingHeard(peak: Int16) async {
+    let session = session(FakeSpeech(.success("")))
+    session.start(locale: english)
+    var pcm = Data(count: SpeechAudio.bytesPerSecond / 2)
+    var le = peak.littleEndian
+    withUnsafeBytes(of: &le) { bytes in
+      pcm.replaceSubrange(100..<102, with: bytes)
+    }
+    microphone.send(.audio(pcm))
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+  }
+
+  @Test func audibleToneWithEmptyAsrReportsNothingHeard() async {
+    let session = session(FakeSpeech(.success("")))
+    session.start(locale: english)
+    let sampleCount = SpeechAudio.bytesPerSecond / 2
+    var pcm = Data(capacity: sampleCount * 2)
+    for index in 0..<sampleCount {
+      let phase = 2.0 * Double.pi * 440.0 * Double(index) / SpeechAudio.sampleRate
+      let value = Int16((sin(phase) * 20_000).rounded())
+      var le = value.littleEndian
+      withUnsafeBytes(of: &le) { pcm.append(contentsOf: $0) }
+    }
+    microphone.send(.audio(pcm))
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+  }
+
+  @Test func nonEmptyAsrOnZeroPcmNeverTriggersSilentMicrophone() async {
+    let session = session(FakeSpeech(.success("Hello world.")))
+    var texts: [String] = []
+    session.deliver = { text, _ in
+      texts.append(text)
+      return true
+    }
+    session.start(locale: english)
+    microphone.speak(seconds: 0.5)
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["Hello world."])
+  }
+
+  @Test func oddByteChunkLengthsStaySafeAndDetectBoundarySamples() async {
+    let session = session(FakeSpeech(.success(""), .success("")))
+    // First take: odd chunks of all-zero PCM reaching threshold -> .microphoneSilent.
+    session.start(locale: english)
+    microphone.send(.audio(Data(count: 15_999)))
+    microphone.send(.audio(Data(count: 3)))
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.microphoneSilent) })
+
+    // Second take: odd chunks where non-zero high byte spans the boundary -> .nothingHeard.
+    session.start(locale: english)
+    microphone.send(.audio(Data(count: 15_999)))
+    microphone.send(.audio(Data([5, 0, 0])))
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+  }
+
+  @Test func silentTakeFollowedByRetryAndFreshTakeResetsCleanly() async {
+    let speech = FakeSpeech(.failure(.unreadableAudio), .success(""), .success("Fresh words."))
+    let session = session(speech)
+    var texts: [String] = []
+    session.deliver = { text, _ in
+      texts.append(text)
+      return true
+    }
+
+    session.start(locale: english)
+    microphone.speak(seconds: 0.5)
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.transcriptionFailed) })
+
+    session.retry()
+    #expect(await eventually { session.phase == .failed(.microphoneSilent) })
+
+    session.start(locale: english)
+    microphone.speak(seconds: 0.5)
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["Fresh words."])
+  }
 }

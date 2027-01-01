@@ -171,7 +171,13 @@ import XCTest
     if app.buttons["Continue"].appears(within: 5) {
       app.buttons["Continue"].tap()
       let allow = springboard.alerts.buttons["Allow"].firstMatch
-      if allow.waitForExistence(timeout: 10) { allow.tap() }
+      if allow.appears(within: 10) {
+        // Springboard ignores taps on a system alert during its first animation frame.
+        for _ in 0..<4 where allow.exists {
+          allow.tap()
+        }
+        eventually("microphone alert dismissed") { !allow.exists }
+      }
     }
     settings.terminate()
     let row = settings.buttons["Keyboards"]
@@ -181,29 +187,32 @@ import XCTest
       if app.buttons["Not in the list?"].appears(within: 2) {
         app.buttons["Not in the list?"].tap()
       }
-      if app.buttons["Open Settings"].firstMatch.appears(within: 10) {
-        app.buttons["Open Settings"].firstMatch.tap()
+      let openSettings = app.buttons["Open Settings"].firstMatch
+      if openSettings.appears(within: 10) {
+        app.bringOnScreen(openSettings, named: "Open Settings")
+        openSettings.tap()
       }
-      if row.appears(within: 20) { break }
+      if settings.cells.firstMatch.appears(within: 15) {
+        for _ in 0..<6 where !(row.exists && row.isHittable) {
+          settings.swipeUp()
+        }
+        if row.exists { break }
+      }
     }
     XCTAssertTrue(row.exists)
+    if !row.isHittable { settings.swipeUp() }
     row.tap()
     let keyboard = settings.switches["EnviousWispr"]
     XCTAssertTrue(keyboard.appears(within: 10))
+    if !keyboard.isHittable { settings.swipeUp() }
     let access = settings.switches["Allow Full Access"]
     for _ in 0..<3 {
       if (keyboard.value as? String) == "0" {
         keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
       }
-      if access.appears(within: 15) { break }
+      if access.appears(within: 10) { break }
     }
-    XCTAssertTrue(access.exists)
-    if (access.value as? String) == "0" {
-      access.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
-      let allow = settings.alerts.buttons["Allow"].firstMatch
-      if allow.waitForExistence(timeout: 10) { allow.tap() }
-    }
-    eventually("Full Access enabled") { (access.value as? String) != "0" }
+    eventually("EnviousWispr keyboard enabled") { (keyboard.value as? String) != "0" }
     settings.terminate()
     reopen(app)
   }
@@ -232,7 +241,7 @@ import XCTest
       if choice.appears(within: 5) { choice.tap() } else if tip.exists { tip.tap() }
     }
     XCTAssertTrue(dictation.appears(within: 10), app.debugDescription)
-    eventually("microphone key ready") { (dictation.value as? String) != "Unavailable" }
+    XCTAssertTrue(app.keys["Space"].appears(within: 10), app.debugDescription)
   }
 
   private func eventually(

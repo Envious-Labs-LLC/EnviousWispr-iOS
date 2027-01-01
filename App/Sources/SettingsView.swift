@@ -5,11 +5,8 @@ import SwiftUI
 /// Everything that is set once, in five panels.
 struct SettingsView: View {
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.appearanceControl) private var appearanceControl
   private let languages = LanguageList.app
-  private let appearanceStore = AppearanceSettingsStore(appGroup: appGroup)
-  @State private var appearance =
-    AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
-  @State private var appearanceProblem: String?
 
   var body: some View {
     NavigationStack {
@@ -50,12 +47,9 @@ struct SettingsView: View {
       .foregroundStyle(Color(Palette.text))
       .navigationTitle("Settings")
       .toolbarTitleDisplayMode(.inlineLarge)
-      .announcing(appearanceProblem)
+      .announcing(appearanceControl.problem)
     }
-    .task {
-      appearance = appearanceStore?.read().preference ?? .system
-      await languages.refresh()
-    }
+    .task { await languages.refresh() }
   }
 
   /// The largest of them, with a picture of where the button is.
@@ -115,8 +109,8 @@ struct SettingsView: View {
       Picker(
         "Appearance",
         selection: Binding(
-          get: { appearance },
-          set: { saveAppearance($0) }
+          get: { appearanceControl.preference },
+          set: { appearanceControl.select($0) }
         )
       ) {
         Text("System").tag(AppearancePreference.system)
@@ -125,24 +119,11 @@ struct SettingsView: View {
       }
       .pickerStyle(.segmented)
       .accessibilityIdentifier("Appearance")
-      if let appearanceProblem {
-        Text(appearanceProblem)
+      if let problem = appearanceControl.problem {
+        Text(problem)
           .font(.footnote)
           .foregroundStyle(Color(Palette.problem))
       }
-    }
-  }
-
-  private func saveAppearance(_ next: AppearancePreference) {
-    guard next != appearance else { return }
-    do {
-      guard let appearanceStore else { throw CocoaError(.fileNoSuchFile) }
-      try appearanceStore.write(AppearanceSettings(preference: next))
-      appearance = next
-      appearanceProblem = nil
-      Announcement.appearanceChanged.post()
-    } catch {
-      appearanceProblem = String(localized: "Could not save. Try again.")
     }
   }
 }

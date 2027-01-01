@@ -357,12 +357,7 @@ final class KeyboardViewController: UIInputViewController {
 
   private func applyAppearance() {
     let preference = AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
-    let style: UIUserInterfaceStyle =
-      switch preference {
-      case .system: .unspecified
-      case .light: .light
-      case .dark: .dark
-      }
+    let style = preference.userInterfaceStyle
     if overrideUserInterfaceStyle != style {
       overrideUserInterfaceStyle = style
     }

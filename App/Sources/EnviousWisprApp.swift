@@ -55,18 +55,41 @@ import SwiftUI
   }
 }
 
+struct AppearanceControl {
+  var preference: AppearancePreference
+  var problem: String?
+  var select: @MainActor (AppearancePreference) -> Void
+}
+
+private struct AppearanceControlKey: EnvironmentKey {
+  static let defaultValue = AppearanceControl(preference: .system, problem: nil) { _ in }
+}
+
+extension EnvironmentValues {
+  var appearanceControl: AppearanceControl {
+    get { self[AppearanceControlKey.self] }
+    set { self[AppearanceControlKey.self] = newValue }
+  }
+}
+
 private struct AppRootView: View {
   @Environment(\.scenePhase) private var scenePhase
+  private let store = AppearanceSettingsStore(appGroup: appGroup)
   @State private var appearance =
     AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
+  @State private var appearanceProblem: String?
 
   var body: some View {
     // A download that an earlier run left goes on by itself, and so does a new model.
     AppView()
       .asksAboutCellularData()
+      .environment(
+        \.appearanceControl,
+        AppearanceControl(
+          preference: appearance, problem: appearanceProblem, select: selectAppearance)
+      )
       .preferredColorScheme(appearance.colorScheme)
       .onAppear { applyWindowStyle(appearance) }
-      .onChange(of: appearance) { _, next in applyWindowStyle(next) }
       .onChange(of: scenePhase) { _, phase in
         if phase == .active { applyWindowStyle(appearance) }
       }
@@ -75,14 +98,21 @@ private struct AppRootView: View {
         applyWindowStyle(appearance)
       }
       .task { await OnDevicePolish.look() }
-      .task {
-        appearance = AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
-        applyWindowStyle(appearance)
-        for await _ in Announcement.appearanceChanged.posts {
-          appearance = AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
-          applyWindowStyle(appearance)
-        }
-      }
+  }
+
+  @MainActor
+  private func selectAppearance(_ next: AppearancePreference) {
+    guard next != appearance else { return }
+    do {
+      guard let store else { throw CocoaError(.fileNoSuchFile) }
+      try store.write(AppearanceSettings(preference: next))
+      appearance = next
+      appearanceProblem = nil
+      applyWindowStyle(next)
+      Announcement.appearanceChanged.post()
+    } catch {
+      appearanceProblem = String(localized: "Could not save. Try again.")
+    }
   }
 
   @MainActor
@@ -101,14 +131,6 @@ extension AppearancePreference {
   var colorScheme: ColorScheme? {
     switch self {
     case .system: nil
-    case .light: .light
-    case .dark: .dark
-    }
-  }
-
-  var userInterfaceStyle: UIUserInterfaceStyle {
-    switch self {
-    case .system: .unspecified
     case .light: .light
     case .dark: .dark
     }

@@ -667,26 +667,6 @@ import Testing
     #expect(!phone.download.asksAboutCellularData)
   }
 
-  @Test func initialPathSeedsWaitingStateBeforeNetworkTaskRuns() async throws {
-    let phone = try await Phone()
-    try await phone.end()
-    for name in phone.files.keys { phone.server.hold(name, after: 0) }
-    let (stream, continuation) = AsyncStream.makeStream(of: NetworkPath.self)
-    defer { continuation.finish() }
-    let download = phone.launchedAgain(
-      network: { stream },
-      initialPath: { .cellular })
-
-    await download.start()
-    #expect(download.state == .waiting(.wifi, received: 0))
-    #expect(!download.asksAboutCellularData)
-    try await download.reaches("waiting for Wi-Fi") { $0.wait == .wifi }
-
-    phone.server.letGo()
-    continuation.yield(NetworkPath())
-    try await download.reaches("ready") { $0.isReady }
-  }
-
   @Test func theSettingAnswersForEveryUpdate() async throws {
     let phone = try await Phone(on: .cellular)
     try phone.leaveEarlierModel()
@@ -768,11 +748,7 @@ import Testing
   }
 
   /// A new app process over the same folder.
-  func launchedAgain(
-    holding hold: Life.Hold? = nil,
-    network: (@Sendable () -> AsyncStream<NetworkPath>)? = nil,
-    initialPath: (@Sendable () -> NetworkPath?)? = nil
-  ) -> ModelDownload {
+  func launchedAgain(holding hold: Life.Hold? = nil) -> ModelDownload {
     ModelDownload(
       model: model, root: home.appending(path: "eg1-micro", directoryHint: .isDirectory),
       settings: settings,
@@ -780,8 +756,7 @@ import Testing
         sessionName: "test",
         configuration: { [configurations] in configurations.make($0) },
         freeSpace: { [room] in withExtendedLifetime(hold) { room.free } },
-        network: network ?? { [network = self.network] in network.changes() },
-        initialPath: initialPath,
+        network: { [network] in network.changes() },
         retryDelays: [.zero, .zero, .zero]))
   }
 

@@ -38,7 +38,6 @@ import Observation
     public var configuration: @Sendable (String) -> URLSessionConfiguration
     public var freeSpace: @Sendable () -> Int64?
     public var network: @Sendable () -> AsyncStream<NetworkPath>
-    public var initialPath: (@Sendable () -> NetworkPath?)?
     /// The waits before each new try of a file that stopped without getting further.
     public var retryDelays: [Duration]
     public var beforeCheck: @Sendable () async -> Void
@@ -51,7 +50,6 @@ import Observation
         .background,
       freeSpace: @escaping @Sendable () -> Int64? = Environment.freeSpaceOnThisDevice,
       network: @escaping @Sendable () -> AsyncStream<NetworkPath> = NetworkPath.live,
-      initialPath: (@Sendable () -> NetworkPath?)? = nil,
       retryDelays: [Duration] = [.seconds(1), .seconds(5), .seconds(20)],
       beforeCheck: @escaping @Sendable () async -> Void = {}
     ) {
@@ -59,7 +57,6 @@ import Observation
       self.configuration = configuration
       self.freeSpace = freeSpace
       self.network = network
-      self.initialPath = initialPath
       self.retryDelays = retryDelays
       self.beforeCheck = beforeCheck
     }
@@ -616,7 +613,6 @@ import Observation
 
   private func watchNetwork() {
     guard pathWatch == nil else { return }
-    path = environment.initialPath?()
     let changes = environment.network()
     pathWatch = Task { [weak self] in
       for await path in changes {

@@ -39,8 +39,17 @@ final class KeyboardLearning {
   /// What is still to be said about the pill, and for how long it stays once it is on screen.
   @ObservationIgnored private var unsaid: (spoken: String, seconds: Double)?
   @ObservationIgnored private var showingFor: Double = 0
-  @ObservationIgnored private let learning = CustomDictionaryStore(appGroup: appGroup).map {
-    DictionaryLearning(store: $0)
+  @ObservationIgnored private let settingsStore: LearningSettingsStore?
+  @ObservationIgnored private let learning: DictionaryLearning?
+
+  init(
+    learning: DictionaryLearning? = CustomDictionaryStore(appGroup: appGroup).map {
+      DictionaryLearning(store: $0)
+    },
+    settingsStore: LearningSettingsStore? = LearningSettingsStore(appGroup: appGroup)
+  ) {
+    self.learning = learning
+    self.settingsStore = settingsStore
   }
 
   /// Words of a dictation are about to be typed into this field, between `before` and `after`.
@@ -49,7 +58,9 @@ final class KeyboardLearning {
   ) {
     finish()
     watch = nil
-    guard hasFullAccess, !field.isPrivate, let document = field.field else { return }
+    guard settingsStore?.read().isOn ?? true, hasFullAccess, !field.isPrivate,
+      let document = field.field
+    else { return }
     watch = Watch(
       finder: CorrectionFinder(dictated: words, before: before, after: after),
       document: document, reading: before + words + after)
@@ -112,6 +123,10 @@ final class KeyboardLearning {
   }
 
   private func save() {
+    guard settingsStore?.read().isOn ?? true else {
+      watch = nil
+      return
+    }
     guard let learning, let watch else { return }
     var saved: [DictionaryLearning.Learned] = []
     for correction in watch.found where !watch.tried.contains(correction) {

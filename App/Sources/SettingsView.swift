@@ -2,7 +2,7 @@ import EnviousWisprCore
 import EnviousWisprDictation
 import SwiftUI
 
-/// Everything that is set once, in five panels.
+/// Everything that is set once, in six panels.
 struct SettingsView: View {
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.appearanceControl) private var appearanceControl
@@ -27,10 +27,17 @@ struct SettingsView: View {
           }
           .fixedSize(horizontal: false, vertical: true)
           appearanceCard
-          panel(
-            "Help and privacy", symbol: "questionmark.circle",
-            note: Text("Your audio is never sent anywhere.")
-          ) { HelpView() }
+          pair {
+            panel(
+              "Words it learns", symbol: "character.book.closed",
+              note: Text("Names you fix on the keyboard")
+            ) { SelfLearningView() }
+            panel(
+              "Help and privacy", symbol: "questionmark.circle",
+              note: Text("Your audio is never sent anywhere.")
+            ) { HelpView() }
+          }
+          .fixedSize(horizontal: false, vertical: true)
           NavigationLink {
             AcknowledgementsView()
           } label: {

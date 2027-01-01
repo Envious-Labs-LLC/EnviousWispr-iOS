@@ -14,7 +14,22 @@ public struct DictionaryLearning: Sendable {
   }
 
   /// What the learning remembers besides the dictionary.
-  private struct Memory: Codable {
+  public struct MemorySummary: Equatable, Sendable {
+    public let blockedCount: Int
+    public let pendingUndoCount: Int
+    public let seenOnceCount: Int
+    public var hasStoredMemory: Bool {
+      blockedCount > 0 || pendingUndoCount > 0 || seenOnceCount > 0
+    }
+
+    public init(blockedCount: Int, pendingUndoCount: Int = 0, seenOnceCount: Int) {
+      self.blockedCount = blockedCount
+      self.pendingUndoCount = pendingUndoCount
+      self.seenOnceCount = seenOnceCount
+    }
+  }
+
+  private struct Memory: Codable, Sendable {
     /// Fixes of one real name into another, seen once. The second time they are learned.
     var seenOnce: [String] = []
     var undone: [String: Int] = [:]
@@ -22,10 +37,15 @@ public struct DictionaryLearning: Sendable {
 
   private static let mostRemembered = 200
   private static let undosThatBlock = 2
+  private static let lockActivityReason = "EnviousWisprCore.DictionaryLearning.lock"
 
   private let store: CustomDictionaryStore
   private var memoryURL: URL {
     store.fileURL.deletingLastPathComponent().appendingPathComponent("learning.json")
+  }
+  private var lockURL: URL {
+    memoryURL.deletingLastPathComponent()
+      .appendingPathComponent("\(memoryURL.lastPathComponent).lock")
   }
 
   public init(store: CustomDictionaryStore) {
@@ -35,17 +55,22 @@ public struct DictionaryLearning: Sendable {
   /// Nil when nothing was saved.
   public func learn(_ correction: Correction) -> Learned? {
     let key = "\(correction.heard)\t\(correction.right)".lowercased()
-    var memory = readMemory()
-    guard memory.undone[key, default: 0] < Self.undosThatBlock else { return nil }
     let heard = correction.heard.lowercased().split(separator: " ").map(String.init)
-    // Mark made Maria may be a change of mind, not a mishearing.
-    if heard.allSatisfy(InverseTextNormalizer.firstNames.contains),
-      !memory.seenOnce.contains(key)
-    {
-      memory.seenOnce = (memory.seenOnce + [key]).suffix(Self.mostRemembered)
-      write(memory)
-      return nil
+    let memoryURL = self.memoryURL
+    let shouldProceed = try? withMemoryLock {
+      var memory = Self.readMemory(from: memoryURL)
+      guard memory.undone[key, default: 0] < Self.undosThatBlock else { return false }
+      // Mark made Maria may be a change of mind, not a mishearing.
+      if heard.allSatisfy(InverseTextNormalizer.firstNames.contains),
+        !memory.seenOnce.contains(key)
+      {
+        memory.seenOnce = (memory.seenOnce + [key]).suffix(Self.mostRemembered)
+        try Self.writeMemory(memory, to: memoryURL)
+        return false
+      }
+      return true
     }
+    guard shouldProceed == true else { return nil }
     guard let records = try? store.readRecords() else { return nil }
     let existing = records.first {
       $0.word.caseInsensitiveCompare(correction.right) == .orderedSame
@@ -68,10 +93,13 @@ public struct DictionaryLearning: Sendable {
 
   /// False when the dictionary could not be put back.
   public func undo(_ learned: Learned) -> Bool {
-    var memory = readMemory()
-    memory.undone[learned.key, default: 0] += 1
-    if memory.undone.count > Self.mostRemembered { memory.undone = [learned.key: 1] }
-    write(memory)
+    let memoryURL = self.memoryURL
+    _ = try? withMemoryLock {
+      var memory = Self.readMemory(from: memoryURL)
+      memory.undone[learned.key, default: 0] += 1
+      if memory.undone.count > Self.mostRemembered { memory.undone = [learned.key: 1] }
+      try Self.writeMemory(memory, to: memoryURL)
+    }
     do {
       if let previous = learned.previous {
         _ = try store.update(
@@ -83,6 +111,25 @@ public struct DictionaryLearning: Sendable {
       return true
     } catch {
       return false
+    }
+  }
+
+  public func memorySummary() -> MemorySummary {
+    let memory = Self.readMemory(from: memoryURL)
+    let blockedCount = memory.undone.values.filter { $0 >= Self.undosThatBlock }.count
+    let pendingUndoCount = max(0, memory.undone.count - blockedCount)
+    return MemorySummary(
+      blockedCount: blockedCount,
+      pendingUndoCount: pendingUndoCount,
+      seenOnceCount: memory.seenOnce.count
+    )
+  }
+
+  /// Resets blocked fixes and seen-once pairs while leaving the dictionary untouched.
+  public func clearMemory() throws {
+    let memoryURL = self.memoryURL
+    try withMemoryLock {
+      try Self.writeMemory(Memory(), to: memoryURL)
     }
   }
 
@@ -100,13 +147,24 @@ public struct DictionaryLearning: Sendable {
     return heard
   }
 
-  private func readMemory() -> Memory {
+  private func withMemoryLock<T: Sendable>(
+    _ body: @escaping @Sendable () throws -> T
+  ) throws -> T {
+    try DurableFileIO.prepareDirectory(at: memoryURL.deletingLastPathComponent())
+    return try DurableFileIO.withExclusiveLock(
+      lockURL: lockURL,
+      timeout: store.lockTimeout,
+      activityReason: Self.lockActivityReason,
+      body
+    )
+  }
+
+  private static func readMemory(from memoryURL: URL) -> Memory {
     guard let data = try? Data(contentsOf: memoryURL) else { return Memory() }
     return (try? JSONDecoder().decode(Memory.self, from: data)) ?? Memory()
   }
 
-  private func write(_ memory: Memory) {
-    try? DurableFileIO.prepareDirectory(at: memoryURL.deletingLastPathComponent())
-    try? DurableFileIO.writeJSONAtomically(memory, to: memoryURL, tempPrefix: ".learning")
+  private static func writeMemory(_ memory: Memory, to memoryURL: URL) throws {
+    try DurableFileIO.writeJSONAtomically(memory, to: memoryURL, tempPrefix: ".learning")
   }
 }

@@ -53,9 +53,14 @@ public struct TextCleanup: Sendable {
   private let lookups: WordCorrector.Lookups?
   private let loadOrdinaryEnglishWords: @Sendable () -> OrdinaryEnglishWords?
 
-  public init(dictionary: [CustomWordEntry] = [], options: TextCleanupOptions) {
+  public init(
+    dictionary: [CustomWordEntry] = [],
+    packWords: [CustomWordEntry] = [],
+    options: TextCleanupOptions
+  ) {
     self.init(
       dictionary: dictionary,
+      packWords: packWords,
       options: options,
       loadOrdinaryEnglishWords: { OrdinaryEnglishWords.shared }
     )
@@ -63,6 +68,7 @@ public struct TextCleanup: Sendable {
 
   package init(
     dictionary: [CustomWordEntry] = [],
+    packWords: [CustomWordEntry] = [],
     options: TextCleanupOptions,
     loadOrdinaryEnglishWords: @escaping @Sendable () -> OrdinaryEnglishWords?
   ) {
@@ -70,7 +76,18 @@ public struct TextCleanup: Sendable {
     self.baseLanguage = LanguageNormalizer.baseCode(options.language)
     self.loadOrdinaryEnglishWords = loadOrdinaryEnglishWords
 
-    let customWords = dictionary.compactMap { entry -> CustomWord? in
+    let customWords =
+      Self.makeCustomWords(from: dictionary, source: .user)
+      + (baseLanguage == "en" ? Self.makeCustomWords(from: packWords, source: .pack) : [])
+
+    self.lookups = customWords.isEmpty ? nil : WordCorrector.buildLookups(words: customWords)
+  }
+
+  private static func makeCustomWords(
+    from entries: [CustomWordEntry],
+    source: WordSource
+  ) -> [CustomWord] {
+    entries.compactMap { entry -> CustomWord? in
       let canonical = entry.word.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !canonical.isEmpty else { return nil }
       let cleanedAliases = entry.aliases
@@ -80,17 +97,18 @@ public struct TextCleanup: Sendable {
         canonical: canonical,
         aliases: cleanedAliases,
         caseSensitive: entry.caseSensitive,
-        source: .user,
+        source: source,
         minSimilarityOverride: entry.minSimilarityOverride
       )
     }
-
-    self.lookups = customWords.isEmpty ? nil : WordCorrector.buildLookups(words: customWords)
   }
 
   /// Lets go of what cleaning keeps for the next text, over 1 MB. That text then takes longer,
   /// unless something was cleaned before it.
-  public static func rest() { forgetPatterns() }
+  public static func rest() {
+    forgetPatterns()
+    VocabularyPackStore.clearCache()
+  }
 
   public func clean(_ raw: String) -> String {
     cleanWithMetadata(raw).text

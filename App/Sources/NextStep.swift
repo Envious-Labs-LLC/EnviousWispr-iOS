@@ -4,11 +4,12 @@ import EnviousWisprModels
 import SwiftUI
 
 /// The one thing still to be done, on the first page: the language before the keyboard, EG-1 after
-/// both, or an incomplete AI polish reminder when no other setup card is showing. Nothing once all
-/// is done.
+/// both, an incomplete AI polish reminder when no other setup card is showing, or the one-time
+/// GitHub star card once setup is done. Nothing once all is answered.
 struct NextStep: View {
   let isKeyboardReady: Bool
   var refreshToken = 0
+  let deliveredItems: [DictationHistoryItem]?
   let openPolish: () -> Void
 
   @AppStorage(FirstRun.key) private var firstRun = FirstRun.finished
@@ -17,9 +18,44 @@ struct NextStep: View {
   @State private var hasNoKey: Bool?
   @State private var polishStatus: PolishSetup.SetupStatus?
   @State private var dismissedEpisode: String?
+  @State private var starCardWords: Int?
+  @State private var isStarCardDone: Bool
   private let languages = LanguageList.app
   private let choice = OnDevicePolish.choice
   private let download = ModelDownload.eg1
+
+  init(
+    isKeyboardReady: Bool,
+    refreshToken: Int = 0,
+    deliveredItems: [DictationHistoryItem]?,
+    openPolish: @escaping () -> Void
+  ) {
+    #if targetEnvironment(simulator)
+      _ = Self.simulatorStarCardReset
+    #endif
+    self.isKeyboardReady = isKeyboardReady
+    self.refreshToken = refreshToken
+    self.deliveredItems = deliveredItems
+    self.openPolish = openPolish
+    _isStarCardDone = State(initialValue: StarPartyLedger().hasShown)
+  }
+
+  private struct SyncTrigger: Equatable {
+    let refreshToken: Int
+    let deliveredIDs: [UUID]?
+    let isKeyboardReady: Bool
+    let isDismissed: Bool
+    let isLanguageReady: Bool
+  }
+
+  private var syncTrigger: SyncTrigger {
+    SyncTrigger(
+      refreshToken: refreshToken,
+      deliveredIDs: deliveredItems?.map(\.id),
+      isKeyboardReady: isKeyboardReady,
+      isDismissed: isDismissed,
+      isLanguageReady: languages.need == .nothing)
+  }
 
   private var isShowingEG1Card: Bool {
     ModelOffer.isOn && !isDismissed
@@ -35,6 +71,11 @@ struct NextStep: View {
     if polishStatus.unreadable != nil { return polishStatus }
     guard hasNoKey != nil else { return nil }
     return polishStatus
+  }
+
+  private var isSetupComplete: Bool {
+    languages.need == .nothing && isKeyboardReady && !isShowingEG1Card
+      && activeBannerStatus == nil
   }
 
   var body: some View {
@@ -60,6 +101,25 @@ struct NextStep: View {
           PolishSetup.dismissEpisode(episodeKey, in: UserDefaults(suiteName: appGroup))
           dismissedEpisode = episodeKey
         }
+      } else if hasNoKey != nil, polishStatus != nil, deliveredItems != nil,
+        !isStarCardDone, let starCardWords, isSetupComplete
+      {
+        StarPartyCardView(
+          words: starCardWords,
+          onStar: {
+            StarPartyLedger().record(.star)
+            isStarCardDone = true
+            self.starCardWords = nil
+          },
+          onNoThanks: {
+            StarPartyLedger().record(.noThanks)
+            isStarCardDone = true
+            self.starCardWords = nil
+          }
+        )
+        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
       } else {
         // A row of no height while the Keychain answers or when nothing is pending, so `.task`
         // still runs inside the List.
@@ -70,7 +130,7 @@ struct NextStep: View {
           .accessibilityHidden(true)
       }
     }
-    .task(id: refreshToken) { await refreshChecks() }
+    .task(id: syncTrigger) { await refreshChecks() }
     .task {
       let changes = NotificationCenter.default.notifications(
         named: PolishSetup.didChangeNotification)
@@ -87,9 +147,65 @@ struct NextStep: View {
       settings: PolishSettings(appGroup: appGroup),
       keys: keys,
       defaults: suite)
+    guard !Task.isCancelled else { return }
     hasNoKey = noKey
     polishStatus = status
+    updateStarCard()
   }
+
+  private func updateStarCard() {
+    guard hasNoKey != nil, polishStatus != nil, let deliveredItems else {
+      starCardWords = nil
+      return
+    }
+    let ledger = StarPartyLedger()
+    let hasShown = ledger.hasShown
+    isStarCardDone = hasShown
+    guard !hasShown else {
+      starCardWords = nil
+      return
+    }
+
+    let setupComplete = isSetupComplete
+    #if targetEnvironment(simulator)
+      if setupComplete, UserDefaults.standard.bool(forKey: "simulatorStarCard"),
+        (ledger.progress?.dictations ?? 0) < StarPartyLedger.dictationsNeeded
+      {
+        seedSimulatorStarCard(in: ledger)
+      }
+    #endif
+
+    let synced = deliveredItems.map {
+      (
+        id: $0.id,
+        createdAt: $0.record.createdAt,
+        wordCount: StarPartyLedger.wordCount(in: $0.displayText)
+      )
+    }
+    let isEligible = ledger.sync(delivered: synced, isSetupComplete: setupComplete)
+    let currentWords = synced.reduce(0) { $0 + $1.wordCount }
+    starCardWords =
+      isEligible ? ledger.displayWords(currentDeliveredWordCount: currentWords) : nil
+  }
+
+  #if targetEnvironment(simulator)
+    private static let simulatorStarCardReset: Void = {
+      guard UserDefaults.standard.bool(forKey: "simulatorStarCardReset") else { return }
+      UserDefaults.standard.removeObject(forKey: StarPartyLedger.outcomeKey)
+      UserDefaults.standard.removeObject(forKey: StarPartyLedger.progressKey)
+    }()
+
+    private func seedSimulatorStarCard(in ledger: StarPartyLedger) {
+      ledger.beginIfNeeded(isSetupComplete: true)
+      let base = Date(timeIntervalSinceNow: -4 * 86_400)
+      let day: TimeInterval = 86_400
+      for index in 0..<StarPartyLedger.dictationsNeeded {
+        let dayOffset = Double(min(index, 3)) * day
+        let startedAt = base.addingTimeInterval(dayOffset + Double(index) * 600)
+        _ = ledger.noteDictation(words: 124, startedAt: startedAt, completedAt: startedAt + 3)
+      }
+    }
+  #endif
 
   private var language: some View {
     let name = languages.current.nameInApp

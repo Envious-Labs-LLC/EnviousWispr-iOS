@@ -1,4 +1,5 @@
 import AVFAudio
+import EnviousWisprCore
 import EnviousWisprDictation
 import Observation
 import UIKit
@@ -61,7 +62,9 @@ import UniformTypeIdentifiers
     #if targetEnvironment(simulator)
       let microphone = SimulatorMicrophone()
     #else
-      let microphone = EngineMicrophone()
+      let microphone = EngineMicrophone {
+        OtherAudioSettingsStore(appGroup: appGroup)?.read().mode ?? .pause
+      }
     #endif
     var limits = DictationSession.Limits()
     #if targetEnvironment(simulator)

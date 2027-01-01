@@ -51,7 +51,7 @@ struct SettingsSearchResultsView: View {
     switch destination {
     case .tabHome, .tabDictionary, .tabAIPolish:
       "arrow.up.right"
-    case .appearance:
+    case .appearance, .otherAudio:
       "arrow.down.circle"
     case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements:
       "chevron.right"

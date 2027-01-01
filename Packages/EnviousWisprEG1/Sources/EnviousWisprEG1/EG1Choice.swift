@@ -93,7 +93,11 @@ import Observation
   }
 
   /// The person chose a company, or Off. A download goes on, and EG-1 no longer takes over.
-  public func choose(_ provider: CloudPolishProvider?) { save(provider, nil) }
+  public func choose(_ provider: CloudPolishProvider?) {
+    let wasChosen = settings?.onDevice != nil
+    save(provider, nil)
+    if wasChosen { engine.stop() }
+  }
 
   /// Cancels the download, or removes the model. The choice is saved before anything is awaited,
   /// so that an app ended halfway never shows EG-1 chosen with no files.

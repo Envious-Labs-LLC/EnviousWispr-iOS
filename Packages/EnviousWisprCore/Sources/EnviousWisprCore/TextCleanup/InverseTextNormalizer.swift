@@ -3135,17 +3135,26 @@ package struct InverseTextNormalizer: Sendable {
     englishPeriodWord: Bool = true,
     restoreSentinels: (String) -> String = { $0 }
   ) -> String {
+    normalizeSpokenPunctuationOnlyReportingFinalFullStop(
+      text,
+      englishPeriodWord: englishPeriodWord,
+      restoreSentinels: restoreSentinels
+    ).text
+  }
+
+  package func normalizeSpokenPunctuationOnlyReportingFinalFullStop(
+    _ text: String,
+    englishPeriodWord: Bool = true,
+    restoreSentinels: (String) -> String = { $0 }
+  ) -> (text: String, spokenFinalFullStop: Bool) {
     var t = " " + text.trimmingCharacters(in: .whitespacesAndNewlines) + " "
     t = Self.reconcileEnglishRecognizerMarks(t, periodWord: englishPeriodWord)
+    let finalFullStopPattern =
+      englishPeriodWord ? Self.spokenFinalFullStopPattern : Self.spokenFinalFullStopOnlyPattern
+    let spokenFinalFullStop = firstMatch(finalFullStopPattern, t) != nil
     t = applyPunct(t, spokenPunctuation: true, periodWord: englishPeriodWord)
     t = restoreSentinels(t)
     t = tightenEnglishPunctuationSpacing(t)
-    return t.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
-  package func capitalizingSentenceStarts(_ text: String) -> String {
-    reSub(#"([.!?]\s+)(\p{Ll})"#, text, caseInsensitive: false) { m in
-      (m.g(1) ?? "") + (m.g(2) ?? "").uppercased()
-    }
+    return (t.trimmingCharacters(in: .whitespacesAndNewlines), spokenFinalFullStop)
   }
 }

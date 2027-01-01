@@ -277,9 +277,9 @@ extension InverseTextNormalizer {
   /// (`J.`), a dotted initialism (`p.m.`, `z.B.`, `U.S.`), or a listed abbreviation for the route's language
   /// (`Dr.`, `Jr.`, `etc.`, `Ave.`). English has no ordinal dot: `$25. Comma` is the engine's sentence mark
   /// after a number, so the English route passes `digitIsOrdinal: false`.
-  private static func isProtectedDotToken(_ token: String, digitIsOrdinal: Bool, language: String)
-    -> Bool
-  {
+  package static func isProtectedDotToken(
+    _ token: String, digitIsOrdinal: Bool, language: String
+  ) -> Bool {
     guard let last = token.last else { return false }
     if last.isNumber { return digitIsOrdinal }
     let trimmed = String(token.drop { !$0.isLetter && !$0.isNumber })

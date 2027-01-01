@@ -4,11 +4,18 @@ public struct CustomWordEntry: Codable, Equatable, Hashable, Sendable {
   public let word: String
   public let aliases: [String]
   public let caseSensitive: Bool
+  public let minSimilarityOverride: Double?
 
-  public init(word: String, aliases: [String] = [], caseSensitive: Bool = false) {
+  public init(
+    word: String,
+    aliases: [String] = [],
+    caseSensitive: Bool = false,
+    minSimilarityOverride: Double? = nil
+  ) {
     self.word = word
     self.aliases = aliases
     self.caseSensitive = caseSensitive
+    self.minSimilarityOverride = minSimilarityOverride
   }
 }
 
@@ -70,7 +77,8 @@ public struct TextCleanup: Sendable {
         canonical: canonical,
         aliases: cleanedAliases,
         caseSensitive: entry.caseSensitive,
-        source: .user
+        source: .user,
+        minSimilarityOverride: entry.minSimilarityOverride
       )
     }
 

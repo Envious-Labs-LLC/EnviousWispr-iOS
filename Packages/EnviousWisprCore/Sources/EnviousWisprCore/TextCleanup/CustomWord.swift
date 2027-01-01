@@ -12,6 +12,35 @@ package enum CustomWordStrictness {
   package static let strict = 0.92
 }
 
+/// User-facing match strictness for a custom dictionary word.
+public enum CustomWordMatchStrictness: String, Codable, CaseIterable, Sendable {
+  case loose
+  case standard
+  case strict
+
+  public var similarityOverride: Double? {
+    switch self {
+    case .loose: CustomWordStrictness.loose
+    case .standard: nil
+    case .strict: CustomWordStrictness.strict
+    }
+  }
+
+  public init?(similarityOverride: Double?) {
+    guard let similarityOverride else {
+      self = .standard
+      return
+    }
+    if abs(similarityOverride - CustomWordStrictness.loose) < 0.0001 {
+      self = .loose
+    } else if abs(similarityOverride - CustomWordStrictness.strict) < 0.0001 {
+      self = .strict
+    } else {
+      return nil
+    }
+  }
+}
+
 /// Origin of a `CustomWord`. Runtime-only — NOT persisted to disk.
 ///
 /// Phase 0 (#640) introduces this enum so the corrector vs polish lane split

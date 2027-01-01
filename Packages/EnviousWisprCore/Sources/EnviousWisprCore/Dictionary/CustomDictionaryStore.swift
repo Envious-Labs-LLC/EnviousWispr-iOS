@@ -5,6 +5,7 @@ public struct CustomWordRecord: Identifiable, Codable, Equatable, Hashable, Send
   public let word: String
   public let aliases: [String]
   public let caseSensitive: Bool
+  public let strictness: CustomWordMatchStrictness?
   public let createdAt: Date
   public let updatedAt: Date
   /// True for a word learned from the person's own corrections. Absent for one they added.
@@ -15,6 +16,7 @@ public struct CustomWordRecord: Identifiable, Codable, Equatable, Hashable, Send
     word: String,
     aliases: [String] = [],
     caseSensitive: Bool = false,
+    strictness: CustomWordMatchStrictness? = nil,
     createdAt: Date,
     updatedAt: Date,
     learned: Bool? = nil
@@ -23,13 +25,19 @@ public struct CustomWordRecord: Identifiable, Codable, Equatable, Hashable, Send
     self.word = word
     self.aliases = aliases
     self.caseSensitive = caseSensitive
+    self.strictness = strictness
     self.createdAt = createdAt
     self.updatedAt = updatedAt
     self.learned = learned
   }
 
   public var cleanupEntry: CustomWordEntry {
-    CustomWordEntry(word: word, aliases: aliases, caseSensitive: caseSensitive)
+    CustomWordEntry(
+      word: word,
+      aliases: aliases,
+      caseSensitive: caseSensitive,
+      minSimilarityOverride: strictness?.similarityOverride
+    )
   }
 }
 
@@ -133,6 +141,7 @@ public final class CustomDictionaryStore: Sendable {
     word: String,
     aliases: [String] = [],
     caseSensitive: Bool = false,
+    strictness: CustomWordMatchStrictness? = nil,
     learned: Bool? = nil
   ) throws -> CustomWordRecord {
     let normalized = try Self.normalize(word: word, aliases: aliases)
@@ -151,6 +160,7 @@ public final class CustomDictionaryStore: Sendable {
         word: normalized.word,
         aliases: normalized.aliases,
         caseSensitive: caseSensitive,
+        strictness: strictness,
         createdAt: timestamp,
         updatedAt: timestamp,
         learned: learned
@@ -164,7 +174,8 @@ public final class CustomDictionaryStore: Sendable {
   public func upsert(
     word: String,
     aliases: [String] = [],
-    caseSensitive: Bool = false
+    caseSensitive: Bool = false,
+    strictness: CustomWordMatchStrictness? = nil
   ) throws -> CustomWordRecord {
     let normalized = try Self.normalize(word: word, aliases: aliases)
 
@@ -182,6 +193,7 @@ public final class CustomDictionaryStore: Sendable {
           word: normalized.word,
           aliases: normalized.aliases,
           caseSensitive: caseSensitive,
+          strictness: strictness,
           createdAt: existing.createdAt,
           updatedAt: timestamp,
           learned: existing.learned
@@ -194,6 +206,7 @@ public final class CustomDictionaryStore: Sendable {
           word: normalized.word,
           aliases: normalized.aliases,
           caseSensitive: caseSensitive,
+          strictness: strictness,
           createdAt: timestamp,
           updatedAt: timestamp
         )
@@ -210,7 +223,8 @@ public final class CustomDictionaryStore: Sendable {
     id: UUID,
     word: String,
     aliases: [String] = [],
-    caseSensitive: Bool = false
+    caseSensitive: Bool = false,
+    strictness: CustomWordMatchStrictness?? = nil
   ) throws -> CustomWordRecord {
     let normalized = try Self.normalize(word: word, aliases: aliases)
 
@@ -226,11 +240,13 @@ public final class CustomDictionaryStore: Sendable {
       }
 
       let existing = file.words[index]
+      let resolvedStrictness = strictness ?? existing.strictness
       let updated = CustomWordRecord(
         id: existing.id,
         word: normalized.word,
         aliases: normalized.aliases,
         caseSensitive: caseSensitive,
+        strictness: resolvedStrictness,
         createdAt: existing.createdAt,
         updatedAt: now(),
         learned: existing.learned
@@ -238,6 +254,48 @@ public final class CustomDictionaryStore: Sendable {
       file.words[index] = updated
       try saveFile(file)
       return updated
+    }
+  }
+
+  public func importRecords(_ entries: [CustomWordsTransferEntry]) throws -> CustomWordsImportResult
+  {
+    guard !entries.isEmpty else {
+      return CustomWordsImportResult(added: 0, skippedExisting: 0)
+    }
+
+    return try withFileLock { [self] in
+      var file = try loadFileForMutation()
+      var existingKeys = Set(file.words.map { $0.word.lowercased() })
+      var added = 0
+      var skippedExisting = 0
+      let timestamp = now()
+
+      for entry in entries {
+        guard let normalized = try? Self.normalize(word: entry.word, aliases: entry.aliases) else {
+          continue
+        }
+        guard existingKeys.insert(normalized.canonicalLower).inserted else {
+          skippedExisting += 1
+          continue
+        }
+        let record = CustomWordRecord(
+          id: UUID(),
+          word: normalized.word,
+          aliases: normalized.aliases,
+          caseSensitive: entry.caseSensitive,
+          strictness: entry.strictness,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          learned: false
+        )
+        file.words.append(record)
+        added += 1
+      }
+
+      if added > 0 {
+        try saveFile(file)
+      }
+      return CustomWordsImportResult(added: added, skippedExisting: skippedExisting)
     }
   }
 

@@ -48,7 +48,6 @@ private struct WordList: View {
   @State private var isPastingWords = false
   @State private var isExportingFile = false
   @State private var exportDocument: DictionaryExportDocument?
-  @State private var exportContentType: UTType = .json
   @State private var exportFilename = "EnviousWispr Words.json"
   @FocusState private var isAdding: Bool
   @Environment(\.dynamicTypeSize) private var textSize
@@ -113,7 +112,7 @@ private struct WordList: View {
     .fileExporter(
       isPresented: $isExportingFile,
       document: exportDocument,
-      contentType: exportContentType,
+      contentType: exportDocument?.contentType ?? .json,
       defaultFilename: exportFilename
     ) { result in
       handleFileExport(result)
@@ -272,7 +271,6 @@ private struct WordList: View {
     do {
       let data = try CustomWordsTransfer.exportJSON(records: words.records)
       exportDocument = DictionaryExportDocument(data: data, contentType: .json)
-      exportContentType = .json
       exportFilename = "EnviousWispr Words.json"
       isExportingFile = true
     } catch {
@@ -285,7 +283,6 @@ private struct WordList: View {
     transferNotice = nil
     let text = CustomWordsTransfer.exportText(records: words.records)
     exportDocument = DictionaryExportDocument(data: Data(text.utf8), contentType: .plainText)
-    exportContentType = .plainText
     exportFilename = "EnviousWispr Words.txt"
     isExportingFile = true
   }
@@ -392,19 +389,10 @@ private struct PasteWordsSheet: View {
 
   @Environment(\.dismiss) private var dismiss
   @State private var text = ""
+  @State private var previewResult:
+    Result<CustomWordsTransfer.ImportPreview, CustomWordsTransferError>?
   @State private var problem: String?
   @FocusState private var isEditing: Bool
-
-  private var previewResult: Result<CustomWordsTransfer.ImportPreview, CustomWordsTransferError>? {
-    guard !text.allSatisfy(\.isWhitespace) else { return nil }
-    do {
-      return .success(try CustomWordsTransfer.parse(text: text, existing: words.records))
-    } catch let error as CustomWordsTransferError {
-      return .failure(error)
-    } catch {
-      return .failure(.malformed)
-    }
-  }
 
   private var preview: CustomWordsTransfer.ImportPreview? {
     if case .success(let value) = previewResult { return value }
@@ -474,8 +462,35 @@ private struct PasteWordsSheet: View {
     .background(Wall())
     .foregroundStyle(Color(Palette.text))
     .navigationBarTitleDisplayMode(.inline)
-    .onAppear { isEditing = true }
-    .onChange(of: text) { problem = nil }
+    .toolbar {
+      ToolbarItemGroup(placement: .keyboard) {
+        Spacer()
+        Button("Done") { isEditing = false }
+      }
+    }
+    .onChange(of: text) {
+      problem = nil
+      refreshPreview()
+    }
+    .onChange(of: words.records) {
+      refreshPreview()
+    }
+  }
+
+  private func refreshPreview() {
+    guard !text.allSatisfy(\.isWhitespace) else {
+      previewResult = nil
+      return
+    }
+    do {
+      previewResult = .success(
+        try CustomWordsTransfer.parse(text: text, existing: words.records, hint: .wordList)
+      )
+    } catch let error as CustomWordsTransferError {
+      previewResult = .failure(error)
+    } catch {
+      previewResult = .failure(.malformed)
+    }
   }
 
   @ViewBuilder private var previewStatus: some View {
@@ -526,6 +541,7 @@ private struct PasteWordsSheet: View {
 private struct WordView: View {
   let record: CustomWordRecord
   let words: OwnWordList
+  private let initialHeardAs: String
 
   @Environment(\.dismiss) private var dismiss
   @State private var word: String
@@ -539,8 +555,10 @@ private struct WordView: View {
   init(record: CustomWordRecord, words: OwnWordList) {
     self.record = record
     self.words = words
+    let joinedAliases = record.aliases.joined(separator: ", ")
+    self.initialHeardAs = joinedAliases
     _word = State(initialValue: record.word)
-    _heardAs = State(initialValue: record.aliases.joined(separator: ", "))
+    _heardAs = State(initialValue: joinedAliases)
     _strictness = State(initialValue: record.strictness ?? .standard)
   }
 
@@ -560,10 +578,12 @@ private struct WordView: View {
       Button("Save") {
         let chosenStrictness: CustomWordMatchStrictness? =
           strictness == .standard ? nil : strictness
+        let preservedAliases: [String]? = heardAs == initialHeardAs ? record.aliases : nil
         problem = words.change(
           record,
           to: word,
           heardAs: heardAs,
+          aliasesOverride: preservedAliases,
           strictness: chosenStrictness
         )
         if problem == nil { dismiss() }
@@ -641,13 +661,17 @@ private struct WordView: View {
     _ record: CustomWordRecord,
     to word: String,
     heardAs: String,
+    aliasesOverride: [String]? = nil,
     strictness: CustomWordMatchStrictness? = nil
   ) -> String? {
-    save {
+    let aliases =
+      aliasesOverride
+      ?? heardAs.split(whereSeparator: { ",\n".contains($0) }).map(String.init)
+    return save {
       _ = try $0.update(
         id: record.id,
         word: word,
-        aliases: heardAs.split(whereSeparator: { ",\n".contains($0) }).map(String.init),
+        aliases: aliases,
         caseSensitive: record.caseSensitive,
         strictness: strictness
       )

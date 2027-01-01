@@ -284,4 +284,109 @@ struct CustomWordsTransferTests {
       _ = try CustomWordsTransfer.parse(text: overRows)
     }
   }
+
+  @Test("Mac CSV full export header, unknown columns, escaped aliases, and multi-line cells")
+  func macCSVExportCompatibilityAndEscaping() throws {
+    let macCSV = #"""
+      word,aliases,self_learning,self_learning_word,category,case_sensitive,force_replace,priority,strictness,notes
+      "Siobhan","foo\;bar;baz\\qux;Smith, Jr.",shivon,false,person,true,false,1,strict,from team
+      "Multi
+      LineWord","multi line",extra_hint,true,general,false,false,0,loose,keep space
+      """#
+      .replacingOccurrences(of: "\n", with: "\r\n")
+
+    let preview = try CustomWordsTransfer.parse(text: macCSV)
+    #expect(
+      preview.toAdd == [
+        CustomWordsTransferEntry(
+          word: "Siobhan",
+          aliases: ["foo;bar", "baz\\qux", "Smith, Jr.", "shivon"],
+          caseSensitive: true,
+          strictness: .strict
+        ),
+        CustomWordsTransferEntry(
+          word: "Multi LineWord",
+          aliases: ["multi line", "extra_hint"],
+          caseSensitive: false,
+          strictness: .loose
+        ),
+      ]
+    )
+  }
+
+  @Test("Blank CSV spacer rows neither drop trailing words nor bypass 5000 limit")
+  func blankCSVRowsDoNotCountAgainstMaxRows() throws {
+    let leadingBlanksAndHeader =
+      String(repeating: "\n\n", count: 10)
+      + "word,aliases\n"
+      + String(repeating: ",\n", count: 20)
+      + "Alpha,a\nBeta,b\n"
+    let smallPreview = try CustomWordsTransfer.parse(text: leadingBlanksAndHeader)
+    #expect(
+      smallPreview.toAdd == [
+        CustomWordsTransferEntry(word: "Alpha", aliases: ["a"]),
+        CustomWordsTransferEntry(word: "Beta", aliases: ["b"]),
+      ]
+    )
+
+    let spacerRows = String(repeating: " , \n", count: 100)
+    let overLimitCSV =
+      "word,aliases\n"
+      + spacerRows
+      + (0...CustomWordsTransfer.maximumWords).map { "word\($0),alias\($0)" }.joined(
+        separator: "\n")
+    #expect(throws: CustomWordsTransferError.tooLarge(limit: CustomWordsTransfer.maximumWords)) {
+      _ = try CustomWordsTransfer.parse(text: overLimitCSV, hint: .csv)
+    }
+  }
+
+  @Test("Unrelated JSON with version or words without EnviousWispr format is rejected")
+  func unrelatedJSONFormatRejectedBeforeVersionCheck() throws {
+    let otherToolV2 = Data(#"{"name":"some-other-tool","version":2}"#.utf8)
+    #expect(throws: CustomWordsTransferError.notAnEnviousWisprFile) {
+      _ = try CustomWordsTransfer.parse(data: otherToolV2)
+    }
+
+    let packageJSON = Data(#"{"name":"my-package","version":"1.0.0"}"#.utf8)
+    #expect(throws: CustomWordsTransferError.notAnEnviousWisprFile) {
+      _ = try CustomWordsTransfer.parse(data: packageJSON)
+    }
+
+    let missingFormatJSON = Data(#"{"version":1,"words":[]}"#.utf8)
+    #expect(throws: CustomWordsTransferError.notAnEnviousWisprFile) {
+      _ = try CustomWordsTransfer.parse(data: missingFormatJSON)
+    }
+  }
+
+  @Test(
+    "plainText .txt preserves commas per line while wordList handles paste without JSON/CSV traps")
+  func plainTextVersusWordListHints() throws {
+    let txtFile = "Acme, Inc.\r\nVisual Studio Code\r\n"
+    let txtPreview = try CustomWordsTransfer.parse(text: txtFile, hint: .plainText)
+    #expect(
+      txtPreview.toAdd == [
+        CustomWordsTransferEntry(word: "Acme, Inc."),
+        CustomWordsTransferEntry(word: "Visual Studio Code"),
+      ]
+    )
+
+    let pasteWithNo = "Alex, Kim, No"
+    let pasteNoPreview = try CustomWordsTransfer.parse(text: pasteWithNo, hint: .wordList)
+    #expect(
+      pasteNoPreview.toAdd == [
+        CustomWordsTransferEntry(word: "Alex"),
+        CustomWordsTransferEntry(word: "Kim"),
+        CustomWordsTransferEntry(word: "No"),
+      ]
+    )
+
+    let pasteWithBracket = "[Design] Northstar\nEnvious Labs"
+    let pasteBracketPreview = try CustomWordsTransfer.parse(text: pasteWithBracket, hint: .wordList)
+    #expect(
+      pasteBracketPreview.toAdd == [
+        CustomWordsTransferEntry(word: "[Design] Northstar"),
+        CustomWordsTransferEntry(word: "Envious Labs"),
+      ]
+    )
+  }
 }

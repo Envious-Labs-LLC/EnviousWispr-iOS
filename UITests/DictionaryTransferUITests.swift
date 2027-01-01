@@ -23,6 +23,7 @@ import XCTest
     // 1. Add a word and verify existing DictionarySteps edit flow remains intact.
     app.addToDictionary("Zephyrly")
     app.changeInDictionary("Zephyrly", heardAs: "zefirly")
+    dismissSystemKeyboardIfPresent()
     capture("01-dictionary-list")
 
     try app.audit(
@@ -30,7 +31,9 @@ import XCTest
     )
 
     // 2. Open word editor, set Match strictness to Strict, save, and verify across relaunch.
-    app.buttons["Zephyrly, Instead of zefirly"].tap()
+    let zephyrlyRow = app.buttons["Zephyrly, Instead of zefirly"]
+    XCTAssertTrue(zephyrlyRow.appears(within: 10))
+    zephyrlyRow.tap()
     let strictButton = app.buttons["Strict"]
     XCTAssertTrue(strictButton.appears(within: 10))
     strictButton.tap()
@@ -41,11 +44,12 @@ import XCTest
     )
 
     app.buttons["Save"].tap()
-    XCTAssertTrue(app.buttons["Zephyrly, Instead of zefirly"].appears(within: 10))
+    XCTAssertTrue(zephyrlyRow.appears(within: 10))
 
     reopen(app)
     app.openDictionary()
-    app.buttons["Zephyrly, Instead of zefirly"].tap()
+    XCTAssertTrue(zephyrlyRow.appears(within: 10))
+    zephyrlyRow.tap()
     XCTAssertTrue(app.buttons["Strict"].appears(within: 10))
     XCTAssertTrue(app.buttons["Strict"].isSelected)
     app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -65,8 +69,11 @@ import XCTest
     let editor = app.textViews["paste words editor"]
     XCTAssertTrue(editor.appears(within: 10))
     XCTAssertTrue(app.buttons["Paste"].appears(within: 5))
-    editor.tap()
-    editor.typeText("Siobhan, Kubernetes, zephyrly")
+    app.type("Siobhan, Kubernetes, zephyrly", into: editor)
+    if app.buttons["Done"].appears(within: 2) {
+      app.buttons["Done"].tap()
+    }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
 
     XCTAssertTrue(app.staticTexts["2 to add, 1 already saved."].appears(within: 5))
     capture("03-paste-words-sheet")
@@ -80,6 +87,13 @@ import XCTest
     XCTAssertTrue(app.buttons["Kubernetes"].appears(within: 10))
     XCTAssertTrue(app.staticTexts["Added 2 words (1 already saved)."].appears(within: 5))
     capture("04-dictionary-after-import")
+  }
+
+  private func dismissSystemKeyboardIfPresent() {
+    if app.keyboards.firstMatch.exists {
+      app.typeText("\n")
+    }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
   }
 
   private func capture(_ name: String) {

@@ -181,6 +181,7 @@ public enum CustomWordsTransfer {
     case json
     case csv
     case plainText
+    case wordList
   }
 
   public struct ImportPreview: Equatable, Sendable {
@@ -248,7 +249,9 @@ public enum CustomWordsTransfer {
     case .csv:
       return try parseCSV(normalized, existing: existing)
     case .plainText:
-      return try parsePlainText(normalized, existing: existing)
+      return try parsePlainTextLines(normalized, existing: existing)
+    case .wordList:
+      return try parseSeparatedWordList(normalized, existing: existing)
     case .auto:
       if trimmed.first == "{" || trimmed.first == "[" {
         return try parseJSON(Data(trimmed.utf8), existing: existing)
@@ -256,7 +259,7 @@ public enum CustomWordsTransfer {
       if looksLikeCSV(normalized) {
         return try parseCSV(normalized, existing: existing)
       }
-      return try parsePlainText(normalized, existing: existing)
+      return try parseSeparatedWordList(normalized, existing: existing)
     }
   }
 
@@ -282,17 +285,14 @@ public enum CustomWordsTransfer {
       throw CustomWordsTransferError.notAnEnviousWisprFile
     }
 
-    if let format = dict["format"] as? String,
-      format != CustomWordsTransferDocument.formatIdentifier
-    {
-      throw CustomWordsTransferError.notAnEnviousWisprFile
-    }
+    if let rawFormat = dict["format"] {
+      guard let format = rawFormat as? String,
+        format == CustomWordsTransferDocument.formatIdentifier
+      else {
+        throw CustomWordsTransferError.notAnEnviousWisprFile
+      }
 
-    let claimsPortableFormat =
-      (dict["format"] as? String) == CustomWordsTransferDocument.formatIdentifier
-
-    if let rawVersion = dict["version"] {
-      guard let version = rawVersion as? Int else {
+      guard let version = dict["version"] as? Int else {
         throw CustomWordsTransferError.malformed
       }
       guard version >= 1 else {
@@ -302,14 +302,13 @@ public enum CustomWordsTransfer {
         throw CustomWordsTransferError.unsupportedVersion(version)
       }
       guard let rawWords = dict["words"] as? [[String: Any]] else {
-        throw claimsPortableFormat
-          ? CustomWordsTransferError.malformed
-          : CustomWordsTransferError.notAnEnviousWisprFile
+        throw CustomWordsTransferError.malformed
       }
       guard rawWords.count <= maximumWords else {
         throw CustomWordsTransferError.tooLarge(limit: maximumWords)
       }
-      if rawWords.first?["canonical"] != nil || rawWords.isEmpty && claimsPortableFormat {
+
+      if rawWords.isEmpty || rawWords.first?["canonical"] != nil {
         let doc: CustomWordsTransferDocument
         do {
           doc = try JSONDecoder().decode(CustomWordsTransferDocument.self, from: data)
@@ -330,7 +329,6 @@ public enum CustomWordsTransfer {
           existing: existing
         )
       } else {
-        // Allow version: 1 with native CustomWordRecord entries (`word` key).
         let records: [CustomWordRecord]
         do {
           struct VersionedRecords: Decodable {
@@ -354,9 +352,9 @@ public enum CustomWordsTransfer {
       }
     }
 
-    if let rawSchemaVersion = dict["schemaVersion"] {
+    if let rawSchemaVersion = dict["schemaVersion"], dict["words"] != nil {
       guard let schemaVersion = rawSchemaVersion as? Int else {
-        throw CustomWordsTransferError.malformed
+        throw CustomWordsTransferError.notAnEnviousWisprFile
       }
       guard schemaVersion >= 1 else {
         throw CustomWordsTransferError.malformed
@@ -386,9 +384,7 @@ public enum CustomWordsTransfer {
       )
     }
 
-    throw claimsPortableFormat
-      ? CustomWordsTransferError.malformed
-      : CustomWordsTransferError.notAnEnviousWisprFile
+    throw CustomWordsTransferError.notAnEnviousWisprFile
   }
 
   // MARK: - CSV Parsing
@@ -396,6 +392,7 @@ public enum CustomWordsTransfer {
   private enum CSVColumn: Equatable {
     case word
     case aliases
+    case selfLearning
     case caseSensitive
     case strictness
     case ignore
@@ -403,54 +400,64 @@ public enum CustomWordsTransfer {
 
   private static func looksLikeCSV(_ text: String) -> Bool {
     let rows = parseCSVRows(text, maxRows: 5)
-    guard let first = rows.first(where: { !isBlankRow($0) }) else {
+    guard let first = rows.first else {
       return false
     }
     if headerColumns(from: first) != nil {
       return true
     }
-    // Without a header, treat as CSV only when quoting or typed columns (bool/strictness) appear.
-    let nonEmptyRows = rows.filter { !isBlankRow($0) }
-    if text.contains("\"") && nonEmptyRows.contains(where: { $0.count >= 2 }) {
+    // Without a header, treat as CSV only when quoting or typed multi-column structure appears.
+    if text.contains("\"") && rows.contains(where: { $0.count >= 2 }) {
       return true
     }
-    return nonEmptyRows.contains { row in
+    return rows.contains { row in
       guard row.count >= 3 else { return false }
       let col2 = row[2].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       let col3 =
         row.count >= 4 ? row[3].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() : ""
-      let isBoolCol = ["true", "false", "1", "0", "yes", "no"].contains(col2)
-      let isStrictnessCol = ["loose", "standard", "default", "strict"].contains(col3)
-      return isBoolCol || isStrictnessCol
+      let isStrictBool = ["true", "false"].contains(col2)
+      let isStrictness = ["loose", "standard", "strict"].contains(col3)
+      return (isStrictBool && row.count >= 4) || isStrictness
     }
+  }
+
+  private static func headerKey(_ cell: String) -> String {
+    cleanSingleLineText(cell)
+      .lowercased()
+      .replacingOccurrences(of: " ", with: "_")
+      .replacingOccurrences(of: "-", with: "_")
   }
 
   private static func headerColumns(from row: [String]) -> [CSVColumn]? {
     guard !row.isEmpty else { return nil }
-    let normalized = row.map {
-      cleanControlCharacters($0)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .lowercased()
-    }
-    guard normalized[0] == "word" || normalized[0] == "canonical" else {
-      return nil
-    }
-    var mapping: [CSVColumn] = [.word]
-    for column in normalized.dropFirst() {
-      switch column {
-      case "aliases", "alias", "heard_as", "heard as", "heardas":
-        mapping.append(.aliases)
-      case "casesensitive", "case_sensitive", "case sensitive":
-        mapping.append(.caseSensitive)
-      case "strictness", "match", "match_strictness", "match strictness", "minsimilarityoverride":
-        mapping.append(.strictness)
-      case "category", "priority", "forcereplace", "force_replace", "id":
-        mapping.append(.ignore)
-      default:
+    let keys = row.map(headerKey)
+    if row.count == 1 {
+      let trimmed = row[0].trimmingCharacters(in: .whitespacesAndNewlines)
+      guard trimmed == "word" || trimmed == "canonical" || trimmed == "term" else {
         return nil
       }
+      return [.word]
     }
-    return mapping
+    guard keys.contains(where: { $0 == "word" || $0 == "canonical" || $0 == "term" }) else {
+      return nil
+    }
+    return keys.map { key in
+      switch key {
+      case "word", "canonical", "term":
+        return .word
+      case "aliases", "alias", "heard_as", "heardas":
+        return .aliases
+      case "self_learning":
+        return .selfLearning
+      case "case_sensitive", "casesensitive":
+        return .caseSensitive
+      case "strictness", "match", "match_strictness", "min_similarity_override",
+        "minsimilarityoverride":
+        return .strictness
+      default:
+        return .ignore
+      }
+    }
   }
 
   private static func parseCSV(
@@ -458,29 +465,21 @@ public enum CustomWordsTransfer {
     existing: [CustomWordRecord]
   ) throws -> ImportPreview {
     let rows = parseCSVRows(text, maxRows: maximumWords + 2)
-    guard !rows.isEmpty else {
-      return ImportPreview(toAdd: [], duplicatesWithExisting: 0, skippedEmptyOrInvalid: 0)
-    }
-
-    var startIndex = 0
-    while startIndex < rows.count && isBlankRow(rows[startIndex]) {
-      startIndex += 1
-    }
-    guard startIndex < rows.count else {
+    guard let firstRow = rows.first else {
       return ImportPreview(toAdd: [], duplicatesWithExisting: 0, skippedEmptyOrInvalid: 0)
     }
 
     let columns: [CSVColumn]
     let dataStartIndex: Int
-    if let detected = headerColumns(from: rows[startIndex]) {
+    if let detected = headerColumns(from: firstRow) {
       columns = detected
-      dataStartIndex = startIndex + 1
+      dataStartIndex = 1
     } else {
       columns = [.word, .aliases, .caseSensitive, .strictness]
-      dataStartIndex = startIndex
+      dataStartIndex = 0
     }
 
-    let dataRows = rows[dataStartIndex...].filter { !isBlankRow($0) }
+    let dataRows = rows[dataStartIndex...]
     guard dataRows.count <= maximumWords else {
       throw CustomWordsTransferError.tooLarge(limit: maximumWords)
     }
@@ -489,6 +488,7 @@ public enum CustomWordsTransfer {
     for row in dataRows {
       var word = ""
       var aliases: [String] = []
+      var selfLearningAliases: [String] = []
       var caseSensitive = false
       var strictness: CustomWordMatchStrictness?
 
@@ -499,6 +499,8 @@ public enum CustomWordsTransfer {
           word = cell
         case .aliases:
           aliases.append(contentsOf: parseAliasList(cell))
+        case .selfLearning:
+          selfLearningAliases.append(contentsOf: parseAliasList(cell))
         case .caseSensitive:
           caseSensitive = parseBool(cell)
         case .strictness:
@@ -507,10 +509,16 @@ public enum CustomWordsTransfer {
           break
         }
       }
+      var mergedAliases = aliases
+      for item in selfLearningAliases {
+        if !mergedAliases.contains(where: { $0.caseInsensitiveCompare(item) == .orderedSame }) {
+          mergedAliases.append(item)
+        }
+      }
       candidates.append(
         RawCandidate(
           word: word,
-          aliases: aliases,
+          aliases: mergedAliases,
           caseSensitive: caseSensitive,
           strictness: strictness
         )
@@ -554,12 +562,14 @@ public enum CustomWordsTransfer {
             index += 1
           }
           currentRow.append(currentField)
-          rows.append(currentRow)
+          if !isBlankRow(currentRow) {
+            rows.append(currentRow)
+            if rows.count >= maxRows {
+              return rows
+            }
+          }
           currentRow.removeAll(keepingCapacity: true)
           currentField.removeAll(keepingCapacity: true)
-          if rows.count >= maxRows {
-            return rows
-          }
         } else {
           currentField.unicodeScalars.append(scalar)
         }
@@ -569,18 +579,31 @@ public enum CustomWordsTransfer {
 
     if inQuotes || !currentField.isEmpty || !currentRow.isEmpty {
       currentRow.append(currentField)
-      rows.append(currentRow)
+      if !isBlankRow(currentRow) {
+        rows.append(currentRow)
+      }
     }
     return rows
   }
 
-  // MARK: - Plain Text Parsing
+  // MARK: - Plain Text & Word List Parsing
 
-  private static func parsePlainText(
+  private static func parsePlainTextLines(
     _ text: String,
     existing: [CustomWordRecord]
   ) throws -> ImportPreview {
-    let separators = CharacterSet(charactersIn: ",\n\r\t")
+    try parseSeparatedWordList(
+      text,
+      separators: CharacterSet(charactersIn: "\n\r"),
+      existing: existing
+    )
+  }
+
+  private static func parseSeparatedWordList(
+    _ text: String,
+    separators: CharacterSet = CharacterSet(charactersIn: ",\n\r\t"),
+    existing: [CustomWordRecord]
+  ) throws -> ImportPreview {
     var candidates: [RawCandidate] = []
     var current = ""
     var invalidCount = 0
@@ -589,8 +612,7 @@ public enum CustomWordsTransfer {
       defer { current.removeAll(keepingCapacity: true) }
       let rawTrimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !rawTrimmed.isEmpty else { return }
-      let cleaned = cleanControlCharacters(rawTrimmed)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+      let cleaned = cleanSingleLineText(rawTrimmed)
       guard !cleaned.isEmpty else {
         invalidCount += 1
         return
@@ -640,8 +662,7 @@ public enum CustomWordsTransfer {
     var skippedEmptyOrInvalid = 0
 
     for candidate in candidates {
-      let cleanedWord = cleanControlCharacters(candidate.word)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+      let cleanedWord = cleanSingleLineText(candidate.word)
       guard !cleanedWord.isEmpty else {
         skippedEmptyOrInvalid += 1
         continue
@@ -664,8 +685,7 @@ public enum CustomWordsTransfer {
       var aliasKeys: Set<String> = [wordKey]
       var cleanedAliases: [String] = []
       for alias in candidate.aliases {
-        let cleanedAlias = cleanControlCharacters(alias)
-          .trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedAlias = cleanSingleLineText(alias)
         guard !cleanedAlias.isEmpty else { continue }
         let aliasKey = cleanedAlias.lowercased()
         guard aliasKeys.insert(aliasKey).inserted else { continue }
@@ -696,9 +716,23 @@ public enum CustomWordsTransfer {
     return text
   }
 
-  private static func cleanControlCharacters(_ text: String) -> String {
-    let filtered = text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
-    return String(String.UnicodeScalarView(filtered))
+  private static func cleanSingleLineText(_ text: String) -> String {
+    var out = ""
+    out.reserveCapacity(text.count)
+    var sawSpace = false
+
+    for scalar in text.unicodeScalars {
+      if scalar == "\r" || scalar == "\n" || scalar == "\t" || scalar == " " {
+        if !out.isEmpty && !sawSpace {
+          out.append(" ")
+          sawSpace = true
+        }
+      } else if !CharacterSet.controlCharacters.contains(scalar) {
+        out.unicodeScalars.append(scalar)
+        sawSpace = false
+      }
+    }
+    return out.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private static func isBlankRow(_ row: [String]) -> Bool {
@@ -706,23 +740,53 @@ public enum CustomWordsTransfer {
   }
 
   private static func parseAliasList(_ raw: String) -> [String] {
-    let separators = CharacterSet(charactersIn: ",;\n\r")
+    var values: [String] = []
+    var current = ""
+    var sawMacEncoding = false
+    var iterator = raw.unicodeScalars.makeIterator()
+
+    while let scalar = iterator.next() {
+      if scalar == "\\" {
+        guard let next = iterator.next() else {
+          current.unicodeScalars.append(scalar)
+          break
+        }
+        if next == "\\" || next == ";" {
+          sawMacEncoding = true
+          current.unicodeScalars.append(next)
+        } else {
+          current.unicodeScalars.append(scalar)
+          current.unicodeScalars.append(next)
+        }
+      } else if scalar == ";" || scalar == "\n" || scalar == "\r" {
+        if scalar == ";" {
+          sawMacEncoding = true
+        }
+        values.append(current)
+        current.removeAll(keepingCapacity: true)
+      } else {
+        current.unicodeScalars.append(scalar)
+      }
+    }
+    values.append(current)
+
+    if sawMacEncoding {
+      return values.map(cleanSingleLineText).filter { !$0.isEmpty }
+    }
+
+    let separators = CharacterSet(charactersIn: ",\n\r")
     return raw.components(separatedBy: separators)
-      .map { cleanControlCharacters($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+      .map(cleanSingleLineText)
       .filter { !$0.isEmpty }
   }
 
   private static func parseBool(_ raw: String) -> Bool {
-    let lowered = cleanControlCharacters(raw)
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-      .lowercased()
+    let lowered = cleanSingleLineText(raw).lowercased()
     return ["true", "1", "yes"].contains(lowered)
   }
 
   private static func parseStrictness(_ raw: String) -> CustomWordMatchStrictness? {
-    let lowered = cleanControlCharacters(raw)
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-      .lowercased()
+    let lowered = cleanSingleLineText(raw).lowercased()
     switch lowered {
     case "loose":
       return .loose

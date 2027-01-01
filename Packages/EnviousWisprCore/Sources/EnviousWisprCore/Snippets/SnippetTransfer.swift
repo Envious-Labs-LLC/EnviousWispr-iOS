@@ -3,8 +3,8 @@ import Foundation
 public enum SnippetTransferLimits {
   public static let maxBytes = 2 * 1024 * 1024
   public static let maxCount = 2_000
-  public static let maxJSONBytes = 8 * 1024 * 1024
-  public static let maxJSONSnippets = 10_000
+  public static let maxJSONBytes = 64 * 1024 * 1024
+  public static let maxJSONSnippets = 100_000
 }
 
 public enum SnippetTransferError: Error, LocalizedError, Equatable, Sendable {

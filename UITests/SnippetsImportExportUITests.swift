@@ -87,6 +87,9 @@ import XCTest
     XCTAssertTrue(editor.appears(within: 10))
     editor.tap()
     editor.typeText("meeting link => https://updated.example.com")
+    if app.buttons["Done"].appears(within: 3) {
+      app.buttons["Done"].tap()
+    }
     app.bringOnScreen(
       app.staticTexts["1 already in your list"], named: "1 already in your list")
     XCTAssertTrue(app.staticTexts["1 already in your list"].appears(within: 5))

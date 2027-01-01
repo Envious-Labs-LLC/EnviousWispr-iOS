@@ -196,19 +196,21 @@ struct SnippetTransferTests {
     #expect(dataParsed == parsed)
   }
 
-  @Test("JSON backup export and restore round-trips 2,002 snippets cleanly")
+  @Test("JSON backup export and restore round-trips 10,002 snippets (> 8 MiB) cleanly")
   func jsonBackupRoundTripOverTwoThousandSnippets() throws {
     try withTemporaryStoreDirectory { rootURL in
       let store = SnippetStore(rootURL: rootURL)
-      let snippets = (0..<2_002).map { index in
-        Snippet(trigger: "snippet \(index)", expansion: "Expansion \(index)")
+      let padding = String(repeating: "a", count: 800)
+      let snippets = (0..<10_002).map { index in
+        Snippet(trigger: "snippet \(index)", expansion: "Expansion \(index) \(padding)")
       }
       let exported = try SnippetTransfer.exportJSON(snippets: snippets, keyword: "macro")
+      #expect(exported.count > 8 * 1024 * 1024)
       let parsed = try SnippetTransfer.parse(data: exported)
-      #expect(parsed.entries.count == 2_002)
+      #expect(parsed.entries.count == 10_002)
 
       let result = try store.importSnippets(parsed.entries, policy: .skipExisting)
-      #expect(result == SnippetImportResult(added: 2_002, updated: 0, skipped: 0))
+      #expect(result == SnippetImportResult(added: 10_002, updated: 0, skipped: 0))
     }
   }
 

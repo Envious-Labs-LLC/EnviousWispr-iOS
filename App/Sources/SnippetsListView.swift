@@ -699,6 +699,7 @@ private struct PasteSnippetsView: View {
   let store: OwnSnippetList
 
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var textSize
   @FocusState private var isEditingText: Bool
   @State private var text = ""
   @State private var formatHint: SnippetTransfer.FormatHint = .auto
@@ -739,11 +740,17 @@ private struct PasteSnippetsView: View {
           .padding(14)
           .background(Color(Palette.field), in: RoundedRectangle.card)
 
-        HStack {
+        let formatRow =
+          textSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+          : AnyLayout(HStackLayout())
+        formatRow {
           Text("Format")
             .font(.subheadline)
             .foregroundStyle(Color(Palette.secondaryText))
-          Spacer()
+          if !textSize.isAccessibilitySize {
+            Spacer()
+          }
           Picker("Format", selection: $formatHint) {
             Text("Automatic").tag(SnippetTransfer.FormatHint.auto)
             Text("JSON").tag(SnippetTransfer.FormatHint.json)
@@ -751,6 +758,7 @@ private struct PasteSnippetsView: View {
             Text("Plain list").tag(SnippetTransfer.FormatHint.plainText)
           }
           .pickerStyle(.menu)
+          .fixedSize(horizontal: false, vertical: true)
           .accessibilityLabel("Import format")
           .accessibilityIdentifier("import format picker")
         }

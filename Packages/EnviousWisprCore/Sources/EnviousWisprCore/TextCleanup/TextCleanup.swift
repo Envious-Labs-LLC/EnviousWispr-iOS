@@ -23,6 +23,7 @@ public struct TextCleanupOptions: Equatable, Sendable {
   public let removeFillers: Bool
   public let spokenPunctuation: Bool
   public let normalizeText: Bool
+  public let spokenEmoji: Bool
   public let language: String
   public let protectedSentinels: [String]
 
@@ -31,12 +32,14 @@ public struct TextCleanupOptions: Equatable, Sendable {
     removeFillers: Bool = true,
     spokenPunctuation: Bool = false,
     normalizeText: Bool = true,
+    spokenEmoji: Bool = false,
     protectedSentinels: [String] = []
   ) {
     self.language = language
     self.removeFillers = removeFillers
     self.spokenPunctuation = spokenPunctuation
     self.normalizeText = normalizeText
+    self.spokenEmoji = spokenEmoji
     self.protectedSentinels = protectedSentinels
   }
 }
@@ -108,6 +111,7 @@ public struct TextCleanup: Sendable {
   public static func rest() {
     forgetPatterns()
     VocabularyPackStore.clearCache()
+    SpokenEmojiFormatter.forgetCache()
   }
 
   public func clean(_ raw: String) -> String {
@@ -172,6 +176,14 @@ public struct TextCleanup: Sendable {
         englishVetoed: baseLanguage == nil,
         // The number rules read capitals, and give sentences theirs once they are done.
         handsOnCapital: !(isEnglishRoute && options.normalizeText)
+      )
+    }
+
+    if isEnglishRoute, options.spokenEmoji {
+      text = SpokenEmojiFormatter().format(
+        text,
+        spokenPunctuation: options.spokenPunctuation,
+        protectedSentinels: options.protectedSentinels
       )
     }
 

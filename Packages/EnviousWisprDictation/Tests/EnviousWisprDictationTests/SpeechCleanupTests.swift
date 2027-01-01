@@ -160,6 +160,29 @@ import Testing
     #expect(disabled.text == "Um, hello comma world.")
   }
 
+  @Test func spokenEmojiSettingAppliesAndRespectsMainCleanupSwitch() async {
+    let settings = Mutex(CleanupSettings(isOn: true, spokenEmoji: true))
+    let cleanup = SpeechCleanup(cleanupSettings: { settings.withLock { $0 } })
+    let locale = Locale(identifier: "en_US")
+
+    #expect(
+      await cleanup.clean("I approve thumbs up emoji.", locale: locale).text == "I approve 👍."
+    )
+
+    settings.withLock { $0.spokenEmoji = false }
+    #expect(
+      await cleanup.clean("I approve thumbs up emoji.", locale: locale).text
+        == "I approve thumbs up emoji.")
+
+    settings.withLock {
+      $0.spokenEmoji = true
+      $0.isOn = false
+    }
+    #expect(
+      await cleanup.clean("I approve thumbs up emoji.", locale: locale).text
+        == "I approve thumbs up emoji.")
+  }
+
   @Test func casualModeAppliesAcrossPolishedAndFallbackOutputsWithoutTouchingEndSnippets()
     async throws
   {

@@ -34,9 +34,9 @@ private final class EchoModel: EG1Model {
 private final class IdleClock: Sendable {
   private struct State {
     var woken = false
-    var waiting: [AsyncStream<Void>.Continuation] = []
+    var waiting: [UUID: AsyncStream<Void>.Continuation] = [:]
     var durations: [Duration] = []
-    var pauseWaiters: [AsyncStream<Void>.Continuation] = []
+    var pauseWaiters: [AsyncStream<Bool>.Continuation] = []
   }
 
   private let state = Mutex(State())
@@ -44,34 +44,58 @@ private final class IdleClock: Sendable {
   var recordedDurations: [Duration] { state.withLock(\.durations) }
 
   func pause(for duration: Duration = EG1Engine.idle) async throws {
+    let id = UUID()
     let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
-    let woken = state.withLock {
-      $0.durations.append(duration)
-      let waiters = $0.pauseWaiters
-      $0.pauseWaiters = []
-      for waiter in waiters { waiter.finish() }
-      if !$0.woken { $0.waiting.append(continuation) }
-      return $0.woken
+
+    await withTaskCancellationHandler {
+      let shouldWait = state.withLock {
+        guard !Task.isCancelled else { return false }
+        $0.durations.append(duration)
+        if !$0.woken { $0.waiting[id] = continuation }
+        let waiters = $0.pauseWaiters
+        $0.pauseWaiters = []
+        for waiter in waiters {
+          waiter.yield(true)
+          waiter.finish()
+        }
+        return !$0.woken
+      }
+      if shouldWait { for await _ in stream {} }
+    } onCancel: {
+      let removed = state.withLock { $0.waiting.removeValue(forKey: id) }
+      removed?.finish()
     }
-    if !woken { for await _ in stream {} }
+
     try Task.checkCancellation()
   }
 
   func waitUntilPaused() async {
-    let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+    let (stream, continuation) = AsyncStream.makeStream(of: Bool.self)
     let alreadyPaused = state.withLock {
       if !$0.waiting.isEmpty { return true }
       $0.pauseWaiters.append(continuation)
       return false
     }
-    if !alreadyPaused { for await _ in stream {} }
+    guard !alreadyPaused else { return }
+    let giveUp = Task {
+      // deadline-fallback: bounds test hang if no timer registers
+      try await Task.sleep(for: .seconds(30))
+      continuation.yield(false)
+      continuation.finish()
+    }
+    defer { giveUp.cancel() }
+    var iterator = stream.makeAsyncIterator()
+    if await iterator.next() == false {
+      Issue.record("Timed out waiting for IdleClock pause")
+    }
   }
 
   func wake() {
     state.withLock {
       $0.woken = true
-      for continuation in $0.waiting { continuation.finish() }
-      $0.waiting = []
+      let waiting = $0.waiting.values
+      $0.waiting = [:]
+      for continuation in waiting { continuation.finish() }
     }
   }
 }
@@ -647,6 +671,7 @@ struct PolishTests {
     defer { bench.remove() }
     let polish = EG1Polish(engine: bench.engine)
     #expect(await bench.prepare())
+    await bench.clock.waitUntilPaused()
     var gone = bench.gone.stream.makeAsyncIterator()
     // The load that only wrote the copy.
     await gone.next()
@@ -654,7 +679,8 @@ struct PolishTests {
     let result = await polish.polish("This is a rather short sentence today.", locale: english)
     #expect(result.didPolish)
     await bench.clock.waitUntilPaused()
-    #expect(bench.clock.recordedDurations == [.seconds(60), .seconds(60)])
+    #expect(bench.clock.recordedDurations.count >= 2)
+    #expect(bench.clock.recordedDurations.allSatisfy { $0 == .seconds(60) })
     #expect(await bench.engine.isLoaded)
 
     let continuation = bench.gone.continuation

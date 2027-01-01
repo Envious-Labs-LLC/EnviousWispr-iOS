@@ -121,6 +121,9 @@ import Observation
   @ObservationIgnored private var gaveUpPolish = false
   /// Signs of life given since the last audio.
   @ObservationIgnored private var signsSinceAudio = 0
+  @ObservationIgnored private var totalAudioBytes = 0
+  @ObservationIgnored private var sawNonSilentSample = false
+  @ObservationIgnored private var trailingOddByte: UInt8?
   @ObservationIgnored private var meter = VoiceMeter()
   /// Listens for `liveWords`. It ends a little after the recording, once Apple's engine is free.
   @ObservationIgnored private var listening: Task<Void, Never>?
@@ -162,6 +165,10 @@ import Observation
     public var warningSeconds = 60
     /// How long words that are also on the clipboard wait for a keyboard.
     public var clipboardWordsWaitSeconds = 600
+    /// Minimum audio bytes of dead/zero PCM before empty ASR reports `.microphoneSilent`.
+    public var minZeroAudioBytes = SpeechAudio.bytesPerSecond / 2
+    /// Maximum absolute 16-bit PCM sample value still treated as dead/silent hardware output.
+    public var deadSampleThreshold = 2
     public init() {}
   }
 
@@ -223,6 +230,9 @@ import Observation
     self.locale = locale
     startedAt = Date()
     audio = Data()
+    totalAudioBytes = 0
+    sawNonSilentSample = false
+    trailingOddByte = nil
     isLeftover = false
     polishChoice = PolishChoice(onDevice, polisher)
     #if TESTER
@@ -297,6 +307,9 @@ import Observation
     microphone.cancel()
     if unfinishedAudio == nil { journal?.discard() } else { journal?.setAside() }
     audio = Data()
+    totalAudioBytes = 0
+    sawNonSilentSample = false
+    trailingOddByte = nil
     unfinishedAudio = nil
     cleanup.rest()
     phase = .idle
@@ -503,6 +516,9 @@ import Observation
     run += 1
     let current = run
     timeLimit = nil
+    totalAudioBytes = 0
+    sawNonSilentSample = false
+    trailingOddByte = nil
     phase = .transcribing
     #if TESTER
       attempt = nil
@@ -552,6 +568,7 @@ import Observation
         journal?.begin(language: locale.identifier, startedAt: startedAt)
       }
       audio.append(piece)
+      scanAudio(piece)
       journal?.add(piece)
       if isFirst { listenLive() } else { toLive?.yield(piece) }
       if phase == .listening {
@@ -660,7 +677,7 @@ import Observation
       }
     #endif
     let writing = Task {
-      let result: Result<Transcript, any Error>
+      let result: Result<(heard: String, cleaned: Transcript), any Error>
       let isEngineFree = await liveHasEnded()
       do {
         let heard: String
@@ -671,7 +688,7 @@ import Observation
           await listening?.value
           heard = try await speech.transcribe(recording, locale: locale)
         }
-        result = .success(await cleanup.clean(heard, locale: locale))
+        result = .success((heard: heard, cleaned: await cleanup.clean(heard, locale: locale)))
       } catch {
         result = .failure(error)
       }
@@ -686,10 +703,16 @@ import Observation
         }
       #endif
       switch result {
-      case .success(let cleaned) where cleaned.text.isEmpty:
-        if isLeftover { cancel() } else { fail(.nothingHeard) }
-      case .success(let cleaned):
-        let (words, problem) = await polished(cleaned)
+      case .success(let output) where output.cleaned.text.isEmpty:
+        if isLeftover {
+          cancel()
+        } else if isSilentMicrophoneTake(rawTranscript: output.heard) {
+          fail(.microphoneSilent)
+        } else {
+          fail(.nothingHeard)
+        }
+      case .success(let output):
+        let (words, problem) = await polished(output.cleaned)
         guard current == run else { return }
         if !isLeftover, deliver?(words.text, words.snippets) == true {
           journal?.delivered(words)
@@ -845,6 +868,46 @@ import Observation
     #if TESTER
       conclude(.waiting, with: words) { $0.isOnClipboard = onClipboard }
     #endif
+  }
+
+  private func scanAudio(_ piece: Data) {
+    guard !piece.isEmpty else { return }
+    totalAudioBytes += piece.count
+    guard !sawNonSilentSample else { return }
+    let threshold = limits.deadSampleThreshold
+    var startOffset = 0
+    if let odd = trailingOddByte {
+      trailingOddByte = nil
+      let sample = Int16(bitPattern: UInt16(odd) | (UInt16(piece[piece.startIndex]) << 8))
+      if abs(Int(sample)) > threshold {
+        sawNonSilentSample = true
+        return
+      }
+      startOffset = 1
+    }
+    let remaining = piece.count - startOffset
+    let evenEnd = startOffset + (remaining & ~1)
+    if evenEnd > startOffset {
+      piece.withUnsafeBytes { bytes in
+        for offset in stride(from: startOffset, to: evenEnd, by: 2) {
+          let sample = Int16(
+            bitPattern: UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8))
+          if abs(Int(sample)) > threshold {
+            sawNonSilentSample = true
+            return
+          }
+        }
+      }
+    }
+    if !sawNonSilentSample, remaining & 1 == 1 {
+      trailingOddByte = piece.last
+    }
+  }
+
+  private func isSilentMicrophoneTake(rawTranscript: String) -> Bool {
+    rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && totalAudioBytes >= limits.minZeroAudioBytes
+      && !sawNonSilentSample
   }
 
   private func fail(_ problem: Problem) {

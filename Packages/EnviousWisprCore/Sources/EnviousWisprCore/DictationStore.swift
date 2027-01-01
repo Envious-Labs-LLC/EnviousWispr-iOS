@@ -245,6 +245,7 @@ public final class DictationStore: Sendable {
         record.failureReason = nil
         record.heartbeatAt = currentNow
         record.updatedAt = currentNow
+        if record.completedAt == nil { record.completedAt = currentNow }
         record.isOnClipboard = isOnClipboard ? true : nil
         record.snippets = snippets.any ? snippets : nil
       case .recording, .delivering, .delivered:
@@ -345,6 +346,7 @@ public final class DictationStore: Sendable {
       record.state = .delivered
       record.heartbeatAt = currentNow
       record.updatedAt = currentNow
+      if record.completedAt == nil { record.completedAt = currentNow }
       extraMutation?(&record)
       try writeRecord(record)
 

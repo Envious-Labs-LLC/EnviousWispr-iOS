@@ -16,8 +16,6 @@ public struct StarPartyLedger {
   nonisolated public static let gitHubURL = URL(
     string: "https://github.com/Envious-Labs-LLC/EnviousWispr-iOS")!
 
-  private static let maxSeenIDs = 4096
-
   public enum Outcome: String, CaseIterable, Sendable {
     case shown
     case star
@@ -31,24 +29,26 @@ public struct StarPartyLedger {
     public var dictations: Int
     /// Words in those dictations: kept even if History is deleted.
     public var words: Int
-    public var days: Int
+    public var countedDays: Set<Date>
     public var lastCompletedAt: Date?
-    public var seenIDs: [UUID]
+    public var seenIDs: Set<UUID>
     public var isEligible: Bool
+
+    public var days: Int { countedDays.count }
 
     public init(
       isCurrentUser: Bool,
       dictations: Int = 0,
       words: Int = 0,
-      days: Int = 0,
+      countedDays: Set<Date> = [],
       lastCompletedAt: Date? = nil,
-      seenIDs: [UUID] = [],
+      seenIDs: Set<UUID> = [],
       isEligible: Bool = false
     ) {
       self.isCurrentUser = isCurrentUser
       self.dictations = dictations
       self.words = words
-      self.days = days
+      self.countedDays = countedDays
       self.lastCompletedAt = lastCompletedAt
       self.seenIDs = seenIDs
       self.isEligible = isEligible
@@ -58,7 +58,7 @@ public struct StarPartyLedger {
       case isCurrentUser
       case dictations
       case words
-      case days
+      case countedDays
       case lastCompletedAt
       case seenIDs
       case isEligible
@@ -69,9 +69,9 @@ public struct StarPartyLedger {
       isCurrentUser = try container.decode(Bool.self, forKey: .isCurrentUser)
       dictations = try container.decodeIfPresent(Int.self, forKey: .dictations) ?? 0
       words = try container.decodeIfPresent(Int.self, forKey: .words) ?? 0
-      days = try container.decodeIfPresent(Int.self, forKey: .days) ?? 0
+      countedDays = try container.decodeIfPresent(Set<Date>.self, forKey: .countedDays) ?? []
       lastCompletedAt = try container.decodeIfPresent(Date.self, forKey: .lastCompletedAt)
-      seenIDs = try container.decodeIfPresent([UUID].self, forKey: .seenIDs) ?? []
+      seenIDs = try container.decodeIfPresent(Set<UUID>.self, forKey: .seenIDs) ?? []
       isEligible = try container.decodeIfPresent(Bool.self, forKey: .isEligible) ?? false
     }
   }
@@ -104,68 +104,50 @@ public struct StarPartyLedger {
     save(Progress(isCurrentUser: isSetupComplete))
   }
 
-  /// Counts one completed dictation. True when the card may show after this one.
-  @discardableResult
-  public func noteDictation(words: Int, startedAt: Date, completedAt: Date) -> Bool {
-    guard !hasShown, var progress else { return false }
-    let last = progress.lastCompletedAt
-    progress.dictations += 1
-    progress.words += max(0, words)
-    if last.map({ calendar.isDate($0, inSameDayAs: completedAt) }) != true { progress.days += 1 }
-    if let last {
-      if completedAt > last { progress.lastCompletedAt = completedAt }
-    } else {
-      progress.lastCompletedAt = completedAt
-    }
-
-    let hadBreak = last.map { startedAt.timeIntervalSince($0) >= Self.breakSeconds } ?? true
-    if Self.meetsThreshold(progress: progress, hadBreak: hadBreak) {
-      progress.isEligible = true
-    }
-    save(progress)
-    return progress.isEligible
-  }
-
   /// Syncs delivered history items idempotently after History has finished loading.
   @discardableResult
   public func sync(
-    delivered: [(id: UUID, createdAt: Date, wordCount: Int)],
+    delivered: [(id: UUID, startedAt: Date, completedAt: Date?, wordCount: Int)],
     isSetupComplete: Bool
   ) -> Bool {
     guard !hasShown else { return false }
     beginIfNeeded(isSetupComplete: isSetupComplete)
     guard var progress else { return false }
 
-    var seenSet = Set(progress.seenIDs)
     let sorted = delivered.sorted {
-      if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+      if $0.startedAt != $1.startedAt { return $0.startedAt < $1.startedAt }
+      let lhsCompleted = $0.completedAt ?? $0.startedAt
+      let rhsCompleted = $1.completedAt ?? $1.startedAt
+      if lhsCompleted != rhsCompleted { return lhsCompleted < rhsCompleted }
       return $0.id.uuidString < $1.id.uuidString
     }
 
     var changed = false
     for item in sorted {
-      guard seenSet.insert(item.id).inserted else { continue }
+      guard progress.seenIDs.insert(item.id).inserted else { continue }
       changed = true
-      let last = progress.lastCompletedAt
       progress.dictations += 1
       progress.words += max(0, item.wordCount)
-      if last.map({ calendar.isDate($0, inSameDayAs: item.createdAt) }) != true {
-        progress.days += 1
-      }
-      let hadBreak = last.map { item.createdAt.timeIntervalSince($0) >= Self.breakSeconds } ?? true
-      if let last {
-        if item.createdAt > last { progress.lastCompletedAt = item.createdAt }
+      progress.countedDays.insert(calendar.startOfDay(for: item.startedAt))
+
+      let hadBreak: Bool
+      if let previousCompletedAt = progress.lastCompletedAt {
+        hadBreak = item.startedAt.timeIntervalSince(previousCompletedAt) >= Self.breakSeconds
       } else {
-        progress.lastCompletedAt = item.createdAt
+        hadBreak = false
       }
-      progress.seenIDs.append(item.id)
+
+      if let completedAt = item.completedAt {
+        if let previous = progress.lastCompletedAt {
+          if completedAt > previous { progress.lastCompletedAt = completedAt }
+        } else {
+          progress.lastCompletedAt = completedAt
+        }
+      }
+
       if Self.meetsThreshold(progress: progress, hadBreak: hadBreak) {
         progress.isEligible = true
       }
-    }
-
-    if progress.seenIDs.count > Self.maxSeenIDs {
-      progress.seenIDs.removeFirst(progress.seenIDs.count - Self.maxSeenIDs)
     }
 
     if changed { save(progress) }
@@ -179,7 +161,7 @@ public struct StarPartyLedger {
   public func record(_ outcome: Outcome) {
     defaults.set(outcome.rawValue, forKey: Self.outcomeKey)
     if var current = progress, !current.seenIDs.isEmpty {
-      current.seenIDs = []
+      current.seenIDs.removeAll()
       save(current)
     }
   }

@@ -19,7 +19,6 @@ struct NextStep: View {
   @State private var polishStatus: PolishSetup.SetupStatus?
   @State private var dismissedEpisode: String?
   @State private var starCardWords: Int?
-  @State private var isStarCardDone: Bool
   private let languages = LanguageList.app
   private let choice = OnDevicePolish.choice
   private let download = ModelDownload.eg1
@@ -37,7 +36,6 @@ struct NextStep: View {
     self.refreshToken = refreshToken
     self.deliveredItems = deliveredItems
     self.openPolish = openPolish
-    _isStarCardDone = State(initialValue: StarPartyLedger().hasShown)
   }
 
   private struct SyncTrigger: Equatable {
@@ -102,24 +100,12 @@ struct NextStep: View {
           dismissedEpisode = episodeKey
         }
       } else if hasNoKey != nil, polishStatus != nil, deliveredItems != nil,
-        !isStarCardDone, let starCardWords, isSetupComplete
+        let starCardWords, isSetupComplete
       {
-        StarPartyCardView(
-          words: starCardWords,
-          onStar: {
-            StarPartyLedger().record(.star)
-            isStarCardDone = true
-            self.starCardWords = nil
-          },
-          onNoThanks: {
-            StarPartyLedger().record(.noThanks)
-            isStarCardDone = true
-            self.starCardWords = nil
-          }
-        )
-        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
+        StarPartyCardView(words: starCardWords, onOutcome: dismissStarCard)
+          .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.clear)
       } else {
         // A row of no height while the Keychain answers or when nothing is pending, so `.task`
         // still runs inside the List.
@@ -153,15 +139,23 @@ struct NextStep: View {
     updateStarCard()
   }
 
+  private func dismissStarCard(_ outcome: StarPartyLedger.Outcome) {
+    let ledger = StarPartyLedger()
+    guard !ledger.hasShown else {
+      starCardWords = nil
+      return
+    }
+    ledger.record(outcome)
+    starCardWords = nil
+  }
+
   private func updateStarCard() {
     guard hasNoKey != nil, polishStatus != nil, let deliveredItems else {
       starCardWords = nil
       return
     }
     let ledger = StarPartyLedger()
-    let hasShown = ledger.hasShown
-    isStarCardDone = hasShown
-    guard !hasShown else {
+    guard !ledger.hasShown else {
       starCardWords = nil
       return
     }
@@ -178,7 +172,8 @@ struct NextStep: View {
     let synced = deliveredItems.map {
       (
         id: $0.id,
-        createdAt: $0.record.createdAt,
+        startedAt: $0.record.createdAt,
+        completedAt: $0.record.completedAt,
         wordCount: StarPartyLedger.wordCount(in: $0.displayText)
       )
     }
@@ -196,14 +191,20 @@ struct NextStep: View {
     }()
 
     private func seedSimulatorStarCard(in ledger: StarPartyLedger) {
-      ledger.beginIfNeeded(isSetupComplete: true)
       let base = Date(timeIntervalSinceNow: -4 * 86_400)
       let day: TimeInterval = 86_400
-      for index in 0..<StarPartyLedger.dictationsNeeded {
-        let dayOffset = Double(min(index, 3)) * day
-        let startedAt = base.addingTimeInterval(dayOffset + Double(index) * 600)
-        _ = ledger.noteDictation(words: 124, startedAt: startedAt, completedAt: startedAt + 3)
-      }
+      let items: [(id: UUID, startedAt: Date, completedAt: Date?, wordCount: Int)] =
+        (0..<StarPartyLedger.dictationsNeeded).map { index in
+          let dayOffset = Double(min(index, 3)) * day
+          let startedAt = base.addingTimeInterval(dayOffset + Double(index) * 600)
+          return (
+            id: UUID(),
+            startedAt: startedAt,
+            completedAt: startedAt + 3,
+            wordCount: 124
+          )
+        }
+      ledger.sync(delivered: items, isSetupComplete: true)
     }
   #endif
 

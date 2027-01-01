@@ -4,14 +4,12 @@ import SwiftUI
 /// Milestone card shown once on Home after the person has built a real dictation habit.
 struct StarPartyCardView: View {
   let words: Int
-  let onStar: () -> Void
-  let onNoThanks: () -> Void
+  let onOutcome: (StarPartyLedger.Outcome) -> Void
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.openURL) private var openURL
   @ScaledMetric(relativeTo: .largeTitle) private var numberSize: CGFloat = 36
   @State private var displayedWords: Double = 0
-  @State private var didAct = false
 
   private var pagesLine: String? { StarPartyLedger.pagesLine(words: words) }
 
@@ -61,9 +59,7 @@ struct StarPartyCardView: View {
 
       VStack(spacing: 4) {
         Button {
-          guard !didAct else { return }
-          didAct = true
-          onStar()
+          onOutcome(.star)
           openURL(StarPartyLedger.gitHubURL)
         } label: {
           HStack(spacing: 8) {
@@ -77,9 +73,7 @@ struct StarPartyCardView: View {
         .accessibilityIdentifier("star on github")
 
         Button {
-          guard !didAct else { return }
-          didAct = true
-          onNoThanks()
+          onOutcome(.noThanks)
         } label: {
           Text("No thanks")
             .font(.subheadline.weight(.semibold))
@@ -142,7 +136,7 @@ private struct CountingWordNumber: View, @MainActor Animatable {
 #Preview {
   ZStack {
     Wall()
-    StarPartyCardView(words: 1240, onStar: {}, onNoThanks: {})
+    StarPartyCardView(words: 1240) { _ in }
       .padding(16)
   }
 }

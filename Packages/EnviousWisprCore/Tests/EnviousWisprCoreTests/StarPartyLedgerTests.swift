@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import EnviousWisprCore
@@ -20,71 +21,85 @@ struct StarPartyLedgerTests {
   @Test("a current user reaches the milestone after 10 dictations, and never again once answered")
   func currentUserThresholdAndOutcomePersistence() throws {
     let (ledger, defaults) = try makeLedger()
-    ledger.beginIfNeeded(isSetupComplete: true)
     let start = Date(timeIntervalSince1970: 1_790_000_000)
 
-    for index in 0..<9 {
+    let firstNine = (0..<9).map { index in
       let time = start.addingTimeInterval(Double(index) * 10)
-      let eligible = ledger.noteDictation(words: 15, startedAt: time, completedAt: time + 2)
-      #expect(eligible == false)
+      return (id: UUID(), startedAt: time, completedAt: time + 2 as Date?, wordCount: 15)
     }
+    #expect(ledger.sync(delivered: firstNine, isSetupComplete: true) == false)
 
-    let tenth = start.addingTimeInterval(90)
-    #expect(ledger.noteDictation(words: 15, startedAt: tenth, completedAt: tenth + 2) == true)
+    let tenthTime = start.addingTimeInterval(90)
+    let tenth = (
+      id: UUID(), startedAt: tenthTime, completedAt: tenthTime + 2 as Date?, wordCount: 15
+    )
+    #expect(ledger.sync(delivered: firstNine + [tenth], isSetupComplete: true) == true)
     #expect(ledger.progress?.dictations == 10)
     #expect(ledger.progress?.words == 150)
 
     ledger.record(.noThanks)
     #expect(ledger.hasShown == true)
     #expect(ledger.storedOutcome == .noThanks)
+    #expect(ledger.progress?.seenIDs.isEmpty == true)
 
     let reloaded = StarPartyLedger(defaults: defaults)
     #expect(reloaded.hasShown == true)
     #expect(
-      reloaded.noteDictation(words: 50, startedAt: tenth + 500, completedAt: tenth + 505) == false)
-    #expect(
       reloaded.sync(
-        delivered: [(id: UUID(), createdAt: tenth + 600, wordCount: 50)], isSetupComplete: true)
-        == false)
+        delivered: [
+          (id: UUID(), startedAt: tenthTime + 600, completedAt: tenthTime + 605, wordCount: 50)
+        ],
+        isSetupComplete: true) == false)
   }
 
   @Test("a new user needs 4 distinct days, 10 dictations, and a 5-minute break")
   func newUserNeedsDaysCountAndBreak() throws {
     let (ledger, _) = try makeLedger()
-    ledger.beginIfNeeded(isSetupComplete: false)
     let day1 = Date(timeIntervalSince1970: 1_790_000_000)
 
     // 10 dictations all on day 1 are not enough.
-    for index in 0..<10 {
+    let day1Batch = (0..<10).map { index in
       let time = day1.addingTimeInterval(Double(index) * 10)
-      #expect(ledger.noteDictation(words: 20, startedAt: time, completedAt: time + 2) == false)
+      return (id: UUID(), startedAt: time, completedAt: time + 2 as Date?, wordCount: 20)
     }
+    #expect(ledger.sync(delivered: day1Batch, isSetupComplete: false) == false)
     #expect(ledger.progress?.dictations == 10)
     #expect(ledger.progress?.days == 1)
 
     // Days 2 and 3 are still not enough.
     let day2 = day1.addingTimeInterval(Self.day)
-    #expect(ledger.noteDictation(words: 20, startedAt: day2, completedAt: day2 + 2) == false)
     let day3 = day1.addingTimeInterval(Self.day * 2)
-    #expect(ledger.noteDictation(words: 20, startedAt: day3, completedAt: day3 + 2) == false)
+    #expect(
+      ledger.sync(
+        delivered: [(id: UUID(), startedAt: day2, completedAt: day2 + 2, wordCount: 20)],
+        isSetupComplete: false) == false)
+    #expect(
+      ledger.sync(
+        delivered: [(id: UUID(), startedAt: day3, completedAt: day3 + 2, wordCount: 20)],
+        isSetupComplete: false) == false)
     #expect(ledger.progress?.days == 3)
 
     // Day 4 after an overnight break crosses the threshold.
     let day4 = day1.addingTimeInterval(Self.day * 3)
-    #expect(ledger.noteDictation(words: 20, startedAt: day4, completedAt: day4 + 2) == true)
+    #expect(
+      ledger.sync(
+        delivered: [(id: UUID(), startedAt: day4, completedAt: day4 + 2, wordCount: 20)],
+        isSetupComplete: false) == true)
     #expect(ledger.progress?.days == 4)
   }
 
   @Test("a new user in a rapid run of dictations waits for a 5-minute break")
   func newUserInRunWaitsForBreak() throws {
     let (ledger, _) = try makeLedger()
-    ledger.beginIfNeeded(isSetupComplete: false)
     var clock = Date(timeIntervalSince1970: 1_790_000_000)
 
     // 4 dictations across 4 days.
     for _ in 0..<4 {
       clock = clock.addingTimeInterval(Self.day)
-      #expect(ledger.noteDictation(words: 10, startedAt: clock, completedAt: clock + 5) == false)
+      #expect(
+        ledger.sync(
+          delivered: [(id: UUID(), startedAt: clock, completedAt: clock + 5, wordCount: 10)],
+          isSetupComplete: false) == false)
       clock += 5
     }
     #expect(ledger.progress?.days == 4)
@@ -93,28 +108,40 @@ struct StarPartyLedgerTests {
     // 7 more dictations 10s apart (11 total) still have no 5-minute break.
     for _ in 0..<7 {
       clock += 10
-      #expect(ledger.noteDictation(words: 10, startedAt: clock, completedAt: clock + 5) == false)
+      #expect(
+        ledger.sync(
+          delivered: [(id: UUID(), startedAt: clock, completedAt: clock + 5, wordCount: 10)],
+          isSetupComplete: false) == false)
       clock += 5
     }
     #expect(ledger.progress?.dictations == 11)
 
     // A long 10-minute recording started 10s after the previous dictation is not a break.
     clock += 10
-    #expect(ledger.noteDictation(words: 10, startedAt: clock, completedAt: clock + 600) == false)
+    #expect(
+      ledger.sync(
+        delivered: [(id: UUID(), startedAt: clock, completedAt: clock + 600, wordCount: 10)],
+        isSetupComplete: false) == false)
     clock += 600
 
     // 299s break is still too short.
     let shortBreakStart = clock + 299
     #expect(
-      ledger.noteDictation(
-        words: 10, startedAt: shortBreakStart, completedAt: shortBreakStart + 5) == false)
+      ledger.sync(
+        delivered: [
+          (id: UUID(), startedAt: shortBreakStart, completedAt: shortBreakStart + 5, wordCount: 10)
+        ],
+        isSetupComplete: false) == false)
     clock = shortBreakStart + 5
 
     // 300s (5-minute) break triggers eligibility.
     let fullBreakStart = clock + 300
     #expect(
-      ledger.noteDictation(
-        words: 10, startedAt: fullBreakStart, completedAt: fullBreakStart + 5) == true)
+      ledger.sync(
+        delivered: [
+          (id: UUID(), startedAt: fullBreakStart, completedAt: fullBreakStart + 5, wordCount: 10)
+        ],
+        isSetupComplete: false) == true)
   }
 
   @Test("sync is idempotent across repeated refreshes and preserves progress across deletions")
@@ -123,7 +150,8 @@ struct StarPartyLedgerTests {
     let base = Date(timeIntervalSince1970: 1_790_000_000)
 
     let batch1 = (0..<6).map { index in
-      (id: UUID(), createdAt: base.addingTimeInterval(Double(index) * 30), wordCount: 50)
+      let time = base.addingTimeInterval(Double(index) * 30)
+      return (id: UUID(), startedAt: time, completedAt: time + 2 as Date?, wordCount: 50)
     }
     #expect(ledger.sync(delivered: batch1, isSetupComplete: true) == false)
     #expect(ledger.progress?.dictations == 6)
@@ -140,7 +168,8 @@ struct StarPartyLedgerTests {
     #expect(ledger.progress?.words == 300)
 
     let batch2 = (6..<10).map { index in
-      (id: UUID(), createdAt: base.addingTimeInterval(Double(index) * 30), wordCount: 60)
+      let time = base.addingTimeInterval(Double(index) * 30)
+      return (id: UUID(), startedAt: time, completedAt: time + 2 as Date?, wordCount: 60)
     }
     #expect(ledger.sync(delivered: batch2, isSetupComplete: true) == true)
     #expect(ledger.progress?.dictations == 10)
@@ -148,25 +177,163 @@ struct StarPartyLedgerTests {
     #expect(ledger.displayWords(currentDeliveredWordCount: 240) == 540)
   }
 
+  @Test("syncing more than 4096 items twice remains strictly idempotent")
+  func syncOver4096ItemsIsIdempotent() throws {
+    let (ledger, _) = try makeLedger()
+    let base = Date(timeIntervalSince1970: 1_790_000_000)
+    let items = (0..<4097).map { index in
+      let time = base.addingTimeInterval(Double(index) * 5)
+      return (id: UUID(), startedAt: time, completedAt: time + 1 as Date?, wordCount: 3)
+    }
+
+    // All on Day 1 as a new user -> not eligible yet, so seenIDs remains populated across refreshes.
+    #expect(ledger.sync(delivered: items, isSetupComplete: false) == false)
+    #expect(ledger.progress?.dictations == 4097)
+    #expect(ledger.progress?.words == 4097 * 3)
+    #expect(ledger.progress?.seenIDs.count == 4097)
+
+    #expect(ledger.sync(delivered: items, isSetupComplete: false) == false)
+    #expect(ledger.progress?.dictations == 4097)
+    #expect(ledger.progress?.words == 4097 * 3)
+  }
+
+  @Test("out-of-order and retried dictations never count the same calendar day twice")
+  func outOfOrderDaysNeverDoubleCount() throws {
+    let (ledger, _) = try makeLedger()
+    let day1 = Date(timeIntervalSince1970: 1_790_000_000)
+    let day2 = day1.addingTimeInterval(Self.day)
+    let day3 = day1.addingTimeInterval(Self.day * 2)
+
+    // Day 2 arrives before Day 1.
+    #expect(
+      ledger.sync(
+        delivered: [(id: UUID(), startedAt: day2, completedAt: day2 + 3, wordCount: 20)],
+        isSetupComplete: false) == false)
+    #expect(ledger.progress?.days == 1)
+
+    // Retried Day 1 recording (created on Day 1, completed on Day 3) adds Day 1 once.
+    #expect(
+      ledger.sync(
+        delivered: [(id: UUID(), startedAt: day1, completedAt: day3, wordCount: 20)],
+        isSetupComplete: false) == false)
+    #expect(ledger.progress?.days == 2)
+
+    // Another item on Day 1 does not bump days to 3.
+    #expect(
+      ledger.sync(
+        delivered: [(id: UUID(), startedAt: day1 + 60, completedAt: day1 + 65, wordCount: 20)],
+        isSetupComplete: false) == false)
+    #expect(ledger.progress?.days == 2)
+  }
+
+  @Test("legacy records without completedAt count toward usage without fabricating a break")
+  func legacyRecordsWithoutCompletedAtDoNotSynthesizeBreak() throws {
+    let (ledger, _) = try makeLedger()
+    let day1 = Date(timeIntervalSince1970: 1_790_000_000)
+    let legacyItems =
+      (0..<4).map { index in
+        let time = day1.addingTimeInterval(Double(index) * Self.day)
+        return (id: UUID(), startedAt: time, completedAt: nil as Date?, wordCount: 10)
+      }
+      + (0..<6).map { index in
+        let time = day1.addingTimeInterval(Self.day * 3 + Double(index + 1) * 600)
+        return (id: UUID(), startedAt: time, completedAt: nil as Date?, wordCount: 10)
+      }
+
+    // 10 dictations across 4 days, but nil completedAt means no break can be established.
+    #expect(ledger.sync(delivered: legacyItems, isSetupComplete: false) == false)
+    #expect(ledger.progress?.dictations == 10)
+    #expect(ledger.progress?.days == 4)
+    #expect(ledger.progress?.words == 100)
+
+    // First modern dictation records completedAt; still no prior completedAt to form a break.
+    let modern1 = day1.addingTimeInterval(Self.day * 4)
+    #expect(
+      ledger.sync(
+        delivered: [(id: UUID(), startedAt: modern1, completedAt: modern1 + 3, wordCount: 10)],
+        isSetupComplete: false) == false)
+
+    // Next dictation >= 5 min after modern1's completedAt establishes the qualifying break.
+    let modern2 = modern1 + 3 + 300
+    #expect(
+      ledger.sync(
+        delivered: [(id: UUID(), startedAt: modern2, completedAt: modern2 + 3, wordCount: 10)],
+        isSetupComplete: false) == true)
+  }
+
   @Test("sync computes new-user break and day counts deterministically regardless of input order")
   func syncNewUserBreakAndSorting() throws {
     let (ledger, _) = try makeLedger()
     let day1 = Date(timeIntervalSince1970: 1_790_000_000)
-    let trailing = (0..<7).map { index in
-      (UUID(), day1.addingTimeInterval(Double(index) * 10), 25)
+    let day1Run = (0..<7).map { index in
+      let time = day1.addingTimeInterval(Double(index) * 10)
+      return (id: UUID(), startedAt: time, completedAt: time + 2 as Date?, wordCount: 25)
     }
-    let items: [(id: UUID, createdAt: Date, wordCount: Int)] =
+    let items: [(id: UUID, startedAt: Date, completedAt: Date?, wordCount: Int)] =
       [
-        (UUID(), day1.addingTimeInterval(Self.day * 3 + 300), 25),
-        (UUID(), day1.addingTimeInterval(Self.day * 2), 25),
-        (UUID(), day1.addingTimeInterval(Self.day), 25),
-      ] + trailing
+        (
+          UUID(), day1.addingTimeInterval(Self.day * 3 + 300),
+          day1.addingTimeInterval(Self.day * 3 + 302), 25
+        ),
+        (
+          UUID(), day1.addingTimeInterval(Self.day * 2), day1.addingTimeInterval(Self.day * 2 + 2),
+          25
+        ),
+        (UUID(), day1.addingTimeInterval(Self.day), day1.addingTimeInterval(Self.day + 2), 25),
+      ] + day1Run
 
-    // Passing items unsorted still sorts by createdAt and triggers on the day 4 item after a break.
     #expect(ledger.sync(delivered: items, isSetupComplete: false) == true)
     #expect(ledger.progress?.days == 4)
     #expect(ledger.progress?.dictations == 10)
     #expect(ledger.progress?.words == 250)
+  }
+
+  @Test(
+    "DictationStore writes completedAt once on ready or delivered and preserves it on updateFinalText"
+  )
+  func dictationStoreCompletedAtIsWriteOnce() throws {
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("star-party-store-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+
+    let currentNow = Mutex(Date(timeIntervalSince1970: 1_790_000_000))
+    let store = DictationStore(rootURL: folder, now: { currentNow.withLock { $0 } })
+    let owner = DictationOwner(kind: .keyboard)
+    let claim = try store.begin(owner: owner, language: "en-US")
+    #expect(try store.record(id: claim.recordID)?.completedAt == nil)
+
+    try store.finishCapture(claim: claim)
+    let expectedReadyTime = currentNow.withLock {
+      $0 = $0.addingTimeInterval(15)
+      return $0
+    }
+    try store.saveText(raw: "hello", final: "Hello.", claim: claim)
+    let readyCompletedAt = try #require(try store.record(id: claim.recordID)?.completedAt)
+    #expect(readyCompletedAt == expectedReadyTime)
+
+    // Delivering later and rewriting via updateFinalText never overwrites completedAt.
+    currentNow.withLock { $0 = $0.addingTimeInterval(120) }
+    let deliveryClaim = try store.claim(id: claim.recordID, owner: owner)
+    try store.beginDelivery(claim: deliveryClaim)
+    try store.finishDelivery(claim: deliveryClaim)
+    #expect(try store.record(id: claim.recordID)?.completedAt == readyCompletedAt)
+
+    currentNow.withLock { $0 = $0.addingTimeInterval(300) }
+    let rewriteClaim = try store.claim(id: claim.recordID, owner: DictationOwner(kind: .app))
+    try store.updateFinalText("Hello again.", claim: rewriteClaim)
+    #expect(try store.record(id: claim.recordID)?.completedAt == readyCompletedAt)
+
+    // Direct finishDelivery without prior saveText sets completedAt once.
+    currentNow.withLock { $0 = $0.addingTimeInterval(60) }
+    let directClaim = try store.begin(owner: DictationOwner(kind: .app), language: "en-US")
+    try store.finishCapture(claim: directClaim)
+    let expectedDirectTime = currentNow.withLock {
+      $0 = $0.addingTimeInterval(10)
+      return $0
+    }
+    try store.finishDelivery(claim: directClaim, raw: "hi", final: "Hi.")
+    #expect(try store.record(id: directClaim.recordID)?.completedAt == expectedDirectTime)
   }
 
   @Test("finishing setup later does not turn a new user into a current user")
@@ -177,7 +344,8 @@ struct StarPartyLedgerTests {
     #expect(ledger.progress?.isCurrentUser == false)
 
     let items = (0..<10).map { index in
-      (id: UUID(), createdAt: base.addingTimeInterval(Double(index) * 60), wordCount: 30)
+      let time = base.addingTimeInterval(Double(index) * 60)
+      return (id: UUID(), startedAt: time, completedAt: time + 2 as Date?, wordCount: 30)
     }
     #expect(ledger.sync(delivered: items, isSetupComplete: true) == false)
     #expect(ledger.progress?.isCurrentUser == false)
@@ -189,9 +357,10 @@ struct StarPartyLedgerTests {
     defaults.set("future_outcome", forKey: StarPartyLedger.outcomeKey)
     #expect(ledger.hasShown == true)
     #expect(ledger.storedOutcome == .shown)
+    let time = Date(timeIntervalSince1970: 1_790_000_000)
     #expect(
       ledger.sync(
-        delivered: [(UUID(), Date(timeIntervalSince1970: 1_790_000_000), 500)],
+        delivered: [(UUID(), time, time + 2, 500)],
         isSetupComplete: true) == false)
   }
 

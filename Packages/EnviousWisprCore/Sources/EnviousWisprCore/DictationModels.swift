@@ -61,6 +61,8 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
   public var isOnClipboard: Bool?
   /// Edges where at least one voice snippet expanded into this dictation.
   public var snippets: SnippetPresence?
+  /// When capture first reached `.ready` or `.delivered`; written once and preserved across retries.
+  public var completedAt: Date?
 
   public init(
     schemaVersion: Int = DictationRecord.currentSchemaVersion,
@@ -77,7 +79,8 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
     failureReason: String? = nil,
     audioByteCount: Int = 0,
     isOnClipboard: Bool? = nil,
-    snippets: SnippetPresence? = nil
+    snippets: SnippetPresence? = nil,
+    completedAt: Date? = nil
   ) {
     self.schemaVersion = schemaVersion
     self.id = id
@@ -94,6 +97,7 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
     self.audioByteCount = audioByteCount
     self.isOnClipboard = isOnClipboard
     self.snippets = snippets
+    self.completedAt = completedAt
   }
 }
 

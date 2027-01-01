@@ -927,6 +927,16 @@ private struct WordView: View {
           .accessibilityIdentifier("heard as")
           .focused($typing, equals: .heardAs)
           .id(Field.heardAs)
+        WordAliasSuggestionsRow(
+          word: word,
+          heardAs: $heardAs,
+          usesNewlineAliases: usesNewlineAliases,
+          existingDictionaryWords: Set(
+            words.records
+              .filter { $0.id != record.id }
+              .map(\.word)
+          )
+        )
       } header: {
         Text("Heard as").quiet()
       } footer: {

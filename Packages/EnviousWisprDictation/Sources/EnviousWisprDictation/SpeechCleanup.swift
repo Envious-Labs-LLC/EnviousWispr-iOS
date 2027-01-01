@@ -12,10 +12,20 @@ struct Transcript: Sendable, Equatable {
   /// back from disk.
   var maskedText = ""
   var snippetRecords: [SnippetExpansionRecord] = []
+  var preservedFollowingMarksBySentinel: [String: Set<Character>] = [:]
   var skipsPolish = false
   var snippets: SnippetPresence = .none
+  var casualMode = false
+  var spokenFinalFullStop = false
+  var languageCode: String?
 
   var textForPolish: String { snippetRecords.isEmpty ? text : maskedText }
+
+  func finalizedText(_ text: String, snippets: SnippetPresence) -> String {
+    guard casualMode, !snippets.atEnd else { return text }
+    return CasualEnding.removingFinalFullStop(
+      text, language: languageCode, spokenFinalFullStop: spokenFinalFullStop)
+  }
 
   func shouldPolish(locale: Locale) -> Bool {
     !skipsPolish
@@ -28,7 +38,7 @@ struct Transcript: Sendable, Equatable {
     fallbackReason: CloudPolishFallbackReason?
   ) {
     guard !snippetRecords.isEmpty else {
-      let text =
+      let restored =
         result.didPolish
         ? Self.restoreEmoji(
           prePolish: textForPolish,
@@ -36,12 +46,16 @@ struct Transcript: Sendable, Equatable {
           strippedPolished: result.text
         )
         : result.text
-      return (text, snippets, result.didPolish, result.fallbackReason)
+      return (
+        finalizedText(restored, snippets: snippets),
+        snippets, result.didPolish, result.fallbackReason
+      )
     }
     let finalized = SnippetFinalizer.resolve(
       deterministicText: maskedText,
       polishedText: result.didPolish ? result.text : nil,
-      records: snippetRecords
+      records: snippetRecords,
+      preservedFollowingMarksBySentinel: preservedFollowingMarksBySentinel
     ) { strippedMaskedPolish in
       Self.restoreEmoji(
         prePolish: maskedText,
@@ -49,11 +63,12 @@ struct Transcript: Sendable, Equatable {
         strippedPolished: strippedMaskedPolish
       )
     }
+    let finalText = finalizedText(finalized.finalText, snippets: finalized.snippets)
     if result.didPolish, finalized.rejectedPolish {
-      return (finalized.finalText, finalized.snippets, false, .outputRejected)
+      return (finalText, finalized.snippets, false, .outputRejected)
     }
     return (
-      finalized.finalText, finalized.snippets, result.didPolish, result.fallbackReason
+      finalText, finalized.snippets, result.didPolish, result.fallbackReason
     )
   }
 
@@ -80,26 +95,35 @@ struct Transcript: Sendable, Equatable {
 public struct SpeechCleanup: Sendable {
   private let ownWords: @Sendable () -> [CustomWordEntry]
   private let isOn: @Sendable () -> Bool
+  private let cleanupSettings: (@Sendable () -> CleanupSettings)?
   private let snippets: @Sendable () -> SnippetVocabulary
   private let now: @Sendable () -> SnippetDynamicValues
 
   /// Asked for each dictation, so a word or snippet counts from the moment it is added, and the
-  /// switch from the moment it is flipped.
+  /// switches from the moment they are flipped.
   public init(
     ownWords: @escaping @Sendable () -> [CustomWordEntry] = { [] },
     isOn: @escaping @Sendable () -> Bool = { true },
+    cleanupSettings: (@Sendable () -> CleanupSettings)? = nil,
     snippets: @escaping @Sendable () -> SnippetVocabulary = { .empty },
     now: @escaping @Sendable () -> SnippetDynamicValues = { .current() }
   ) {
     self.ownWords = ownWords
     self.isOn = isOn
+    self.cleanupSettings = cleanupSettings
     self.snippets = snippets
     self.now = now
   }
 
   /// Gets ready for the words before they come, so they do not wait for it.
   @concurrent func prepare(for locale: Locale) async {
-    _ = TextCleanup(options: Self.tidying(locale)).clean(Self.example)
+    let settings = activeSettings()
+    _ = TextCleanup(
+      options: Self.tidying(
+        locale,
+        spokenPunctuation: settings.isOn && settings.spokenPunctuation
+      )
+    ).clean(Self.example)
   }
 
   /// Has something of all that cleanup looks for.
@@ -112,12 +136,19 @@ public struct SpeechCleanup: Sendable {
   /// Lets go of what cleanup keeps for the next words, over 1 MB.
   func rest() { TextCleanup.rest() }
 
-  /// The engine punctuates by itself. Turning the word "period" into a mark would also change
-  /// "the grace period".
-  private static func tidying(_ locale: Locale) -> TextCleanupOptions {
+  private func activeSettings() -> CleanupSettings {
+    cleanupSettings?() ?? CleanupSettings(isOn: isOn())
+  }
+
+  private static func tidying(
+    _ locale: Locale,
+    spokenPunctuation: Bool = false,
+    protectedSentinels: [String] = []
+  ) -> TextCleanupOptions {
     TextCleanupOptions(
       language: locale.identifier,
-      spokenPunctuation: false
+      spokenPunctuation: spokenPunctuation,
+      protectedSentinels: protectedSentinels
     )
   }
 
@@ -129,36 +160,123 @@ public struct SpeechCleanup: Sendable {
       return Transcript(heard: heard, text: "")
     }
     let words = ownWords()
+    let settings = activeSettings()
+    let useCleanup = forceCleanup || settings.isOn
+    let useSpokenPunctuation = useCleanup && settings.spokenPunctuation
+    let useCasualMode = useCleanup && settings.casualMode
     let expansion = SnippetExpander().expand(heard, using: snippets(), values: now())
     let input = expansion.text
-    let tidied = TextCleanup(
-      dictionary: words, options: Self.tidying(locale)
-    ).clean(input)
+    let snippetSentinels = expansion.records.map(\.sentinel)
+    let tidiedResult = TextCleanup(
+      dictionary: words,
+      options: Self.tidying(
+        locale,
+        spokenPunctuation: useSpokenPunctuation,
+        protectedSentinels: snippetSentinels
+      )
+    ).cleanWithMetadata(input)
+    let tidied = tidiedResult.text
     let maskedText: String
-    if forceCleanup || isOn() {
+    let spokenFinalFullStop: Bool
+    if useCleanup {
       maskedText = tidied
+      spokenFinalFullStop = tidiedResult.spokenFinalFullStop
     } else {
       let asHeard = TextCleanupOptions(
         language: locale.identifier, removeFillers: false, spokenPunctuation: false,
-        normalizeText: false)
+        normalizeText: false, protectedSentinels: snippetSentinels)
       maskedText = TextCleanup(dictionary: words, options: asHeard).clean(input)
+      spokenFinalFullStop = false
     }
     guard expansion.didFire else {
-      return Transcript(heard: heard, text: maskedText, tidied: tidied)
+      var transcript = Transcript(
+        heard: heard,
+        text: maskedText,
+        tidied: tidied,
+        casualMode: useCasualMode,
+        spokenFinalFullStop: spokenFinalFullStop,
+        languageCode: locale.identifier
+      )
+      transcript.text = transcript.finalizedText(maskedText, snippets: .none)
+      return transcript
+    }
+    let preservedMarks: [String: Set<Character>]
+    if useCleanup, useSpokenPunctuation,
+      expansion.records.contains(where: \.suppressFollowingSentenceEnding)
+    {
+      let unspokenMasked = TextCleanup(
+        dictionary: words,
+        options: Self.tidying(
+          locale,
+          spokenPunctuation: false,
+          protectedSentinels: snippetSentinels
+        )
+      ).clean(input)
+      preservedMarks = Self.spokenMarksAfterSentinels(
+        records: expansion.records,
+        unspokenMasked: unspokenMasked,
+        spokenMasked: maskedText
+      )
+    } else {
+      preservedMarks = [:]
     }
     let deterministic = SnippetFinalizer.resolve(
       deterministicText: maskedText,
       polishedText: nil,
-      records: expansion.records
+      records: expansion.records,
+      preservedFollowingMarksBySentinel: preservedMarks
     )
-    return Transcript(
+    var transcript = Transcript(
       heard: heard,
       text: deterministic.finalText,
       tidied: tidied,
       maskedText: maskedText,
       snippetRecords: expansion.records,
+      preservedFollowingMarksBySentinel: preservedMarks,
       skipsPolish: expansion.containsOnlySnippets,
-      snippets: deterministic.snippets
+      snippets: deterministic.snippets,
+      casualMode: useCasualMode,
+      spokenFinalFullStop: spokenFinalFullStop,
+      languageCode: locale.identifier
     )
+    transcript.text = transcript.finalizedText(
+      deterministic.finalText, snippets: deterministic.snippets)
+    return transcript
+  }
+
+  private static func spokenMarksAfterSentinels(
+    records: [SnippetExpansionRecord],
+    unspokenMasked: String,
+    spokenMasked: String
+  ) -> [String: Set<Character>] {
+    var result: [String: Set<Character>] = [:]
+    for record in records where record.suppressFollowingSentenceEnding && !record.sentinel.isEmpty {
+      let spokenMarks = sentenceEndingsAfter(record.sentinel, in: spokenMasked)
+      guard !spokenMarks.isEmpty else { continue }
+      let unspokenMarks = sentenceEndingsAfter(record.sentinel, in: unspokenMasked)
+      let expansionEnding = trailingSentenceEnding(of: record.expansion)
+      let emitted = spokenMarks.filter {
+        !unspokenMarks.contains($0) && $0 != expansionEnding
+      }
+      if !emitted.isEmpty {
+        result[record.sentinel] = Set(emitted)
+      }
+    }
+    return result
+  }
+
+  private static func sentenceEndingsAfter(_ sentinel: String, in text: String) -> [Character] {
+    guard let found = text.range(of: sentinel) else { return [] }
+    let run = SnippetText.punctuationRunPrefix(of: text[found.upperBound...])
+    return run.filter { SnippetText.sentenceEnding.contains($0) }
+  }
+
+  private static func trailingSentenceEnding(of text: String) -> Character? {
+    var trimmed = Substring(text)
+    while let last = trimmed.last, last.isWhitespace || SnippetText.closing.contains(last) {
+      trimmed = trimmed.dropLast()
+    }
+    guard let last = trimmed.last, SnippetText.sentenceEnding.contains(last) else { return nil }
+    return last
   }
 }

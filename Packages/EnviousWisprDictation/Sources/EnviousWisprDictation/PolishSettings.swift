@@ -60,6 +60,22 @@ public struct PolishSettings {
     defaults.set(model.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.modelKey(provider))
   }
 
+  public func discoveredModels(for provider: CloudPolishProvider) -> [CloudPolishModel] {
+    defaults.data(forKey: Self.discoveredModelsKey(provider))
+      .flatMap { try? JSONDecoder().decode([CloudPolishModel].self, from: $0) } ?? []
+  }
+
+  public func saveDiscoveredModels(
+    _ models: [CloudPolishModel], for provider: CloudPolishProvider
+  ) {
+    let key = Self.discoveredModelsKey(provider)
+    if models.isEmpty {
+      defaults.removeObject(forKey: key)
+    } else {
+      defaults.set(try? JSONEncoder().encode(models), forKey: key)
+    }
+  }
+
   /// Whether the person said yes to their words going to this company. It is asked once for each.
   public func isAllowed(_ provider: CloudPolishProvider) -> Bool {
     defaults.bool(forKey: Self.allowedKey(provider))
@@ -83,6 +99,10 @@ public struct PolishSettings {
 
   private static func modelKey(_ provider: CloudPolishProvider) -> String {
     "polish.model.\(provider.rawValue)"
+  }
+
+  private static func discoveredModelsKey(_ provider: CloudPolishProvider) -> String {
+    "polish.discoveredModels.\(provider.rawValue)"
   }
 }
 

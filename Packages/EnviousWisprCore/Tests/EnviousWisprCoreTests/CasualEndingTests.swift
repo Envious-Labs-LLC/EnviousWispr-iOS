@@ -1,0 +1,97 @@
+import Foundation
+import Testing
+
+@testable import EnviousWisprCore
+
+@Suite("CasualEnding")
+struct CasualEndingTests {
+  @Test("Removes final full stop across Latin, CJK ideographic, and Devanagari scripts")
+  func removesFinalFullStop() {
+    #expect(
+      CasualEnding.removingFinalFullStop(
+        "Hello world.", language: "en", spokenFinalFullStop: false) == "Hello world")
+    #expect(
+      CasualEnding.removingFinalFullStop(
+        "Hello world.   \n", language: "en", spokenFinalFullStop: false) == "Hello world   \n")
+    #expect(
+      CasualEnding.removingFinalFullStop(
+        "First sentence. Second sentence.", language: "en", spokenFinalFullStop: false)
+        == "First sentence. Second sentence")
+    #expect(
+      CasualEnding.removingFinalFullStop(
+        "今日は晴れ。", language: "ja-JP", spokenFinalFullStop: false) == "今日は晴れ")
+    #expect(
+      CasualEnding.removingFinalFullStop(
+        "नमस्ते।", language: "hi-IN", spokenFinalFullStop: false) == "नमस्ते")
+  }
+
+  @Test("Keeps question marks, exclamation marks, commas, and enclosed periods")
+  func keepsOtherMarksAndEnclosedPeriods() {
+    for text in [
+      "Really?",
+      "Great!",
+      "Wait,",
+      "(see above.)",
+      "He said \"hello.\"",
+      "Hello world",
+      "",
+      "   ",
+    ] {
+      #expect(
+        CasualEnding.removingFinalFullStop(text, language: "en", spokenFinalFullStop: false)
+          == text)
+    }
+  }
+
+  @Test("Keeps explicit spoken final period")
+  func keepsSpokenFinalFullStop() {
+    #expect(
+      CasualEnding.removingFinalFullStop(
+        "Hello world.", language: "en", spokenFinalFullStop: true) == "Hello world.")
+  }
+
+  @Test("Keeps ellipsis, single-dot abbreviations, initials, and dotted initialisms")
+  func keepsEllipsisAndDottedAbbreviations() {
+    for text in [
+      "Wait...",
+      "Wait…",
+      "See you at 10 a.m.",
+      "Made in the U.S.",
+      "Pick snacks, e.g.",
+      "She earned a Ph.D.",
+      "Please forward this to Acme Inc.",
+      "Meet Dr.",
+      "Ask John J.",
+      "(a.m.",
+    ] {
+      #expect(
+        CasualEnding.removingFinalFullStop(text, language: "en", spokenFinalFullStop: false)
+          == text)
+    }
+  }
+
+  @Test("Keeps digit dot ordinals outside English while stripping English digit trailing dot")
+  func handlesNonEnglishOrdinals() {
+    #expect(
+      CasualEnding.removingFinalFullStop(
+        "Heute am 3.", language: "de-DE", spokenFinalFullStop: false)
+        == "Heute am 3.")
+    #expect(
+      CasualEnding.removingFinalFullStop(
+        "Wir treffen uns am 3.", language: nil, spokenFinalFullStop: false)
+        == "Wir treffen uns am 3.")
+    #expect(
+      CasualEnding.removingFinalFullStop(
+        "Third place 3.", language: "en-US", spokenFinalFullStop: false)
+        == "Third place 3")
+  }
+
+  @Test("Never leaves text blank")
+  func neverLeavesBlankText() {
+    #expect(
+      CasualEnding.removingFinalFullStop(".", language: "en", spokenFinalFullStop: false) == ".")
+    #expect(
+      CasualEnding.removingFinalFullStop("  .  ", language: "en", spokenFinalFullStop: false)
+        == "  .  ")
+  }
+}

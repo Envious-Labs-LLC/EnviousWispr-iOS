@@ -1,9 +1,10 @@
 import EnviousWisprCore
 import SwiftUI
 
-/// The "Clean up my words" switch. It is saved as it is flipped, and the next words written follow
+/// The cleanup switches. Each choice is saved as it is flipped, and the next words written follow
 /// it, in the app and in the keyboard.
 struct CleanupSection: View {
+  @Environment(\.dynamicTypeSize) private var textSize
   private let store: CleanupSettingsStore?
   @State private var settings: CleanupSettings
   @State private var problem: String?
@@ -16,12 +17,22 @@ struct CleanupSection: View {
 
   var body: some View {
     Section {
-      VStack(alignment: .leading, spacing: 4) {
-        Toggle("Clean up my words", isOn: Binding(get: { settings.isOn }, set: { save($0) }))
-          .tint(Color(Palette.on))
-        Text("Removes um and uh, and tidies numbers.")
-          .font(.footnote)
-          .foregroundStyle(Color(Palette.secondaryText))
+      choice(
+        "Clean up my words",
+        to: \.isOn,
+        note: "Removes um and uh, and tidies numbers."
+      )
+      if settings.isOn {
+        choice(
+          "Say punctuation",
+          to: \.spokenPunctuation,
+          note: "Turns spoken punctuation like comma into marks."
+        )
+        choice(
+          "Casual mode",
+          to: \.casualMode,
+          note: "Leaves off the final period."
+        )
       }
       if let problem {
         Text(problem).foregroundStyle(Color(Palette.problem))
@@ -31,14 +42,42 @@ struct CleanupSection: View {
     .announcing(problem)
   }
 
+  @ViewBuilder private func choice(
+    _ title: LocalizedStringResource,
+    to key: WritableKeyPath<CleanupSettings, Bool>,
+    note: LocalizedStringKey
+  ) -> some View {
+    let isOn = Binding(get: { settings[keyPath: key] }, set: { save($0, to: key) })
+    if textSize.isAccessibilitySize {
+      let words = VStack(alignment: .leading, spacing: 3) {
+        Text(title).foregroundStyle(Color(Palette.text))
+        Text(note).font(.footnote).foregroundStyle(Color(Palette.secondaryText))
+      }
+      .padding(.vertical, 4)
+      VStack(alignment: .leading, spacing: 8) {
+        words.accessibilityHidden(true)
+        Toggle(isOn: isOn) { words }
+          .tint(Color(Palette.on))
+          .labelsHidden()
+          .accessibilityIdentifier(title.key)
+      }
+    } else {
+      VStack(alignment: .leading, spacing: 4) {
+        Toggle(title, isOn: isOn)
+          .tint(Color(Palette.on))
+          .accessibilityIdentifier(title.key)
+        Text(note)
+          .font(.footnote)
+          .foregroundStyle(Color(Palette.secondaryText))
+      }
+    }
+  }
+
   /// The switch stays where it was when the choice can't be saved.
-  private func save(_ isOn: Bool) {
-    var next = settings
-    next.isOn = isOn
+  private func save(_ isOn: Bool, to key: WritableKeyPath<CleanupSettings, Bool>) {
     do {
       guard let store else { throw CocoaError(.fileNoSuchFile) }
-      try store.write(next)
-      settings = next
+      settings = try store.save(isOn, to: key)
       problem = nil
     } catch {
       problem = String(localized: "Could not save. Try again.")

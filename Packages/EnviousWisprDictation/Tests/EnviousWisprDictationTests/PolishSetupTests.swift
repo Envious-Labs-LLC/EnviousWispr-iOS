@@ -8,30 +8,58 @@ import Testing
 private final class FakeKeys: PolishKeyKeeping {
   private struct State {
     var presence: [CloudPolishProvider: KeyPresence] = [:]
+    var storedKeys: [CloudPolishProvider: String] = [:]
     var refuses = false
   }
   private struct Refused: Error {}
   private let state = Mutex(State())
 
   init(saved: CloudPolishProvider? = nil) {
-    if let saved { state.withLock { $0.presence[saved] = .present } }
+    if let saved {
+      state.withLock {
+        $0.presence[saved] = .present
+        $0.storedKeys[saved] = "saved-\(saved.rawValue)-key"
+      }
+    }
   }
 
   /// The Keychain saves and removes nothing from now on.
   func refuse() { state.withLock { $0.refuses = true } }
 
   func setPresence(_ presence: KeyPresence, for provider: CloudPolishProvider) {
-    state.withLock { $0.presence[provider] = presence }
+    state.withLock {
+      $0.presence[provider] = presence
+      if presence == .present, $0.storedKeys[provider] == nil {
+        $0.storedKeys[provider] = "saved-\(provider.rawValue)-key"
+      } else if presence != .present {
+        $0.storedKeys[provider] = nil
+      }
+    }
   }
 
   func presence(for provider: CloudPolishProvider) async -> KeyPresence {
     state.withLock { $0.presence[provider] ?? .absent }
   }
 
+  func readKey(for provider: CloudPolishProvider) async -> KeyReadResult {
+    state.withLock { state in
+      let current = state.presence[provider] ?? .absent
+      switch current {
+      case .present:
+        return .found(state.storedKeys[provider] ?? "saved-\(provider.rawValue)-key")
+      case .absent:
+        return .absent
+      case .unreadable(let error):
+        return .unreadable(error)
+      }
+    }
+  }
+
   func save(_ key: String, for provider: CloudPolishProvider) async throws {
     try state.withLock {
       guard !$0.refuses else { throw Refused() }
       $0.presence[provider] = .present
+      $0.storedKeys[provider] = key
     }
   }
 
@@ -39,6 +67,7 @@ private final class FakeKeys: PolishKeyKeeping {
     try state.withLock {
       guard !$0.refuses else { throw Refused() }
       $0.presence[provider] = .absent
+      $0.storedKeys[provider] = nil
     }
   }
 }
@@ -63,10 +92,15 @@ private final class FakeKeys: PolishKeyKeeping {
 
   isolated deinit { UserDefaults.standard.removePersistentDomain(forName: name) }
 
-  func setup() -> PolishSetup {
+  func setup(
+    discoverModels: @escaping PolishSetup.ModelDiscoverer = { _, _ in
+      DiscoveryResult(verdict: .valid, models: [])
+    }
+  ) -> PolishSetup {
     PolishSetup(
       settings: settings, keys: keys, defaults: defaults,
       couldNotSave: "not saved", couldNotRemove: "not removed",
+      discoverModels: discoverModels,
       takeUp: { [unowned self] company in
         taken.append(company)
         settings.provider = company
@@ -371,15 +405,169 @@ private final class FakeKeys: PolishKeyKeeping {
     #expect(PolishSetup.lastEditedProvider(in: page.defaults) == nil)
     #expect(PolishSetup.dismissedEpisode(in: page.defaults) == "missingModel:claude")
   }
+
+  @Test func savedKeyDiscoveryPersistsModelsWithoutAutoConsentAndClearsOnRemove() async throws {
+    let page = try Page()
+    let discovered = [CloudPolishModel(provider: .openAI, id: "gpt-4o")]
+    let setup = page.setup { _, _ in
+      DiscoveryResult(verdict: .valid, models: discovered)
+    }
+
+    setup.pick(.openAI)
+    #expect(await eventually { setup.hasKey == false })
+    setup.typedKey = "sk-openai-live"
+    await setup.saveKey()
+    #expect(setup.hasKey == true)
+
+    await setup.checkKeyAndDiscoverModels()
+    #expect(setup.discoveryState == .ready(count: 1))
+    #expect(setup.models.contains(where: { $0.id == "gpt-4o" }))
+    #expect(page.settings.discoveredModels(for: .openAI) == discovered)
+    #expect(!setup.isAllowed)
+    #expect(page.taken.isEmpty)
+
+    await setup.removeKey()
+    #expect(setup.discoveryState == .idle)
+    #expect(page.settings.discoveredModels(for: .openAI).isEmpty)
+    #expect(!setup.models.contains(where: { $0.id == "gpt-4o" }))
+  }
+
+  @Test func unsavedDraftKeyDiscoveryStaysTransientUntilSavedAndClearsOnDiscard() async throws {
+    let page = try Page()
+    let discovered = [CloudPolishModel(provider: .openAI, id: "gpt-4o")]
+    let setup = page.setup { _, _ in
+      DiscoveryResult(verdict: .valid, models: discovered)
+    }
+
+    setup.pick(.openAI)
+    #expect(await eventually { setup.hasKey == false })
+    setup.typedKey = "  sk-draft-openai  "
+
+    await setup.checkKeyAndDiscoverModels()
+    #expect(setup.discoveryState == .ready(count: 1))
+    #expect(setup.models.contains(where: { $0.id == "gpt-4o" }))
+    #expect(page.settings.discoveredModels(for: .openAI).isEmpty)
+
+    setup.discardDraft()
+    #expect(setup.typedKey.isEmpty)
+    #expect(setup.discoveryState == .idle)
+    #expect(!setup.models.contains(where: { $0.id == "gpt-4o" }))
+
+    // Re-verify draft key, then save: verified models persist into PolishSettings.
+    setup.typedKey = "sk-draft-openai"
+    await setup.checkKeyAndDiscoverModels()
+    #expect(setup.discoveryState == .ready(count: 1))
+    await setup.saveKey()
+    #expect(page.settings.discoveredModels(for: .openAI) == discovered)
+    #expect(setup.models.contains(where: { $0.id == "gpt-4o" }))
+  }
+
+  @Test func switchingProviderCancelsInFlightDiscoveryAndDropsStaleResult() async throws {
+    let page = try Page(keys: FakeKeys(saved: .openAI))
+    page.keys.setPresence(.present, for: .claude)
+
+    let started = AsyncStream.makeStream(of: Void.self)
+    let release = AsyncStream.makeStream(of: Void.self)
+
+    let setup = page.setup { provider, _ in
+      started.continuation.yield()
+      for await _ in release.stream {}
+      return DiscoveryResult(
+        verdict: .valid,
+        models: [CloudPolishModel(provider: provider, id: "gpt-4o")]
+      )
+    }
+
+    setup.pick(.openAI)
+    #expect(await eventually { setup.hasKey == true })
+
+    let task = Task { await setup.checkKeyAndDiscoverModels() }
+    var iterator = started.stream.makeAsyncIterator()
+    _ = await iterator.next()
+    #expect(setup.discoveryState == .checking)
+
+    setup.pick(.claude)
+    #expect(await eventually { setup.provider == .claude && setup.hasKey == true })
+    release.continuation.finish()
+    await task.value
+
+    #expect(setup.provider == .claude)
+    #expect(setup.discoveryState == .idle)
+    #expect(page.settings.discoveredModels(for: .openAI).isEmpty)
+  }
+
+  @Test func unreadableKeychainSkipsDiscoveryWithoutNetworkCall() async throws {
+    let keys = FakeKeys()
+    keys.setPresence(.unreadable(.interactionNotAllowed), for: .claude)
+    let page = try Page(keys: keys)
+    page.settings.provider = .claude
+
+    let called = Mutex(false)
+    let setup = page.setup { _, _ in
+      called.withLock { $0 = true }
+      return DiscoveryResult(verdict: .valid, models: [])
+    }
+    #expect(await eventually { setup.keyPresence == .unreadable(.interactionNotAllowed) })
+
+    await setup.checkKeyAndDiscoverModels()
+    #expect(!called.withLock { $0 })
+    #expect(setup.discoveryState == .idle)
+  }
+
+  @Test func editingDraftKeyClearsErrorVerdictAndFailedRecheckClearsVerifiedModels() async throws {
+    let page = try Page()
+    let verdict = Mutex<DiscoveryResult>(
+      DiscoveryResult(verdict: .rejected, models: [])
+    )
+    let setup = page.setup { _, _ in
+      verdict.withLock { $0 }
+    }
+
+    setup.pick(.openAI)
+    #expect(await eventually { setup.hasKey == false })
+    setup.typedKey = "sk-bad"
+    await setup.checkKeyAndDiscoverModels()
+    #expect(setup.discoveryState == .rejected)
+
+    // Whitespace-only edit preserves the current discovery state.
+    setup.typedKey = " sk-bad "
+    #expect(setup.discoveryState == .rejected)
+
+    // Editing the key text clears the stale error verdict.
+    setup.typedKey = "sk-good"
+    #expect(setup.discoveryState == .idle)
+
+    // Verify valid draft key, then fail recheck: stale verified models must clear.
+    verdict.withLock {
+      $0 = DiscoveryResult(
+        verdict: .valid,
+        models: [CloudPolishModel(provider: .openAI, id: "gpt-4o")]
+      )
+    }
+    await setup.checkKeyAndDiscoverModels()
+    #expect(setup.discoveryState == .ready(count: 1))
+    #expect(setup.models.contains(where: { $0.id == "gpt-4o" }))
+
+    verdict.withLock { $0 = DiscoveryResult(verdict: .accessDenied, models: []) }
+    await setup.checkKeyAndDiscoverModels()
+    #expect(setup.discoveryState == .accessDenied)
+    #expect(!setup.models.contains(where: { $0.id == "gpt-4o" }))
+  }
 }
 
 /// A yes to sending words goes with the key it was given for.
 struct PolishKeysTests {
   private struct Keychain: APIKeyStoring {
     var presence: KeyPresence = .absent
+    var storedKey: String? = nil
+    var error: KeychainError? = nil
     var refuses = false
     struct Refused: Error {}
     func keyPresence(for provider: CloudPolishProvider) -> KeyPresence { presence }
+    func readKey(for provider: CloudPolishProvider) throws -> String? {
+      if let error { throw error }
+      return storedKey
+    }
     func saveKey(_ key: String, for provider: CloudPolishProvider) throws {
       if refuses { throw Refused() }
     }
@@ -396,6 +584,22 @@ struct PolishKeysTests {
       #expect(await keys.presence(for: .claude) == expected)
       #expect(await keys.isSaved(for: .claude) == (expected == .present))
     }
+  }
+
+  @Test func readKeyPreservesFoundAbsentAndUnreadableStates() async {
+    let name = "polish-keys-read-\(UUID().uuidString)"
+    defer { UserDefaults.standard.removePersistentDomain(forName: name) }
+    let found = PolishKeys(
+      appGroup: name, store: Keychain(presence: .present, storedKey: "sk-secret"))
+    #expect(await found.readKey(for: .claude) == .found("sk-secret"))
+
+    let absent = PolishKeys(appGroup: name, store: Keychain(presence: .absent, storedKey: nil))
+    #expect(await absent.readKey(for: .claude) == .absent)
+
+    let unreadable = PolishKeys(
+      appGroup: name,
+      store: Keychain(presence: .unreadable(.interactionNotAllowed), error: .interactionNotAllowed))
+    #expect(await unreadable.readKey(for: .claude) == .unreadable(.interactionNotAllowed))
   }
 
   @Test(arguments: [false, true])

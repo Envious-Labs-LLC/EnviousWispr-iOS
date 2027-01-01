@@ -107,7 +107,7 @@ struct PolishView: View {
         }
       }
       Button("Discard", role: .destructive) {
-        setup.typedKey = ""
+        setup.discardDraft()
         perform(action)
         pendingAction = nil
       }
@@ -307,6 +307,7 @@ struct PolishView: View {
         } else {
           model(of: provider)
         }
+        CloudModelDiscoveryView(provider: provider, setup: setup, isDraftKey: false)
         savedKey
       case .absent:
         let hint: LocalizedStringKey = "Paste your \(provider.name) API key"
@@ -325,6 +326,9 @@ struct PolishView: View {
           .buttonStyle(.main)
           .disabled(setup.isChangingKey || !setup.hasUnsavedTypedKey)
           .id(Self.saveKeyRow)
+        if setup.hasUnsavedTypedKey {
+          CloudModelDiscoveryView(provider: provider, setup: setup, isDraftKey: true)
+        }
         Link(destination: provider.keyPage) {
           Text("Get a key from \(provider.name)")
             .frame(maxWidth: .infinity, minHeight: 44)
@@ -713,11 +717,33 @@ extension PolishSetup {
 
   /// As the app's page has it.
   static func ofTheApp() -> PolishSetup {
-    PolishSetup(
+    #if targetEnvironment(simulator)
+      let discoverModels: PolishSetup.ModelDiscoverer = {
+        guard let mode = UserDefaults.standard.string(forKey: "simulatorModelDiscovery"),
+          !mode.isEmpty
+        else {
+          return { provider, apiKey in
+            await CloudModelDiscovery().discover(provider: provider, apiKey: apiKey)
+          }
+        }
+        let discovery = CloudModelDiscovery(
+          transport: SimulatorModelDiscovery.transport(mode: mode))
+        return { provider, apiKey in
+          await discovery.discover(provider: provider, apiKey: apiKey)
+        }
+      }()
+    #else
+      let discoverModels: PolishSetup.ModelDiscoverer = { provider, apiKey in
+        await CloudModelDiscovery().discover(provider: provider, apiKey: apiKey)
+      }
+    #endif
+
+    return PolishSetup(
       settings: PolishSettings(appGroup: appGroup), keys: PolishKeys(appGroup: appGroup),
       defaults: UserDefaults(suiteName: appGroup),
       couldNotSave: String(localized: "Your key could not be saved. Try again."),
       couldNotRemove: String(localized: "Your key could not be removed. Try again."),
+      discoverModels: discoverModels,
       takeUp: { company in
         // A choice made here: Home stops offering EG-1.
         EG1SetupCard.dismiss()
@@ -739,5 +765,85 @@ extension PolishSetup {
     }
   }
 }
+
+#if targetEnvironment(simulator)
+  private enum SimulatorModelDiscovery {
+    static func transport(mode: String) -> CloudDiscoveryTransport {
+      { request in
+        guard let url = request.url else {
+          throw URLError(.badURL)
+        }
+        let authHeader =
+          request.value(forHTTPHeaderField: "Authorization")
+          ?? request.value(forHTTPHeaderField: "x-api-key")
+          ?? request.value(forHTTPHeaderField: "x-goog-api-key")
+          ?? ""
+
+        if mode.caseInsensitiveCompare("rejected") == .orderedSame
+          || authHeader.contains("rejected")
+        {
+          let response = HTTPURLResponse(
+            url: url, statusCode: 401, httpVersion: "HTTP/1.1", headerFields: nil)!
+          return (Data(#"{"error":{"message":"Invalid API key"}}"#.utf8), response)
+        }
+        if mode.caseInsensitiveCompare("access-denied") == .orderedSame
+          || authHeader.contains("denied")
+        {
+          let response = HTTPURLResponse(
+            url: url, statusCode: 403, httpVersion: "HTTP/1.1", headerFields: nil)!
+          return (Data(#"{"error":{"message":"Permission denied"}}"#.utf8), response)
+        }
+        if mode.caseInsensitiveCompare("unreachable") == .orderedSame
+          || authHeader.contains("unreachable")
+        {
+          throw URLError(.notConnectedToInternet)
+        }
+
+        let payload: String
+        let host = url.host ?? ""
+        if host.contains("openai.com") {
+          payload = """
+            {
+              "data": [
+                {"id": "gpt-6-luna"},
+                {"id": "gpt-4o"},
+                {"id": "gpt-5-pro"},
+                {"id": "gpt-4o-realtime-preview"}
+              ]
+            }
+            """
+        } else if host.contains("anthropic.com") {
+          payload = """
+            {
+              "data": [
+                {"id": "claude-haiku-5-5"},
+                {"id": "claude-sonnet-4-6"}
+              ],
+              "has_more": false
+            }
+            """
+        } else {
+          payload = """
+            {
+              "models": [
+                {
+                  "name": "models/gemini-3.8-flash",
+                  "supportedGenerationMethods": ["generateContent"]
+                },
+                {
+                  "name": "models/gemini-2.5-flash",
+                  "supportedGenerationMethods": ["generateContent"]
+                }
+              ]
+            }
+            """
+        }
+        let response = HTTPURLResponse(
+          url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+        return (Data(payload.utf8), response)
+      }
+    }
+  }
+#endif
 
 #Preview { NavigationStack { PolishView() } }

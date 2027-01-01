@@ -1,0 +1,243 @@
+import Foundation
+
+/// A screen or tab that Settings search can open.
+public enum SettingsSearchDestination: Equatable, Hashable, Sendable {
+  case anywhere
+  case language
+  case typing
+  case appearance
+  case selfLearning
+  case help
+  case acknowledgements
+  case tabHome
+  case tabDictionary
+  case tabAIPolish
+}
+
+/// One searchable entry for a real Settings screen, control group, or app tab.
+public struct SettingsSearchEntry: Identifiable, Equatable, Sendable {
+  public let id: String
+  public let title: String
+  public let subtitle: String
+  public let symbol: String
+  public let destination: SettingsSearchDestination
+  public let keywords: [String]
+
+  public init(
+    id: String,
+    title: String,
+    subtitle: String,
+    symbol: String,
+    destination: SettingsSearchDestination,
+    keywords: [String]
+  ) {
+    self.id = id
+    self.title = title
+    self.subtitle = subtitle
+    self.symbol = symbol
+    self.destination = destination
+    self.keywords = keywords
+  }
+}
+
+/// Catalog and ranking search for Settings and top-level app destinations.
+public enum SettingsSearchCatalog: Sendable {
+  public static let all: [SettingsSearchEntry] = entries(hasActionButton: true)
+  private static let withoutActionButton: [SettingsSearchEntry] = entries(hasActionButton: false)
+
+  private static func entries(hasActionButton: Bool) -> [SettingsSearchEntry] {
+    [
+      SettingsSearchEntry(
+        id: "anywhere",
+        title: "Dictate from anywhere",
+        subtitle: hasActionButton
+          ? "Use the Action button, Control Center, or a widget"
+          : "Use Control Center or a widget",
+        symbol: "mic.fill",
+        destination: .anywhere,
+        keywords: (hasActionButton ? ["action button"] : []) + [
+          "control center", "widget", "shortcut", "siri", "outside app", "lock screen",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "language",
+        title: "Speech language",
+        subtitle: "Choose, add, download, or remove dictation languages",
+        symbol: "character.bubble",
+        destination: .language,
+        keywords: [
+          "language", "languages", "locale", "multilingual", "download", "replace",
+          "speech", "english", "spanish", "french", "german",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "typing",
+        title: "Typing",
+        subtitle: "Practice field, autocorrect, capitals, double space period, and vibration",
+        symbol: "keyboard",
+        destination: .typing,
+        keywords: [
+          "keyboard", "autocorrect", "automatic capitals", "capitals", "double space period",
+          "double space", "period", "key vibration", "vibration", "haptics", "practice",
+          "try the keyboard",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "appearance",
+        title: "Appearance",
+        subtitle: "Switch between System, Light, and Dark for app and keyboard",
+        symbol: "circle.lefthalf.filled",
+        destination: .appearance,
+        keywords: [
+          "theme", "dark", "dark mode", "light", "light mode", "system", "night", "look",
+          "colors", "colours",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "self-learning",
+        title: "Words it learns",
+        subtitle: "Turn on Learn words I fix or reset learned blocks",
+        symbol: "character.book.closed",
+        destination: .selfLearning,
+        keywords: [
+          "learned", "learn words i fix", "learn words", "self learning", "undo",
+          "reset learned blocks", "blocks", "corrections", "names", "full access",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "help",
+        title: "Help and privacy",
+        subtitle: "Troubleshooting, audio privacy, Full Access, email support, and version",
+        symbol: "questionmark.circle",
+        destination: .help,
+        keywords: [
+          "help", "privacy", "privacy policy", "troubleshoot", "microphone",
+          "keyboard missing", "full access", "audio", "email", "email us", "support",
+          "source code", "github", "version", "keyboard memory",
+          "the keyboard does not show up", "the microphone key does nothing",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "acknowledgements",
+        title: "Acknowledgements",
+        subtitle: "Third-party software and model licenses",
+        symbol: "doc.text",
+        destination: .acknowledgements,
+        keywords: [
+          "licenses", "licences", "third party", "notices", "gpl", "open source", "credits",
+          "eg-1 license",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "tab-home",
+        title: "Home",
+        subtitle: "Browse, search, copy, repolish, or delete past dictations",
+        symbol: "house",
+        destination: .tabHome,
+        keywords: [
+          "history", "dictations", "past dictations", "transcripts", "search history",
+          "search your history", "copy", "repolish", "polish again", "write again",
+          "clean up only", "delete all",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "tab-dictionary",
+        title: "Dictionary",
+        subtitle: "Custom words, Heard as spellings, import and export, and snippets",
+        symbol: "character.book.closed",
+        destination: .tabDictionary,
+        keywords: [
+          "dictionary", "custom words", "vocabulary", "names", "heard as", "aliases",
+          "strictness", "match", "import", "import file", "export", "export words",
+          "export plain text", "paste words", "bulk delete", "snippets", "spoken shortcut",
+          "backslash", "trigger", "keyword",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "tab-ai-polish",
+        title: "AI polish",
+        subtitle:
+          "EG-1 on-device model, memory policy, cellular downloads, API keys, and cleanup",
+        symbol: "sparkles",
+        destination: .tabAIPolish,
+        keywords: [
+          "ai", "polish", "eg-1", "eg1", "on-device", "local model", "remove eg-1",
+          "keep model in memory", "unload", "unload right away", "keep loaded in app",
+          "download on cellular", "cellular", "cloud", "with your own key", "api key",
+          "save key", "remove key", "byok", "openai", "chatgpt", "gpt", "gemini",
+          "google", "claude", "anthropic", "clean up my words", "cleanup", "filler",
+          "um", "uh", "numbers",
+        ]
+      ),
+    ]
+  }
+
+  /// Case-insensitive whitespace-tokenized AND search over title, subtitle, and keywords.
+  /// Exact and prefix title matches rank ahead of subtitle and keyword matches.
+  public static func search(_ query: String, hasActionButton: Bool = true) -> [SettingsSearchEntry]
+  {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !trimmed.isEmpty else { return [] }
+    let tokens =
+      trimmed
+      .split(whereSeparator: \.isWhitespace)
+      .map(String.init)
+      .filter { $0.contains { $0.isLetter || $0.isNumber } }
+    guard !tokens.isEmpty else { return [] }
+
+    let normalizedQuery = tokens.joined(separator: " ")
+    let catalog = hasActionButton ? all : withoutActionButton
+    var ranked: [(tier: Int, index: Int, entry: SettingsSearchEntry)] = []
+    for (index, entry) in catalog.enumerated() {
+      guard let tier = matchTier(for: entry, query: normalizedQuery, tokens: tokens) else {
+        continue
+      }
+      ranked.append((tier, index, entry))
+    }
+
+    ranked.sort { lhs, rhs in
+      if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
+      return lhs.index < rhs.index
+    }
+    return ranked.map(\.entry)
+  }
+
+  private static func matchTier(
+    for entry: SettingsSearchEntry,
+    query: String,
+    tokens: [String]
+  ) -> Int? {
+    let title = entry.title.lowercased()
+    let subtitle = entry.subtitle.lowercased()
+    let keywords = entry.keywords.map { $0.lowercased() }
+
+    for token in tokens {
+      let matches =
+        title.contains(token)
+        || subtitle.contains(token)
+        || keywords.contains { $0.contains(token) }
+      if !matches { return nil }
+    }
+
+    if title == query { return 0 }
+    if title.hasPrefix(query) { return 1 }
+    if title.contains(query) { return 2 }
+
+    let titleWords = words(in: title)
+    if tokens.allSatisfy({ token in titleWords.contains { $0.hasPrefix(token) } }) { return 3 }
+    if tokens.allSatisfy({ title.contains($0) }) { return 4 }
+
+    if keywords.contains(query) { return 5 }
+    if keywords.contains(where: { $0.hasPrefix(query) }) { return 6 }
+
+    let keywordWords = keywords.flatMap(words(in:))
+    if tokens.allSatisfy({ token in keywordWords.contains { $0.hasPrefix(token) } }) { return 7 }
+
+    if subtitle.contains(query) { return 8 }
+    return 9
+  }
+
+  private static func words(in text: String) -> [String] {
+    text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+  }
+}

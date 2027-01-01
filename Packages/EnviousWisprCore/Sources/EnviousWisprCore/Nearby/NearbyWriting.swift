@@ -21,17 +21,38 @@ public enum NearbyWriting {
     }
   }
 
-  public static func text(_ words: String, in around: Surroundings, locale: Locale) -> String {
+  public static func startsWithDotfile(_ text: String) -> Bool {
+    NearbyFileNames.startsWithDotfile(text)
+  }
+
+  public static func text(
+    _ words: String, in around: Surroundings, locale: Locale, savedWords: [String] = []
+  ) -> String {
     let language = locale.language.languageCode?.identifier
-    return laidOut(named(words, around, language: language), around, language: language)
+    let withFiles = fileNamed(words, around, language: language, savedWords: savedWords)
+    let withNames = named(withFiles, around, language: language, savedWords: savedWords)
+    return laidOut(withNames, around, language: language)
+  }
+
+  /// English only, and only in a box that takes letters: visible file names stay untouched in
+  /// search, address, or number fields, and user-saved words always win.
+  private static func fileNamed(
+    _ words: String, _ around: Surroundings, language: String?, savedWords: [String]
+  ) -> String {
+    guard language == "en", around.takesLetters else { return words }
+    let fileNames = NearbyFileNames(texts: [around.before, around.selected, around.after])
+    return fileNames.applying(to: words, saved: savedWords)
   }
 
   /// English only: other languages capitalize ordinary words.
-  private static func named(_ words: String, _ around: Surroundings, language: String?) -> String {
+  private static func named(
+    _ words: String, _ around: Surroundings, language: String?, savedWords: [String]
+  ) -> String {
     guard language == "en" else { return words }
     let names = NearbyNames.pick(
       from: [around.before, around.selected, around.after],
-      ordinaryWords: OrdinaryEnglishWords.shared)
+      ordinaryWords: OrdinaryEnglishWords.shared
+    ).filter { !NearbyFileNames.conflictsWithSaved($0, savedWords: savedWords) }
     guard !names.isEmpty else { return words }
     // The dictionary's own matching, which never replaces a word that is itself a word or a name.
     return TextCleanup(

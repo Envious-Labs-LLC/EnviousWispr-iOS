@@ -24,4 +24,21 @@ struct InsertionSpacingTests {
   func joins(before: String?, text: String, expected: String) {
     #expect(InsertionSpacing.text(text, after: before) == expected)
   }
+
+  @Test(
+    arguments: [
+      ("open", ".gitignore", true, " .gitignore"),
+      ("open", ".env", true, " .env"),
+      ("open", ".eslintrc.json", true, " .eslintrc.json"),
+      ("open ", ".gitignore", true, ".gitignore"),
+      ("open", ".gitignore", false, ".gitignore"),
+      ("open", "...", false, "..."),
+    ] as [(String?, String, Bool, String)])
+  func joinsLeadingDotfiles(
+    before: String?, text: String, leadingDotIsPartOfWord: Bool, expected: String
+  ) {
+    #expect(
+      InsertionSpacing.text(
+        text, after: before, leadingDotIsPartOfWord: leadingDotIsPartOfWord) == expected)
+  }
 }

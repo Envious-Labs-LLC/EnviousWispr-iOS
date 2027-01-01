@@ -16,9 +16,14 @@ struct SetupCheckView: View {
   @State private var practice = ""
   @FocusState private var isPractising: Bool
   @State private var polishState: PolishCardState?
-  @State private var isRefreshing = false
+  @State private var isRefreshingAll = false
   @State private var refreshGeneration = 0
   @State private var polishGeneration = 0
+  @State private var activePolishGeneration: Int?
+
+  private var isRefreshing: Bool {
+    isRefreshingAll || activePolishGeneration != nil
+  }
 
   private let languages = LanguageList.app
   private let eg1 = OnDevicePolish.choice
@@ -66,7 +71,7 @@ struct SetupCheckView: View {
         .accessibilityIdentifier("setup.refresh")
       }
     }
-    .task { await refresh() }
+    .onAppear { Task { await refresh() } }
     .task {
       for await _ in Announcement.keyboardChanged.posts {
         refreshMicrophoneAndKeyboard()
@@ -87,12 +92,19 @@ struct SetupCheckView: View {
       Task { await refreshPolish() }
     }
     .onChange(of: eg1.isReady) { _, _ in
+      guard ModelOffer.isOn, eg1.choice != nil else { return }
       Task { await refreshPolish() }
     }
     .onChange(of: eg1.trouble) { _, _ in
+      guard ModelOffer.isOn, eg1.choice != nil else { return }
+      Task { await refreshPolish() }
+    }
+    .onChange(of: eg1.updateCouldNotStart) { _, _ in
+      guard ModelOffer.isOn, eg1.choice != nil else { return }
       Task { await refreshPolish() }
     }
     .onChange(of: download.state) { _, _ in
+      guard ModelOffer.isOn, eg1.choice != nil else { return }
       Task { await refreshPolish() }
     }
   }
@@ -334,7 +346,7 @@ struct SetupCheckView: View {
     case cloudReady(CloudPolishProvider)
     case incomplete(PolishSetup.IncompleteReason)
     case unreadable
-    case offNoKey
+    case offNoKey(cleanupOn: Bool)
     case offKeySaved
   }
 
@@ -395,8 +407,13 @@ struct SetupCheckView: View {
       }
     case .unreadable:
       (.problem, String(localized: "Keychain unavailable. Unlock iPhone and refresh."))
-    case .offNoKey:
-      (.neutral, String(localized: "Off (using on-device cleanup)"))
+    case .offNoKey(let cleanupOn):
+      (
+        .neutral,
+        cleanupOn
+          ? String(localized: "Off (using on-device cleanup)")
+          : String(localized: "Off")
+      )
     case .offKeySaved:
       (.neutral, String(localized: "Off (key saved)"))
     }
@@ -407,10 +424,10 @@ struct SetupCheckView: View {
   private func refresh() async {
     refreshGeneration &+= 1
     let generation = refreshGeneration
-    isRefreshing = true
+    isRefreshingAll = true
     defer {
       if refreshGeneration == generation {
-        isRefreshing = false
+        isRefreshingAll = false
       }
     }
     refreshMicrophoneAndKeyboard()
@@ -433,6 +450,7 @@ struct SetupCheckView: View {
     let generation = polishGeneration
 
     if ModelOffer.isOn, eg1.choice != nil {
+      activePolishGeneration = nil
       let next = currentEG1State()
       withAnimation(reducesMotion ? nil : .snappy) {
         polishState = next
@@ -440,10 +458,18 @@ struct SetupCheckView: View {
       return
     }
 
-    // Read non-Sendable PolishSettings on @MainActor before async Keychain IPC.
+    activePolishGeneration = generation
+    defer {
+      if activePolishGeneration == generation {
+        activePolishGeneration = nil
+      }
+    }
+
+    // Read non-Sendable PolishSettings and CleanupSettings on @MainActor before async Keychain IPC.
     let suite = UserDefaults(suiteName: appGroup)
     let settings = PolishSettings(appGroup: appGroup)
     let activeProvider = settings?.provider
+    let isCleanupOn = (CleanupSettingsStore(appGroup: appGroup)?.read() ?? CleanupSettings()).isOn
     let keys = polishKeys()
 
     let status = await PolishSetup.currentStatus(settings: settings, keys: keys, defaults: suite)
@@ -463,7 +489,7 @@ struct SetupCheckView: View {
       case nil:
         next = .unreadable
       case true:
-        next = .offNoKey
+        next = .offNoKey(cleanupOn: isCleanupOn)
       case false:
         next = .offKeySaved
       }
@@ -480,6 +506,12 @@ struct SetupCheckView: View {
       return .eg1Issue(tone: .problem, message: EG1Words.couldNotStart)
     }
     if eg1.isChosen, eg1.isReady {
+      if eg1.updateCouldNotStart {
+        return .eg1Issue(tone: .problem, message: String(localized: "Ready (update failed)"))
+      }
+      if download.isUpdate, let updateIssue = eg1UpdateIssueState() {
+        return updateIssue
+      }
       return .eg1Ready
     }
     switch download.state {
@@ -501,6 +533,27 @@ struct SetupCheckView: View {
       return .eg1Issue(tone: .problem, message: String(localized: "Not enough free space"))
     case .damaged, .failed:
       return .eg1Issue(tone: .problem, message: String(localized: "EG-1 download stopped"))
+    }
+  }
+
+  private func eg1UpdateIssueState() -> PolishCardState? {
+    switch download.state {
+    case .ready, .checking, .downloading, .notDownloaded:
+      return nil
+    case .paused:
+      return .eg1Issue(tone: .attention, message: String(localized: "Ready (update paused)"))
+    case .waiting(.internet, _):
+      return .eg1Issue(
+        tone: .attention, message: String(localized: "Ready (update waiting for internet)"))
+    case .waiting(.wifi, _):
+      return .eg1Issue(
+        tone: .attention, message: String(localized: "Ready (update waiting for Wi-Fi)"))
+    case .waiting:
+      return .eg1Issue(tone: .attention, message: String(localized: "Ready (update waiting)"))
+    case .notEnoughSpace:
+      return .eg1Issue(tone: .problem, message: String(localized: "Ready (update needs space)"))
+    case .damaged, .failed:
+      return .eg1Issue(tone: .problem, message: String(localized: "Ready (update stopped)"))
     }
   }
 

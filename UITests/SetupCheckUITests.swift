@@ -190,7 +190,10 @@ import XCTest
 
     // Dismiss the keyboard via Refresh (which clears focus) so all 4 cards are unobstructed.
     app.buttons["setup.refresh"].tap()
-    eventually("keyboard dismissed before screenshot") { !self.app.keyboards.firstMatch.exists }
+    eventually("keyboard dismissed before screenshot") {
+      !self.app.keyboards.firstMatch.exists
+        && !self.app.buttons["Start dictation"].exists
+    }
     eventually("AI polish settled") {
       polishStatus.exists && polishStatus.label != "Checking..."
     }

@@ -23,11 +23,14 @@ struct NearbyFileNamesTests {
       "PnL-draft.xlsx",
       "invoice_parser.go",
       ".gitignore",
+      ".eslintrc.json",
+      ".prettierrc.yaml",
+      "café notes.txt",
       "He came at 9 a.m. to see example.com",
     ])
 
-  private func write(_ said: String, before: String? = nil, saved: [String] = []) -> String {
-    Self.window.applying(to: said, before: before, saved: saved)
+  private func write(_ said: String, saved: [String] = []) -> String {
+    Self.window.applying(to: said, saved: saved)
   }
 
   private func typed(
@@ -56,6 +59,10 @@ struct NearbyFileNamesTests {
       ("Edit package dot json.", "Edit package.json."),
       ("Open dot gitignore.", "Open .gitignore."),
       ("dot gitignore", ".gitignore"),
+      ("Open dot eslintrc dot json.", "Open .eslintrc.json."),
+      ("Edit dot prettierrc dot yaml.", "Edit .prettierrc.yaml."),
+      ("Open .eslintrc.json.", "Open .eslintrc.json."),
+      ("Open cafe notes dot txt.", "Open café notes.txt."),
       ("I think package Jason still pins it.", "I think package.json still pins it."),
       ("Check the version in package Jason.", "Check the version in package.json."),
       ("Update the README MD with it.", "Update the README.md with it."),
@@ -91,7 +98,7 @@ struct NearbyFileNamesTests {
   }
 
   @Test(
-    "Web TLDs never convert into file names",
+    "Web TLDs and URL tokens never convert into file names",
     arguments: [
       ("example.com", "visit example dot com"),
       ("example.org", "visit example dot org"),
@@ -99,11 +106,14 @@ struct NearbyFileNamesTests {
       ("example.io", "visit example dot io"),
       ("example.ai", "visit example dot ai"),
       ("example.dev", "visit example dot dev"),
+      ("https://docs.rs/tokio", "open tokio dot rs"),
+      ("https://my-tool.sh/install", "run install dot sh"),
+      ("www.example.rs/docs", "open docs dot rs"),
     ])
-  func excludesWebTLDs(domain: String, said: String) {
-    #expect(NearbyFileNames(texts: [domain]).isEmpty)
-    #expect(NearbyFileNames(texts: [domain]).applying(to: said) == said)
-    #expect(typed(said, before: "See \(domain)") == said)
+  func excludesWebTLDsAndURLs(text: String, said: String) {
+    #expect(NearbyFileNames(texts: [text]).isEmpty)
+    #expect(NearbyFileNames(texts: [text]).applying(to: said) == said)
+    #expect(typed(said, before: "See \(text)") == said)
   }
 
   @Test("Single and multi-word savedWords are never overridden by visible file names")
@@ -122,6 +132,31 @@ struct NearbyFileNamesTests {
       typed(
         "Open Brian Keller dot swift.", before: "See Kellar.swift",
         savedWords: ["Brian Keller"]) == "Open Brian Keller dot swift.")
+    #expect(
+      typed(
+        "Open Brian Keller dot swift.", before: "See Keller.swift.",
+        savedWords: ["Brian Kellar"]) == "Open Brian Keller dot swift.")
+    #expect(
+      typed(
+        "Open McDonald dot swift.", before: "See mcdonald.swift.",
+        savedWords: ["McDonald"]) == "Open McDonald dot swift.")
+    #expect(
+      typed(
+        "Open the Session Store.", before: "See SessionStore.swift.",
+        savedWords: ["Session Store"]) == "Open the Session Store.")
+  }
+
+  @Test("startsWithDotfile identifies leading-dot filenames and ignores punctuation")
+  func detectsLeadingDotfiles() {
+    #expect(NearbyFileNames.startsWithDotfile(".gitignore"))
+    #expect(NearbyFileNames.startsWithDotfile(".env"))
+    #expect(NearbyFileNames.startsWithDotfile(".eslintrc.json"))
+    #expect(NearbyFileNames.startsWithDotfile(".prettierrc.yaml"))
+    #expect(NearbyFileNames.startsWithDotfile(".gitignore is updated"))
+    #expect(!NearbyFileNames.startsWithDotfile(". Hello"))
+    #expect(!NearbyFileNames.startsWithDotfile("..."))
+    #expect(!NearbyFileNames.startsWithDotfile(".swift"))
+    #expect(!NearbyFileNames.startsWithDotfile(".com"))
   }
 
   @Test(
@@ -152,21 +187,14 @@ struct NearbyFileNamesTests {
     #expect(said.replacingCharacters(in: edit.range, with: edit.shown) == expected)
   }
 
-  @Test("A number that the AI polish took out of the name comes back")
-  func usesWhatWasSaid() {
-    #expect(
-      write(
-        "Add a migration to drop flags.SQL.",
-        before: "Add a migration to 0042 drop flags dot SQL.")
-        == "Add a migration to 0042_drop_flags.sql.")
-  }
-
   @Test(
     "Other words stay as they were spoken",
     arguments: [
       "Open invoice_april.pdf, not the other one.",
       "Create session_store_tests.swift next.",
       "Open the user guide v3.pdf.",
+      "Open project notes dot docx.",
+      "Open project notes dot txt.",
       "Export the user guide to PDF.",
       "Send me the budget PDF.",
       "The package Jason sent has arrived.",
@@ -180,16 +208,18 @@ struct NearbyFileNamesTests {
     #expect(write(said) == said)
   }
 
-  @Test("A wrong spelling that is still in the text box does not hide the file")
-  func prefersTheFile() {
-    for texts in [
-      ["package.JSON", "session store.swift", "package.json", "SessionStore.swift"],
-      ["package.json", "SessionStore.swift", "package.JSON", "session store.swift"],
-    ] {
-      let names = NearbyFileNames(texts: texts)
-      #expect(names.edits(in: "Open package dot JSON.").map(\.shown) == ["package.json"])
-      #expect(names.edits(in: "Open session store.swift.").map(\.shown) == ["SessionStore.swift"])
-    }
+  @Test("Two case variants remain candidates and tie safely without dropping either")
+  func keepsCaseVariantsAndTiesSafely() {
+    let logoNames = NearbyFileNames(texts: ["Logo.PNG", "Logo.png"])
+    #expect(logoNames.edits(in: "Open logo dot png.").isEmpty)
+    #expect(logoNames.edits(in: "Open Logo.PNG.").isEmpty)
+    #expect(logoNames.edits(in: "Open Logo.png.").isEmpty)
+
+    let exactDuplicates = NearbyFileNames(texts: ["Logo.PNG", "Logo.PNG"])
+    #expect(exactDuplicates.edits(in: "Open logo dot png.").map(\.shown) == ["Logo.PNG"])
+
+    let packageNames = NearbyFileNames(texts: ["package.JSON", "package.json"])
+    #expect(packageNames.edits(in: "Open package dot JSON.").isEmpty)
   }
 
   @Test(

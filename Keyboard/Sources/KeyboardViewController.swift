@@ -295,7 +295,8 @@ final class KeyboardViewController: UIInputViewController {
     KeyboardState.noteTypingDictation()
     let typed = keys.insert(
       {
-        let words = written(text, after: $0, dictatedIn: locale, snippets: snippets)
+        let (words, leadingDotIsPartOfWord) = written(
+          text, after: $0, dictatedIn: locale, snippets: snippets)
         if snippets.any {
           learning.end()
         } else {
@@ -303,7 +304,8 @@ final class KeyboardViewController: UIInputViewController {
             words, before: $0 ?? "", after: keys.typedText.after, in: fieldReading,
             hasFullAccess: hasFullAccess)
         }
-        return InsertionSpacing.text(words, after: $0)
+        return InsertionSpacing.text(
+          words, after: $0, leadingDotIsPartOfWord: leadingDotIsPartOfWord)
       },
       spacing: Self.spacesNextWord)
     UIAccessibility.announce(text)
@@ -316,8 +318,9 @@ final class KeyboardViewController: UIInputViewController {
   /// nothing read from the box is saved with the dictation or goes to a company that polishes.
   private func written(
     _ text: String, after before: String?, dictatedIn locale: Locale?, snippets: SnippetPresence
-  ) -> String {
+  ) -> (text: String, leadingDotIsPartOfWord: Bool) {
     var written = text
+    var leadingDotIsPartOfWord = false
     // All of the field that is read here is what iOS last reported.
     keys.withReportedField {
       let field = keys.reportedField
@@ -353,8 +356,11 @@ final class KeyboardViewController: UIInputViewController {
         language: rawLanguage,
         keepStart: snippets.atStart, keepEnd: snippets.atEnd,
         isOrdinaryLowercaseWord: oracle)
+      if !snippets.any {
+        leadingDotIsPartOfWord = NearbyFileNames.startsWithDotfile(written)
+      }
     }
-    return written
+    return (written, leadingDotIsPartOfWord)
   }
 
   /// A box for running text: not one for a search, an address, a number or a form.

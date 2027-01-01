@@ -9,15 +9,12 @@ import Foundation
 package struct NearbyFileNames: Sendable {
   struct File: Sendable, Equatable {
     let shown: String
-    /// The words and numbers before the ending (empty for dotfiles like `.gitignore`).
+    /// The words and numbers before the ending (empty for single-dot dotfiles like `.gitignore`).
     let stem: [String]
     let ending: String
     /// `stem` in one piece.
     let key: String
     let length: Int
-
-    /// Of two spellings of one name: how much this one looks like the name of a file.
-    var likelihood: Int { (shown.contains(" ") ? 0 : 1) + (shown.hasSuffix("." + ending) ? 1 : 0) }
   }
 
   private(set) var files: [File] = []
@@ -46,22 +43,15 @@ package struct NearbyFileNames: Sendable {
     let isDotfile = dot == shown.startIndex && Self.isDotfile(shown)
     // "a.m" is no file.
     guard isDotfile || (!key.isEmpty && (ending.count > 1 || key.count > 1)) else { return }
-    let file = File(
-      shown: shown, stem: stem, ending: ending.lowercased(), key: key, length: key.count)
-    // The text box can still hold what was typed before: "package.JSON" beside `package.json`.
-    let same = files.filter { $0.key == file.key && $0.ending == file.ending }
-    guard same.allSatisfy({ $0.likelihood <= file.likelihood }) else { return }
-    if same.contains(where: { $0.likelihood < file.likelihood }) {
-      files.removeAll(where: same.contains)
-    }
-    files.append(file)
+    files.append(
+      File(shown: shown, stem: stem, ending: ending.lowercased(), key: key, length: key.count))
   }
 
   // MARK: - Applying edits
 
-  /// Applies `edits(in:before:saved:)` from right to left.
-  package func applying(to text: String, before: String? = nil, saved: [String] = []) -> String {
-    let found = edits(in: text, before: before, saved: saved)
+  /// Applies `edits(in:saved:)` from right to left.
+  package func applying(to text: String, saved: [String] = []) -> String {
+    let found = edits(in: text, saved: saved)
     guard !found.isEmpty else { return text }
     var out = text
     for edit in found.reversed() {
@@ -72,60 +62,76 @@ package struct NearbyFileNames: Sendable {
 
   /// What changes in `text`, from left to right.
   ///
-  /// - Parameters:
-  ///   - before: the same words before AI polish, which may drop a number or a word from a name.
-  ///   - saved: the words the user added. A name on screen never replaces one.
+  /// - Parameter saved: the words the user added. A name on screen never replaces one.
   package func edits(
-    in text: String, before: String? = nil, saved: [String] = []
+    in text: String, saved: [String] = []
   ) -> [(range: Range<String.Index>, shown: String)] {
     guard !files.isEmpty else { return [] }
-    var found = matches(in: text)
-    if let before, before != text {
-      let said = matches(in: before).map(\.file)
-      for file in said where !found.contains(where: { $0.file == file }) {
-        guard let rest = remains(of: file, in: text) else { continue }
-        let taken = found.filter { $0.range.overlaps(rest.range) }
-        guard !taken.contains(where: { said.contains($0.file) }) else { continue }
-        found.removeAll { $0.range.overlaps(rest.range) }
-        found.append(rest)
-      }
-    }
+    let found = matches(in: text)
+    guard !found.isEmpty else { return [] }
+    let savedSet = Set(saved)
     let own = saved.map {
       Self.spoken(Self.parts($0).map { ($0, 0) }).map(\.text).joined()
     }.filter { !$0.isEmpty }
-    let phrases = Self.savedPlaces(of: Set(saved.map(Self.plainName)), in: text)
+    let savedHits = Self.savedMatches(saved, in: text)
     return found.sorted { $0.range.lowerBound < $1.range.lowerBound }.compactMap { match in
       let said = Self.spoken(
         Self.words(String(text[match.range])).flatMap(\.parts).map { ($0, 0) }
       ).map(\.text).joined()
       let shown = Self.spoken(Self.parts(match.file.shown).map { ($0, 0) }).map(\.text).joined()
       guard !own.contains(where: { said.contains($0) && !shown.contains($0) }),
-        // "Open Brian Keller dot swift" with `Kellar.swift`: only a part of the saved phrase is said here.
-        !phrases.contains(where: {
-          $0.overlaps(match.range)
-            && !shown.contains(
-              Self.spoken(Self.parts(String(text[$0.clamped(to: match.range)])).map { ($0, 0) })
-                .map(\.text).joined())
-        })
+        !Self.isProtectedBySaved(
+          match: match, shown: shown, in: text, savedSet: savedSet, savedHits: savedHits)
       else { return nil }
       let range = Self.withCodeMarks(match.range, in: text)
       return text[range] == match.file.shown ? nil : (range, match.file.shown)
     }
   }
 
+  private static func isProtectedBySaved(
+    match: Match, shown: String, in text: String, savedSet: Set<String>, savedHits: [SavedHit]
+  ) -> Bool {
+    for hit in savedHits where hit.range.overlaps(match.range) {
+      if savedSet.contains(String(text[hit.range]))
+        && !match.file.shown.contains(String(text[hit.range.clamped(to: match.range)]))
+      {
+        return true
+      }
+      if hit.isExactPlain {
+        let clamped = spoken(
+          parts(String(text[hit.range.clamped(to: match.range)])).map { ($0, 0) }
+        ).map(\.text).joined()
+        if !shown.contains(clamped) { return true }
+      } else {
+        if hit.spokenParts.count == hit.tokenRanges.count {
+          let overlappingParts = hit.tokenRanges.enumerated().compactMap { index, tokenRange in
+            tokenRange.overlaps(match.range) ? hit.spokenParts[index] : nil
+          }
+          if overlappingParts.contains(where: { !shown.contains($0) }) { return true }
+        } else if !shown.contains(hit.joined) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
   /// Whether a `NearbyNames` candidate conflicts with a user-saved word or phrase so `NearbyNames`
-  /// does not rewrite part of a saved entry (e.g. `"Kellar"` from `Kellar.swift` overwriting
-  /// `"Brian Keller"`).
+  /// does not rewrite part of a saved entry (e.g. `"Session Store"` vs `"SessionStore"` or
+  /// `"Kellar"` from `Kellar.swift` overwriting `"Brian Keller"`).
   static func conflictsWithSaved(_ name: String, savedWords: [String]) -> Bool {
     guard !savedWords.isEmpty else { return false }
+    let nameParts = parts(name)
+    let nameJoined = nameParts.joined()
     let candidate = plainName(name)
     guard !candidate.isEmpty else { return false }
     for saved in savedWords {
       if saved == name { continue }
+      let savedParts = parts(saved)
+      if savedParts.joined() == nameJoined { return true }
       let rawTokens = saved.split(whereSeparator: { !($0.isLetter || $0.isNumber) })
         .map(String.init)
       if rawTokens.contains(name) { continue }
-      let savedParts = parts(saved)
       if savedParts.contains(where: {
         let p = plainName($0)
         return p == candidate || FileSound.likeness(p, candidate) >= 0.85
@@ -134,6 +140,16 @@ package struct NearbyFileNames: Sendable {
       }
     }
     return false
+  }
+
+  /// Whether `text` begins with a leading-dot filename (such as `.gitignore`, `.env`, or
+  /// `.eslintrc.json`) so `InsertionSpacing` keeps a space before it after a word.
+  package static func startsWithDotfile(_ text: String) -> Bool {
+    guard text.hasPrefix(".") else { return false }
+    let token = String(text.prefix { !$0.isWhitespace })
+    let trimmed = String(token.reversed().drop { ".,;:!?)]}\"'".contains($0) }.reversed())
+    return isDotfile(trimmed)
+      || (trimmed.hasPrefix(".") && !trimmed.dropFirst().hasPrefix(".") && isFile(trimmed))
   }
 
   /// The AI polish puts a file name between backticks now and then. Nobody said them.
@@ -174,6 +190,14 @@ package struct NearbyFileNames: Sendable {
     return found
   }
 
+  private static func record(_ candidate: Match, top: inout Match?, second: inout Match?) {
+    if candidate.rank > top?.rank ?? (0, 0) {
+      (top, second) = (candidate, top)
+    } else if candidate.rank > second?.rank ?? (0, 0) {
+      second = candidate
+    }
+  }
+
   private func best(for ending: Ending, in words: [Word], from free: Int) -> Match? {
     var fits: [String: (reading: Ending.Reading, fit: Double)] = [:]
     for name in Set(files.map(\.ending)) {
@@ -210,11 +234,7 @@ package struct NearbyFileNames: Sendable {
         let match = Match(
           file: file, range: words[first].core.lowerBound..<words[reading.last].core.upperBound,
           next: reading.last + 1, isExact: fit == 1, score: fit)
-        if match.rank > top?.rank ?? (0, 0) {
-          (top, second) = (match, top)
-        } else if match.rank > second?.rank ?? (0, 0) {
-          second = match
-        }
+        Self.record(match, top: &top, second: &second)
         continue
       }
       if !ending.isMarked,
@@ -227,20 +247,21 @@ package struct NearbyFileNames: Sendable {
         let (count, likeness) = Self.likeness(
           texts, file, begins: begins, exactly: !ending.isMarked, isKnownWord: isKnownWord)
       else { continue }
-      let first = said[said.count - count].word
+      var first = said[said.count - count].word
       if !ending.isMarked, reading.said == "jason",
         !Self.isSettingsFile(file, at: first, in: words)
       {
         continue
       }
+      if file.shown.hasPrefix("."), first > free, words[first - 1].text.lowercased() == "dot",
+        !words[first - 1].endsPhrase
+      {
+        first -= 1
+      }
       let match = Match(
         file: file, range: words[first].core.lowerBound..<words[reading.last].core.upperBound,
         next: reading.last + 1, isExact: likeness == 1, score: likeness * fit)
-      if match.rank > top?.rank ?? (0, 0) {
-        (top, second) = (match, top)
-      } else if match.rank > second?.rank ?? (0, 0) {
-        second = match
-      }
+      Self.record(match, top: &top, second: &second)
     }
     guard let top, let second, second.rank.0 == top.rank.0 else { return top }
     return top.score - second.score >= 0.05 ? top : nil
@@ -253,27 +274,6 @@ package struct NearbyFileNames: Sendable {
     // "The large brown package Jason sent", but "check the version in package Jason".
     let start = words[..<first].last { $0.endsPhrase || $0.isDeterminer || $0.startsPlace }
     return start.map { $0.endsPhrase || !$0.isDeterminer } ?? true
-  }
-
-  /// What the AI polish left of a name that was said: "drop flags.SQL" of `0042_drop_flags.sql`.
-  private func remains(of file: File, in text: String) -> Match? {
-    guard !file.stem.isEmpty else { return nil }
-    let words = Self.words(text)
-    var top: Match?
-    for ending in Self.endings(in: words) where ending.isMarked {
-      guard
-        let reading = ending.readings.first(where: {
-          FileEndings.fit($0.said, file.ending) > 0
-        })
-      else { continue }
-      let said = ending.stem(in: words, from: 0).reversed().prefix { file.stem.contains($0.text) }
-      let score = Double(said.reduce(0) { $0 + $1.text.count }) / Double(file.length)
-      guard let first = said.last?.word, score > top?.score ?? 0.4, score < 1 else { continue }
-      top = Match(
-        file: file, range: words[first].core.lowerBound..<words[reading.last].core.upperBound,
-        next: reading.last + 1, isExact: false, score: score)
-    }
-    return top
   }
 
   // MARK: - How alike
@@ -400,34 +400,61 @@ extension NearbyFileNames {
     for (i, word) in words.enumerated() {
       let isLast = i == words.count - 1
       defer { if word.endsPhrase { phrase = i + 1 } }
+      // URLs and email addresses must not split on `:` or `/` into file names like `.rs` or `.sh`.
+      if word.text.contains("://") || word.text.lowercased().contains("www.")
+        || word.text.contains("@")
+      {
+        phrase = i + 1
+        continue
+      }
       guard word.text.contains(".") else { continue }
+      var singleCandidates: [String] = []
       for run in word.text.split(whereSeparator: { !isWordCharacter($0) && !"-.+@~#".contains($0) })
       {
-        if run.hasPrefix("."), !run.dropFirst().hasPrefix("."), isDotfile(String(run)) {
-          names.append(String(run))
+        if run.hasPrefix(".") {
+          let rest = run.dropFirst()
+          guard !rest.hasPrefix("."), let first = rest.first, isWordCharacter(first) else {
+            continue
+          }
+          let candidate = String(run)
+          if isDotfile(candidate) || isFile(candidate) { singleCandidates.append(candidate) }
           continue
         }
         let name = String(run.drop { !isWordCharacter($0) })
         // An ending nobody knows counts only when the name stands alone, as in a list of files.
-        if isFile(name, orRare: words.count == 1 && name == word.text) { names.append(name) }
-        if run.hasPrefix("."), let first = run.dropFirst().first, isWordCharacter(first) {
-          let dotted = "." + name
-          if dotted != name, isFile(dotted) { names.append(dotted) }
+        if isFile(name, orRare: words.count == 1 && name == word.text) {
+          singleCandidates.append(name)
         }
       }
-      // A name with spaces is known only when nothing else stands around it.
-      guard isLast || word.endsPhrase, isFile(word.text) else { continue }
-      for first in Set([isLast ? 0 : phrase, phrase]) where first < i && i - first < 8 {
-        let name = String(line[words[first].core.lowerBound..<word.core.upperBound])
-        if name.allSatisfy(isOrdinary),
-          name.count(where: { $0 == "(" }) == name.count(where: { $0 == ")" }),
-          name.count(where: { $0 == "[" }) == name.count(where: { $0 == "]" })
-        {
-          names.append(name)
+      var multiCandidates: [String] = []
+      if isLast || word.endsPhrase, isFile(word.text) {
+        for rawFirst in Set([isLast ? 0 : phrase, phrase]) where rawFirst < i {
+          var first = rawFirst
+          while first < i, isLeadingProseWord(words[first].text) {
+            first += 1
+          }
+          guard first < i, i - first < 8 else { continue }
+          let name = String(line[words[first].core.lowerBound..<word.core.upperBound])
+          if name.allSatisfy(isOrdinary),
+            name.count(where: { $0 == "(" }) == name.count(where: { $0 == ")" }),
+            name.count(where: { $0 == "[" }) == name.count(where: { $0 == "]" })
+          {
+            multiCandidates.append(name)
+          }
         }
+      }
+      if !multiCandidates.isEmpty {
+        names.append(contentsOf: multiCandidates)
+      } else {
+        names.append(contentsOf: singleCandidates)
       }
     }
     return names
+  }
+
+  private static func isLeadingProseWord(_ word: String) -> Bool {
+    let lower = word.lowercased()
+    return determiners.contains(lower) || connectors.contains(lower) || proseOpeners.contains(lower)
   }
 
   /// Only plain ASCII/keyboard marks count as an ordinary file name with spaces.
@@ -525,13 +552,18 @@ extension NearbyFileNames {
     "any", "some", "which", "what", "whose", "no", "all", "both",
   ]
   private static let connectors: Set<String> = [
-    "in", "into", "inside", "on", "to", "from", "of", "for", "with", "without", "at", "by", "via",
-    "about", "like", "than", "then", "because", "if", "when", "while", "where", "is", "are", "not",
+    "and", "or", "in", "into", "inside", "on", "to", "from", "of", "for", "with", "without", "at",
+    "by", "via", "about", "like", "than", "then", "because", "if", "when", "while", "where", "is",
+    "are", "not",
+  ]
+  private static let proseOpeners: Set<String> = [
+    "see", "open", "check", "edit", "look", "read", "write", "send", "use", "try", "visit",
+    "update", "port", "attached", "delete", "create", "run",
   ]
 
   // MARK: - Parts of a name
 
-  /// Lower case parts: split at case changes, numbers and marks.
+  /// Lower case ASCII-folded parts: split at case changes, numbers and marks.
   static func parts(_ text: String) -> [String] {
     var out: [String] = []
     var current = ""
@@ -556,7 +588,9 @@ extension NearbyFileNames {
       current.append(letter)
     }
     if !current.isEmpty { out.append(current) }
-    return out.map { $0.lowercased() }
+    return out.map {
+      $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
+    }
   }
 
   private static func joined(_ parts: [String]) -> String {
@@ -619,29 +653,69 @@ extension NearbyFileNames {
 
   // MARK: - Saved phrase protection
 
+  private struct SavedHit {
+    let range: Range<String.Index>
+    let tokenRanges: [Range<String.Index>]
+    let spokenParts: [String]
+    let joined: String
+    let isExactPlain: Bool
+  }
+
   private struct Piece {
     let bare: String
     let core: Range<String.Index>
   }
 
-  private static func savedPlaces(of phrases: Set<String>, in text: String) -> [Range<String.Index>]
-  {
-    let longest = phrases.map(\.utf8.count).max() ?? 0
-    guard longest > 0 else { return [] }
+  private static func savedMatches(ofEntry saved: [String]) -> [(
+    spokenParts: [String], joined: String, plain: String
+  )] {
+    saved.compactMap { word in
+      let spokenParts = spoken(parts(word).map { ($0, 0) }).map(\.text)
+      let joined = spokenParts.joined()
+      let plain = plainName(word)
+      guard !joined.isEmpty || !plain.isEmpty else { return nil }
+      return (spokenParts, joined, plain)
+    }
+  }
+
+  private static func savedMatches(_ saved: [String], in text: String) -> [SavedHit] {
+    let entries = savedMatches(ofEntry: saved)
+    guard !entries.isEmpty else { return [] }
     let tokens = pieces(text)
-    let said = tokens.map { plainName($0.bare) }
-    var places: [Range<String.Index>] = []
-    for first in tokens.indices where !said[first].isEmpty {
-      var joined = ""
-      for last in first..<tokens.count where !said[last].isEmpty {
-        joined += said[last]
-        if joined.utf8.count > longest { break }
-        if phrases.contains(joined) {
-          places.append(span(tokens[first...last], in: text))
+    let tokenPlain = tokens.map { plainName($0.bare) }
+    let tokenSpoken = tokens.map {
+      spoken(parts($0.bare).map { ($0, 0) }).map(\.text).joined()
+    }
+    var hits: [SavedHit] = []
+    for entry in entries {
+      let maxTokens = max(entry.spokenParts.count + 2, 2)
+      for first in tokens.indices where !tokenPlain[first].isEmpty || !tokenSpoken[first].isEmpty {
+        var joinedPlain = ""
+        var joinedSpoken = ""
+        for last in first..<min(tokens.count, first + maxTokens) {
+          joinedPlain += tokenPlain[last]
+          joinedSpoken += tokenSpoken[last]
+          let isExactPlain =
+            (!entry.plain.isEmpty && joinedPlain == entry.plain)
+            || (!entry.joined.isEmpty && joinedSpoken == entry.joined)
+          let isPhoneticMatch =
+            !isExactPlain && entry.joined.count >= 4 && joinedSpoken.count >= 4
+            && FileSound.likeness(joinedSpoken, entry.joined) >= 0.85
+          guard isExactPlain || isPhoneticMatch else { continue }
+          let tokenRanges = (first...last).map { i in
+            span(tokens[i...i], in: text)
+          }
+          hits.append(
+            SavedHit(
+              range: span(tokens[first...last], in: text),
+              tokenRanges: tokenRanges,
+              spokenParts: entry.spokenParts,
+              joined: entry.joined,
+              isExactPlain: isExactPlain))
         }
       }
     }
-    return places
+    return hits
   }
 
   private static func pieces(_ text: String) -> [Piece] {

@@ -298,7 +298,7 @@ package enum EmailEnvelope {
       return nil
     }
     // "Tom, could you send it? Thanks, Tom", "Tom and Maria, could you": Tom is the reader.
-    let sentences = lead.split(whereSeparator: { ".!?…\n".contains($0) })
+    let sentences = sentences(in: lead[...end], words)
     if let name,
       sentences.contains(where: {
         let sentence = $0.drop(while: \.isWhitespace)
@@ -333,9 +333,12 @@ package enum EmailEnvelope {
     case "!", "?", "…": break
     case ".":
       // "the report to Dr. Best, Elena": the stop belongs to a title or an initial.
-      let last = before.dropLast().split(whereSeparator: { !$0.isLetter }).last ?? ""
-      guard last.count != 1 || last.first?.isUppercase != true,
-        !words.titles.contains(last.lowercased())
+      let lastLetters = before.dropLast().split(whereSeparator: { !$0.isLetter }).last ?? ""
+      let lastToken =
+        before.dropLast().split(whereSeparator: \.isWhitespace).last?
+        .drop(while: { "¿¡\"“«('’".contains($0) }) ?? ""
+      guard lastLetters.count != 1 || lastLetters.first?.isUppercase != true,
+        !words.titles.contains(lastToken.lowercased())
       else { return nil }
     case _ where breaks == 1:
       if "-•*".contains(lead[end]) { return nil }
@@ -405,6 +408,45 @@ package enum EmailEnvelope {
   // MARK: - Shared
 
   private static let marks: Set<Character> = [",", ".", "!", ":"]
+
+  private static func sentences(in text: Substring, _ words: Phrases) -> [Substring] {
+    var result: [Substring] = []
+    var start = text.startIndex
+    var tokenStart = text.startIndex
+    var index = text.startIndex
+    while index < text.endIndex {
+      let ch = text[index]
+      let next = text.index(after: index)
+      if ch.isWhitespace || "¿¡\"“«('’".contains(ch) {
+        tokenStart = next
+      } else if ".!?…\n".contains(ch) {
+        var isTitleOrInitialDot = false
+        if ch == "." {
+          if let titleEnd = words.titles.lazy
+            .compactMap({ matching($0, atStartOf: text[tokenStart...]) }).first?.startIndex
+          {
+            isTitleOrInitialDot =
+              titleEnd > index
+              || (titleEnd == index
+                && text[next...].drop(while: \.isInlineSpace).first?.isLetter == true)
+          } else {
+            let token = text[tokenStart..<index]
+            isTitleOrInitialDot =
+              token.count == 1 && token.first?.isUppercase == true
+              && text[next...].drop(while: \.isInlineSpace).first?.isUppercase == true
+          }
+        }
+        if !isTitleOrInitialDot {
+          if start < index { result.append(text[start..<index]) }
+          start = next
+          tokenStart = next
+        }
+      }
+      index = next
+    }
+    if start < text.endIndex { result.append(text[start..<text.endIndex]) }
+    return result
+  }
 
   private static func strippingTitles(from text: Substring, _ words: Phrases) -> Substring {
     var rest = text.drop(while: \.isInlineSpace)

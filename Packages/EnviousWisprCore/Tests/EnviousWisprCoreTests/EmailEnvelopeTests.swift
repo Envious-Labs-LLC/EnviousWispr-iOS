@@ -190,6 +190,7 @@ struct EmailEnvelopeTests {
       ("it", "Ho già deciso che rispondo di sì, grazie."),
       ("it", "Quando me l'hanno offerto ho detto no, grazie."),
       ("it", "Potete mandare i documenti, a presto."),
+      ("it", "Inoltra il file alla Sig.ra. Grazie, Luca."),
       ("it", "Caro prezzo, è troppo alto."),
       ("it", "Ciao Marco,\n\nCome stai?\n\nCordiali saluti,\nLuca"),
       ("it", "Gentile Sig.ra Rossi,\n\nAllego il file. Cordiali saluti, Sig.ra Rossi."),
@@ -235,6 +236,31 @@ struct EmailEnvelopeTests {
         "Gentile Sig.ra Rossi, allego il file. Cordiali saluti, Sig.ra Rossi.", language: .italian)
         == EmailEnvelope.Layout(
           text: "Gentile Sig.ra Rossi,\n\nAllego il file. Cordiali saluti, Sig.ra Rossi.",
+          hasSignOff: false))
+
+    // Body-sentence addressees with period-in-title are recognized whole and not split as senders.
+    #expect(
+      EmailEnvelope.layout(
+        "Ciao Marco, ho allegato il file. Sig.ra Rossi, può confermare la ricezione? Grazie, Sig.ra Rossi.",
+        language: .italian)
+        == EmailEnvelope.Layout(
+          text:
+            "Ciao Marco,\n\nHo allegato il file. Sig.ra Rossi, può confermare la ricezione? Grazie, Sig.ra Rossi.",
+          hasSignOff: false))
+    #expect(
+      EmailEnvelope.layout(
+        "Ciao Marco, ho allegato il file. Dott.ssa Verdi, può confermare? Grazie, Dott.ssa Verdi.",
+        language: .italian)
+        == EmailEnvelope.Layout(
+          text:
+            "Ciao Marco,\n\nHo allegato il file. Dott.ssa Verdi, può confermare? Grazie, Dott.ssa Verdi.",
+          hasSignOff: false))
+    #expect(
+      EmailEnvelope.layout(
+        "Olá Ana, anexei o arquivo. Sr.ª Costa, pode confirmar? Obrigada, Sr.ª Costa.",
+        language: .portuguese)
+        == EmailEnvelope.Layout(
+          text: "Olá Ana,\n\nAnexei o arquivo. Sr.ª Costa, pode confirmar? Obrigada, Sr.ª Costa.",
           hasSignOff: false))
   }
 

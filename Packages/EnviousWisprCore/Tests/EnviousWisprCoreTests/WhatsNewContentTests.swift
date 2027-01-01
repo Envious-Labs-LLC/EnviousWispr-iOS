@@ -22,14 +22,33 @@ struct WhatsNewContentTests {
       store.markSeen(currentVersion: "0.1.0")
       #expect(store.lastSeenVersion == "0.1.0")
       #expect(!store.hasUnread(currentVersion: "0.1.0"))
+
+      store.reset()
+      #expect(store.lastSeenVersion == nil)
+      #expect(store.hasUnread(currentVersion: "0.1.0"))
     }
   }
 
-  @Test("empty or unknown version reports no unread entries")
+  @Test("pure hasUnread evaluates currentVersion and lastSeenVersion combinations")
+  func pureHasUnreadHelper() {
+    #expect(!WhatsNewStore.hasUnread(currentVersion: "", lastSeenVersion: nil))
+    #expect(!WhatsNewStore.hasUnread(currentVersion: "", lastSeenVersion: ""))
+    #expect(WhatsNewStore.hasUnread(currentVersion: "0.1.0", lastSeenVersion: nil))
+    #expect(WhatsNewStore.hasUnread(currentVersion: "0.1.0", lastSeenVersion: ""))
+    #expect(!WhatsNewStore.hasUnread(currentVersion: "0.1.0", lastSeenVersion: "0.1.0"))
+    #expect(WhatsNewStore.hasUnread(currentVersion: "0.1.0", lastSeenVersion: "0.0.9"))
+    #expect(!WhatsNewStore.hasUnread(currentVersion: "0.1.1", lastSeenVersion: nil))
+  }
+
+  @Test("empty or unknown version reports no unread and no fallback entries")
   func emptyOrUnknownVersionIsNotUnread() throws {
     try withDefaults { defaults in
       let store = WhatsNewStore(defaults: defaults)
+      #expect(WhatsNewContent.entries(for: "").isEmpty)
+      #expect(WhatsNewContent.entries(for: "0.1.1").isEmpty)
+      #expect(WhatsNewContent.entries(for: "9.9.9").isEmpty)
       #expect(!store.hasUnread(currentVersion: ""))
+      #expect(!store.hasUnread(currentVersion: "0.1.1"))
       #expect(!store.hasUnread(currentVersion: "9.9.9"))
 
       store.markSeen(currentVersion: "")

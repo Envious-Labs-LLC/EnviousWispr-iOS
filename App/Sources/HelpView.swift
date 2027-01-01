@@ -8,9 +8,13 @@ private let largestWholeWord = DynamicTypeSize.accessibility4
 /// Every sentence here is a promise: change it with the code it describes.
 struct HelpView: View {
   @Environment(\.openURL) private var openURL
+  @AppStorage(WhatsNewStore.lastSeenVersionKey) private var lastSeenVersion = ""
   @State private var isCopied = false
-  @State private var hasUnreadWhatsNew: Bool
   private let whatsNewStore = WhatsNewStore()
+
+  private var hasUnreadWhatsNew: Bool {
+    WhatsNewStore.hasUnread(currentVersion: Self.shortVersion, lastSeenVersion: lastSeenVersion)
+  }
 
   private static let address = "hello@enviouswispr.com"
 
@@ -38,8 +42,6 @@ struct HelpView: View {
     #if targetEnvironment(simulator)
       _ = Self.resetWhatsNewIfAsked
     #endif
-    _hasUnreadWhatsNew = State(
-      initialValue: WhatsNewStore().hasUnread(currentVersion: Self.shortVersion))
   }
 
   var body: some View {
@@ -54,9 +56,6 @@ struct HelpView: View {
     .navigationTitle("Help and privacy")
     .navigationBarTitleDisplayMode(.inline)
     .announcing(isCopied ? String(localized: "Copied") : nil)
-    .onAppear {
-      hasUnreadWhatsNew = whatsNewStore.hasUnread(currentVersion: Self.shortVersion)
-    }
   }
 
   private var troubles: some View {
@@ -219,9 +218,7 @@ struct HelpView: View {
     Section {
       link("Source code", to: "https://github.com/Envious-Labs-LLC/EnviousWispr-iOS")
       NavigationLink {
-        WhatsNewView(version: Self.shortVersion, store: whatsNewStore) {
-          hasUnreadWhatsNew = whatsNewStore.hasUnread(currentVersion: Self.shortVersion)
-        }
+        WhatsNewView(version: Self.shortVersion, store: whatsNewStore)
       } label: {
         HelpRow(symbol: "gift", title: "What's new", badge: hasUnreadWhatsNew ? "New" : nil)
       }

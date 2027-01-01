@@ -7,11 +7,9 @@ struct WhatsNewView: View {
 
   let version: String
   let store: WhatsNewStore
-  var onSeen: (() -> Void)? = nil
 
   private var entries: [WhatsNewEntry] {
-    let matched = WhatsNewContent.entries(for: version)
-    return matched.isEmpty ? WhatsNewContent.entries(for: WhatsNewContent.currentVersion) : matched
+    WhatsNewContent.entries(for: version)
   }
 
   var body: some View {
@@ -23,25 +21,34 @@ struct WhatsNewView: View {
             .foregroundStyle(Color(Palette.secondaryText))
             .padding(.horizontal, 6)
         }
-        ForEach(entries) { entry in
-          Card(spacing: 8) {
-            HStack(alignment: .top, spacing: CardSymbol.gap) {
-              if CardSymbol.inset(in: textSize) > 0 {
-                CardSymbol(name: entry.symbol)
-              }
-              VStack(alignment: .leading, spacing: 4) {
-                Text(entry.title)
-                  .font(.headline)
-                  .foregroundStyle(Color(Palette.text))
-                  .accessibilityAddTraits(.isHeader)
-                Text(entry.summary)
-                  .font(.subheadline)
-                  .foregroundStyle(Color(Palette.secondaryText))
-                  .fixedSize(horizontal: false, vertical: true)
+        if entries.isEmpty {
+          Card {
+            Text("No highlights for this version.")
+              .font(.subheadline)
+              .foregroundStyle(Color(Palette.secondaryText))
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        } else {
+          ForEach(entries) { entry in
+            Card(spacing: 8) {
+              HStack(alignment: .top, spacing: CardSymbol.gap) {
+                if CardSymbol.inset(in: textSize) > 0 {
+                  CardSymbol(name: entry.symbol)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(entry.title)
+                    .font(.headline)
+                    .foregroundStyle(Color(Palette.text))
+                    .accessibilityAddTraits(.isHeader)
+                  Text(entry.summary)
+                    .font(.subheadline)
+                    .foregroundStyle(Color(Palette.secondaryText))
+                    .fixedSize(horizontal: false, vertical: true)
+                }
               }
             }
+            .accessibilityElement(children: .combine)
           }
-          .accessibilityElement(children: .combine)
         }
         if let releasesURL = URL(string: WhatsNewContent.releasesURLString) {
           Link(destination: releasesURL) {
@@ -68,7 +75,6 @@ struct WhatsNewView: View {
     .navigationBarTitleDisplayMode(.inline)
     .onAppear {
       store.markSeen(currentVersion: version)
-      onSeen?()
     }
   }
 }

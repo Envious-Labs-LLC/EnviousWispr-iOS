@@ -37,7 +37,7 @@ public enum WhatsNewContent: Sendable {
       symbol: "mic.fill",
       title: "Dictation inside your keyboard",
       summary:
-        "Tap or hold the microphone key above the keyboard to dictate in any app, with speech recognition running on your iPhone.",
+        "Tap or hold the microphone key above the keyboard to dictate in apps that support custom keyboards, with speech recognition running on your iPhone.",
       version: "0.1.0"
     ),
     WhatsNewEntry(
@@ -69,7 +69,7 @@ public enum WhatsNewContent: Sendable {
       symbol: "sparkles",
       title: "Optional AI polish",
       summary:
-        "Clean up wording on your iPhone with EG-1 or with your own OpenAI, Gemini, or Claude key stored in Keychain.",
+        "Clean up wording locally on your iPhone with EG-1, or send selected text using your own OpenAI, Gemini, or Claude key in Keychain.",
       version: "0.1.0"
     ),
     WhatsNewEntry(
@@ -109,10 +109,22 @@ public struct WhatsNewStore: Sendable {
     defaults.string(forKey: Self.lastSeenVersionKey)
   }
 
-  public func hasUnread(currentVersion: String) -> Bool {
+  public static func hasUnread(
+    currentVersion: String,
+    lastSeenVersion: String?,
+    entriesForVersion: (String) -> [WhatsNewEntry] = WhatsNewContent.entries(for:)
+  ) -> Bool {
     !currentVersion.isEmpty
       && !entriesForVersion(currentVersion).isEmpty
       && lastSeenVersion != currentVersion
+  }
+
+  public func hasUnread(currentVersion: String) -> Bool {
+    Self.hasUnread(
+      currentVersion: currentVersion,
+      lastSeenVersion: lastSeenVersion,
+      entriesForVersion: entriesForVersion
+    )
   }
 
   public func markSeen(currentVersion: String) {

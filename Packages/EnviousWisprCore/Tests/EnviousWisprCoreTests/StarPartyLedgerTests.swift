@@ -15,7 +15,10 @@ struct StarPartyLedgerTests {
     defaults.removePersistentDomain(forName: suiteName)
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = .gmt
-    return (StarPartyLedger(defaults: defaults, calendar: calendar), defaults)
+    return (
+      StarPartyLedger(defaults: defaults, calendar: calendar, timeZone: { .gmt }),
+      defaults
+    )
   }
 
   @Test("a current user reaches the milestone after 10 dictations, and never again once answered")
@@ -224,6 +227,88 @@ struct StarPartyLedgerTests {
         delivered: [(id: UUID(), startedAt: day1 + 60, completedAt: day1 + 65, wordCount: 20)],
         isSetupComplete: false) == false)
     #expect(ledger.progress?.days == 2)
+  }
+
+  @Test("crossing time zones does not count the same calendar day twice")
+  func crossingTimeZonesUsesOriginalCountingTimeZone() throws {
+    let suiteName = "star-party-tz-tests-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defaults.removePersistentDomain(forName: suiteName)
+
+    let newYork = try #require(TimeZone(identifier: "America/New_York"))
+    let losAngeles = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    let activeTimeZone = Mutex(newYork)
+
+    var nyCalendar = Calendar(identifier: .gregorian)
+    nyCalendar.timeZone = newYork
+    var laCalendar = Calendar(identifier: .gregorian)
+    laCalendar.timeZone = losAngeles
+
+    func date(
+      in calendar: Calendar, year: Int, month: Int, day: Int, hour: Int
+    ) throws -> Date {
+      try #require(
+        calendar.date(
+          from: DateComponents(year: year, month: month, day: day, hour: hour, minute: 0)))
+    }
+
+    let ledger = StarPartyLedger(
+      defaults: defaults,
+      calendar: Calendar(identifier: .gregorian),
+      timeZone: { activeTimeZone.withLock { $0 } })
+
+    // Monday 9am in New York captures America/New_York as the counting time zone.
+    let monday9amNY = try date(in: nyCalendar, year: 2027, month: 1, day: 4, hour: 9)
+    #expect(
+      ledger.sync(
+        delivered: [
+          (id: UUID(), startedAt: monday9amNY, completedAt: monday9amNY + 3, wordCount: 20)
+        ],
+        isSetupComplete: false) == false)
+    #expect(ledger.progress?.countingTimeZoneIdentifier == "America/New_York")
+    #expect(ledger.progress?.countedDays.count == 1)
+
+    // Travel to Los Angeles and dictate Monday 1pm, Tuesday, and Wednesday.
+    activeTimeZone.withLock { $0 = losAngeles }
+    let monday1pmLA = try date(in: laCalendar, year: 2027, month: 1, day: 4, hour: 13)
+    let tuesday10amLA = try date(in: laCalendar, year: 2027, month: 1, day: 5, hour: 10)
+    let wednesdayRunLA = try (0..<7).map { index in
+      let time = try date(in: laCalendar, year: 2027, month: 1, day: 6, hour: 10)
+        .addingTimeInterval(Double(index) * 600)
+      return (id: UUID(), startedAt: time, completedAt: time + 3 as Date?, wordCount: 20)
+    }
+
+    let postTravel =
+      [
+        (id: UUID(), startedAt: monday1pmLA, completedAt: monday1pmLA + 3 as Date?, wordCount: 20),
+        (
+          id: UUID(), startedAt: tuesday10amLA, completedAt: tuesday10amLA + 3 as Date?,
+          wordCount: 20
+        ),
+      ] + wednesdayRunLA
+
+    #expect(ledger.sync(delivered: postTravel, isSetupComplete: false) == false)
+    #expect(ledger.progress?.dictations == 10)
+    #expect(ledger.progress?.countedDays.count == 3)
+
+    // Reloading in Los Angeles still resolves the persisted New York counting time zone.
+    let reloaded = StarPartyLedger(
+      defaults: defaults,
+      calendar: Calendar(identifier: .gregorian),
+      timeZone: { losAngeles })
+    let wednesdayAfternoonLA = try date(in: laCalendar, year: 2027, month: 1, day: 6, hour: 15)
+    #expect(
+      reloaded.sync(
+        delivered: [
+          (
+            id: UUID(),
+            startedAt: wednesdayAfternoonLA,
+            completedAt: wednesdayAfternoonLA + 3,
+            wordCount: 20
+          )
+        ],
+        isSetupComplete: false) == false)
+    #expect(reloaded.progress?.countedDays.count == 3)
   }
 
   @Test("legacy records without completedAt count toward usage without fabricating a break")

@@ -30,6 +30,8 @@ public struct StarPartyLedger {
     /// Words in those dictations: kept even if History is deleted.
     public var words: Int
     public var countedDays: Set<Date>
+    public var countingTimeZoneIdentifier: String?
+    public var countingTimeZoneSecondsFromGMT: Int?
     public var lastCompletedAt: Date?
     public var seenIDs: Set<UUID>
     public var isEligible: Bool
@@ -41,6 +43,8 @@ public struct StarPartyLedger {
       dictations: Int = 0,
       words: Int = 0,
       countedDays: Set<Date> = [],
+      countingTimeZoneIdentifier: String? = nil,
+      countingTimeZoneSecondsFromGMT: Int? = nil,
       lastCompletedAt: Date? = nil,
       seenIDs: Set<UUID> = [],
       isEligible: Bool = false
@@ -49,6 +53,8 @@ public struct StarPartyLedger {
       self.dictations = dictations
       self.words = words
       self.countedDays = countedDays
+      self.countingTimeZoneIdentifier = countingTimeZoneIdentifier
+      self.countingTimeZoneSecondsFromGMT = countingTimeZoneSecondsFromGMT
       self.lastCompletedAt = lastCompletedAt
       self.seenIDs = seenIDs
       self.isEligible = isEligible
@@ -59,6 +65,8 @@ public struct StarPartyLedger {
       case dictations
       case words
       case countedDays
+      case countingTimeZoneIdentifier
+      case countingTimeZoneSecondsFromGMT
       case lastCompletedAt
       case seenIDs
       case isEligible
@@ -70,6 +78,10 @@ public struct StarPartyLedger {
       dictations = try container.decodeIfPresent(Int.self, forKey: .dictations) ?? 0
       words = try container.decodeIfPresent(Int.self, forKey: .words) ?? 0
       countedDays = try container.decodeIfPresent(Set<Date>.self, forKey: .countedDays) ?? []
+      countingTimeZoneIdentifier = try container.decodeIfPresent(
+        String.self, forKey: .countingTimeZoneIdentifier)
+      countingTimeZoneSecondsFromGMT = try container.decodeIfPresent(
+        Int.self, forKey: .countingTimeZoneSecondsFromGMT)
       lastCompletedAt = try container.decodeIfPresent(Date.self, forKey: .lastCompletedAt)
       seenIDs = try container.decodeIfPresent(Set<UUID>.self, forKey: .seenIDs) ?? []
       isEligible = try container.decodeIfPresent(Bool.self, forKey: .isEligible) ?? false
@@ -78,10 +90,16 @@ public struct StarPartyLedger {
 
   private let defaults: UserDefaults
   private let calendar: Calendar
+  private let currentTimeZone: @Sendable () -> TimeZone
 
-  public init(defaults: UserDefaults = .standard, calendar: Calendar = .current) {
+  public init(
+    defaults: UserDefaults = .standard,
+    calendar: Calendar = .current,
+    timeZone: @escaping @Sendable () -> TimeZone = { .current }
+  ) {
     self.defaults = defaults
     self.calendar = calendar
+    self.currentTimeZone = timeZone
   }
 
   /// True once the card used its showing. A value this version does not know counts too.
@@ -114,6 +132,27 @@ public struct StarPartyLedger {
     beginIfNeeded(isSetupComplete: isSetupComplete)
     guard var progress else { return false }
 
+    var changed = false
+    let countingTimeZone: TimeZone
+    if let identifier = progress.countingTimeZoneIdentifier,
+      let resolved = TimeZone(identifier: identifier)
+    {
+      countingTimeZone = resolved
+    } else if let seconds = progress.countingTimeZoneSecondsFromGMT,
+      let resolved = TimeZone(secondsFromGMT: seconds)
+    {
+      countingTimeZone = resolved
+    } else {
+      let resolved = currentTimeZone()
+      progress.countingTimeZoneIdentifier = resolved.identifier
+      progress.countingTimeZoneSecondsFromGMT = resolved.secondsFromGMT()
+      countingTimeZone = resolved
+      changed = true
+    }
+
+    var countingCalendar = calendar
+    countingCalendar.timeZone = countingTimeZone
+
     let sorted = delivered.sorted {
       if $0.startedAt != $1.startedAt { return $0.startedAt < $1.startedAt }
       let lhsCompleted = $0.completedAt ?? $0.startedAt
@@ -122,13 +161,12 @@ public struct StarPartyLedger {
       return $0.id.uuidString < $1.id.uuidString
     }
 
-    var changed = false
     for item in sorted {
       guard progress.seenIDs.insert(item.id).inserted else { continue }
       changed = true
       progress.dictations += 1
       progress.words += max(0, item.wordCount)
-      progress.countedDays.insert(calendar.startOfDay(for: item.startedAt))
+      progress.countedDays.insert(countingCalendar.startOfDay(for: item.startedAt))
 
       let hadBreak: Bool
       if let previousCompletedAt = progress.lastCompletedAt {

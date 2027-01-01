@@ -69,8 +69,13 @@ public enum DownloadProblem: Equatable, Sendable {
   public private(set) var hasRead = false
   /// Apple has been asked for the first time and is taking long to answer.
   public private(set) var isAnswerLate = false
+  /// Whether a batch retry of failed language downloads is running.
+  public private(set) var isRetryingFailed = false
   /// Counted so that a read going on meanwhile is done again.
   private var finished = 0
+  #if targetEnvironment(simulator)
+    @ObservationIgnored private var hasUsedSimulatorFailOnce = false
+  #endif
   /// The last tap on each language, and those swiped away since they were tapped. A download can
   /// end long after the tap that began it.
   @ObservationIgnored private var taps: [String: Tap] = [:]
@@ -136,6 +141,14 @@ public enum DownloadProblem: Equatable, Sendable {
     }
     if arriving.contains(id) { return .downloading(nil) }
     return problems[id].map(Need.failed) ?? .download
+  }
+
+  /// Languages in `yours` whose download failed and have not arrived yet.
+  public var failedLanguages: [Locale] {
+    yours.filter {
+      if case .failed = need(of: $0) { return true }
+      return false
+    }
   }
 
   /// Whether another language can be added.
@@ -207,6 +220,15 @@ public enum DownloadProblem: Equatable, Sendable {
     let id = locale.bcp47
     guard progress[id] == nil || problems[id] != nil else { return false }
     end(id)
+    #if targetEnvironment(simulator)
+      if !hasUsedSimulatorFailOnce,
+        UserDefaults.standard.bool(forKey: "simulatorFailLanguageDownloadOnce")
+      {
+        hasUsedSimulatorFailOnce = true
+        problems[id] = .other
+        return false
+      }
+    #endif
     let number = UUID()
     let download = Task { [weak self, source, keeping = choice.languages] in
       try await source.download(locale, keeping: keeping) { [weak self] fraction in
@@ -239,6 +261,23 @@ public enum DownloadProblem: Equatable, Sendable {
     arriving.remove(id)
     finished += 1
     return true
+  }
+
+  /// Retries each failed language still in `yours` and returns how many recovered.
+  @discardableResult public func retryFailed() async -> Int {
+    guard !isRetryingFailed else { return 0 }
+    isRetryingFailed = true
+    defer { isRetryingFailed = false }
+    var recovered = 0
+    for locale in failedLanguages {
+      guard yours.contains(where: { $0.bcp47 == locale.bcp47 }),
+        case .failed = need(of: locale)
+      else { continue }
+      _ = await download(locale)
+      if case .failed = need(of: locale) { continue }
+      recovered += 1
+    }
+    return recovered
   }
 
   /// The person tapped it: it is downloaded when missing, then listened in. When they chose

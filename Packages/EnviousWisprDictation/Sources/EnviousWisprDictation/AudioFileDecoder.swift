@@ -130,10 +130,11 @@ public enum AudioFileDecoder {
       throw Rejection.unreadable
     }
 
-    let output = AVAssetReaderAudioMixOutput(
-      audioTracks: [chosenTrack],
-      audioSettings: engineOutputSettings()
+    let output = AVAssetReaderTrackOutput(
+      track: chosenTrack,
+      outputSettings: engineOutputSettings()
     )
+    output.alwaysCopiesSampleData = false
     guard reader.canAdd(output) else {
       throw Rejection.decodeFailed("reader_rejected_output")
     }

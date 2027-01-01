@@ -39,7 +39,7 @@ struct DictionaryView: View {
 
 /// The person's own names and words. Each change is saved as it is made, and the next dictation
 /// uses it.
-private struct WordList: View {
+struct WordList: View {
   @State private var words = OwnWordList()
   @State private var newWord = ""
   @State private var query = ""
@@ -53,6 +53,7 @@ private struct WordList: View {
   @State private var isExportingFile = false
   @State private var exportDocument: DictionaryExportDocument?
   @State private var exportFilename = "EnviousWispr Words.json"
+  @State private var contactsImport = ContactsImportCoordinator()
   @State private var enabledPackCount =
     VocabularyPackSettingsStore(appGroup: appGroup)?.read().enabled.count ?? 0
   @FocusState private var isAdding: Bool
@@ -137,6 +138,14 @@ private struct WordList: View {
                   transferNotice = nil
                   isPastingWords = true
                 }
+                Button("Import from contacts", systemImage: "person.crop.circle.badge.plus") {
+                  problem = nil
+                  transferNotice = nil
+                  isAdding = false
+                  UIApplication.shared.sendAction(
+                    #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                  contactsImport.pickContacts(existing: words.records)
+                }
                 Divider()
                 Button("Export dictionary", systemImage: "square.and.arrow.up") {
                   prepareJSONExport()
@@ -167,6 +176,20 @@ private struct WordList: View {
           PasteWordsSheet(words: words) { message in
             transferNotice = message
           }
+        }
+        .dictationBar()
+      }
+      .sheet(item: $contactsImport.preview) { preview in
+        ClosableSheet {
+          ContactsPickerSheet(
+            preview: preview,
+            onImport: { entries in
+              words.importWords(entries)
+            },
+            onImported: { message in
+              transferNotice = message
+            }
+          )
         }
         .dictationBar()
       }
@@ -216,6 +239,16 @@ private struct WordList: View {
           .onChange(of: isPastingWords) { _, isPresented in
             if !isPresented, transferNotice != nil {
               withAnimation { page.scrollTo("transfer notice", anchor: .top) }
+            }
+          }
+          .onChange(of: contactsImport.preview == nil) { _, isClosed in
+            if isClosed, transferNotice != nil {
+              withAnimation { page.scrollTo("transfer notice", anchor: .top) }
+            }
+          }
+          .onAppear {
+            if transferNotice != nil {
+              page.scrollTo("transfer notice", anchor: .top)
             }
           }
       }
@@ -594,7 +627,9 @@ private struct WordList: View {
           problem = errorMessage
         } else {
           transferNotice = Self.importSummary(
-            outcome.result, skippedInPreview: preview.duplicatesWithExisting)
+            added: outcome.result?.added ?? 0,
+            skipped: (outcome.result?.skippedExisting ?? 0) + preview.duplicatesWithExisting
+          )
         }
       } catch let error as CustomWordsTransferError {
         problem = error.errorDescription
@@ -614,21 +649,18 @@ private struct WordList: View {
     }
   }
 
-  fileprivate static func importSummary(
-    _ result: CustomWordsImportResult?,
-    skippedInPreview: Int
-  ) -> String {
-    let added = result?.added ?? 0
-    let skipped = (result?.skippedExisting ?? 0) + skippedInPreview
+  static func importSummary(added: Int, skipped: Int) -> String {
     if added == 0 {
       return String(localized: "All of those words are already in your dictionary.")
     }
+    let wordCount =
+      added == 1
+      ? String(localized: "Added 1 word")
+      : String(localized: "Added \(added) words")
     if skipped > 0 {
-      return String(localized: "Added \(added) words (\(skipped) already saved).")
+      return String(localized: "\(wordCount) (\(skipped) already saved).")
     }
-    return added == 1
-      ? String(localized: "Added 1 word.")
-      : String(localized: "Added \(added) words.")
+    return String(localized: "\(wordCount).")
   }
 }
 
@@ -802,7 +834,11 @@ private struct PasteWordsSheet: View {
       return
     }
     onImported(
-      WordList.importSummary(outcome.result, skippedInPreview: preview.duplicatesWithExisting))
+      WordList.importSummary(
+        added: outcome.result?.added ?? 0,
+        skipped: (outcome.result?.skippedExisting ?? 0) + preview.duplicatesWithExisting
+      )
+    )
     dismiss()
   }
 }

@@ -127,6 +127,16 @@ struct DictationBar: View {
     // Or the microphone hears VoiceOver.
     .accessibilityAddTraits(.startsMediaSession)
     .accessibilityIdentifier("dictate")
+    .contextMenu {
+      if !isRunning && dictation.isPolishActive {
+        Button("Dictate without AI polish", systemImage: "mic", action: dictateRaw)
+      }
+    }
+    .accessibilityActions {
+      if !isRunning && dictation.isPolishActive {
+        Button("Dictate without AI polish", action: dictateRaw)
+      }
+    }
     .overlay { if isRunning { strip.transition(.opacity) } }
   }
 
@@ -294,6 +304,8 @@ struct DictationBar: View {
   }
 
   private func dictate() { Task { try? await dictation.toggle() } }
+
+  private func dictateRaw() { Task { try? await dictation.toggle(skipPolish: true) } }
 }
 
 /// It gives a little under the finger, and keeps its colours while it changes them.

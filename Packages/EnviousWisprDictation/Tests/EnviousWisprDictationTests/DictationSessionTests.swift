@@ -722,4 +722,142 @@ import Testing
     #expect(await eventually { session.phase == .idle })
     #expect(texts == ["Fresh words."])
   }
+
+  @Test func skipPolishOnStartBypassesCloudPolishAndRestoresOnNextStart() async {
+    let speech = FakeSpeech(
+      .success("We all met on Tuesday morning."),
+      .success("Let us meet again tomorrow afternoon."))
+    let polisher = FakePolisher()
+    let session = DictationSession(microphone: microphone, speech: speech, polisher: polisher)
+    var texts: [String] = []
+    session.deliver = { text, _ in
+      texts.append(text)
+      return true
+    }
+
+    session.start(locale: english, skipPolish: true)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["We all met on Tuesday morning."])
+    #expect(polisher.texts.isEmpty)
+    #expect(session.polishProblem == nil)
+
+    polisher.succeed("Let's meet again tomorrow afternoon.")
+    session.start(locale: english)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["We all met on Tuesday morning.", "Let's meet again tomorrow afternoon."])
+    #expect(polisher.texts == ["Let us meet again tomorrow afternoon."])
+  }
+
+  @Test func skipPolishOnStartBypassesOnDevicePolishAndRestoresOnNextStart() async {
+    let speech = FakeSpeech(
+      .success("We all met on Tuesday morning."),
+      .success("Let us meet again tomorrow afternoon."))
+    let onDevice = FakeOnDevice(isChosen: true, answer: "Polished on device.")
+    let session = DictationSession(microphone: microphone, speech: speech, onDevice: onDevice)
+    var texts: [String] = []
+    session.deliver = { text, _ in
+      texts.append(text)
+      return true
+    }
+
+    session.start(locale: english, skipPolish: true)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["We all met on Tuesday morning."])
+    #expect(session.polishProblem == nil)
+
+    session.start(locale: english)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["We all met on Tuesday morning.", "Polished on device."])
+  }
+
+  @Test func retryWithSkipPolishSkipsPolishAndRestoresOnNextStart() async {
+    let speech = FakeSpeech(
+      .failure(.unreadableAudio),
+      .success("We all met on Tuesday morning."),
+      .success("Let us meet again tomorrow afternoon."))
+    let polisher = FakePolisher()
+    let session = DictationSession(microphone: microphone, speech: speech, polisher: polisher)
+    var texts: [String] = []
+    session.deliver = { text, _ in
+      texts.append(text)
+      return true
+    }
+
+    session.start(locale: english)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.transcriptionFailed) })
+
+    session.retry(skipPolish: true)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["We all met on Tuesday morning."])
+    #expect(polisher.texts.isEmpty)
+
+    polisher.succeed("Let's meet again tomorrow afternoon.")
+    session.start(locale: english)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["We all met on Tuesday morning.", "Let's meet again tomorrow afternoon."])
+    #expect(polisher.texts == ["Let us meet again tomorrow afternoon."])
+  }
+
+  @Test func pendingSkipPolishSurvivesFailedRetryAndResetsOnCancel() async {
+    let speech = FakeSpeech(
+      .failure(.unreadableAudio),
+      .success("We all met on Tuesday morning."),
+      .failure(.unreadableAudio),
+      .success("Let us meet again tomorrow afternoon."))
+    let polisher = FakePolisher()
+    let session = DictationSession(microphone: microphone, speech: speech, polisher: polisher)
+    var texts: [String] = []
+    session.deliver = { text, _ in
+      texts.append(text)
+      return true
+    }
+
+    session.start(locale: english, skipPolish: true)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.transcriptionFailed) })
+
+    // Default retry() inherits pendingSkipPolish = true from the failed raw take.
+    session.retry()
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["We all met on Tuesday morning."])
+    #expect(polisher.texts.isEmpty)
+
+    // Another failed raw take followed by cancel() clears pendingSkipPolish.
+    session.start(locale: english, skipPolish: true)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.transcriptionFailed) })
+    session.cancel()
+    #expect(session.phase == .idle)
+
+    polisher.succeed("Let's meet again tomorrow afternoon.")
+    session.start(locale: english)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["We all met on Tuesday morning.", "Let's meet again tomorrow afternoon."])
+    #expect(polisher.texts == ["Let us meet again tomorrow afternoon."])
+  }
 }

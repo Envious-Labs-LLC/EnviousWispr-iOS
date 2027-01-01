@@ -117,6 +117,8 @@ import Observation
   @ObservationIgnored private var polishing: Task<CloudPolishResult, Never>?
   /// What was to polish when this dictation began. Nothing else may get its words.
   @ObservationIgnored private var polishChoice = PolishChoice.off
+  /// Keeps a raw take unpolished across retries until cancelled or a fresh dictation starts.
+  @ObservationIgnored private var pendingSkipPolish = false
   /// The words of this dictation may no longer wait for any polish.
   @ObservationIgnored private var gaveUpPolish = false
   /// Signs of life given since the last audio.
@@ -204,7 +206,7 @@ import Observation
   public var isWriting: Bool { phase.isWriting }
   private var isBusy: Bool { isRecording || isWriting }
 
-  public func start(locale: Locale) {
+  public func start(locale: Locale, skipPolish: Bool = false) {
     guard !isBusy else { return }
     timeLimit = nil
     endedByLimit = false
@@ -234,9 +236,10 @@ import Observation
     sawNonSilentSample = false
     trailingOddByte = nil
     isLeftover = false
-    polishChoice = PolishChoice(onDevice, polisher)
+    pendingSkipPolish = skipPolish
+    polishChoice = skipPolish ? .off : PolishChoice(onDevice, polisher)
     #if TESTER
-      attempt?.eg1AtStart = onDevice?.lastLook
+      attempt?.eg1AtStart = skipPolish ? nil : onDevice?.lastLook
     #endif
     gaveUpPolish = false
     unfinishedAudio = nil
@@ -304,6 +307,7 @@ import Observation
     ending = nil
     timeLimit = nil
     endedByLimit = false
+    pendingSkipPolish = false
     microphone.cancel()
     if unfinishedAudio == nil { journal?.discard() } else { journal?.setAside() }
     audio = Data()
@@ -315,15 +319,23 @@ import Observation
     phase = .idle
   }
 
-  public func retry() {
+  public func retry(skipPolish: Bool? = nil) {
     guard case .failed = phase, let kept = unfinishedAudio else { return }
     run += 1
     gaveUpPolish = false
+    let shouldSkip = skipPolish ?? pendingSkipPolish
+    pendingSkipPolish = shouldSkip
+    if shouldSkip {
+      polishChoice = .off
+    } else if skipPolish == false, !isLeftover {
+      polishChoice = PolishChoice(onDevice, polisher)
+    }
     audio = kept
     unfinishedAudio = nil
     #if TESTER
       if !isLeftover {
         attempt = DictationReport(startedAt: startedAt, language: locale.identifier)
+        if !shouldSkip { attempt?.eg1AtStart = onDevice?.lastLook }
       }
     #endif
     transcribe()
@@ -533,6 +545,7 @@ import Observation
     mustLookAgain = true
     locale = Locale(identifier: recording.language)
     isLeftover = true
+    pendingSkipPolish = false
     // Nobody knows what was chosen when it was made, so its words stay on this iPhone. Nor are
     // they polished here: a model may be what closed the app before.
     polishChoice = .off

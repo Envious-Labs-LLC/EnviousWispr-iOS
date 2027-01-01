@@ -14,6 +14,22 @@ struct DictateIntent: AudioRecordingIntent, LiveActivityIntent {
   }
 }
 
+/// Starts a dictation without AI polish, or finishes the one going on.
+struct DictateWithoutPolishIntent: AudioRecordingIntent, LiveActivityIntent {
+  static let title: LocalizedStringResource = "Dictate without AI polish"
+  static let description = IntentDescription(
+    "Starts a dictation without AI polish, or finishes the one you started. Your words go to the clipboard, and the EnviousWispr keyboard types them or offers to insert them."
+  )
+  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+
+  @MainActor func perform() async throws -> some IntentResult {
+    try await DictationCommands.toggleRaw?({
+      try await continueInForeground(alwaysConfirm: false)
+    })
+    return .result()
+  }
+}
+
 /// The button on the Lock Screen and in the Dynamic Island.
 struct FinishDictationIntent: LiveActivityIntent {
   static let title: LocalizedStringResource = "Finish dictation"
@@ -46,6 +62,7 @@ struct CopyLastDictationIntent: AppIntent {
 @MainActor enum DictationCommands {
   typealias OpenApp = @MainActor () async throws -> Void
   static var toggle: (@MainActor (_ openApp: OpenApp) async throws -> Void)?
+  static var toggleRaw: (@MainActor (_ openApp: OpenApp) async throws -> Void)?
   static var finish: (@MainActor () -> Void)?
   /// The two buttons of the voice note widget.
   static var recordNote: (@MainActor (_ openApp: OpenApp) async throws -> Void)?

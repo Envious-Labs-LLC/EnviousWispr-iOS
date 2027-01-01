@@ -34,6 +34,8 @@ import XCTest
     transferMenu.tap()
     let pasteOption = app.buttons["Paste snippets"]
     XCTAssertTrue(pasteOption.appears(within: 5))
+    XCTAssertTrue(app.buttons["Import file"].exists)
+    XCTAssertTrue(app.buttons["Export snippets"].exists)
     capture("02-import-export-menu")
     pasteOption.tap()
 
@@ -98,6 +100,7 @@ import XCTest
     let replaceSegment = app.buttons["Replace existing"]
     app.bringOnScreen(replaceSegment, named: "Replace existing")
     replaceSegment.tap()
+    capture("05-replace-existing")
     XCTAssertTrue(importButton.isEnabled)
     app.bringOnScreen(importButton, named: "Import")
     importButton.tap()

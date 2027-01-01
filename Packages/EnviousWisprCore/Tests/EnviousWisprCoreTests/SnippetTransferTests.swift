@@ -61,6 +61,23 @@ struct SnippetTransferTests {
       _ = try SnippetTransfer.parse(data: futureSchema)
     }
 
+    let reshapedFutureSchema = Data(#"{"version": 2, "entries": [{"bad": 1}]}"#.utf8)
+    #expect(throws: SnippetTransferError.unsupportedVersion(2)) {
+      _ = try SnippetTransfer.parse(data: reshapedFutureSchema)
+    }
+
+    let wordsFutureExport = Data(#"{"version": 2, "words": [{"canonical": "Siobhan"}]}"#.utf8)
+    #expect(throws: SnippetTransferError.notAnEnviousWisprSnippetsFile) {
+      _ = try SnippetTransfer.parse(data: wordsFutureExport)
+    }
+
+    let truncatedAutoJSON = Data(
+      #"{"version":1,"snippets":[{"trigger":"a","expansion":"x => y""#.utf8
+    )
+    #expect(throws: SnippetTransferError.malformed) {
+      _ = try SnippetTransfer.parse(data: truncatedAutoJSON)
+    }
+
     let zeroVersion = Data(#"{"version": 0, "keyword": "backslash", "snippets": []}"#.utf8)
     #expect(throws: SnippetTransferError.malformed) {
       _ = try SnippetTransfer.parse(data: zeroVersion)
@@ -196,22 +213,69 @@ struct SnippetTransferTests {
     #expect(dataParsed == parsed)
   }
 
-  @Test("JSON backup export and restore round-trips 10,002 snippets (> 8 MiB) cleanly")
-  func jsonBackupRoundTripOverTwoThousandSnippets() throws {
+  @Test("Cohesive 5,000-snippet and 8 MiB caps align store, export, and restore")
+  func cohesiveStoreAndBackupCaps() throws {
     try withTemporaryStoreDirectory { rootURL in
       let store = SnippetStore(rootURL: rootURL)
-      let padding = String(repeating: "a", count: 800)
-      let snippets = (0..<10_002).map { index in
-        Snippet(trigger: "snippet \(index)", expansion: "Expansion \(index) \(padding)")
+      let maxBatch = (0..<SnippetStore.maxSnippets).map { index in
+        SnippetTransferEntry(trigger: "snippet \(index)", expansion: "Expansion \(index)")
       }
-      let exported = try SnippetTransfer.exportJSON(snippets: snippets, keyword: "macro")
-      #expect(exported.count > 8 * 1024 * 1024)
-      let parsed = try SnippetTransfer.parse(data: exported)
-      #expect(parsed.entries.count == 10_002)
+      let result = try store.importSnippets(maxBatch, policy: .skipExisting)
+      #expect(
+        result == SnippetImportResult(added: SnippetStore.maxSnippets, updated: 0, skipped: 0))
 
-      let result = try store.importSnippets(parsed.entries, policy: .skipExisting)
-      #expect(result == SnippetImportResult(added: 10_002, updated: 0, skipped: 0))
+      let vocab = try store.readVocabulary()
+      let exported = try SnippetTransfer.exportJSON(snippets: vocab.snippets, keyword: "macro")
+      #expect(exported.count <= SnippetTransferLimits.maxJSONBytes)
+
+      let parsed = try SnippetTransfer.parse(data: exported)
+      #expect(parsed.entries.count == SnippetStore.maxSnippets)
+
+      // Adding one more snippet exceeds the 5,000-snippet library limit cleanly without mutating disk.
+      #expect(throws: SnippetStoreError.libraryLimitReached) {
+        _ = try store.add(trigger: "overflow", expansion: "one too many")
+      }
+      #expect(throws: SnippetStoreError.libraryLimitReached) {
+        _ = try store.importSnippets(
+          [SnippetTransferEntry(trigger: "overflow", expansion: "one too many")],
+          policy: .skipExisting
+        )
+      }
+      #expect(try store.readVocabulary().snippets.count == SnippetStore.maxSnippets)
     }
+
+    // Byte cap also protects store and keyboard extension against single huge-expansion backups.
+    try withTemporaryStoreDirectory { rootURL in
+      let store = SnippetStore(rootURL: rootURL)
+      let hugeExpansion = String(repeating: "x", count: 1_800_000)
+      for idx in 0..<4 {
+        _ = try store.add(trigger: "big \(idx)", expansion: hugeExpansion)
+      }
+      #expect(throws: SnippetStoreError.libraryLimitReached) {
+        _ = try store.add(trigger: "big 4", expansion: hugeExpansion)
+      }
+    }
+  }
+
+  @Test("UTF-16 BOM CJK input and pre-dedup duplicate lines honor entry-count limits cleanly")
+  func utf16ByteCapAndPreDedupLines() throws {
+    // ~1.4 MiB UTF-16 LE of 3-byte UTF-8 CJK characters (~2.1 MiB UTF-8): accepted under 2 MiB data cap.
+    let cjkValue = String(repeating: "あ", count: 350)
+    let lines = (0..<1_900).map { "t\($0),\(cjkValue)" }.joined(separator: "\n")
+    var utf16Data = Data([0xFF, 0xFE])
+    let bodyUTF16 = try #require(lines.data(using: .utf16LittleEndian))
+    utf16Data.append(bodyUTF16)
+    #expect(utf16Data.count < SnippetTransferLimits.maxBytes)
+    let parsedUTF16 = try SnippetTransfer.parse(data: utf16Data, format: .csv)
+    #expect(parsedUTF16.entries.count == 1_900)
+
+    // 4,500 lines that deduplicate to 1,500 unique snippets succeed under the 2,000-entry batch cap.
+    let duplicateHeavy = (0..<4_500)
+      .map { "item \($0 % 1_500) => value \($0)" }
+      .joined(separator: "\n")
+    let parsedDedup = try SnippetTransfer.parse(text: duplicateHeavy, format: .plainText)
+    #expect(parsedDedup.entries.count == 1_500)
+    #expect(parsedDedup.skippedCount == 3_000)
   }
 
   @Test("O(N + M) preview and import complete well under 1s for 2,000 x 2,000 snippets")

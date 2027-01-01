@@ -12,6 +12,7 @@ public enum SnippetStoreError: Error, Equatable, Sendable {
   case unsupportedVersion(Int)
   case busy
   case snippetNotFound(UUID)
+  case libraryLimitReached
 }
 
 public enum SnippetStoreReadState: Equatable, Sendable {
@@ -57,6 +58,9 @@ private struct StoredSnippetsFile: Codable, Sendable {
 
 /// App Group JSON store for snippets using `version: 1` compatibility with Mac and Android.
 public final class SnippetStore: Sendable {
+  public static let maxSnippets = 5_000
+  public static let maxFileBytes = 8 * 1024 * 1024
+
   private static let lockActivityReason = "EnviousWisprCore.SnippetStore.lock"
   private static let fileName = "snippets.json"
 
@@ -123,6 +127,13 @@ public final class SnippetStore: Sendable {
   public func readState() -> SnippetStoreReadState {
     guard FileManager.default.fileExists(atPath: fileURL.path) else {
       return .missing
+    }
+
+    if let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+      let fileSize = attributes[.size] as? Int,
+      fileSize > Self.maxFileBytes
+    {
+      return .unreadable
     }
 
     let data: Data
@@ -357,6 +368,9 @@ public final class SnippetStore: Sendable {
         } else {
           newSnippets.append(candidate)
           added += 1
+          if file.snippets.count + newSnippets.count > Self.maxSnippets {
+            throw SnippetStoreError.libraryLimitReached
+          }
         }
       }
 
@@ -470,10 +484,20 @@ public final class SnippetStore: Sendable {
   }
 
   private func saveFile(_ file: StoredSnippetsFile) throws {
-    try DurableFileIO.writeJSONAtomically(
-      file,
+    guard file.snippets.count <= Self.maxSnippets else {
+      throw SnippetStoreError.libraryLimitReached
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let data = try encoder.encode(file)
+    guard data.count <= Self.maxFileBytes else {
+      throw SnippetStoreError.libraryLimitReached
+    }
+    try DurableFileIO.writeAtomically(
+      data: data,
       to: fileURL,
-      tempPrefix: ".\(Self.fileName)"
+      tempPrefix: ".\(Self.fileName)",
+      fullSync: true
     )
   }
 

@@ -13,6 +13,7 @@ struct SnippetsList: View {
   @State private var isExportingFile = false
   @State private var exportFile: SnippetsExportFile?
   @State private var fileImportCandidate: PendingFileImport?
+  @State private var fileImportTask: Task<Void, Never>?
   @State private var problem: String?
   @Environment(\.dynamicTypeSize) private var textSize
 
@@ -21,71 +22,86 @@ struct SnippetsList: View {
     var id: String { trigger }
   }
 
-  private struct PendingFileImport: Identifiable {
+  private struct PendingFileImport: Identifiable, Sendable {
     let id = UUID()
     let fileName: String
     let parsed: SnippetTransferParseResult
   }
 
   var body: some View {
-    list
-      .onChange(of: store.snippets) { problem = nil }
-      .onAppear { store.reload(seedIfMissing: true) }
-      .toolbar {
-        if !store.isBlocked {
-          ToolbarItemGroup(placement: .topBarTrailing) {
-            Menu("Import or export", systemImage: "square.and.arrow.up.on.square") {
-              Button("Import file", systemImage: "doc") { isImportingFile = true }
-              Button("Paste snippets", systemImage: "doc.on.clipboard") { isPasting = true }
-              Button("Export snippets", systemImage: "square.and.arrow.up") { prepareExport() }
-                .disabled(store.snippets.isEmpty)
-            }
-            Button("Add snippet", systemImage: "plus") { adding = NewSnippet(trigger: "") }
+    VStack(spacing: 0) {
+      if let problem, !store.isBlocked {
+        Text(problem)
+          .foregroundStyle(Color(Palette.problem))
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 20)
+          .padding(.vertical, 8)
+      }
+      list
+    }
+    .onChange(of: store.snippets) { problem = nil }
+    .onAppear { store.reload(seedIfMissing: true) }
+    .onDisappear {
+      exportFile = nil
+      fileImportTask?.cancel()
+      fileImportTask = nil
+    }
+    .toolbar {
+      if !store.isBlocked {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          Menu("Import or export", systemImage: "square.and.arrow.up.on.square") {
+            Button("Import file", systemImage: "doc") { isImportingFile = true }
+            Button("Paste snippets", systemImage: "doc.on.clipboard") { isPasting = true }
+            Button("Export snippets", systemImage: "square.and.arrow.up") { prepareExport() }
+              .disabled(store.snippets.isEmpty)
           }
+          Button("Add snippet", systemImage: "plus") { adding = NewSnippet(trigger: "") }
         }
       }
-      .sheet(item: $adding) { new in
-        ClosableSheet { SnippetEditView(store: store, snippet: nil, trigger: new.trigger) }
-          .dictationBar()
-      }
-      .sheet(isPresented: $isChangingKeyword) {
-        ClosableSheet { SnippetKeywordView(store: store) }
-          .dictationBar()
-          .presentationDetents([.medium, .large])
-      }
-      .sheet(isPresented: $isPasting) {
-        ClosableSheet { PasteSnippetsView(store: store) }
-          .dictationBar()
-      }
-      .sheet(item: $fileImportCandidate) { pending in
-        ClosableSheet {
-          FileImportPreviewView(
-            store: store,
-            fileName: pending.fileName,
-            parsed: pending.parsed
-          )
-        }
+    }
+    .sheet(item: $adding) { new in
+      ClosableSheet { SnippetEditView(store: store, snippet: nil, trigger: new.trigger) }
         .dictationBar()
+    }
+    .sheet(isPresented: $isChangingKeyword) {
+      ClosableSheet { SnippetKeywordView(store: store) }
+        .dictationBar()
+        .presentationDetents([.medium, .large])
+    }
+    .sheet(isPresented: $isPasting) {
+      ClosableSheet { PasteSnippetsView(store: store) }
+        .dictationBar()
+    }
+    .sheet(item: $fileImportCandidate) { pending in
+      ClosableSheet {
+        FileImportPreviewView(
+          store: store,
+          fileName: pending.fileName,
+          parsed: pending.parsed
+        )
       }
-      .fileImporter(
-        isPresented: $isImportingFile,
-        allowedContentTypes: [.json, .commaSeparatedText, .plainText],
-        allowsMultipleSelection: false
-      ) { result in
-        handlePickedFile(result)
+      .dictationBar()
+    }
+    .fileImporter(
+      isPresented: $isImportingFile,
+      allowedContentTypes: [.json, .commaSeparatedText, .plainText],
+      allowsMultipleSelection: false
+    ) { result in
+      handlePickedFile(result)
+    }
+    .fileExporter(
+      isPresented: $isExportingFile,
+      document: exportFile,
+      contentType: .json,
+      defaultFilename: "EnviousWispr Snippets"
+    ) { result in
+      exportFile = nil
+      if case .failure = result {
+        let message = String(localized: "Your snippets could not be exported. Try again.")
+        problem = message
+        UIAccessibility.announce(message)
       }
-      .fileExporter(
-        isPresented: $isExportingFile,
-        document: exportFile,
-        contentType: .json,
-        defaultFilename: "EnviousWispr Snippets"
-      ) { result in
-        if case .failure = result {
-          let message = String(localized: "Your snippets could not be exported. Try again.")
-          problem = message
-          UIAccessibility.announce(message)
-        }
-      }
+    }
   }
 
   private var list: some View {
@@ -96,9 +112,6 @@ struct SnippetsList: View {
       case .newerVersion(let version):
         newerVersionNotice(version)
       case nil:
-        if let problem {
-          Text(problem).foregroundStyle(Color(Palette.problem)).bareListRow()
-        }
         ForEach(store.snippets) { snippet in
           ZStack {
             // The whole card opens it, without the arrow of a plain row.
@@ -211,50 +224,73 @@ struct SnippetsList: View {
       UIAccessibility.announce(message)
     case .success(let urls):
       guard let url = urls.first else { return }
-      let didStartAccessing = url.startAccessingSecurityScopedResource()
-      defer {
-        if didStartAccessing {
-          url.stopAccessingSecurityScopedResource()
+      fileImportTask?.cancel()
+      fileImportTask = Task {
+        let outcome = await Task.detached(priority: .userInitiated) {
+          Self.readAndParsePickedFile(at: url)
+        }.value
+        guard !Task.isCancelled else { return }
+        switch outcome {
+        case .success(let pending):
+          problem = nil
+          fileImportCandidate = pending
+        case .failure(let error):
+          let message = error.message
+          problem = message
+          UIAccessibility.announce(message)
         }
       }
-      do {
-        let ext = url.pathExtension.lowercased()
-        let contentType = UTType(filenameExtension: ext)
-        let format: SnippetTransfer.FormatHint
-        let byteLimit: Int
-        if ext == "json" || contentType?.conforms(to: .json) == true {
-          format = .json
-          byteLimit = SnippetTransferLimits.maxJSONBytes
-        } else if ext == "csv" || contentType?.conforms(to: .commaSeparatedText) == true {
-          format = .csv
-          byteLimit = SnippetTransferLimits.maxBytes
-        } else if ["txt", "text", "md", "list"].contains(ext) {
-          format = .plainText
-          byteLimit = SnippetTransferLimits.maxBytes
-        } else {
-          format = .auto
-          byteLimit = SnippetTransferLimits.maxJSONBytes
-        }
+    }
+  }
 
-        let resourceValues = try? url.resourceValues(forKeys: [.fileSizeKey])
-        if let fileSize = resourceValues?.fileSize, fileSize > byteLimit {
-          throw SnippetTransferError.tooLarge
-        }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let data = try handle.read(upToCount: byteLimit + 1) ?? Data()
-        let parsed = try SnippetTransfer.parse(data: data, format: format)
-        problem = nil
-        fileImportCandidate = PendingFileImport(fileName: url.lastPathComponent, parsed: parsed)
-      } catch let error as SnippetTransferError {
-        let message = error.errorDescription ?? String(localized: "That file could not be read.")
-        problem = message
-        UIAccessibility.announce(message)
-      } catch {
-        let message = String(localized: "That file could not be read.")
-        problem = message
-        UIAccessibility.announce(message)
+  private struct PickedFileReadError: Error, Sendable {
+    let message: String
+  }
+
+  private nonisolated static func readAndParsePickedFile(at url: URL)
+    -> Result<PendingFileImport, PickedFileReadError>
+  {
+    let didStartAccessing = url.startAccessingSecurityScopedResource()
+    defer {
+      if didStartAccessing {
+        url.stopAccessingSecurityScopedResource()
       }
+    }
+    do {
+      let ext = url.pathExtension.lowercased()
+      let contentType = UTType(filenameExtension: ext)
+      let format: SnippetTransfer.FormatHint
+      let byteLimit: Int
+      if ext == "json" || contentType?.conforms(to: .json) == true {
+        format = .json
+        byteLimit = SnippetTransferLimits.maxJSONBytes
+      } else if ext == "csv" || contentType?.conforms(to: .commaSeparatedText) == true {
+        format = .csv
+        byteLimit = SnippetTransferLimits.maxBytes
+      } else {
+        format = .auto
+        byteLimit = SnippetTransferLimits.maxBytes
+      }
+
+      let resourceValues = try? url.resourceValues(forKeys: [.fileSizeKey])
+      if let fileSize = resourceValues?.fileSize, fileSize > byteLimit {
+        throw SnippetTransferError.tooLarge
+      }
+      let handle = try FileHandle(forReadingFrom: url)
+      defer { try? handle.close() }
+      let data = try handle.read(upToCount: byteLimit + 1) ?? Data()
+      let parsed = try SnippetTransfer.parse(data: data, format: format)
+      return .success(PendingFileImport(fileName: url.lastPathComponent, parsed: parsed))
+    } catch let error as SnippetTransferError {
+      return .failure(
+        PickedFileReadError(
+          message: error.errorDescription ?? String(localized: "That file could not be read.")
+        )
+      )
+    } catch {
+      return .failure(
+        PickedFileReadError(message: String(localized: "That file could not be read."))
+      )
     }
   }
 }
@@ -669,6 +705,8 @@ private struct SnippetKeywordView: View {
         localized: "These snippets were saved by a newer version of EnviousWispr (\(version)).")
     } catch SnippetStoreError.unreadable {
       problem = String(localized: "Your snippets could not be read.")
+    } catch SnippetStoreError.libraryLimitReached {
+      problem = String(localized: "Your snippet library is full (up to 5,000 snippets or 8 MB).")
     } catch {
       problem = String(localized: "That could not be saved. Try again.")
     }
@@ -706,6 +744,7 @@ private struct PasteSnippetsView: View {
   @State private var duplicatePolicy: SnippetStore.DuplicatePolicy = .skipExisting
   @State private var cachedEvaluation: Result<SnippetTransferImportPreview, SnippetTransferError>?
   @State private var importProblem: String?
+  @State private var parseTask: Task<Void, Never>?
 
   private var preview: SnippetTransferImportPreview? {
     guard case .success(let preview) = cachedEvaluation else { return nil }
@@ -789,6 +828,10 @@ private struct PasteSnippetsView: View {
       }
     }
     .onAppear { updatePreview() }
+    .onDisappear {
+      parseTask?.cancel()
+      parseTask = nil
+    }
     .onChange(of: text) {
       importProblem = nil
       updatePreview()
@@ -801,18 +844,50 @@ private struct PasteSnippetsView: View {
   }
 
   private func updatePreview() {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    parseTask?.cancel()
+    let currentText = text
+    let currentFormat = formatHint
+    let trimmed = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
       cachedEvaluation = nil
       return
     }
+    let existingSnippets = store.snippets
+    if currentText.utf8.count <= 8_192 {
+      cachedEvaluation = Self.evaluatePreview(
+        text: currentText,
+        format: currentFormat,
+        existing: existingSnippets
+      )
+      return
+    }
+    parseTask = Task {
+      try? await Task.sleep(for: .milliseconds(120))
+      guard !Task.isCancelled else { return }
+      let result = await Task.detached(priority: .userInitiated) {
+        Self.evaluatePreview(
+          text: currentText,
+          format: currentFormat,
+          existing: existingSnippets
+        )
+      }.value
+      guard !Task.isCancelled else { return }
+      cachedEvaluation = result
+    }
+  }
+
+  private nonisolated static func evaluatePreview(
+    text: String,
+    format: SnippetTransfer.FormatHint,
+    existing: [Snippet]
+  ) -> Result<SnippetTransferImportPreview, SnippetTransferError> {
     do {
-      let parsed = try SnippetTransfer.parse(text: text, format: formatHint)
-      cachedEvaluation = .success(store.previewImport(parsed))
+      let parsed = try SnippetTransfer.parse(text: text, format: format)
+      return .success(SnippetTransfer.preview(parsed, against: existing))
     } catch let error as SnippetTransferError {
-      cachedEvaluation = .failure(error)
+      return .failure(error)
     } catch {
-      cachedEvaluation = .failure(.malformed)
+      return .failure(.malformed)
     }
   }
 
@@ -890,6 +965,7 @@ private struct SnippetImportControls: View {
   @Binding var importProblem: String?
   let pasteAction: (() -> Void)?
   let onImported: () -> Void
+  @Environment(\.dynamicTypeSize) private var textSize
 
   private var canImport: Bool {
     guard let preview else { return false }
@@ -904,12 +980,7 @@ private struct SnippetImportControls: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       if showDuplicatePicker {
-        Picker("Duplicates", selection: $duplicatePolicy) {
-          Text("Skip duplicates").tag(SnippetStore.DuplicatePolicy.skipExisting)
-          Text("Replace existing").tag(SnippetStore.DuplicatePolicy.replaceExisting)
-        }
-        .pickerStyle(.segmented)
-        .accessibilityLabel("Duplicate handling")
+        duplicatePicker
       }
 
       statusView
@@ -929,6 +1000,56 @@ private struct SnippetImportControls: View {
           .disabled(!canImport)
       }
     }
+    .onChange(of: duplicatePolicy) { importProblem = nil }
+  }
+
+  @ViewBuilder private var duplicatePicker: some View {
+    if textSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: 8) {
+        duplicateChoiceRow(
+          title: "Skip duplicates",
+          policy: .skipExisting
+        )
+        duplicateChoiceRow(
+          title: "Replace existing",
+          policy: .replaceExisting
+        )
+      }
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel("Duplicate handling")
+    } else {
+      Picker("Duplicates", selection: $duplicatePolicy) {
+        Text("Skip duplicates").tag(SnippetStore.DuplicatePolicy.skipExisting)
+        Text("Replace existing").tag(SnippetStore.DuplicatePolicy.replaceExisting)
+      }
+      .pickerStyle(.segmented)
+      .accessibilityLabel("Duplicate handling")
+    }
+  }
+
+  private func duplicateChoiceRow(
+    title: LocalizedStringKey,
+    policy: SnippetStore.DuplicatePolicy
+  ) -> some View {
+    let isChosen = duplicatePolicy == policy
+    return Button {
+      duplicatePolicy = policy
+    } label: {
+      HStack(spacing: 12) {
+        Text(title)
+          .font(.body)
+          .foregroundStyle(Color(Palette.text))
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .fixedSize(horizontal: false, vertical: true)
+        ChoiceMark(isChosen: isChosen)
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 12)
+      .frame(minHeight: 44)
+      .background(Color(Palette.surface), in: RoundedRectangle.card)
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(isChosen ? .isSelected : [])
   }
 
   @ViewBuilder private var statusView: some View {
@@ -952,6 +1073,7 @@ private struct SnippetImportControls: View {
 
   private func performImport() {
     guard let preview else { return }
+    importProblem = nil
     let outcome = store.importSnippets(preview.entries, policy: duplicatePolicy)
     if let problem = outcome.problem {
       importProblem = problem

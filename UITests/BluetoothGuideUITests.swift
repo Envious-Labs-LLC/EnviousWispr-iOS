@@ -65,14 +65,10 @@ import XCTest
     app.bringOnScreen(lastTip, named: expectedTips[3])
     capture("bluetooth-guide-bottom")
 
-    if !isPictureOnlyRun {
-      try app.audit(
-        for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
-    }
+    guard !isPictureOnlyRun else { return }
 
-    if isPictureOnlyRun {
-      return
-    }
+    try app.audit(
+      for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
 
     let back = app.navigationBars["Using Bluetooth earbuds"].buttons.element(boundBy: 0)
     XCTAssertTrue(back.appears(within: 5))

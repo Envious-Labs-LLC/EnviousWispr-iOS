@@ -21,7 +21,7 @@ struct BluetoothGuideView: View {
       symbol: "speaker.wave.2",
       title: "Pick your mic in Control Center",
       body:
-        "When more than one Bluetooth device is connected, open Control Center and tap the audio route button to switch to the earbuds you want to use."
+        "Start a dictation in EnviousWispr, then open Control Center and tap EnviousWispr Controls. If Audio Input appears, tap the current device and choose your earbuds."
     ),
     Tip(
       symbol: "music.note",

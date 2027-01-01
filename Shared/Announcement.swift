@@ -23,6 +23,8 @@ enum Announcement: String {
   case keyboardAsked = "keyboard-asked"
   /// The app's appearance setting changed between System, Light, and Dark.
   case appearanceChanged = "appearance-changed"
+  /// Dictation history changed on disk (ready, edited, delivered, or deleted).
+  case historyChanged = "history-changed"
 
   private var name: String { "com.enviouswispr.ios.\(rawValue)" }
 

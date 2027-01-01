@@ -19,11 +19,18 @@ final class KeyboardViewController: UIInputViewController {
   /// What follows the keyboard's preferred height, from `holdToBottom(of:)`.
   private var heights: [NSLayoutConstraint] = []
   private var appearanceTask: Task<Void, Never>?
+  private var historyTask: Task<Void, Never>?
+  private var latestDelivered: DictationHistoryItem?
+  private var latestDeliveredTask: Task<Void, Never>?
 
   /// When its app is closed for good, a keyboard is told nothing before it goes.
   isolated deinit {
     appearanceTask?.cancel()
     appearanceTask = nil
+    historyTask?.cancel()
+    historyTask = nil
+    latestDeliveredTask?.cancel()
+    latestDeliveredTask = nil
     NotificationCenter.default.removeObserver(self)
     if let root = viewIfLoaded {
       NSLayoutConstraint.deactivate(root.constraints)
@@ -62,6 +69,13 @@ final class KeyboardViewController: UIInputViewController {
         self?.applyAppearance()
       }
     }
+    historyTask = Task { [weak self] in
+      for await _ in Announcement.historyChanged.posts {
+        guard !Task.isCancelled else { break }
+        self?.refreshLatestDelivered()
+      }
+    }
+    refreshLatestDelivered()
     keys.onMicrophoneTap = { [weak self] in self?.microphoneTapped() }
     keys.onMicrophoneHoldEnd = { [weak self] in self?.dictation.session?.finish() }
     keys.onEdit = { [weak self] in self?.typed() }
@@ -74,6 +88,9 @@ final class KeyboardViewController: UIInputViewController {
     keys.onUndo = { [weak self] in
       guard let self else { return }
       dictation.takeBack(in: self)
+    }
+    keys.onInsertLastDictation = { [weak self] in
+      self?.insertLastDictation()
     }
     keys.onPreferredHeightChange = { [weak self] in self?.updateHeight() }
     strip.level = { [dictation] in dictation.session?.level ?? 0 }
@@ -111,6 +128,7 @@ final class KeyboardViewController: UIInputViewController {
     hasDictationKey = true
     keys.options = typingOptions()
     keys.fieldChanged()
+    refreshLatestDelivered()
     setNeedsUpdateProperties()
   }
 
@@ -160,6 +178,7 @@ final class KeyboardViewController: UIInputViewController {
   func makeRoom() {
     keys.handleMemoryWarning()
     continuationChecker.clearCache()
+    clearLatestDelivered()
   }
 
   /// The field as the keys read it, for watching it.
@@ -197,6 +216,9 @@ final class KeyboardViewController: UIInputViewController {
   override func updateProperties() {
     super.updateProperties()
     let phase = dictation.session?.phase ?? .idle
+    if !hasFullAccess {
+      clearLatestDelivered(notify: false)
+    }
     keys.microphoneState = microphoneState(in: phase)
     say(keys.microphoneState)
     var state =
@@ -220,7 +242,52 @@ final class KeyboardViewController: UIInputViewController {
     strip.show(state)
     keys.stripContent = state == nil ? nil : strip
     keys.undoChip = dictation.undoChip
+    keys.offersLastDictation = hasFullAccess && latestDelivered != nil
     learning.onScreen(showsPill)
+  }
+
+  private func refreshLatestDelivered() {
+    guard hasFullAccess else {
+      clearLatestDelivered()
+      return
+    }
+    latestDeliveredTask?.cancel()
+    latestDeliveredTask = Task { [weak self] in
+      let item = await Self.loadLatestDelivered()
+      guard let self, !Task.isCancelled else { return }
+      guard self.hasFullAccess else {
+        self.clearLatestDelivered()
+        return
+      }
+      if self.latestDelivered != item {
+        self.latestDelivered = item
+        self.setNeedsUpdateProperties()
+      }
+    }
+  }
+
+  private func clearLatestDelivered(notify: Bool = true) {
+    latestDeliveredTask?.cancel()
+    latestDeliveredTask = nil
+    if latestDelivered != nil {
+      latestDelivered = nil
+      if notify { setNeedsUpdateProperties() }
+    }
+  }
+
+  private func insertLastDictation() {
+    guard hasFullAccess else {
+      clearLatestDelivered()
+      return
+    }
+    guard let item = latestDelivered else { return }
+    let locale = item.record.language.isEmpty ? nil : Locale(identifier: item.record.language)
+    insert(item.displayText, dictatedIn: locale, snippets: item.record.snippets ?? .none)
+  }
+
+  @concurrent private static func loadLatestDelivered() async -> DictationHistoryItem? {
+    guard !Task.isCancelled else { return nil }
+    return try? DictationHistory(appGroup: appGroup)?.latestDelivered()
   }
 
   /// `locale` is the language the words were dictated in, nil where that is not known.
@@ -372,6 +439,7 @@ final class KeyboardViewController: UIInputViewController {
 
   @objc private func hostBecameActive() {
     applyAppearance()
+    refreshLatestDelivered()
     dictation.appBecameActive(self)
   }
 

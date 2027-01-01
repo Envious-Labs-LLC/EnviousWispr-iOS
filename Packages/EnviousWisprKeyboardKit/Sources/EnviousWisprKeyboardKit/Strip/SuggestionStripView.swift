@@ -14,8 +14,10 @@ public enum UndoChip: Equatable, Sendable {
 final class SuggestionStripView: UIView {
   var onSelect: ((KeyboardSuggestion) -> Void)?
   var onUndo: (() -> Void)?
+  var onInsertLastDictation: (() -> Void)?
 
   var undoChip = UndoChip.hidden { didSet { if undoChip != oldValue { refresh() } } }
+  var offersLastDictation = false { didSet { if offersLastDictation != oldValue { refresh() } } }
 
   var palette = KeyboardPalette(isDark: false) {
     didSet { if palette != oldValue { refresh() } }
@@ -46,6 +48,7 @@ final class SuggestionStripView: UIView {
   var geometry = Geometry() { didSet { if geometry != oldValue { setNeedsLayout() } } }
 
   private let slotButtons = (0..<3).map { _ in SuggestionButton() }
+  private let lastDictationButton = LastDictationPillButton()
   /// Between the slots, then beside the microphone key.
   private let dividers = (0..<3).map { _ in UIView() }
 
@@ -64,6 +67,9 @@ final class SuggestionStripView: UIView {
         }, for: .touchUpInside)
       addSubview(button)
     }
+    lastDictationButton.addAction(
+      UIAction { [weak self] _ in self?.onInsertLastDictation?() }, for: .touchUpInside)
+    addSubview(lastDictationButton)
   }
 
   @available(*, unavailable)
@@ -88,6 +94,9 @@ final class SuggestionStripView: UIView {
 
   private var shown: [KeyboardSuggestion] { hostContent == nil ? suggestions : [] }
   private var showsUndo: Bool { undoChip != .hidden && hostContent == nil }
+  private var showsLastDictation: Bool {
+    hostContent == nil && shown.isEmpty && !showsUndo && offersLastDictation
+  }
   private var slots: [Int] { Self.slots(for: shown, besideUndo: showsUndo) }
 
   private func refresh() {
@@ -97,6 +106,8 @@ final class SuggestionStripView: UIView {
       button.undo = index == 0 && showsUndo ? undoChip : .hidden
       button.suggestion = slots.firstIndex(of: index).map { shown[$0] }
     }
+    lastDictationButton.palette = palette
+    lastDictationButton.isShown = showsLastDictation
     for divider in dividers { divider.backgroundColor = palette.stripDivider }
     setNeedsLayout()
   }
@@ -104,6 +115,13 @@ final class SuggestionStripView: UIView {
   override func layoutSubviews() {
     super.layoutSubviews()
     hostContent?.frame = hostFrame
+    lastDictationButton.textCenter = geometry.textCenter
+    lastDictationButton.pillHeight = geometry.pillHeight
+    let maxPillWidth = max(44, bounds.width - 16)
+    let pillButtonWidth = min(
+      bounds.width, lastDictationButton.preferredWidth(maxWidth: maxPillWidth))
+    lastDictationButton.frame = CGRect(
+      x: (bounds.width - pillButtonWidth) / 2, y: 0, width: pillButtonWidth, height: bounds.height)
     guard geometry.slots.count == slotButtons.count else { return }
     for (button, slot) in zip(slotButtons, geometry.slots) {
       button.frame = slot
@@ -244,5 +262,89 @@ private final class SuggestionButton: UIControl {
       x: (bounds.width - pillWidth) / 2, y: textCenter - pillHeight / 2,
       width: pillWidth, height: pillHeight)
     pill.layer.cornerRadius = pillHeight / 2
+  }
+}
+
+/// Compact idle-strip pill to re-insert the most recent completed dictation.
+@MainActor
+private final class LastDictationPillButton: UIControl {
+  var isShown = false { didSet { if isShown != oldValue { refresh() } } }
+  var palette = KeyboardPalette(isDark: false) { didSet { if palette != oldValue { refresh() } } }
+  var textCenter: CGFloat = 0 { didSet { if textCenter != oldValue { setNeedsLayout() } } }
+  var pillHeight: CGFloat = 0 { didSet { if pillHeight != oldValue { setNeedsLayout() } } }
+
+  private static let horizontalPadding: CGFloat = 12
+  private static let iconGap: CGFloat = 6
+  private static let labelFont = UIFont.systemFont(ofSize: 15, weight: .medium)
+
+  private let pill = UIView()
+  private let icon = UIImageView(
+    image: UIImage(
+      systemName: "arrow.uturn.left",
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)))
+  private let label = UILabel()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    pill.isUserInteractionEnabled = false
+    icon.isUserInteractionEnabled = false
+    label.font = Self.labelFont
+    label.text = String(localized: "Insert last")
+    label.lineBreakMode = .byTruncatingTail
+    label.textAlignment = .center
+    accessibilityTraits = .button
+    addSubview(pill)
+    addSubview(icon)
+    addSubview(label)
+    refresh()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { refresh() } } }
+
+  func preferredWidth(maxWidth: CGFloat) -> CGFloat {
+    let iconSize = icon.intrinsicContentSize
+    let labelSize = label.intrinsicContentSize
+    let content = iconSize.width + Self.iconGap + ceil(labelSize.width)
+    return min(maxWidth, max(44, content + 2 * Self.horizontalPadding))
+  }
+
+  private func refresh() {
+    isHidden = !isShown
+    isUserInteractionEnabled = isShown
+    isAccessibilityElement = isShown
+    accessibilityLabel = isShown ? String(localized: "Insert last dictation") : nil
+    pill.backgroundColor = isHighlighted ? palette.stripPillFill : palette.chipFill
+    label.textColor = palette.stripPillText
+    icon.tintColor = isHighlighted ? palette.stripPillText : palette.accent
+    setNeedsLayout()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard isShown, bounds.width > 0, bounds.height > 0 else { return }
+    let centerY = textCenter > 0 ? textCenter : bounds.midY
+    let visualHeight =
+      pillHeight > 0 ? min(32, pillHeight, bounds.height) : min(32, bounds.height)
+    let pillWidth = min(bounds.width, preferredWidth(maxWidth: bounds.width))
+    pill.frame = CGRect(
+      x: (bounds.width - pillWidth) / 2, y: centerY - visualHeight / 2,
+      width: pillWidth, height: visualHeight)
+    pill.layer.cornerRadius = visualHeight / 2
+
+    let iconSize = icon.intrinsicContentSize
+    let labelSize = label.intrinsicContentSize
+    let innerWidth = max(20, pillWidth - 2 * Self.horizontalPadding)
+    let labelRoom = max(10, innerWidth - iconSize.width - Self.iconGap)
+    let labelWidth = min(labelRoom, ceil(labelSize.width))
+    let contentWidth = iconSize.width + Self.iconGap + labelWidth
+    let startX = (bounds.width - contentWidth) / 2
+    icon.frame = CGRect(
+      x: startX, y: centerY - iconSize.height / 2, width: iconSize.width, height: iconSize.height)
+    label.frame = CGRect(
+      x: startX + iconSize.width + Self.iconGap, y: centerY - labelSize.height / 2,
+      width: labelWidth, height: labelSize.height)
   }
 }

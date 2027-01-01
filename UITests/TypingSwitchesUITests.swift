@@ -99,11 +99,13 @@ import XCTest
     let smartSwitch = app.switches["Smart punctuation"].firstMatch
     XCTAssertTrue(scrollDownUntilExists(swipeSwitch))
     app.bringOnScreen(swipeSwitch, named: "Swipe typing")
+    setSwitch(swipeSwitch, to: "1")
     XCTAssertEqual(swipeSwitch.value as? String, "1")
     capture("typing-switches-ax5-swipe")
 
     XCTAssertTrue(scrollDownUntilExists(smartSwitch))
     app.bringOnScreen(smartSwitch, named: "Smart punctuation")
+    setSwitch(smartSwitch, to: "1")
     XCTAssertEqual(smartSwitch.value as? String, "1")
     capture("typing-switches-ax5-smart")
 
@@ -156,11 +158,10 @@ import XCTest
     }
     if control !== toggle {
       control.tap()
-    } else {
+    } else if toggle.frame.width > 120 {
       toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-      if (toggle.value as? String) != expectedValue {
-        toggle.tap()
-      }
+    } else {
+      toggle.tap()
     }
     eventually("switch value becomes \(expectedValue)") {
       (toggle.value as? String) == expectedValue

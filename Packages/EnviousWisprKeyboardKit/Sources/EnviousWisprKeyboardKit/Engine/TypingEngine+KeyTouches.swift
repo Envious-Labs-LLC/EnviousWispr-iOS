@@ -118,7 +118,7 @@ extension TypingEngine {
 
   /// A letter's touch still so young in the middle of a word that its move is a rolling thumb.
   private func isFastRoll(_ touch: ActiveTouch, at time: TimeInterval?) -> Bool {
-    guard allowsSwipes, isMidTappedWord, touch.key.character?.first?.isLetter == true,
+    guard isLetterGestureContext, isMidTappedWord, touch.key.character?.first?.isLetter == true,
       let downTime = touch.downTime, let time
     else { return false }
     let elapsed = time - downTime

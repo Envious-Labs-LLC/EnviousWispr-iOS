@@ -94,6 +94,38 @@ extension TypingEngineTests {
     XCTAssertEqual(tapField.text, "hi")
   }
 
+  func testFastRollTapProtectionStaysActiveWhenSwipeTypingIsOff() throws {
+    for swipesEnabled in [false, true] {
+      let (field, plane) = try swipeKeyboard()
+      plane.engine.options = TypingOptions(swipes: swipesEnabled)
+      tap(.character("w"), on: plane, id: 1)
+      tap(.character("h"), on: plane, id: 2)
+      XCTAssertEqual(field.text, "wh")
+
+      let a = try XCTUnwrap(plane.engine.layout.key(.character("a")))
+      let s = try XCTUnwrap(plane.engine.layout.key(.character("s")))
+      let start = CGPoint(x: a.frame.midX, y: a.frame.midY)
+      let end = CGPoint(x: start.x + plane.engine.layout.swipePitch * 1.45, y: s.frame.midY)
+      let steps = 8
+      for i in 0...steps {
+        let frac = CGFloat(i) / CGFloat(steps)
+        let pt = CGPoint(
+          x: start.x + (end.x - start.x) * frac, y: start.y + (end.y - start.y) * frac)
+        let t = 10.0 + 0.08 * Double(frac)
+        let sample = TouchSample(point: pt, timestamp: t)
+        if i == 0 {
+          plane.began(id: 3, sample: sample)
+        } else if i < steps {
+          plane.moved(id: 3, sample: sample)
+        } else {
+          plane.ended(id: 3, sample: sample)
+        }
+      }
+      tap(.character("t"), on: plane, id: 4)
+      XCTAssertEqual(field.text, "what", "fast-roll protection with swipes=\(swipesEnabled)")
+    }
+  }
+
   func testSmartPunctuationOffKeepsQuotesStraightAndDashesLiteral() {
     smartField(quotes: .yes, dashes: .yes)
     keys("'hi' \"yes\" a--b ")

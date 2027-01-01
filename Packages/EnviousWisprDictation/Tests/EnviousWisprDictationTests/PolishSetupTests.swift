@@ -513,6 +513,46 @@ private final class FakeKeys: PolishKeyKeeping {
     #expect(!called.withLock { $0 })
     #expect(setup.discoveryState == .idle)
   }
+
+  @Test func editingDraftKeyClearsErrorVerdictAndFailedRecheckClearsVerifiedModels() async throws {
+    let page = try Page()
+    let verdict = Mutex<DiscoveryResult>(
+      DiscoveryResult(verdict: .rejected, models: [])
+    )
+    let setup = page.setup { _, _ in
+      verdict.withLock { $0 }
+    }
+
+    setup.pick(.openAI)
+    #expect(await eventually { setup.hasKey == false })
+    setup.typedKey = "sk-bad"
+    await setup.checkKeyAndDiscoverModels()
+    #expect(setup.discoveryState == .rejected)
+
+    // Whitespace-only edit preserves the current discovery state.
+    setup.typedKey = " sk-bad "
+    #expect(setup.discoveryState == .rejected)
+
+    // Editing the key text clears the stale error verdict.
+    setup.typedKey = "sk-good"
+    #expect(setup.discoveryState == .idle)
+
+    // Verify valid draft key, then fail recheck: stale verified models must clear.
+    verdict.withLock {
+      $0 = DiscoveryResult(
+        verdict: .valid,
+        models: [CloudPolishModel(provider: .openAI, id: "gpt-4o")]
+      )
+    }
+    await setup.checkKeyAndDiscoverModels()
+    #expect(setup.discoveryState == .ready(count: 1))
+    #expect(setup.models.contains(where: { $0.id == "gpt-4o" }))
+
+    verdict.withLock { $0 = DiscoveryResult(verdict: .accessDenied, models: []) }
+    await setup.checkKeyAndDiscoverModels()
+    #expect(setup.discoveryState == .accessDenied)
+    #expect(!setup.models.contains(where: { $0.id == "gpt-4o" }))
+  }
 }
 
 /// A yes to sending words goes with the key it was given for.

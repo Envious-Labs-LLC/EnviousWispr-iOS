@@ -77,6 +77,7 @@ extension PolishKeys: PolishKeyKeeping {}
     case checking
     case ready(count: Int)
     case rejected
+    case accessDenied
     case unreachable(String)
   }
 
@@ -99,7 +100,6 @@ extension PolishKeys: PolishKeyKeeping {}
   private var inMemoryLastEditedProvider: CloudPolishProvider?
   private var inMemoryDismissedEpisode: String?
   private var lastEditedKeyPresence: KeyPresence?
-  private var discoveredDraftModels: [CloudPolishProvider: [CloudPolishModel]] = [:]
   private var persistedDiscoveredModels: [CloudPolishProvider: [CloudPolishModel]] = [:]
   private var verifiedDraftKey:
     (provider: CloudPolishProvider, key: String, models: [CloudPolishModel])?
@@ -129,20 +129,11 @@ extension PolishKeys: PolishKeyKeeping {}
   public private(set) var isAllowed = false
   public var typedKey = "" {
     didSet {
-      guard typedKey != oldValue else { return }
-      let trimmed = typedKey.trimmingCharacters(in: .whitespacesAndNewlines)
-      if let verifiedDraftKey,
-        verifiedDraftKey.provider != provider || verifiedDraftKey.key != trimmed
-      {
-        self.verifiedDraftKey = nil
-        discoveredDraftModels.removeAll()
-        if keyPresence == .absent {
-          discoveryState = .idle
-        }
-      }
-      if keyPresence == .absent, discoveryTask != nil {
-        cancelDiscovery()
-      }
+      guard keyPresence == .absent,
+        typedKey.trimmingCharacters(in: .whitespacesAndNewlines)
+          != oldValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      else { return }
+      cancelDiscovery()
     }
   }
   public private(set) var discoveryState: DiscoveryState = .idle
@@ -333,16 +324,12 @@ extension PolishKeys: PolishKeyKeeping {}
   /// EG-1 was tapped, so no company's row stays open for it.
   public func close() {
     cancelDiscovery()
-    discoveredDraftModels.removeAll()
-    verifiedDraftKey = nil
     open(nil)
   }
 
   public func discardDraft() {
     cancelDiscovery()
     typedKey = ""
-    discoveredDraftModels.removeAll()
-    verifiedDraftKey = nil
   }
 
   /// Removing EG-1 while it was on leaves AI polish off.
@@ -421,8 +408,9 @@ extension PolishKeys: PolishKeyKeeping {}
   }
 
   public func availableModels(for provider: CloudPolishProvider) -> [CloudPolishModel] {
+    let draftModels = verifiedDraftKey?.provider == provider ? verifiedDraftKey?.models : nil
     let discovered =
-      discoveredDraftModels[provider]
+      draftModels
       ?? persistedDiscoveredModels[provider]
       ?? settings?.discoveredModels(for: provider)
       ?? []
@@ -487,7 +475,6 @@ extension PolishKeys: PolishKeyKeeping {}
       switch result.verdict {
       case .valid:
         if isDraftKey {
-          self.discoveredDraftModels[targetProvider] = result.models
           self.verifiedDraftKey = (targetProvider, apiKey, result.models)
         } else {
           self.settings?.saveDiscoveredModels(result.models, for: targetProvider)
@@ -496,6 +483,8 @@ extension PolishKeys: PolishKeyKeeping {}
         self.discoveryState = .ready(count: result.models.count)
       case .rejected:
         self.discoveryState = .rejected
+      case .accessDenied:
+        self.discoveryState = .accessDenied
       case .unreachable(let message):
         self.discoveryState = .unreachable(message)
       }
@@ -542,7 +531,6 @@ extension PolishKeys: PolishKeyKeeping {}
     }
     guard didChange else { return }
     persistedDiscoveredModels[provider] = []
-    discoveredDraftModels[provider] = nil
     if verifiedDraftKey?.provider == provider { verifiedDraftKey = nil }
     storedDismissedEpisode = nil
     if settings?.provider == nil, storedLastEditedProvider == provider {
@@ -613,6 +601,7 @@ extension PolishKeys: PolishKeyKeeping {}
     discoveryEpoch &+= 1
     discoveryTask?.cancel()
     discoveryTask = nil
+    verifiedDraftKey = nil
     if resetState {
       discoveryState = .idle
     }
@@ -627,8 +616,6 @@ extension PolishKeys: PolishKeyKeeping {}
 
   private func show(keyPresence: KeyPresence?) {
     cancelDiscovery()
-    discoveredDraftModels.removeAll()
-    verifiedDraftKey = nil
     loadPersistedDiscoveredModels()
     typedKey = ""
     keyProblem = nil

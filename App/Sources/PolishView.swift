@@ -786,6 +786,13 @@ extension PolishSetup {
             url: url, statusCode: 401, httpVersion: "HTTP/1.1", headerFields: nil)!
           return (Data(#"{"error":{"message":"Invalid API key"}}"#.utf8), response)
         }
+        if mode.caseInsensitiveCompare("access-denied") == .orderedSame
+          || authHeader.contains("denied")
+        {
+          let response = HTTPURLResponse(
+            url: url, statusCode: 403, httpVersion: "HTTP/1.1", headerFields: nil)!
+          return (Data(#"{"error":{"message":"Permission denied"}}"#.utf8), response)
+        }
         if mode.caseInsensitiveCompare("unreachable") == .orderedSame
           || authHeader.contains("unreachable")
         {

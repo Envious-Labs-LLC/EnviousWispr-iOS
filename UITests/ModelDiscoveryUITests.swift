@@ -37,7 +37,7 @@ import XCTest
     XCTAssertTrue(verifyButton.appears(within: 10))
     dragIntoView(verifyButton)
     verifyButton.tap()
-    let validStatus = app.staticTexts["Key works. 2 models found."]
+    let validStatus = app.staticTexts["2 models found."]
     dragIntoView(validStatus)
     XCTAssertTrue(validStatus.appears(within: 10))
     capture("01-draft-key-verified")
@@ -54,7 +54,7 @@ import XCTest
     dragIntoView(app.buttons["OpenAI"], defaultBelow: false)
     app.buttons["OpenAI"].tap()
     waitForPolishStatus("Add your OpenAI key")
-    XCTAssertFalse(app.staticTexts["Key works. 2 models found."].exists)
+    XCTAssertFalse(app.staticTexts["2 models found."].exists)
     typeIntoKeyField("sk-rejected", providerName: "OpenAI")
     dragIntoView(app.buttons["Verify before saving"])
     app.buttons["Verify before saving"].tap()
@@ -62,6 +62,23 @@ import XCTest
     dragIntoView(rejectedStatus)
     XCTAssertTrue(rejectedStatus.appears(within: 10))
     capture("02-rejected-key")
+
+    // Restricted key (403) displays permission-required copy without rejecting key.
+    dragIntoView(app.buttons["Off"])
+    app.buttons["Off"].tap()
+    XCTAssertTrue(sheet.appears(within: 5))
+    sheet.buttons["Discard"].tap()
+    waitForPolishStatus("AI polish is off")
+
+    dragIntoView(app.buttons["OpenAI"], defaultBelow: false)
+    app.buttons["OpenAI"].tap()
+    waitForPolishStatus("Add your OpenAI key")
+    typeIntoKeyField("sk-denied", providerName: "OpenAI")
+    dragIntoView(app.buttons["Verify before saving"])
+    app.buttons["Verify before saving"].tap()
+    let deniedStatus = app.staticTexts["Permission required to list OpenAI models."]
+    dragIntoView(deniedStatus)
+    XCTAssertTrue(deniedStatus.appears(within: 10))
 
     dragIntoView(app.buttons["Off"])
     app.buttons["Off"].tap()
@@ -99,7 +116,7 @@ import XCTest
     XCTAssertTrue(savedStatus.appears(within: 10))
 
     // Discovery never auto-fetches when opening a saved provider.
-    XCTAssertFalse(app.staticTexts["Key works. 2 models found."].exists)
+    XCTAssertFalse(app.staticTexts["2 models found."].exists)
 
     let refreshButton = app.buttons["Check key & refresh models"]
     dragIntoView(refreshButton, defaultBelow: false)

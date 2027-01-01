@@ -8,6 +8,7 @@ public typealias CloudDiscoveryTransport =
 public enum KeyCheckVerdict: Equatable, Sendable {
   case valid
   case rejected
+  case accessDenied
   case unreachable(String)
 }
 
@@ -165,60 +166,28 @@ public final class CloudModelDiscovery: Sendable {
       lowered.hasPrefix("gpt-") || lowered.hasPrefix("o-") || lowered.hasPrefix("o1")
       || lowered.hasPrefix("o3") || lowered.hasPrefix("o4") || lowered.hasPrefix("chatgpt-")
     guard isChatFamily else { return false }
+    let responsesOnlyMarkers = ["-healthcare", "-law", "-cyber", "-rosalind"]
     return !isExcludedID(id)
+      && !responsesOnlyMarkers.contains(where: { lowered.contains($0) })
   }
 
-  // MARK: - Claude
+  // MARK: - Claude & Gemini (Paginated)
 
   private func fetchClaudeModels(apiKey: String) async -> DiscoveryResult {
-    let builtIns = Dictionary(
-      uniqueKeysWithValues: CloudPolishModel.choices(for: .claude).map { ($0.id, $0) }
-    )
-    var seenIDs: Set<String> = []
-    var models: [CloudPolishModel] = []
-    var afterID: String?
-    var seenCursors: Set<String> = []
-
-    for page in 0..<Self.maxPages {
-      guard let request = makeClaudeRequest(apiKey: apiKey, afterID: afterID) else {
-        if page == 0 {
-          return DiscoveryResult(verdict: .unreachable("Invalid URL."), models: [])
+    await fetchPaginatedModels(
+      provider: .claude,
+      makeRequest: { afterID in makeClaudeRequest(apiKey: apiKey, afterID: afterID) },
+      parsePage: { json in
+        guard let rows = json["data"] as? [[String: Any]] else { return nil }
+        let ids = rows.compactMap { row -> String? in
+          guard let id = row["id"] as? String, Self.isClaudeCandidate(id) else { return nil }
+          return id
         }
-        break
-      }
-
-      switch await performJSONRequest(request, provider: .claude) {
-      case .failure(let verdict):
-        if page == 0 {
-          return DiscoveryResult(verdict: verdict, models: [])
-        }
-        return DiscoveryResult(verdict: .valid, models: models)
-      case .success(let json):
-        guard let rows = json["data"] as? [[String: Any]] else {
-          if page == 0 {
-            return DiscoveryResult(verdict: .unreachable("Invalid response."), models: [])
-          }
-          return DiscoveryResult(verdict: .valid, models: models)
-        }
-        for row in rows {
-          guard let id = row["id"] as? String else { continue }
-          guard Self.isClaudeCandidate(id) else { continue }
-          guard seenIDs.insert(id).inserted else { continue }
-          models.append(Self.makeModel(id: id, provider: .claude, builtIns: builtIns))
-        }
-
         let hasMore = (json["has_more"] as? Bool) ?? false
-        let lastID = json["last_id"] as? String
-        guard hasMore, let nextCursor = lastID, !nextCursor.isEmpty,
-          seenCursors.insert(nextCursor).inserted
-        else {
-          return DiscoveryResult(verdict: .valid, models: models)
-        }
-        afterID = nextCursor
+        let nextCursor = hasMore ? (json["last_id"] as? String) : nil
+        return (ids, nextCursor)
       }
-    }
-
-    return DiscoveryResult(verdict: .valid, models: models)
+    )
   }
 
   private func makeClaudeRequest(apiKey: String, afterID: String?) -> URLRequest? {
@@ -245,67 +214,71 @@ public final class CloudModelDiscovery: Sendable {
     return !isExcludedID(id)
   }
 
-  // MARK: - Gemini
-
   private func fetchGeminiModels(apiKey: String) async -> DiscoveryResult {
-    let builtIns = Dictionary(
-      uniqueKeysWithValues: CloudPolishModel.choices(for: .gemini).map { ($0.id, $0) }
-    )
-    var seenIDs: Set<String> = []
-    var models: [CloudPolishModel] = []
-    var pageToken: String?
-    var seenCursors: Set<String> = []
-
-    for page in 0..<Self.maxPages {
-      guard let request = makeGeminiRequest(apiKey: apiKey, pageToken: pageToken) else {
-        if page == 0 {
-          return DiscoveryResult(verdict: .unreachable("Invalid URL."), models: [])
-        }
-        break
-      }
-
-      switch await performJSONRequest(request, provider: .gemini) {
-      case .failure(let verdict):
-        if page == 0 {
-          return DiscoveryResult(verdict: verdict, models: [])
-        }
-        return DiscoveryResult(verdict: .valid, models: models)
-      case .success(let json):
+    await fetchPaginatedModels(
+      provider: .gemini,
+      makeRequest: { pageToken in makeGeminiRequest(apiKey: apiKey, pageToken: pageToken) },
+      parsePage: { json in
         let rows: [[String: Any]]
         if let rawModels = json["models"] {
-          guard let parsed = rawModels as? [[String: Any]] else {
-            if page == 0 {
-              return DiscoveryResult(verdict: .unreachable("Invalid response."), models: [])
-            }
-            return DiscoveryResult(verdict: .valid, models: models)
-          }
+          guard let parsed = rawModels as? [[String: Any]] else { return nil }
           rows = parsed
         } else {
           rows = []
         }
 
-        for row in rows {
-          guard let rawName = row["name"] as? String else { continue }
+        let ids = rows.compactMap { row -> String? in
+          guard let rawName = row["name"] as? String else { return nil }
           guard let methods = row["supportedGenerationMethods"] as? [String],
             methods.contains("generateContent")
-          else { continue }
+          else { return nil }
           let stripped =
             rawName.hasPrefix("models/")
             ? String(rawName.dropFirst("models/".count))
             : rawName
-          guard let id = GeminiConnector.validateModel(stripped) else { continue }
-          guard !Self.isExcludedID(id) else { continue }
-          guard seenIDs.insert(id).inserted else { continue }
-          models.append(Self.makeModel(id: id, provider: .gemini, builtIns: builtIns))
+          guard let id = GeminiConnector.validateModel(stripped) else { return nil }
+          guard !Self.isExcludedID(id) else { return nil }
+          return id
         }
+        return (ids, json["nextPageToken"] as? String)
+      }
+    )
+  }
 
-        let nextToken = json["nextPageToken"] as? String
-        guard let token = nextToken, !token.isEmpty,
-          seenCursors.insert(token).inserted
+  private func fetchPaginatedModels(
+    provider: CloudPolishProvider,
+    makeRequest: (_ cursor: String?) -> URLRequest?,
+    parsePage: (_ json: [String: Any]) -> (ids: [String], nextCursor: String?)?
+  ) async -> DiscoveryResult {
+    let builtIns = Dictionary(
+      uniqueKeysWithValues: CloudPolishModel.choices(for: provider).map { ($0.id, $0) }
+    )
+    var seenIDs: Set<String> = []
+    var models: [CloudPolishModel] = []
+    var cursor: String?
+    var seenCursors: Set<String> = []
+
+    for _ in 0..<Self.maxPages {
+      guard let request = makeRequest(cursor) else {
+        return DiscoveryResult(verdict: .unreachable("Invalid URL."), models: [])
+      }
+
+      switch await performJSONRequest(request, provider: provider) {
+      case .failure(let verdict):
+        return DiscoveryResult(verdict: verdict, models: [])
+      case .success(let json):
+        guard let page = parsePage(json) else {
+          return DiscoveryResult(verdict: .unreachable("Invalid response."), models: [])
+        }
+        for id in page.ids where seenIDs.insert(id).inserted {
+          models.append(Self.makeModel(id: id, provider: provider, builtIns: builtIns))
+        }
+        guard let nextCursor = page.nextCursor, !nextCursor.isEmpty,
+          seenCursors.insert(nextCursor).inserted
         else {
           return DiscoveryResult(verdict: .valid, models: models)
         }
-        pageToken = token
+        cursor = nextCursor
       }
     }
 
@@ -394,8 +367,10 @@ public final class CloudModelDiscovery: Sendable {
     }
 
     switch reason {
-    case .apiKeyRejected, .accessDenied:
+    case .apiKeyRejected:
       return .rejected
+    case .accessDenied:
+      return .accessDenied
     case .rateLimited:
       return .unreachable("Rate limited (HTTP \(statusCode)).")
     case .outOfCredits:

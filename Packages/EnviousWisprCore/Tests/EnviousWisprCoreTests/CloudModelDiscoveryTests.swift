@@ -38,6 +38,10 @@ struct CloudModelDiscoveryTests {
           {"id": "o1"},
           {"id": "o3-mini"},
           {"id": "o4-mini"},
+          {"id": "gpt-6-luna-healthcare"},
+          {"id": "gpt-5-law"},
+          {"id": "gpt-5-cyber"},
+          {"id": "gpt-5-rosalind"},
           {"id": "gpt-5-pro"},
           {"id": "gpt-4o-realtime-preview"},
           {"id": "gpt-4o-search-preview"},
@@ -270,6 +274,47 @@ struct CloudModelDiscoveryTests {
     } else {
       Issue.record("Expected .unreachable for generic 400, got \(badRequestResult.verdict)")
     }
+  }
+
+  @Test(
+    "HTTP 403 maps to .accessDenied without rejecting key, and mid-pagination failures propagate")
+  func accessDeniedAndMidPaginationErrors() async throws {
+    for provider in CloudPolishProvider.allCases {
+      let deniedDiscovery = CloudModelDiscovery { request in
+        let url = try #require(request.url)
+        return (Data("denied".utf8), self.makeHTTPResponse(url: url, statusCode: 403))
+      }
+      let result = await deniedDiscovery.discover(provider: provider, apiKey: "sk-restricted")
+      #expect(result.verdict == .accessDenied)
+      #expect(result.models.isEmpty)
+    }
+
+    let pageCounter = Mutex(0)
+    let brokenSecondPage = CloudModelDiscovery { request in
+      let url = try #require(request.url)
+      let page = pageCounter.withLock { value -> Int in
+        let current = value
+        value += 1
+        return current
+      }
+      if page == 0 {
+        let body = """
+          {
+            "data": [{"id": "claude-haiku-5-5"}],
+            "has_more": true,
+            "last_id": "cursor-1"
+          }
+          """
+        return (Data(body.utf8), self.makeHTTPResponse(url: url, statusCode: 200))
+      }
+      return (Data("server error".utf8), self.makeHTTPResponse(url: url, statusCode: 503))
+    }
+    let brokenResult = await brokenSecondPage.discover(provider: .claude, apiKey: "sk-ant-ok")
+    if case .unreachable = brokenResult.verdict {
+    } else {
+      Issue.record("Expected .unreachable when page 2 fails, got \(brokenResult.verdict)")
+    }
+    #expect(brokenResult.models.isEmpty)
   }
 
   @Test("Transport and 5xx errors return .unreachable without rejecting key")

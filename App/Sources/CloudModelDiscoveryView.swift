@@ -62,6 +62,13 @@ struct CloudModelDiscoveryView: View {
         Text("\(provider.name) rejected this key.")
       }
       .foregroundStyle(Color(Palette.problem))
+    case .accessDenied:
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .accessibilityHidden(true)
+        Text("Permission required to list \(provider.name) models.")
+      }
+      .foregroundStyle(Color(Palette.problem))
     case .unreachable:
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         Image(systemName: "wifi.exclamationmark")
@@ -74,11 +81,11 @@ struct CloudModelDiscoveryView: View {
 
   private func readyMessage(count: Int) -> String {
     if count == 0 {
-      return String(localized: "Key works. Using built-in models.")
+      return String(localized: "No extra models found.")
     }
     if count == 1 {
-      return String(localized: "Key works. 1 model found.")
+      return String(localized: "1 model found.")
     }
-    return String(localized: "Key works. \(count) models found.")
+    return String(localized: "\(count) models found.")
   }
 }

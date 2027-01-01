@@ -83,6 +83,10 @@ jobs:
   packages:
     name: Shared code
     needs: changes
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [store, tester]
     if: ${{ !cancelled() && needs.changes.result == 'success' }}
     runs-on: ${{ needs.changes.outputs.shared == 'false' && 'ubuntu-latest' || 'xcode-27' }}
     # A guard, not the target: a check takes about 4 minutes, and more only on the run after the
@@ -129,7 +133,7 @@ jobs:
           key: ${{ steps.engine.outputs.cache-primary-key }}
       - name: Test the shared packages
         if: needs.changes.outputs.shared != 'false'
-        run: scripts/test-packages.sh
+        run: scripts/test-packages.sh --part ${{ matrix.part }}
 
   # The keyboard package needs UIKit, which the Mac has when built as an iPhone app for the Mac.
   # Two Macs: on one, its tests take more than 5 minutes.

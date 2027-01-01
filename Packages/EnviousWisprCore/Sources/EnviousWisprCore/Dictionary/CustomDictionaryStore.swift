@@ -49,6 +49,12 @@ public enum CustomDictionaryError: Error, Equatable, Sendable {
   case busy
 }
 
+public enum QuickAddOutcome: Equatable, Sendable {
+  case added(CustomWordRecord)
+  case mergedAliases(CustomWordRecord)
+  case alreadyPresent(CustomWordRecord)
+}
+
 private struct CustomDictionaryFile: Codable, Sendable {
   static let currentSchemaVersion = 1
 
@@ -216,6 +222,68 @@ public final class CustomDictionaryStore: Sendable {
 
       try saveFile(file)
       return result
+    }
+  }
+
+  public func quickAdd(
+    word: String,
+    heardAs: [String] = [],
+    caseSensitive: Bool = false
+  ) throws -> QuickAddOutcome {
+    let normalized = try Self.normalize(word: word, aliases: heardAs)
+
+    return try withFileLock { [self] in
+      var file = try loadFileForMutation()
+      let timestamp = now()
+
+      if let index = file.words.firstIndex(where: {
+        $0.word.lowercased() == normalized.canonicalLower
+      }) {
+        let existing = file.words[index]
+        var seenAliases = Set(existing.aliases.map { $0.lowercased() })
+        seenAliases.insert(existing.word.lowercased())
+
+        var mergedAliases = existing.aliases
+        for alias in normalized.aliases {
+          if seenAliases.insert(alias.lowercased()).inserted {
+            mergedAliases.append(alias)
+          }
+        }
+
+        let nextCaseSensitive = existing.caseSensitive || caseSensitive
+        guard mergedAliases != existing.aliases || nextCaseSensitive != existing.caseSensitive
+        else {
+          return .alreadyPresent(existing)
+        }
+
+        let updated = CustomWordRecord(
+          id: existing.id,
+          word: existing.word,
+          aliases: mergedAliases,
+          caseSensitive: nextCaseSensitive,
+          strictness: existing.strictness,
+          createdAt: existing.createdAt,
+          updatedAt: timestamp,
+          learned: existing.learned
+        )
+        file.words[index] = updated
+        try saveFile(file)
+        return .mergedAliases(updated)
+      }
+
+      let created = CustomWordRecord(
+        id: UUID(),
+        word: normalized.word,
+        aliases: normalized.aliases,
+        caseSensitive: caseSensitive,
+        strictness: nil,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        learned: nil
+      )
+      file.words.append(created)
+      try saveFile(file)
+      return .added(created)
     }
   }
 

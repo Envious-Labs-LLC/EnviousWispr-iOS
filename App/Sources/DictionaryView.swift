@@ -1,6 +1,9 @@
 import EnviousWisprCore
 import SwiftUI
 import UniformTypeIdentifiers
+#if targetEnvironment(simulator)
+  import notify
+#endif
 
 /// The Dictionary tab: its title, its wall, and the switch between words and snippets.
 struct DictionaryView: View {
@@ -98,11 +101,23 @@ struct WordList: View {
         }
       }
       // Or iOS brings the keyboard back up when the person returns from a word.
+      .task {
+        for await _ in Announcement.keyboardChanged.posts {
+          words.refresh()
+        }
+      }
+      #if targetEnvironment(simulator)
+        .task {
+          await observeSimulatorQuickAdd()
+        }
+      #endif
       .onAppear {
+        words.refresh()
         refreshPackCount()
       }
       .onChange(of: scenePhase) { _, phase in
         if phase == .active {
+          words.refresh()
           refreshPackCount()
         }
       }
@@ -347,6 +362,40 @@ struct WordList: View {
     enabledPackCount =
       VocabularyPackSettingsStore(appGroup: appGroup)?.read().enabled.count ?? 0
   }
+
+  #if targetEnvironment(simulator)
+    private func observeSimulatorQuickAdd() async {
+      let notifications = AsyncStream<Void> { continuation in
+        var token: Int32 = 0
+        notify_register_dispatch("ew.simulator.quickAdd", &token, .main) { _ in
+          continuation.yield()
+        }
+        let registered = token
+        continuation.onTermination = { _ in notify_cancel(registered) }
+      }
+      var nextIndex = 0
+      for await _ in notifications {
+        guard let raw = UserDefaults.standard.string(forKey: "simulatorQuickAddSpec"),
+          !raw.isEmpty
+        else { continue }
+        let steps = raw.components(separatedBy: "|||")
+        guard steps.indices.contains(nextIndex) else { continue }
+        let spec = steps[nextIndex]
+        nextIndex += 1
+        let parts = spec.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        let word = String(parts[0])
+        let aliases: [String]? =
+          parts.count > 1
+          ? parts[1].split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+          : nil
+        let intent = AddCustomWordIntent()
+        intent.word = word
+        intent.heardAs = aliases
+        intent.caseSensitive = false
+        _ = try? await intent.perform()
+      }
+    }
+  #endif
 
   @ViewBuilder private func wordRow(for record: CustomWordRecord) -> some View {
     if isSelecting {
@@ -1099,10 +1148,15 @@ private struct WordView: View {
     return problem
   }
 
-  private func refresh() {
+  func refresh() {
     do {
-      records = try store?.readRecords() ?? []
-      isUnreadable = false
+      let latest = try store?.readRecords() ?? []
+      if latest != records {
+        records = latest
+      }
+      if isUnreadable {
+        isUnreadable = false
+      }
     } catch {
       isUnreadable = true
     }

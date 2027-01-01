@@ -16,6 +16,8 @@ public enum PolishChoiceOverride: Equatable, Sendable {
   public enum Problem: Equatable, Sendable {
     case speech(DictationSession.Problem)
     case polish(PolishProblem)
+    /// Short or snippet-only dictations are skipped by AI polish.
+    case notEligibleForPolish
     /// The iPhone would not take it, most likely because it is full.
     case notSaved
     /// The words were changed elsewhere after the new version was made from them.
@@ -111,13 +113,18 @@ public enum PolishChoiceOverride: Equatable, Sendable {
     else { return nil }
     defer { writing.remove(item.id) }
     let locale = Locale(identifier: item.record.language)
-    let words = await cleanup.clean(heard, locale: locale)
+    let words = await cleanup.clean(heard, locale: locale, forceCleanup: override == .off)
     var text = words.text
     var snippets = words.snippets
     let limit = { @Sendable [pause] in try await pause(DictationSession.Limits().polish) }
     let choice: PolishChoice
     if !words.shouldPolish(locale: locale) {
-      choice = .off
+      switch override {
+      case .current, .off:
+        choice = .off
+      case .onDevice, .cloud:
+        return .problem(.notEligibleForPolish)
+      }
     } else {
       switch override {
       case .current:

@@ -341,18 +341,59 @@ private final class RecordingModelPolisher: TextPolishing {
     #expect(polisher.chosenModel?.provider == .claude)
   }
 
-  @Test func writingAgainWithCurrentOverrideUsesChosenPolish() async throws {
-    try dictated("um we all met tuesday", "We all met.")
-    let past = await past()
+  @Test func writingAgainWithOffOverrideForcesCleanupEvenWhenGlobalCleanupIsOff() async throws {
+    try dictated("um we all met tuesday", "um we all met tuesday")
+    let onDevice = FakeReadyOnDevice(isChosen: true, isReady: true)
+    let past = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup(isOn: { false }), polisher: polisher, onDevice: onDevice)
+    await past.refresh()
     let item = try #require(past.all?.first)
-    polisher.succeed("We met on Tuesday.")
-    let rewrite = await past.writeAgain(item, using: .current)
+
+    let rewrite = await past.writeAgain(item, using: .off)
     #expect(
       rewrite
         == .newVersion(
           PastDictations.NewVersion(
-            id: item.id, current: "We all met.", new: "We met on Tuesday.")))
-    #expect(polisher.texts == ["we all met tuesday"])
+            id: item.id, current: "um we all met tuesday", new: "we all met tuesday")))
+    #expect(polisher.texts.isEmpty)
+    #expect(onDevice.askedTexts.isEmpty)
+  }
+
+  @Test func writingAgainWithExplicitAIChoiceFailsOnShortAndSnippetOnlyDictations() async throws {
+    let snippet = Snippet(trigger: "my email", expansion: "alex.rivera@example.com")
+    let vocabulary = SnippetVocabulary(snippets: [snippet])
+    let geminiModel = try #require(CloudPolishModel.choices(for: .gemini).first)
+    let onDevice = FakeReadyOnDevice(isChosen: false, isReady: true)
+
+    try dictated("Call me tomorrow.", "Call me tomorrow.")
+    try dictated("Backslash my email.", "alex.rivera@example.com")
+
+    let past = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup(snippets: { vocabulary }), polisher: polisher, onDevice: onDevice)
+    await past.refresh()
+    let shortItem = try #require(past.all?.first { $0.record.rawText == "Call me tomorrow." })
+    let snippetOnlyItem = try #require(
+      past.all?.first { $0.record.rawText == "Backslash my email." })
+
+    #expect(await past.writeAgain(shortItem, using: .onDevice) == .problem(.notEligibleForPolish))
+    #expect(
+      await past.writeAgain(shortItem, using: .cloud(geminiModel))
+        == .problem(.notEligibleForPolish))
+    #expect(await past.writeAgain(shortItem, using: .current) == .same)
+    #expect(await past.writeAgain(shortItem, using: .off) == .same)
+
+    #expect(
+      await past.writeAgain(snippetOnlyItem, using: .onDevice) == .problem(.notEligibleForPolish))
+    #expect(
+      await past.writeAgain(snippetOnlyItem, using: .cloud(geminiModel))
+        == .problem(.notEligibleForPolish))
+    #expect(await past.writeAgain(snippetOnlyItem, using: .current) == .same)
+    #expect(await past.writeAgain(snippetOnlyItem, using: .off) == .same)
+
+    #expect(onDevice.askedTexts.isEmpty)
+    #expect(polisher.texts.isEmpty)
   }
 
   @Test func writingAgainWithOnDeviceOverrideUsesReadyModelEvenWhenNotChosen() async throws {

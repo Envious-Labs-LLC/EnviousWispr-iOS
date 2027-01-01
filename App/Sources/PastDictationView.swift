@@ -23,17 +23,10 @@ struct PastDictationView: View {
   @State private var isDeleting = false
   /// Gone with the page, so leaving it keeps the words as they are.
   @State private var version: PastDictations.NewVersion?
-  @State private var keyPresences: [CloudPolishProvider: KeyPresence] = [:]
-  @State private var allowedProviders: Set<CloudPolishProvider> = []
+  @State private var availableCloudProviders: [CloudPolishProvider] = []
   @State private var polishRefreshToken = 0
   @State private var note: String? {
     didSet { if let note { UIAccessibility.announce(note) } }
-  }
-
-  private var availableCloudProviders: [CloudPolishProvider] {
-    CloudPolishProvider.allCases.filter {
-      keyPresences[$0] == .present && allowedProviders.contains($0)
-    }
   }
 
   var body: some View {
@@ -86,17 +79,13 @@ struct PastDictationView: View {
   private func refreshPolishChoices() async {
     let keys = PolishKeys(appGroup: appGroup)
     let settings = PolishSettings(appGroup: appGroup)
-    var resolved: [CloudPolishProvider: KeyPresence] = [:]
-    var allowed: Set<CloudPolishProvider> = []
+    var available: [CloudPolishProvider] = []
     for provider in CloudPolishProvider.allCases {
-      let presence = await keys.presence(for: provider)
-      resolved[provider] = presence
-      if presence == .present, settings?.isAllowed(provider) == true {
-        allowed.insert(provider)
+      if await keys.presence(for: provider) == .present, settings?.isAllowed(provider) == true {
+        available.append(provider)
       }
     }
-    keyPresences = resolved
-    allowedProviders = allowed
+    availableCloudProviders = available
   }
 
   @ViewBuilder private func words(of item: DictationHistoryItem) -> some View {
@@ -162,9 +151,10 @@ struct PastDictationView: View {
   @ViewBuilder private func actions(on item: DictationHistoryItem) -> some View {
     ButtonPair {
       if item.canBeWrittenAgain {
-        again(past.polishes ? "Polish again" : "Write again") {
-          await runWriteAgain(item, using: .current)
+        Button(past.polishes ? "Polish again" : "Write again") {
+          startWriteAgain(item)
         }
+        .disabled(past.writing.contains(id))
         .buttonStyle(.second)
       }
     } main: {
@@ -182,23 +172,14 @@ struct PastDictationView: View {
 
   private func tryAnotherMenu(for item: DictationHistoryItem) -> some View {
     Menu {
-      Button("Clean up only") {
-        note = nil
-        Task { await runWriteAgain(item, using: .off) }
-      }
+      Button("Clean up only") { startWriteAgain(item, using: .off) }
       if ModelOffer.isOn, OnDevicePolish.choice.isReady {
-        Button("On this iPhone (EG-1)") {
-          note = nil
-          Task { await runWriteAgain(item, using: .onDevice) }
-        }
+        Button("On this iPhone (EG-1)") { startWriteAgain(item, using: .onDevice) }
       }
       ForEach(availableCloudProviders, id: \.self) { provider in
         Menu(provider.name) {
           ForEach(CloudPolishModel.choices(for: provider)) { model in
-            Button(model.displayName) {
-              note = nil
-              Task { await runWriteAgain(item, using: .cloud(model)) }
-            }
+            Button(model.displayName) { startWriteAgain(item, using: .cloud(model)) }
           }
         }
       }
@@ -218,17 +199,20 @@ struct PastDictationView: View {
     .accessibilityIdentifier("try another")
   }
 
-  private func runWriteAgain(
-    _ item: DictationHistoryItem, using override: PolishChoiceOverride
-  ) async {
-    switch await past.writeAgain(item, using: override) {
-    case .newVersion(let new):
-      version = new
-      UIAccessibility.announce(
-        String(localized: "The new version is ready. Nothing is replaced yet."))
-    case .same: note = String(localized: "The words stay the same.")
-    case .problem(let problem): note = explanation(problem)
-    case nil: break
+  private func startWriteAgain(
+    _ item: DictationHistoryItem, using override: PolishChoiceOverride = .current
+  ) {
+    note = nil
+    Task {
+      switch await past.writeAgain(item, using: override) {
+      case .newVersion(let new):
+        version = new
+        UIAccessibility.announce(
+          String(localized: "The new version is ready. Nothing is replaced yet."))
+      case .same: note = String(localized: "The words stay the same.")
+      case .problem(let problem): note = explanation(problem)
+      case nil: break
+      }
     }
   }
 
@@ -281,6 +265,11 @@ struct PastDictationView: View {
   private func explanation(_ problem: PastDictations.Problem) -> String {
     switch problem {
     case .polish(let problem): problem.explanation
+    case .notEligibleForPolish:
+      String(
+        localized:
+          "AI polish is skipped for short dictations and dictations that contain only snippets."
+      )
     case .notSaved: String(localized: "That could not be saved. Your iPhone may be full.")
     case .changed: String(localized: "These words changed meanwhile, so nothing was replaced.")
     case .speech(.nothingHeard): String(localized: "Nothing was heard in this recording.")

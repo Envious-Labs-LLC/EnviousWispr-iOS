@@ -41,7 +41,7 @@ import XCTest
     XCTAssertTrue(countLabel.appears(within: 10))
     XCTAssertEqual(countLabel.label, "4 new names")
     XCTAssertTrue(app.staticTexts["1 already saved."].appears(within: 5))
-    XCTAssertTrue(app.staticTexts["Names stay on this iPhone."].appears(within: 5))
+    XCTAssertTrue(app.staticTexts["Adds names to your dictionary."].appears(within: 5))
 
     for expectedWord in ["O\u{2019}Connor", "Jean-Luc", "Vaish", "Priyanka"] {
       XCTAssertTrue(app.staticTexts[expectedWord].appears(within: 5))

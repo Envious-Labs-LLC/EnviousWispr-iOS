@@ -184,7 +184,7 @@ struct ContactsPickerSheet: View {
               .font(.subheadline)
               .foregroundStyle(Color(Palette.secondaryText))
           }
-          Text("Names stay on this iPhone.")
+          Text("Adds names to your dictionary.")
             .font(.subheadline)
             .foregroundStyle(Color(Palette.secondaryText))
         }

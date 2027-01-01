@@ -527,4 +527,40 @@ private final class RecordingModelPolisher: TextPolishing {
     #expect(sent.contains("EWSNIP"))
     #expect(!sent.contains("alex.rivera@example.com"))
   }
+
+  @Test func refreshEnforcesRetentionExpiryAcrossRepeatedCallsInSameInstance() async throws {
+    let settingsStore = AudioRetentionSettingsStore(rootURL: folder)
+    try settingsStore.write(AudioRetentionSettings(retention: .sevenDays))
+    let clock = Mutex(Date(timeIntervalSince1970: 1_700_000_000))
+    let dynamicStore = DictationStore(
+      rootURL: folder.appending(path: "Dictations"),
+      staleAfter: 0,
+      retentionIntervalProvider: { settingsStore.retentionInterval },
+      now: { clock.withLock { $0 } }
+    )
+    let claim = try dynamicStore.begin(owner: DictationOwner(kind: .keyboard), language: "en_GB")
+    try dynamicStore.appendAudio(Data(count: 64_000), claim: claim)
+    try dynamicStore.finishCapture(claim: claim)
+    try dynamicStore.fail(reason: "transcriptionFailed", claim: claim)
+
+    let past = PastDictations(
+      history: DictationHistory(store: dynamicStore), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup { [] }, polisher: polisher)
+
+    // First refresh: 7-day retention keeps the recording and computes 7-day expiry.
+    await past.refresh()
+    let initial = try #require(past.all?.first)
+    #expect(initial.id == claim.recordID)
+    #expect(initial.audioExpiresAt == initial.record.updatedAt.addingTimeInterval(7 * 86_400))
+
+    // Advance 2 days: still kept under 7 days on second refresh, then purged once switched to 1 day.
+    clock.withLock { $0 = $0.addingTimeInterval(2 * 86_400) }
+    await past.refresh()
+    #expect(past.all?.map(\.id) == [claim.recordID])
+
+    try settingsStore.write(AudioRetentionSettings(retention: .oneDay))
+    await past.refresh()
+    #expect(past.all?.isEmpty == true)
+    #expect(try dynamicStore.record(id: claim.recordID) == nil)
+  }
 }

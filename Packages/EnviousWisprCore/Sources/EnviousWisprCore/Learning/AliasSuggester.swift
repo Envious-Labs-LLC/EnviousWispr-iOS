@@ -175,41 +175,85 @@ public enum AliasSuggester {
     var candidates: [String] = []
 
     // 1. CamelCase / PascalCase / separator split across the phrase.
-    let splitParts = words.flatMap { splitCompoundToken($0) }
+    let possessiveWords = words.map { splitPossessive($0) }
+    let stemWords = possessiveWords.map(\.stem)
+    let hasAnyPossessive = possessiveWords.contains { $0.hasPossessive }
+
+    let splitParts = stemWords.flatMap { splitCompoundToken($0) }
     if splitParts.count > 1 {
-      candidates.append(splitParts.map { $0.lowercased() }.joined(separator: " "))
+      let base = splitParts.map { $0.lowercased() }.joined(separator: " ")
+      if hasAnyPossessive {
+        candidates.append("\(base)'s")
+        candidates.append("\(base) s")
+      }
+      candidates.append(base)
     }
 
     // 2. Digit-to-word expansion for short mixed tokens such as "k8s" -> "k eights".
-    let digitExpandedParts = words.flatMap { expandShortAlphanumericToken($0) }
+    let digitExpandedParts = stemWords.flatMap { expandShortAlphanumericToken($0) }
     if digitExpandedParts.count > 1 {
-      candidates.append(digitExpandedParts.map { $0.lowercased() }.joined(separator: " "))
+      let base = digitExpandedParts.map { $0.lowercased() }.joined(separator: " ")
+      if hasAnyPossessive {
+        candidates.append("\(base)'s")
+      }
+      candidates.append(base)
     }
 
     // 3. Initialism letter-spacing for uppercase acronyms (such as "SQL" -> "s q l",
-    //    "gRPC" -> "g r p c").
-    let spacedInitialismWords = words.flatMap { spaceInitialismsInToken($0) }
+    //    "URLs" -> "u r l s", "gRPC" -> "g r p c").
+    let spacedInitialismWords = possessiveWords.flatMap { entry -> [String] in
+      let spaced = spaceInitialismsInToken(entry.stem)
+      if entry.hasPossessive {
+        return spaced + ["s"]
+      }
+      return spaced
+    }
     if spacedInitialismWords.count > 1 {
+      if hasAnyPossessive, spacedInitialismWords.count > 2 {
+        let prefix = spacedInitialismWords.dropLast().map { $0.lowercased() }.joined(separator: " ")
+        candidates.append("\(prefix)'s")
+      }
       candidates.append(spacedInitialismWords.map { $0.lowercased() }.joined(separator: " "))
     }
 
     // 4. Whole phrase with all initialisms spaced after splitting compounds.
     let fullySpacedParts = splitParts.flatMap { part -> [String] in
+      if let plural = pluralUppercaseInitialism(part) {
+        return plural
+      }
       if isUppercaseInitialism(part) {
         return part.map { String($0).lowercased() }
       }
       return [part.lowercased()]
     }
     if fullySpacedParts.count > 1 {
-      candidates.append(fullySpacedParts.joined(separator: " "))
+      let base = fullySpacedParts.joined(separator: " ")
+      if hasAnyPossessive {
+        candidates.append("\(base)'s")
+      }
+      candidates.append(base)
     }
 
     return candidates
   }
 
-  /// Splits CamelCase/PascalCase boundaries and punctuation separators (`-`, `_`, `.`, `/`).
+  private static func splitPossessive(_ token: String) -> (stem: String, hasPossessive: Bool) {
+    for suffix in ["'s", "'S", "\u{2019}s", "\u{2019}S"] where token.hasSuffix(suffix) {
+      let stem = String(token.dropLast(suffix.count))
+      if stem.count >= 2 {
+        return (stem, true)
+      }
+    }
+    return (token, false)
+  }
+
+  /// Splits CamelCase/PascalCase boundaries and separators (`-`, `_`, `.`, `/`, nonbreaking hyphen).
   private static func splitCompoundToken(_ token: String) -> [String] {
-    let rawSegments = token.split { "-_./".contains($0) }.map(String.init).filter { !$0.isEmpty }
+    let rawSegments =
+      token
+      .split { "-_./\u{2011}".contains($0) }
+      .map(String.init)
+      .filter { !$0.isEmpty }
     var parts: [String] = []
 
     for segment in rawSegments {
@@ -224,8 +268,11 @@ public enum AliasSuggester {
           let next: Character? = index + 1 < scalars.count ? scalars[index + 1] : nil
           let isLowerOrDigitToUpper =
             (prev.isLowercase || prev.isNumber) && ch.isUppercase
+          let isPluralAcronymTail =
+            (index + 2 == scalars.count) && (next == "s")
           let isAcronymToWord =
             prev.isUppercase && ch.isUppercase && (next?.isLowercase == true)
+            && !isPluralAcronymTail
           if isLowerOrDigitToUpper || isAcronymToWord {
             parts.append(current)
             current = ""
@@ -287,13 +334,29 @@ public enum AliasSuggester {
     if isUppercaseInitialism(token) {
       return token.map { String($0) }
     }
+    if let plural = pluralUppercaseInitialism(token) {
+      return plural
+    }
     let parts = splitCompoundToken(token)
     if parts.count == 1 {
       return parts
     }
     return parts.flatMap { part -> [String] in
-      isUppercaseInitialism(part) ? part.map { String($0) } : [part]
+      if isUppercaseInitialism(part) {
+        return part.map { String($0) }
+      }
+      if let plural = pluralUppercaseInitialism(part) {
+        return plural
+      }
+      return [part]
     }
+  }
+
+  private static func pluralUppercaseInitialism(_ token: String) -> [String]? {
+    guard token.hasSuffix("s") else { return nil }
+    let stem = String(token.dropLast())
+    guard isUppercaseInitialism(stem) else { return nil }
+    return stem.map { String($0).lowercased() } + ["s"]
   }
 
   private static func isUppercaseInitialism(_ token: String) -> Bool {
@@ -302,6 +365,10 @@ public enum AliasSuggester {
   }
 
   // MARK: - Shared Sanitizer
+
+  private static let forbiddenCandidateScalars: Set<Unicode.Scalar> = [
+    ",", "\r", "\n", "\u{0085}", "\u{2028}", "\u{2029}",
+  ]
 
   /// Filters candidates through the strict noise and ordinary-English guard, deduplicates
   /// case-insensitively, and caps at `limit`.
@@ -326,7 +393,9 @@ public enum AliasSuggester {
     var seen: Set<String> = []
 
     for raw in candidates {
-      guard !raw.contains(","), !raw.contains("\r"), !raw.contains("\n") else { continue }
+      guard !raw.unicodeScalars.contains(where: forbiddenCandidateScalars.contains) else {
+        continue
+      }
       let cleaned = collapseWhitespace(raw)
       guard cleaned.count >= 3 else { continue }
       guard cleaned.contains(where: { $0.isLetter || $0.isNumber }) else { continue }

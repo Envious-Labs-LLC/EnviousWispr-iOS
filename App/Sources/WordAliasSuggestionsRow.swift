@@ -4,12 +4,12 @@ import SwiftUI
 
 /// Standalone suggestion chips and opt-in AI alias trigger for `WordView`.
 /// Shows instant offline CamelCase and initialism splits as the word is typed, and runs a
-/// single-word BYOK cloud lookup only when the user explicitly taps "Suggest aliases".
+/// single-word BYOK cloud lookup only when the user explicitly taps "AI suggestions".
 struct WordAliasSuggestionsRow: View {
   let word: String
   @Binding var heardAs: String
   let usesNewlineAliases: Bool
-  var existingDictionaryWords: Set<String> = []
+  var existingDictionaryTerms: Set<String> = []
 
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.scenePhase) private var scenePhase
@@ -17,6 +17,7 @@ struct WordAliasSuggestionsRow: View {
   @State private var aiSuggestions: [String] = []
   @State private var aiTargetWord = ""
   @State private var isLoadingAI = false
+  @State private var didFindNoNewAI = false
   @State private var refreshToken = 0
   @State private var aiTask: Task<Void, Never>?
 
@@ -26,7 +27,7 @@ struct WordAliasSuggestionsRow: View {
   }
 
   private var trimmedWord: String {
-    word.trimmingCharacters(in: .whitespacesAndNewlines)
+    Self.collapseWhitespace(word)
   }
 
   private var existingAliases: [String] {
@@ -39,44 +40,56 @@ struct WordAliasSuggestionsRow: View {
   }
 
   private var excludingSet: Set<String> {
-    var set = existingDictionaryWords
+    var set = existingDictionaryTerms
     set.formUnion(existingAliases)
     return set
   }
 
-  private var displayedSuggestions: [String] {
+  private func computeDisplayedSuggestions() -> [String] {
     guard !trimmedWord.isEmpty else { return [] }
-    let offline = AliasSuggester.suggestOffline(for: trimmedWord, excluding: excludingSet)
+    let exclusions = excludingSet
+    let offline = AliasSuggester.suggestOffline(for: trimmedWord, excluding: exclusions)
     let activeAI: [String] =
       aiTargetWord.caseInsensitiveCompare(trimmedWord) == .orderedSame ? aiSuggestions : []
 
     var combined: [String] = []
     var seen: Set<String> = []
-    let excludedLower = Set(excludingSet.map { $0.lowercased() })
+    let canonicalLower = trimmedWord.lowercased()
+    let excludedLower = Set(
+      exclusions
+        .map { Self.collapseWhitespace($0).lowercased() }
+        .filter { !$0.isEmpty }
+    )
 
     for candidate in offline + activeAI {
-      let lower = candidate.lowercased()
-      guard candidate.caseInsensitiveCompare(trimmedWord) != .orderedSame,
+      let normalized = Self.collapseWhitespace(candidate)
+      let lower = normalized.lowercased()
+      guard !normalized.isEmpty,
+        lower != canonicalLower,
         !excludedLower.contains(lower),
         seen.insert(lower).inserted
       else { continue }
-      combined.append(candidate)
+      combined.append(normalized)
       if combined.count >= AliasSuggester.maximumSuggestions { break }
     }
     return combined
   }
 
   var body: some View {
+    let suggestions = computeDisplayedSuggestions()
+    let showAI = aiOption != nil && !trimmedWord.isEmpty
+
     Group {
-      if !displayedSuggestions.isEmpty || (aiOption != nil && !trimmedWord.isEmpty) {
+      if !suggestions.isEmpty || showAI {
+        Divider()
         VStack(alignment: .leading, spacing: 10) {
-          if !displayedSuggestions.isEmpty {
+          if !suggestions.isEmpty {
             Text("Suggestions")
               .font(.footnote.weight(.medium))
               .quiet()
 
             WrappingChipsLayout(spacing: 8) {
-              ForEach(displayedSuggestions, id: \.self) { suggestion in
+              ForEach(suggestions, id: \.self) { suggestion in
                 Button {
                   appendSuggestion(suggestion)
                 } label: {
@@ -119,7 +132,7 @@ struct WordAliasSuggestionsRow: View {
                   } else {
                     Image(systemName: "sparkles")
                   }
-                  Text("Suggest aliases")
+                  Text("AI suggestions")
                     .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(Color(Palette.accent))
@@ -130,20 +143,19 @@ struct WordAliasSuggestionsRow: View {
               .disabled(isLoadingAI)
               .accessibilityIdentifier("suggest aliases")
 
+              if didFindNoNewAI, !isLoadingAI {
+                Text("No new suggestions")
+                  .font(.footnote)
+                  .quiet()
+              }
+
               Text("Tapping AI suggestions sends this word to \(aiOption.provider.name).")
                 .font(.footnote)
                 .quiet()
             }
           }
         }
-        .padding(.vertical, 2)
-      } else {
-        // Zero-height placeholder so `.task` stays active inside a Form without showing an empty row.
-        Color.clear.frame(height: 0)
-          .listRowInsets(EdgeInsets())
-          .listRowSeparator(.hidden)
-          .listRowBackground(Color.clear)
-          .accessibilityHidden(true)
+        .padding(.top, 2)
       }
     }
     .task(id: refreshToken) {
@@ -166,6 +178,7 @@ struct WordAliasSuggestionsRow: View {
       aiTask?.cancel()
       aiTask = nil
       isLoadingAI = false
+      didFindNoNewAI = false
       if aiTargetWord.caseInsensitiveCompare(trimmedWord) != .orderedSame {
         aiSuggestions = []
         aiTargetWord = ""
@@ -178,12 +191,22 @@ struct WordAliasSuggestionsRow: View {
     }
   }
 
+  private static func collapseWhitespace(_ text: String) -> String {
+    text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+
   private func appendSuggestion(_ suggestion: String) {
+    let normalizedSuggestion = Self.collapseWhitespace(suggestion)
     var current = existingAliases
-    guard !current.contains(where: { $0.caseInsensitiveCompare(suggestion) == .orderedSame }) else {
+    guard
+      !current.contains(where: {
+        Self.collapseWhitespace($0).caseInsensitiveCompare(normalizedSuggestion) == .orderedSame
+      })
+    else {
       return
     }
-    current.append(suggestion)
+    didFindNoNewAI = false
+    current.append(normalizedSuggestion)
     let separator = usesNewlineAliases ? "\n" : ", "
     heardAs = current.joined(separator: separator)
   }
@@ -219,9 +242,19 @@ struct WordAliasSuggestionsRow: View {
     let requestedWord = trimmedWord
     guard !requestedWord.isEmpty, !isLoadingAI else { return }
     let exclusions = excludingSet
+    let offlineLower = Set(
+      AliasSuggester.suggestOffline(for: requestedWord, excluding: exclusions)
+        .map { Self.collapseWhitespace($0).lowercased() }
+    )
+    let excludedLower = Set(
+      exclusions
+        .map { Self.collapseWhitespace($0).lowercased() }
+        .filter { !$0.isEmpty }
+    )
 
     aiTask?.cancel()
     isLoadingAI = true
+    didFindNoNewAI = false
     aiTask = Task {
       let suggestions = await AliasSuggester.suggestWithAI(
         for: requestedWord,
@@ -235,6 +268,14 @@ struct WordAliasSuggestionsRow: View {
       else { return }
       aiTargetWord = requestedWord
       aiSuggestions = suggestions
+      let hasNewSuggestion = suggestions.contains { candidate in
+        let lower = Self.collapseWhitespace(candidate).lowercased()
+        return !lower.isEmpty
+          && lower != requestedWord.lowercased()
+          && !excludedLower.contains(lower)
+          && !offlineLower.contains(lower)
+      }
+      didFindNoNewAI = !hasNewSuggestion
       isLoadingAI = false
     }
   }

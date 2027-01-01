@@ -52,29 +52,29 @@ import XCTest
     capture("\(shotPrefix)02-dictionary-saved")
   }
 
-  func testNewlineAliasFormattingAndAccessibility5() throws {
+  func testNewlineAliasFormattingCrossWordExclusionAndAccessibility5() throws {
     app.launchArguments += [
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+      "-simulatorCustomWords", "EnviousWispr=envy, envy us;OtherBrand=dev ops",
     ]
     reopen(app)
     app.openDictionary()
 
-    app.type("EnviousWispr\n\n", into: app.dictionaryField)
-    let wordRow = app.buttons["EnviousWispr"]
+    // 1. Cross-word alias collision: "dev ops" belongs to OtherBrand, so DevOps must not suggest it.
+    app.type("DevOps\n\n", into: app.dictionaryField)
+    let devOpsRow = app.buttons["DevOps"]
+    scrollToElement(devOpsRow)
+    XCTAssertTrue(devOpsRow.appears(within: 10))
+    devOpsRow.tap()
+    XCTAssertTrue(app.navigationBars["DevOps"].appears(within: 10))
+    XCTAssertFalse(app.buttons["alias suggestion dev ops"].exists)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+
+    // 2. Seeded comma-containing alias triggers newline-separated append at AX5.
+    let wordRow = app.buttons["EnviousWispr, Instead of envy, envy us"]
     scrollToElement(wordRow)
     XCTAssertTrue(wordRow.appears(within: 10))
     wordRow.tap()
-
-    XCTAssertTrue(app.navigationBars["EnviousWispr"].appears(within: 10))
-    let heardAsField = app.descendants(matching: .any)["heard as"].firstMatch
-    XCTAssertTrue(heardAsField.appears(within: 5))
-    app.type("envy", into: heardAsField)
-    app.buttons["Save"].tap()
-
-    let firstSavedRow = app.buttons["EnviousWispr, Instead of envy"]
-    scrollToElement(firstSavedRow)
-    XCTAssertTrue(firstSavedRow.appears(within: 10))
-    firstSavedRow.tap()
 
     XCTAssertTrue(app.navigationBars["EnviousWispr"].appears(within: 10))
     let chip = app.buttons["alias suggestion envious wispr"]
@@ -92,7 +92,7 @@ import XCTest
     let updatedField = app.descendants(matching: .any)["heard as"].firstMatch
     XCTAssertTrue(updatedField.appears(within: 5))
     let fieldValue = updatedField.value as? String ?? ""
-    XCTAssertEqual(fieldValue, "envy, envious wispr")
+    XCTAssertEqual(fieldValue, "envy, envy us\nenvious wispr")
 
     app.buttons["Save"].tap()
     let predicate = NSPredicate(

@@ -77,6 +77,31 @@ struct AliasSuggesterTests {
     #expect(k8s.contains("k eights"))
   }
 
+  @Test("Plural acronyms, curly apostrophes, and nonbreaking hyphens split cleanly")
+  func pluralAcronymsPossessivesAndNonbreakingHyphens() {
+    let urls = AliasSuggester.suggestOffline(for: "URLs")
+    #expect(urls.contains("u r l s"))
+    #expect(!urls.contains("ur ls"))
+
+    let apis = AliasSuggester.suggestOffline(for: "APIs")
+    #expect(apis.contains("a p i s"))
+    #expect(!apis.contains("ap is"))
+
+    let ids = AliasSuggester.suggestOffline(for: "IDs")
+    #expect(ids.contains("i d s"))
+
+    let sqlPossessive = AliasSuggester.suggestOffline(for: "SQL\u{2019}s")
+    #expect(sqlPossessive.contains("s q l's"))
+    #expect(!sqlPossessive.contains("sequel"))
+    #expect(!sqlPossessive.contains("sequels"))
+
+    let postHogPossessive = AliasSuggester.suggestOffline(for: "PostHog\u{2019}s")
+    #expect(postHogPossessive.contains("post hog's"))
+
+    let nonbreaking = AliasSuggester.suggestOffline(for: "Post\u{2011}Hog")
+    #expect(nonbreaking.contains("post hog"))
+  }
+
   @Test("Sanitizer rejects ordinary English words, short tokens, canonical matches, and exclusions")
   func sanitizerFilteringAndCap() {
     let sanitized = AliasSuggester.sanitize(
@@ -90,12 +115,17 @@ struct AliasSuggesterTests {
         "  post   hog ",
         "post, hog",
         "post\nhog",
+        "post\u{2028}hog",
+        "post\u{2029}hog",
+        "post\r\nhog",
         "one variant",
         "two variant",
         "three variant",
         "four variant",
         "five variant",
         "six variant",
+        "seven variant",
+        "eight variant",
       ],
       canonical: "PostHog",
       excluding: ["post hog", "two variant"]
@@ -111,6 +141,11 @@ struct AliasSuggesterTests {
     #expect(!sanitized.contains("two variant"))
     #expect(!sanitized.contains("post, hog"))
     #expect(!sanitized.contains("post\nhog"))
+    #expect(!sanitized.contains("post\u{2028}hog"))
+    #expect(!sanitized.contains("post\u{2029}hog"))
+    #expect(!sanitized.contains("post\r\nhog"))
+    #expect(!sanitized.contains("seven variant"))
+    #expect(!sanitized.contains("eight variant"))
     #expect(sanitized.count == AliasSuggester.maximumSuggestions)
     #expect(
       sanitized == [

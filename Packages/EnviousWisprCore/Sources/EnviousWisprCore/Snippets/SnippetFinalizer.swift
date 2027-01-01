@@ -41,7 +41,8 @@ public enum SnippetFinalizer {
   public static func resolve(
     deterministicText: String,
     polishedText: String?,
-    records: [SnippetExpansionRecord]
+    records: [SnippetExpansionRecord],
+    restoringEmoji: ((_ strippedMaskedPolish: String) -> String)? = nil
   ) -> SnippetFinalizationResult {
     guard !records.isEmpty else {
       return SnippetFinalizationResult(
@@ -79,7 +80,9 @@ public enum SnippetFinalizer {
       )
     }
 
-    let substituted = substituting(records, into: polished)
+    let stripped = strippingSuppressedEndings(records, in: polished)
+    let restored = restoringEmoji?(stripped) ?? stripped
+    let substituted = substituting(records, into: restored)
     return SnippetFinalizationResult(
       text: deterministic.text,
       polishedText: substituted.text,
@@ -114,6 +117,20 @@ public enum SnippetFinalizer {
     return true
   }
 
+  private static func strippingSuppressedEndings(
+    _ records: [SnippetExpansionRecord],
+    in text: String
+  ) -> String {
+    var out = text
+    for record in records
+    where record.suppressFollowingSentenceEnding && !record.sentinel.isEmpty
+      && out.contains(record.sentinel)
+    {
+      out = removingSentenceEndingsAfter(record.sentinel, in: out)
+    }
+    return out
+  }
+
   private static func substituting(
     _ records: [SnippetExpansionRecord],
     into text: String
@@ -124,9 +141,7 @@ public enum SnippetFinalizer {
 
     // Strip any suppressed sentence stop right after each sentinel before checking whether the
     // final text starts or ends directly on a snippet edge.
-    for record in present where record.suppressFollowingSentenceEnding {
-      out = removingSentenceEndingsAfter(record.sentinel, in: out)
-    }
+    out = strippingSuppressedEndings(present, in: out)
     let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
     let atStart = present.contains { trimmed.hasPrefix($0.sentinel) }
     let atEnd = present.contains { trimmed.hasSuffix($0.sentinel) }

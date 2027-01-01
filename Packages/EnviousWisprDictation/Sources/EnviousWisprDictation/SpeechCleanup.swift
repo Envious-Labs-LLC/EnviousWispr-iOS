@@ -28,19 +28,49 @@ struct Transcript: Sendable, Equatable {
     fallbackReason: CloudPolishFallbackReason?
   ) {
     guard !snippetRecords.isEmpty else {
-      return (result.text, snippets, result.didPolish, result.fallbackReason)
+      let text =
+        result.didPolish
+        ? Self.restoreEmoji(
+          prePolish: textForPolish,
+          originalPolished: result.text,
+          strippedPolished: result.text
+        )
+        : result.text
+      return (text, snippets, result.didPolish, result.fallbackReason)
     }
     let finalized = SnippetFinalizer.resolve(
       deterministicText: maskedText,
       polishedText: result.didPolish ? result.text : nil,
       records: snippetRecords
-    )
+    ) { strippedMaskedPolish in
+      Self.restoreEmoji(
+        prePolish: maskedText,
+        originalPolished: result.text,
+        strippedPolished: strippedMaskedPolish
+      )
+    }
     if result.didPolish, finalized.rejectedPolish {
       return (finalized.finalText, finalized.snippets, false, .outputRejected)
     }
     return (
       finalized.finalText, finalized.snippets, result.didPolish, result.fallbackReason
     )
+  }
+
+  private static func restoreEmoji(
+    prePolish: String,
+    originalPolished: String,
+    strippedPolished: String
+  ) -> String {
+    let sourceForEmoji: String
+    if let deleted = SpokenTakeBack.deletedRange(explaining: originalPolished, of: prePolish) {
+      var trimmed = prePolish
+      trimmed.replaceSubrange(deleted, with: " ")
+      sourceForEmoji = trimmed
+    } else {
+      sourceForEmoji = prePolish
+    }
+    return EmojiRestorer().restore(prePolish: sourceForEmoji, polished: strippedPolished)
   }
 }
 

@@ -511,3 +511,289 @@ struct PolishSettingsTests {
     #expect(names.suffix(3) == ["Claude Haiku 5.5", "Claude Sonnet 5.6", "Claude Sonnet 5.5"])
   }
 }
+
+private final class StubOnDevicePolisher: OnDevicePolishing {
+  @MainActor var isChosen: Bool { true }
+  private let transform: @Sendable (String) -> CloudPolishResult
+
+  init(transform: @escaping @Sendable (String) -> CloudPolishResult) {
+    self.transform = transform
+  }
+
+  func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
+    transform(text)
+  }
+}
+
+private final class StubCloudPolisher: TextPolishing {
+  let chosenModel: CloudPolishModel? = CloudPolishModel.choices(for: .claude).first
+  private let prompts = Mutex<[String]>([])
+  private let transform: @Sendable (String) -> CloudPolishResult
+
+  var sentPrompts: [String] { prompts.withLock { $0 } }
+
+  init(transform: @escaping @Sendable (String) -> CloudPolishResult) {
+    self.transform = transform
+  }
+
+  func polish(
+    _ text: String, with model: CloudPolishModel, locale: Locale
+  ) async -> CloudPolishResult {
+    prompts.withLock { $0.append(text) }
+    return transform(text)
+  }
+}
+
+@MainActor
+struct PolishEmojiPreservationTests {
+  @Test func transcriptResolvingPolishRestoresDroppedEmojiBeforeSnippetFinalization() async throws {
+    let vocab = SnippetVocabulary(
+      snippets: [Snippet(trigger: "my email", expansion: "alex@example.com")],
+      keyword: "backslash"
+    )
+    let cleanup = SpeechCleanup(
+      ownWords: { [] },
+      isOn: { true },
+      snippets: { vocab },
+      now: { .current() }
+    )
+    let transcript = await cleanup.clean(
+      "Hey 👋 please send it to backslash my email today 🚀",
+      locale: Locale(identifier: "en_US")
+    )
+    let sentinel = try #require(transcript.snippetRecords.first).sentinel
+    #expect(transcript.textForPolish.contains(sentinel))
+    #expect(!transcript.textForPolish.contains("alex@example.com"))
+
+    // Model strips both emoji while keeping the sentinel intact.
+    let strippedPolish = transcript.textForPolish
+      .replacingOccurrences(of: "👋 ", with: "")
+      .replacingOccurrences(of: " 🚀", with: ".")
+    let resolved = transcript.resolvingPolish(
+      CloudPolishResult(text: strippedPolish, didPolish: true)
+    )
+    #expect(resolved.didPolish)
+    #expect(resolved.text.contains("👋"))
+    #expect(resolved.text.contains("🚀"))
+    #expect(resolved.text.contains("alex@example.com"))
+    #expect(!resolved.text.contains("EWSNIP"))
+  }
+
+  @Test func transcriptResolvingPolishLeavesBlankOutputUnchangedWhenPlainAndRejectsSnippetDrop()
+    async
+  {
+    let plain = await SpeechCleanup().clean(
+      "Great job today 🎉",
+      locale: Locale(identifier: "en_US")
+    )
+    let blankResult = plain.resolvingPolish(CloudPolishResult(text: "   \n", didPolish: true))
+    #expect(blankResult.text == "   \n")
+    #expect(blankResult.didPolish)
+
+    let notPolished = plain.resolvingPolish(
+      CloudPolishResult(text: "Great job today.", didPolish: false, fallbackReason: .timedOut)
+    )
+    #expect(notPolished.text == "Great job today.")
+    #expect(!notPolished.didPolish)
+    #expect(notPolished.fallbackReason == .timedOut)
+
+    // Snippet sentinel dropped without a valid take-back cue -> outputRejected, keeping snippet + emoji.
+    let vocab = SnippetVocabulary(
+      snippets: [Snippet(trigger: "my email", expansion: "alex@example.com")],
+      keyword: "backslash"
+    )
+    let withSnippet = await SpeechCleanup(
+      ownWords: { [] },
+      isOn: { true },
+      snippets: { vocab },
+      now: { .current() }
+    ).clean("Hey 👋 email backslash my email", locale: Locale(identifier: "en_US"))
+    let rejected = withSnippet.resolvingPolish(
+      CloudPolishResult(text: "   \n", didPolish: true)
+    )
+    #expect(!rejected.didPolish)
+    #expect(rejected.fallbackReason == .outputRejected)
+    #expect(rejected.text == "Hey 👋 email alex@example.com")
+    #expect(!rejected.text.contains("EWSNIP"))
+  }
+
+  @Test func transcriptResolvingPolishExcludesTakenBackEmojiWhileKeepingSurvivingEmoji() async {
+    let cleanup = SpeechCleanup()
+
+    let pureTakeBack = await cleanup.clean(
+      "That’s a terrible idea 👎. Scratch that, we should do it.",
+      locale: Locale(identifier: "en_US")
+    )
+    let pureResolved = pureTakeBack.resolvingPolish(
+      CloudPolishResult(text: "We should do it.", didPolish: true)
+    )
+    #expect(pureResolved.text == "We should do it.")
+
+    let mixedTakeBack = await cleanup.clean(
+      "Great job 🎉! That’s a terrible idea 👎. Scratch that, we should do it 🚀.",
+      locale: Locale(identifier: "en_US")
+    )
+    let mixedResolved = mixedTakeBack.resolvingPolish(
+      CloudPolishResult(text: "Great job! We should do it.", didPolish: true)
+    )
+    #expect(mixedResolved.text == "Great job 🎉! We should do it 🚀.")
+
+    let partialKeptEmojiBeforeComma = await cleanup.clean(
+      "Thanks team 🙏, please send the old draft, scratch that, please send the new draft.",
+      locale: Locale(identifier: "en_US")
+    )
+    let partialKeptResolved = partialKeptEmojiBeforeComma.resolvingPolish(
+      CloudPolishResult(text: "Thanks team, please send the new draft.", didPolish: true)
+    )
+    #expect(partialKeptResolved.text == "Thanks team 🙏, please send the new draft.")
+
+    let partialCutEmojiAfterComma = await cleanup.clean(
+      "Thanks team, 👎 please send the old draft, scratch that, please send the new draft.",
+      locale: Locale(identifier: "en_US")
+    )
+    let partialCutResolved = partialCutEmojiAfterComma.resolvingPolish(
+      CloudPolishResult(text: "Thanks team, please send the new draft.", didPolish: true)
+    )
+    #expect(partialCutResolved.text == "Thanks team, please send the new draft.")
+  }
+
+  @Test func transcriptResolvingPolishStripsSuppressedSnippetEndingBeforeEmojiRestore() async throws
+  {
+    let vocab = SnippetVocabulary(
+      snippets: [Snippet(trigger: "thanks", expansion: "Thanks again!")],
+      keyword: "backslash"
+    )
+    let cleanup = SpeechCleanup(
+      ownWords: { [] },
+      isOn: { true },
+      snippets: { vocab },
+      now: { .current() }
+    )
+    let transcript = await cleanup.clean(
+      "backslash thanks 🙏",
+      locale: Locale(identifier: "en_US")
+    )
+    let sentinel = try #require(transcript.snippetRecords.first).sentinel
+    // Model drops 🙏 and appends a sentence stop right after the sentinel.
+    let resolved = transcript.resolvingPolish(
+      CloudPolishResult(text: "\(sentinel).", didPolish: true)
+    )
+    #expect(resolved.didPolish)
+    #expect(resolved.text == "Thanks again! 🙏")
+  }
+
+  @Test func dictationSessionRestoresEmojiDroppedByCloudAndOnDevicePolishWithSnippets() async throws
+  {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = DictationStore(rootURL: folder, staleAfter: 0)
+    let vocab = SnippetVocabulary(
+      snippets: [Snippet(trigger: "my email", expansion: "alex@example.com")],
+      keyword: "backslash"
+    )
+    let cleanup = SpeechCleanup(
+      ownWords: { [] },
+      isOn: { true },
+      snippets: { vocab },
+      now: { .current() }
+    )
+
+    // 1. Cloud polisher path drops emoji while keeping EWSNIP sentinel.
+    let cloudMic = FakeMicrophone()
+    let cloudPolisher = StubCloudPolisher { masked in
+      CloudPolishResult(
+        text: masked.replacingOccurrences(of: "👋 ", with: "").replacingOccurrences(
+          of: " 🚀", with: "."),
+        didPolish: true
+      )
+    }
+    let cloudSession = DictationSession(
+      microphone: cloudMic,
+      speech: FakeSpeech(.success("Hello 👋 please email backslash my email today 🚀")),
+      cleanup: cleanup,
+      polisher: cloudPolisher,
+      journal: DictationJournal(store: store, owner: .keyboard)
+    )
+    var cloudDelivered: [String] = []
+    cloudSession.deliver = { text, _ in
+      cloudDelivered.append(text)
+      return true
+    }
+    cloudSession.start(locale: Locale(identifier: "en_US"))
+    cloudMic.speak()
+    cloudSession.finish()
+    cloudMic.send(.stopped)
+    #expect(await eventually { cloudSession.phase == .idle })
+    let sentToCloud = try #require(cloudPolisher.sentPrompts.first)
+    #expect(sentToCloud.contains("EWSNIP"))
+    let cloudOut = try #require(cloudDelivered.first)
+    #expect(cloudOut.contains("👋"))
+    #expect(cloudOut.contains("🚀"))
+    #expect(cloudOut.contains("alex@example.com"))
+    #expect(!cloudOut.contains("EWSNIP"))
+
+    // 2. On-device EG-1 polisher path drops emoji while keeping EWSNIP sentinel.
+    let eg1Mic = FakeMicrophone()
+    let eg1Polisher = StubOnDevicePolisher { masked in
+      CloudPolishResult(
+        text: masked.replacingOccurrences(of: "👋 ", with: "").replacingOccurrences(
+          of: " 🚀", with: "."),
+        didPolish: true
+      )
+    }
+    let eg1Session = DictationSession(
+      microphone: eg1Mic,
+      speech: FakeSpeech(.success("Hello 👋 please email backslash my email today 🚀")),
+      cleanup: cleanup,
+      polisher: nil,
+      onDevice: eg1Polisher,
+      journal: DictationJournal(store: store, owner: .app)
+    )
+    var eg1Delivered: [String] = []
+    eg1Session.deliver = { text, _ in
+      eg1Delivered.append(text)
+      return true
+    }
+    eg1Session.start(locale: Locale(identifier: "en_US"))
+    eg1Mic.speak()
+    eg1Session.finish()
+    eg1Mic.send(.stopped)
+    #expect(await eventually { eg1Session.phase == .idle })
+    let eg1Out = try #require(eg1Delivered.first)
+    #expect(eg1Out.contains("👋"))
+    #expect(eg1Out.contains("🚀"))
+    #expect(eg1Out.contains("alex@example.com"))
+    #expect(!eg1Out.contains("EWSNIP"))
+  }
+
+  @Test func pastDictationsWriteAgainRestoresDroppedEmoji() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = DictationStore(rootURL: folder, staleAfter: 0)
+    let claim = try store.begin(owner: DictationOwner(kind: .app), language: "en_US")
+    try store.finishCapture(claim: claim)
+    try store.finishDelivery(
+      claim: claim,
+      raw: "We shipped the update 🚀 today",
+      final: "We shipped the update today."
+    )
+
+    let eg1 = StubOnDevicePolisher { _ in
+      CloudPolishResult(text: "We shipped the update today!", didPolish: true)
+    }
+    let past = PastDictations(
+      history: DictationHistory(store: store),
+      speech: FakeSpeech([]),
+      cleanup: SpeechCleanup(),
+      polisher: FakePolisher(nil),
+      onDevice: eg1
+    )
+    await past.refresh()
+    let item = try #require(past.all?.first { $0.id == claim.recordID })
+    guard case .newVersion(let version) = await past.writeAgain(item) else {
+      Issue.record("Expected newVersion from PastDictations.writeAgain")
+      return
+    }
+    #expect(version.new == "We shipped the update 🚀 today!")
+  }
+}

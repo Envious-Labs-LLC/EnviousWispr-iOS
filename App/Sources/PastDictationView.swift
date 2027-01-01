@@ -17,13 +17,23 @@ struct PastDictationView: View {
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.scenePhase) private var scenePhase
   /// The words last copied, so that the button is ready again once they change.
   @State private var copied: String?
   @State private var isDeleting = false
   /// Gone with the page, so leaving it keeps the words as they are.
   @State private var version: PastDictations.NewVersion?
+  @State private var keyPresences: [CloudPolishProvider: KeyPresence] = [:]
+  @State private var allowedProviders: Set<CloudPolishProvider> = []
+  @State private var polishRefreshToken = 0
   @State private var note: String? {
     didSet { if let note { UIAccessibility.announce(note) } }
+  }
+
+  private var availableCloudProviders: [CloudPolishProvider] {
+    CloudPolishProvider.allCases.filter {
+      keyPresences[$0] == .present && allowedProviders.contains($0)
+    }
   }
 
   var body: some View {
@@ -62,6 +72,31 @@ struct PastDictationView: View {
     .foregroundStyle(Color(Palette.text))
     .navigationTitle("Dictation")
     .navigationBarTitleDisplayMode(.inline)
+    .task(id: polishRefreshToken) { await refreshPolishChoices() }
+    .task {
+      let changes = NotificationCenter.default.notifications(
+        named: PolishSetup.didChangeNotification)
+      for await _ in changes { polishRefreshToken += 1 }
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { polishRefreshToken += 1 }
+    }
+  }
+
+  private func refreshPolishChoices() async {
+    let keys = PolishKeys(appGroup: appGroup)
+    let settings = PolishSettings(appGroup: appGroup)
+    var resolved: [CloudPolishProvider: KeyPresence] = [:]
+    var allowed: Set<CloudPolishProvider> = []
+    for provider in CloudPolishProvider.allCases {
+      let presence = await keys.presence(for: provider)
+      resolved[provider] = presence
+      if presence == .present, settings?.isAllowed(provider) == true {
+        allowed.insert(provider)
+      }
+    }
+    keyPresences = resolved
+    allowedProviders = allowed
   }
 
   @ViewBuilder private func words(of item: DictationHistoryItem) -> some View {
@@ -128,15 +163,7 @@ struct PastDictationView: View {
     ButtonPair {
       if item.canBeWrittenAgain {
         again(past.polishes ? "Polish again" : "Write again") {
-          switch await past.writeAgain(item) {
-          case .newVersion(let new):
-            version = new
-            UIAccessibility.announce(
-              String(localized: "The new version is ready. Nothing is replaced yet."))
-          case .same: note = String(localized: "The words stay the same.")
-          case .problem(let problem): note = explanation(problem)
-          case nil: break
-          }
+          await runWriteAgain(item, using: .current)
         }
         .buttonStyle(.second)
       }
@@ -148,6 +175,61 @@ struct PastDictationView: View {
       .buttonStyle(.main)
     }
     .padding(.top, 8)
+    if item.canBeWrittenAgain {
+      tryAnotherMenu(for: item)
+    }
+  }
+
+  private func tryAnotherMenu(for item: DictationHistoryItem) -> some View {
+    Menu {
+      Button("Clean up only") {
+        note = nil
+        Task { await runWriteAgain(item, using: .off) }
+      }
+      if ModelOffer.isOn, OnDevicePolish.choice.isReady {
+        Button("On this iPhone (EG-1)") {
+          note = nil
+          Task { await runWriteAgain(item, using: .onDevice) }
+        }
+      }
+      ForEach(availableCloudProviders, id: \.self) { provider in
+        Menu(provider.name) {
+          ForEach(CloudPolishModel.choices(for: provider)) { model in
+            Button(model.displayName) {
+              note = nil
+              Task { await runWriteAgain(item, using: .cloud(model)) }
+            }
+          }
+        }
+      }
+    } label: {
+      HStack(spacing: 6) {
+        Text("Try another")
+        Image(systemName: "chevron.up.chevron.down")
+          .font(.footnote.weight(.semibold))
+          .accessibilityHidden(true)
+      }
+      .font(.subheadline.weight(.semibold))
+      .foregroundStyle(Color(Palette.accent))
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .contentShape(.rect)
+    }
+    .disabled(past.writing.contains(id))
+    .accessibilityIdentifier("try another")
+  }
+
+  private func runWriteAgain(
+    _ item: DictationHistoryItem, using override: PolishChoiceOverride
+  ) async {
+    switch await past.writeAgain(item, using: override) {
+    case .newVersion(let new):
+      version = new
+      UIAccessibility.announce(
+        String(localized: "The new version is ready. Nothing is replaced yet."))
+    case .same: note = String(localized: "The words stay the same.")
+    case .problem(let problem): note = explanation(problem)
+    case nil: break
+    }
   }
 
   @ViewBuilder private func recording(of item: DictationHistoryItem) -> some View {

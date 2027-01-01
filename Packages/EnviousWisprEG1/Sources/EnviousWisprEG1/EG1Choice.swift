@@ -68,6 +68,8 @@ import Observation
 
   public var isChosen: Bool { choice == .on }
 
+  public var isReady: Bool { engine.isReady }
+
   /// Nil unless its copy could not be made. It goes by what the keyboard goes by, so that no page
   /// says the words stay here while a key is polishing them.
   public var trouble: Trouble? {

@@ -1,8 +1,60 @@
 import EnviousWisprCore
 import Foundation
+import Synchronization
 import Testing
 
 @testable import EnviousWisprDictation
+
+@MainActor private final class FakeReadyOnDevice: OnDevicePolishing {
+  var isChosen: Bool
+  var isReady: Bool
+  nonisolated let answer: String?
+  nonisolated let refusal: CloudPolishFallbackReason
+  nonisolated private let asked = Mutex<[String]>([])
+  nonisolated var askedTexts: [String] { asked.withLock { $0 } }
+
+  init(
+    isChosen: Bool = false, isReady: Bool = true, answer: String? = "Polished on iPhone.",
+    refusal: CloudPolishFallbackReason = .modelUnavailable
+  ) {
+    self.isChosen = isChosen
+    self.isReady = isReady
+    self.answer = answer
+    self.refusal = refusal
+  }
+
+  nonisolated func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
+    asked.withLock { $0.append(text) }
+    guard let answer else {
+      return CloudPolishResult(text: text, didPolish: false, fallbackReason: refusal)
+    }
+    return CloudPolishResult(text: answer, didPolish: true)
+  }
+}
+
+private final class RecordingModelPolisher: TextPolishing {
+  private let chosen: Mutex<CloudPolishModel?>
+  private let calls = Mutex<[(text: String, model: CloudPolishModel)]>([])
+  private let answer: @Sendable (String, CloudPolishModel) -> CloudPolishResult
+
+  var chosenModel: CloudPolishModel? { chosen.withLock { $0 } }
+  var recorded: [(text: String, model: CloudPolishModel)] { calls.withLock { $0 } }
+
+  init(
+    chosen: CloudPolishModel? = nil,
+    answer: @escaping @Sendable (String, CloudPolishModel) -> CloudPolishResult
+  ) {
+    self.chosen = Mutex(chosen)
+    self.answer = answer
+  }
+
+  func polish(
+    _ text: String, with model: CloudPolishModel, locale: Locale
+  ) async -> CloudPolishResult {
+    calls.withLock { $0.append((text, model)) }
+    return answer(text, model)
+  }
+}
 
 @MainActor final class PastDictationsTests {
   let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -266,5 +318,172 @@ import Testing
     #expect(await writeAndKeep(words, in: past) == .notSaved)
     #expect(await !past.delete([recording.id, words.id]))
     #expect(past.all == before)
+  }
+
+  @Test func writingAgainWithOffOverrideSkipsPolishWithoutChangingSettings() async throws {
+    try dictated("um we all met tuesday", "We met on Tuesday.")
+    let onDevice = FakeReadyOnDevice(isChosen: true, isReady: true)
+    let past = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup { [] }, polisher: polisher, onDevice: onDevice)
+    await past.refresh()
+    let item = try #require(past.all?.first)
+
+    let rewrite = await past.writeAgain(item, using: .off)
+    #expect(
+      rewrite
+        == .newVersion(
+          PastDictations.NewVersion(
+            id: item.id, current: "We met on Tuesday.", new: "we all met tuesday")))
+    #expect(polisher.texts.isEmpty)
+    #expect(onDevice.askedTexts.isEmpty)
+    #expect(onDevice.isChosen)
+    #expect(polisher.chosenModel?.provider == .claude)
+  }
+
+  @Test func writingAgainWithCurrentOverrideUsesChosenPolish() async throws {
+    try dictated("um we all met tuesday", "We all met.")
+    let past = await past()
+    let item = try #require(past.all?.first)
+    polisher.succeed("We met on Tuesday.")
+    let rewrite = await past.writeAgain(item, using: .current)
+    #expect(
+      rewrite
+        == .newVersion(
+          PastDictations.NewVersion(
+            id: item.id, current: "We all met.", new: "We met on Tuesday.")))
+    #expect(polisher.texts == ["we all met tuesday"])
+  }
+
+  @Test func writingAgainWithOnDeviceOverrideUsesReadyModelEvenWhenNotChosen() async throws {
+    try dictated("um we all met tuesday", "We all met tuesday.")
+    let onDevice = FakeReadyOnDevice(
+      isChosen: false, isReady: true, answer: "Polished on this iPhone.")
+    let past = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup { [] }, polisher: polisher, onDevice: onDevice)
+    await past.refresh()
+    let item = try #require(past.all?.first)
+
+    let rewrite = await past.writeAgain(item, using: .onDevice)
+    #expect(
+      rewrite
+        == .newVersion(
+          PastDictations.NewVersion(
+            id: item.id, current: "We all met tuesday.", new: "Polished on this iPhone.")))
+    #expect(onDevice.askedTexts == ["we all met tuesday"])
+    #expect(polisher.texts.isEmpty)
+    #expect(!onDevice.isChosen)
+  }
+
+  @Test func writingAgainWithOnDeviceOverrideFailsClosedWhenNotReady() async throws {
+    try dictated("um we all met tuesday", "We all met tuesday.")
+    let unready = FakeReadyOnDevice(isChosen: false, isReady: false)
+    let withUnready = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup { [] }, polisher: polisher, onDevice: unready)
+    await withUnready.refresh()
+    let item = try #require(withUnready.all?.first)
+
+    #expect(
+      await withUnready.writeAgain(item, using: .onDevice)
+        == .problem(.polish(PolishProblem(source: .thisIPhone, reason: .modelUnavailable))))
+    #expect(unready.askedTexts.isEmpty)
+    #expect(polisher.texts.isEmpty)
+
+    let withoutOnDevice = await past()
+    let item2 = try #require(withoutOnDevice.all?.first)
+    #expect(
+      await withoutOnDevice.writeAgain(item2, using: .onDevice)
+        == .problem(.polish(PolishProblem(source: .thisIPhone, reason: .modelUnavailable))))
+    #expect(polisher.texts.isEmpty)
+  }
+
+  @Test func writingAgainWithCloudOverrideDoesNotMutateSettings() async throws {
+    let suiteName = "past-override-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let openAIModel = try #require(CloudPolishModel.choices(for: .openAI).first)
+    let geminiModel = try #require(CloudPolishModel.choices(for: .gemini).first)
+    let settings = PolishSettings(defaults: defaults)
+    settings.provider = .openAI
+    settings.choose(openAIModel, for: .openAI)
+    settings.allow(true, for: .openAI)
+
+    try dictated("um we all met tuesday", "We all met tuesday.")
+    let recordingPolisher = RecordingModelPolisher(chosen: openAIModel) { text, model in
+      CloudPolishResult(text: "\(model.id): \(text)", didPolish: true)
+    }
+    let past = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup { [] }, polisher: recordingPolisher)
+    await past.refresh()
+    let item = try #require(past.all?.first)
+
+    let rewrite = await past.writeAgain(item, using: .cloud(geminiModel))
+    #expect(
+      rewrite
+        == .newVersion(
+          PastDictations.NewVersion(
+            id: item.id, current: "We all met tuesday.",
+            new: "\(geminiModel.id): we all met tuesday")))
+    #expect(recordingPolisher.recorded.count == 1)
+    #expect(recordingPolisher.recorded.first?.model == geminiModel)
+    #expect(settings.provider == .openAI)
+    #expect(settings.chosenModel == openAIModel)
+  }
+
+  @Test func writingAgainWithCloudOverrideObeysConsentInAIPolish() async throws {
+    try dictated("um we all met tuesday", "We all met tuesday.")
+    let openAIModel = try #require(CloudPolishModel.choices(for: .openAI).first)
+    let past = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup { [] }, polisher: AIPolish(appGroup: "polish-\(UUID().uuidString)"))
+    await past.refresh()
+    let item = try #require(past.all?.first)
+
+    #expect(
+      await past.writeAgain(item, using: .cloud(openAIModel))
+        == .problem(.polish(PolishProblem(provider: .openAI, reason: .cancelled))))
+  }
+
+  @Test func writingAgainOverridesPreserveSnippets() async throws {
+    let snippet = Snippet(trigger: "my email", expansion: "alex.rivera@example.com")
+    let vocabulary = SnippetVocabulary(snippets: [snippet])
+    let geminiModel = try #require(CloudPolishModel.choices(for: .gemini).first)
+    let recordingPolisher = RecordingModelPolisher { masked, _ in
+      CloudPolishResult(
+        text: masked.replacingOccurrences(of: "Send this to", with: "Please send this to"),
+        didPolish: true)
+    }
+    try dictated("Um, send this to backslash my email tomorrow.", "Old text")
+    let past = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup(snippets: { vocabulary }), polisher: recordingPolisher)
+    await past.refresh()
+    let item = try #require(past.all?.first)
+
+    let offRewrite = await past.writeAgain(item, using: .off)
+    #expect(
+      offRewrite
+        == .newVersion(
+          PastDictations.NewVersion(
+            id: item.id, current: "Old text",
+            new: "Send this to alex.rivera@example.com tomorrow.",
+            snippets: SnippetPresence(any: true, atStart: false, atEnd: false))))
+    #expect(recordingPolisher.recorded.isEmpty)
+
+    let cloudRewrite = await past.writeAgain(item, using: .cloud(geminiModel))
+    #expect(
+      cloudRewrite
+        == .newVersion(
+          PastDictations.NewVersion(
+            id: item.id, current: "Old text",
+            new: "Please send this to alex.rivera@example.com tomorrow.",
+            snippets: SnippetPresence(any: true, atStart: false, atEnd: false))))
+    let sent = try #require(recordingPolisher.recorded.first?.text)
+    #expect(sent.contains("EWSNIP"))
+    #expect(!sent.contains("alex.rivera@example.com"))
   }
 }

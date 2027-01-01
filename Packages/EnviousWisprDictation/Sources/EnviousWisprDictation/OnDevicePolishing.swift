@@ -6,6 +6,8 @@ public protocol OnDevicePolishing: Sendable {
   /// Whether the person chose it and it took over. A dictation asks as it starts, so the answer
   /// must be quick. A chosen model that cannot polish says so when asked, and no company is asked.
   @MainActor var isChosen: Bool { get }
+  /// Whether the model is prepared and ready on this iPhone, even when another polish choice is active.
+  @MainActor var isReady: Bool { get }
   func polish(_ text: String, locale: Locale) async -> CloudPolishResult
   #if TESTER
     /// What it found when it was last asked whether it is chosen, or to polish.
@@ -14,6 +16,8 @@ public protocol OnDevicePolishing: Sendable {
 }
 
 extension OnDevicePolishing {
+  @MainActor public var isReady: Bool { isChosen }
+
   #if TESTER
     public var lastLook: OnDeviceLook? { nil }
   #endif

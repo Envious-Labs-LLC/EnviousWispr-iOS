@@ -15,6 +15,8 @@ package enum EmailEnvelope {
     case german = "de"
     case french = "fr"
     case spanish = "es"
+    case italian = "it"
+    case portuguese = "pt"
 
     /// Accepts a bare code or a regional one ("en-GB").
     package init?(code: String?) {
@@ -170,6 +172,7 @@ package enum EmailEnvelope {
       let first = addressee.prefix(while: \.isLetter).lowercased()
       if (1...5).contains(count), !words.notNames.contains(first),
         !addressee.contains(where: { ".!?:\n".contains($0) })
+          || strippingTitles(from: addressee, words).isEmpty
       {
         return closed(rest[comma...], name: addressee)
       }
@@ -266,7 +269,13 @@ package enum EmailEnvelope {
         return nil
       }
       // "Hi Maria Lopez ... thanks, Maria": still speaking to Maria, not signed by her.
-      if let to = reader.name, sharesWord(to, String(signature)) { return nil }
+      if let to = reader.name,
+        sharesWord(
+          String(strippingTitles(from: to[...], words)),
+          String(strippingTitles(from: signature, words)))
+      {
+        return nil
+      }
       // "See you tomorrow, Maria" says goodbye to Maria, unless someone else was greeted.
       if phrase.kind == .goodbye, reader.name == nil { return nil }
       name = signature
@@ -289,14 +298,17 @@ package enum EmailEnvelope {
       return nil
     }
     // "Tom, could you send it? Thanks, Tom", "Tom and Maria, could you": Tom is the reader.
-    let sentences = lead.split(whereSeparator: { ".!?…\n".contains($0) })
+    let sentences = sentences(in: lead[...end], words)
     if let name,
       sentences.contains(where: {
         let sentence = $0.drop(while: \.isWhitespace)
         guard let comma = sentence.firstIndex(of: ",") else { return false }
         let opening = sentence[..<comma]
         return opening.split(whereSeparator: \.isWhitespace).count <= 5
-          && nameRun(in: opening, words) != nil && sharesWord(String(opening), String(name))
+          && nameRun(in: opening, words) != nil
+          && sharesWord(
+            String(strippingTitles(from: opening, words)),
+            String(strippingTitles(from: name, words)))
       })
     {
       return nil
@@ -312,7 +324,8 @@ package enum EmailEnvelope {
     }
     // "Omar fixed it, thanks Omar" thanks Omar.
     if let name, phrase.kind == .thanks || phrase.kind == .goodbye,
-      !".!?…".contains(lead[end]), sharesWord(before, String(name))
+      !".!?…".contains(lead[end]),
+      sharesWord(before, String(strippingTitles(from: name, words)))
     {
       return nil
     }
@@ -320,9 +333,18 @@ package enum EmailEnvelope {
     case "!", "?", "…": break
     case ".":
       // "the report to Dr. Best, Elena": the stop belongs to a title or an initial.
-      let last = before.dropLast().split(whereSeparator: { !$0.isLetter }).last ?? ""
-      guard last.count != 1 || last.first?.isUppercase != true,
-        !words.titles.contains(last.lowercased())
+      let lastLetters = before.dropLast().split(whereSeparator: { !$0.isLetter }).last ?? ""
+      let rawToken =
+        before.dropLast().split(whereSeparator: \.isWhitespace).last?
+        .drop(while: { "¿¡\"“«('’".contains($0) }) ?? ""
+      let elidedToken =
+        rawToken.lastIndex(where: { $0 == "'" || $0 == "’" }).map {
+          rawToken[rawToken.index(after: $0)...]
+        } ?? rawToken
+      guard lastLetters.count != 1 || lastLetters.first?.isUppercase != true,
+        !words.titles.contains(lastLetters.lowercased()),
+        !words.titles.contains(rawToken.lowercased()),
+        !words.titles.contains(elidedToken.lowercased())
       else { return nil }
     case _ where breaks == 1:
       if "-•*".contains(lead[end]) { return nil }
@@ -393,16 +415,60 @@ package enum EmailEnvelope {
 
   private static let marks: Set<Character> = [",", ".", "!", ":"]
 
-  /// The capitalised words at the start, one to three, with an optional title before them.
-  private static func nameRun(
-    in text: Substring, _ words: Phrases
-  ) -> (count: Int, rest: Substring)? {
-    var rest = text
-    var count = 0
+  private static func sentences(in text: Substring, _ words: Phrases) -> [Substring] {
+    var result: [Substring] = []
+    var start = text.startIndex
+    var tokenStart = text.startIndex
+    var index = text.startIndex
+    while index < text.endIndex {
+      let ch = text[index]
+      let next = text.index(after: index)
+      if ".!?…".contains(ch) || ch.isNewline {
+        var isTitleOrInitialDot = false
+        if ch == "." {
+          if let titleEnd = words.titles.lazy
+            .compactMap({ matching($0, atStartOf: text[tokenStart...]) }).first?.startIndex
+          {
+            isTitleOrInitialDot =
+              titleEnd > index
+              || (titleEnd == index
+                && text[next...].drop(while: \.isInlineSpace).first?.isLetter == true)
+          } else {
+            let token = text[tokenStart..<index]
+            isTitleOrInitialDot =
+              token.count == 1 && token.first?.isUppercase == true
+              && text[next...].drop(while: \.isInlineSpace).first?.isUppercase == true
+          }
+        }
+        if !isTitleOrInitialDot {
+          if start < index { result.append(text[start..<index]) }
+          start = next
+          tokenStart = next
+        }
+      } else if ch.isWhitespace || "¿¡\"“«('’".contains(ch) {
+        tokenStart = next
+      }
+      index = next
+    }
+    if start < text.endIndex { result.append(text[start..<text.endIndex]) }
+    return result
+  }
+
+  private static func strippingTitles(from text: Substring, _ words: Phrases) -> Substring {
+    var rest = text.drop(while: \.isInlineSpace)
     // "Herr Prof. Dr. Müller".
     while let after = words.titles.lazy.compactMap({ matching($0, atStartOf: rest) }).first {
       rest = (after.first == "." ? after.dropFirst() : after).drop(while: \.isInlineSpace)
     }
+    return rest
+  }
+
+  /// The capitalised words at the start, one to three, with an optional title before them.
+  private static func nameRun(
+    in text: Substring, _ words: Phrases
+  ) -> (count: Int, rest: Substring)? {
+    var rest = strippingTitles(from: text, words)
+    var count = 0
     while count < 3 {
       let start = count == 0 ? rest : rest.drop(while: \.isInlineSpace)
       if count > 0, start.startIndex == rest.startIndex { break }
@@ -551,6 +617,8 @@ extension EmailEnvelope {
       case .german: german
       case .french: french
       case .spanish: spanish
+      case .italian: italian
+      case .portuguese: portuguese
       }
     }
 
@@ -804,5 +872,140 @@ extension EmailEnvelope {
       deadlines: ["hasta mañana"],
       questions: ["puedes", "podemos", "podrías"],
       statements: ["quería", "necesito", "gracias por"])
+
+    private static let italian = Phrases(
+      greetings: plain([
+        "buongiorno", "buon giorno", "buon pomeriggio", "buonasera", "buona sera", "ciao", "salve",
+      ])
+        + formal(["gentile", "gentili", "egregio", "egregia", "spettabile"], anyAddressee: true)
+        + formal(["caro", "cara", "cari", "care"], anyAddressee: false),
+      groups: [
+        "a tutti e a tutte", "a tutte e a tutti", "a tutti e tutte", "a tutte e tutti",
+        "a tutti", "a tutte", "ragazzi", "ragazze", "colleghi", "colleghe", "squadra",
+        "tutti", "tutte",
+      ],
+      titles: [
+        "sig.ra", "sig.na", "signorina", "signora", "signor", "sig",
+        "dott.ssa", "dottoressa", "dottore", "dott",
+        "prof.ssa", "professoressa", "professore", "prof",
+        "avv", "ing", "arch", "geom",
+      ],
+      signOffs: signOffs(
+        .thanks,
+        [
+          "grazie mille in anticipo", "grazie in anticipo", "grazie di tutto", "grazie mille",
+          "molte grazie", "tante grazie", "grazie ancora", "grazie",
+        ])
+        + signOffs(
+          .regards,
+          [
+            "con i migliori saluti", "i migliori saluti", "cordiali saluti", "distinti saluti",
+            "cari saluti", "un caro saluto", "un cordiale saluto", "un saluto", "saluti",
+          ])
+        + signOffs(
+          .goodbye,
+          ["a presto", "a domani", "buona giornata", "buona serata", "arrivederci"]),
+      notNames: [
+        "io", "tu", "lui", "lei", "noi", "voi", "loro", "il", "lo", "la", "i", "gli", "le",
+        "un", "uno", "una", "questo", "questa", "questi", "queste", "quello", "quella",
+        "è", "sono", "siamo", "puoi", "può", "potete", "potrei", "potresti", "potrebbe",
+        "potremmo", "potreste", "posso", "possiamo", "che", "cosa", "quando", "dove", "come",
+        "perché", "chi", "se", "in", "per", "con", "su", "da", "di", "a", "e", "ma", "o",
+        "grazie", "prego", "sì", "si", "no", "non", "qui", "lì", "oggi", "domani", "ieri",
+        "saluti", "arrivederci", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì",
+        "sabato", "domenica",
+      ],
+      and: "e", joins: ["e", "ma", "quindi", "allora"],
+      refusals: [
+        "no", "sì", "si", "detto", "dice", "dicono", "e", "o", "ma", "grazie",
+        "un", "il", "la", "i", "gli", "le", "solo", "miei", "nostri",
+      ],
+      deadlines: ["a presto", "a domani"],
+      sends: ["mando", "mandi", "invio", "invii", "porgo", "porga"],
+      questions: [
+        "puoi", "potete", "potresti", "potreste", "possiamo", "posso", "potremmo",
+        "hai", "avete", "sai", "sapete",
+      ],
+      statements: [
+        "io", "ti", "vi", "mi", "ho", "abbiamo", "noi", "vorrei", "volevo", "devo", "dobbiamo",
+        "grazie per", "scusa", "per favore", "per cortesia", "ecco",
+      ],
+      otherQuestions: [
+        "come stai", "come va", "che ne pensi", "quando", "dove", "come", "quanto",
+        "quanti", "quante", "quale", "quali", "cosa", "che cosa", "perché", "chi",
+        "è possibile", "si può", "c'è", "ci sono",
+      ],
+      openGroups: ["a tutti", "a tutte", "ragazzi", "ragazze", "colleghi", "squadra"])
+
+    private static let portuguese = Phrases(
+      greetings: plain(["bom dia", "boa tarde", "boa noite", "olá", "ola", "oi"])
+        + formal(["prezado", "prezada", "prezados", "prezadas"], anyAddressee: true)
+        + formal(["caro", "cara", "caros", "caras"], anyAddressee: false),
+      groups: [
+        "a todos e a todas", "a todas e a todos", "a todos e todas", "a todas e todos",
+        "a todos", "a todas", "pessoal", "equipa", "equipe", "galera", "malta",
+        "todos", "todas",
+      ],
+      titles: [
+        "sr.ª", "sr.a", "sra", "srta", "senhora", "senhorita", "senhor", "sr",
+        "dr.ª", "dr.a", "dra", "doutora", "doutor", "dr",
+        "prof.ª", "prof.a", "profa", "professora", "professor", "prof",
+        "eng.ª", "eng.a", "eng.º", "eng.o", "enga", "engo", "eng",
+      ],
+      signOffs: signOffs(
+        .thanks,
+        [
+          "muito obrigado desde já", "muito obrigado desde ja",
+          "muito obrigada desde já", "muito obrigada desde ja",
+          "obrigado desde já", "obrigado desde ja",
+          "obrigada desde já", "obrigada desde ja",
+          "muito obrigado", "muito obrigada",
+          "obrigado", "obrigada",
+        ])
+        + signOffs(
+          .regards,
+          [
+            "com os melhores cumprimentos", "os melhores cumprimentos", "melhores cumprimentos",
+            "atenciosamente", "cordialmente", "cumprimentos",
+            "um grande abraço", "um grande abraco",
+            "um abraço", "um abraco",
+            "abraços", "abracos",
+            "abraço", "abraco",
+          ])
+        + signOffs(
+          .goodbye,
+          ["até breve", "ate breve", "até logo", "ate logo", "até amanhã", "ate amanha"]),
+      notNames: [
+        "eu", "tu", "ele", "ela", "nós", "nos", "você", "voce", "vocês", "voces", "eles", "elas",
+        "o", "a", "os", "as", "um", "uma", "uns", "umas", "este", "esta", "isto", "esse", "essa",
+        "isso", "é", "são", "sao", "está", "podes", "pode", "podem", "poderia", "poderíamos",
+        "posso", "podemos", "que", "quando", "onde", "como", "porque", "quem", "se", "em", "no",
+        "na", "para", "por", "com", "de", "e", "mas", "ou", "obrigado", "obrigada", "sim", "não",
+        "nao", "aqui", "ali", "hoje", "amanhã", "amanha", "ontem", "cumprimentos", "segunda",
+        "terça", "terca", "quarta", "quinta", "sexta", "sábado", "sabado", "domingo",
+      ],
+      and: "e", joins: ["e", "mas", "então", "entao", "portanto"],
+      refusals: [
+        "não", "nao", "sim", "disse", "diz", "dito", "e", "ou", "mas", "obrigado", "obrigada",
+        "um", "uma", "os", "as", "meus", "minhas", "nossos", "nossas", "só", "apenas",
+        "mande", "envie", "dê", "de",
+      ],
+      deadlines: ["até breve", "ate breve", "até logo", "ate logo", "até amanhã", "ate amanha"],
+      sends: ["envio", "envie", "mando", "mande", "transmita", "apresento"],
+      questions: [
+        "podes", "podem", "poderia", "poderiam", "podemos", "posso", "poderíamos",
+        "você pode", "voce pode", "você poderia", "voce poderia", "vocês podem", "voces podem",
+        "tens", "têm", "sabes", "sabem",
+      ],
+      statements: [
+        "eu", "tenho", "temos", "nós", "envio", "mando", "gostaria", "queria",
+        "preciso", "precisamos", "obrigado por", "obrigada por", "desculpa", "desculpe",
+        "por favor", "segue", "seguem",
+      ],
+      otherQuestions: [
+        "tudo bem", "como está", "como estás", "quando", "onde", "como", "quanto",
+        "quantos", "quantas", "qual", "quais", "por que", "quem", "é possível",
+      ],
+      openGroups: ["a todos", "a todas", "pessoal", "equipa", "equipe"])
   }
 }

@@ -18,7 +18,7 @@ struct AppTabs: View {
         NavigationStack { PolishView() }.dictationBar()
       }
       Tab("Settings", systemImage: "gearshape", value: Place.settings) {
-        SettingsView().dictationBar()
+        SettingsView { place = $0 }.dictationBar()
       }
     }
     .tint(Color(Palette.accent))

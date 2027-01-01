@@ -1,3 +1,4 @@
+import EnviousWisprCore
 import EnviousWisprDictation
 import EnviousWisprEG1
 import EnviousWisprModels
@@ -29,8 +30,9 @@ import UIKit
 /// EG-1 in the app. Only the app downloads the model and makes its copy: the keyboard reads both,
 /// where there is room. Nothing of the engine runs at launch.
 @MainActor enum OnDevicePolish {
+  private static let running = makeEngine()
   static let choice = EG1Choice(
-    engine: engine(), files: EG1Download(), settings: PolishSettings(appGroup: appGroup),
+    engine: running, files: EG1Download(), settings: PolishSettings(appGroup: appGroup),
     isDictating: { isDictating },
     holdAwake: {
       // Going to another app must not cut a preparation off.
@@ -102,11 +104,22 @@ import UIKit
     await choice.takeOver()
   }
 
-  private static func engine() -> any EG1Running {
+  /// Applies the latest saved idle unload policy to the in-app EG-1 engine.
+  static func refreshIdlePolicy() {
+    guard let polish = running as? EG1Polish else { return }
+    Task { await polish.refreshIdlePolicy() }
+  }
+
+  private static func makeEngine() -> any EG1Running {
     #if targetEnvironment(simulator)
       if UserDefaults.standard.bool(forKey: "standInModel") { return SimulatorModel.engine() }
     #endif
     // The engine keeps its copy of the model beside the download, so that removal takes both.
-    return EG1Polish(cacheRoot: ModelDownload.eg1.root)
+    let store = ModelUnloadPolicyStore(appGroup: appGroup)
+    return EG1Polish(
+      cacheRoot: ModelDownload.eg1.root, allowsKeepLoaded: true,
+      idleDuration: {
+        store?.read().policy.idleDuration ?? ModelUnloadPolicy.oneMinute.idleDuration
+      })
   }
 }

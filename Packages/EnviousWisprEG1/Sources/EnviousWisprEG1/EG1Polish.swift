@@ -34,12 +34,23 @@ public final class EG1Polish: EG1Running {
   /// parts done in time are not lost with the rest.
   private let budget: Duration
   private let engine: EG1Engine
+  private let allowsKeepLoaded: Bool
 
   /// `cacheRoot` holds the copy MNN makes of the model. The model itself lies wherever
   /// `use(modelAt:)` says.
-  public convenience init(cacheRoot: URL) {
+  public convenience init(
+    cacheRoot: URL,
+    allowsKeepLoaded: Bool = false,
+    idleDuration: @escaping @Sendable () -> Duration? = { .seconds(60) }
+  ) {
     let folders = EG1Folders(cacheRoot: cacheRoot, key: MNNModel.key)
-    self.init(engine: EG1Engine(folders: folders) { MNNModel(config: $0, prepared: $1) })
+    self.init(
+      engine: EG1Engine(
+        folders: folders,
+        loader: { MNNModel(config: $0, prepared: $1) },
+        idleDuration: idleDuration,
+        allowsKeepLoaded: allowsKeepLoaded),
+      allowsKeepLoaded: allowsKeepLoaded)
   }
 
   /// For the keyboard: reads the model and the copy the app made, and changes neither.
@@ -47,12 +58,17 @@ public final class EG1Polish: EG1Running {
     var folders = EG1Folders(cacheRoot: cacheRoot, key: MNNModel.key)
     folders.ownsMarks = false
     self.init(
-      engine: EG1Engine(folders: folders) { MNNModel(config: $0, prepared: $1) }, budget: budget)
+      engine: EG1Engine(
+        folders: folders,
+        loader: { MNNModel(config: $0, prepared: $1) },
+        allowsKeepLoaded: false),
+      budget: budget, allowsKeepLoaded: false)
   }
 
-  init(engine: EG1Engine, budget: Duration = .seconds(9)) {
+  init(engine: EG1Engine, budget: Duration = .seconds(9), allowsKeepLoaded: Bool = false) {
     self.engine = engine
     self.budget = budget
+    self.allowsKeepLoaded = allowsKeepLoaded
   }
 
   public var isReady: Bool { engine.isReady }
@@ -73,17 +89,33 @@ public final class EG1Polish: EG1Running {
 
   public func release() async { await engine.release() }
 
+  public func refreshIdlePolicy() async {
+    await engine.refreshIdlePolicy(allowsKeepLoaded: allowsKeepLoaded)
+  }
+
   public func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
+    let stamp = engine.stamp
+    let clock = ContinuousClock()
+    let deadline = clock.now + budget
+    guard await engine.load(since: stamp) else {
+      return CloudPolishResult(text: text, didPolish: false, fallbackReason: .modelUnavailable)
+    }
+    let result = await polishLoaded(
+      text, locale: locale, stamp: stamp, clock: clock, deadline: deadline)
+    await engine.finishPolish(allowsKeepLoaded: allowsKeepLoaded)
+    return result
+  }
+
+  private func polishLoaded(
+    _ text: String, locale: Locale, stamp: Int, clock: ContinuousClock,
+    deadline: ContinuousClock.Instant
+  ) async -> CloudPolishResult {
     // The last check that turned a part's answer down.
     var refusal: String?
     func unpolished(_ reason: CloudPolishFallbackReason) -> CloudPolishResult {
       CloudPolishResult(
         text: text, didPolish: false, fallbackReason: reason, guardTripped: refusal)
     }
-    let stamp = engine.stamp
-    let clock = ContinuousClock()
-    let deadline = clock.now + budget
-    guard await engine.load(since: stamp) else { return unpolished(.modelUnavailable) }
 
     let parts = EG1Parts.split(text)
     var answers = [String?](repeating: nil, count: parts.count)

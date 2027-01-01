@@ -450,6 +450,9 @@ private struct EG1Block: View {
   let isPicked: Bool
   let pick: () -> Void
   @Environment(\.dynamicTypeSize) private var textSize
+  @State private var unloadPolicy =
+    ModelUnloadPolicyStore(appGroup: appGroup)?.read().policy ?? .oneMinute
+  @State private var unloadPolicyProblem: String?
   private let choice = OnDevicePolish.choice
   private let download = ModelDownload.eg1
 
@@ -461,8 +464,12 @@ private struct EG1Block: View {
     // In a list's row a line can be cut off with dots once what is above it has changed.
     .fixedSize(horizontal: false, vertical: true)
     .padding(.vertical, 6)
+    .id("\(isPicked)-\(String(describing: choice.choice))-\(hasModel)")
     // Again once it is on: getting ready adds to what it takes up on the iPhone.
-    .task(id: choice.choice) { await OnDevicePolish.look() }
+    .task(id: choice.choice) {
+      unloadPolicy = ModelUnloadPolicyStore(appGroup: appGroup)?.read().policy ?? .oneMinute
+      await OnDevicePolish.look()
+    }
     .announcing(ModelRows.announcement)
   }
 
@@ -539,6 +546,7 @@ private struct EG1Block: View {
       ModelRemoveButton(title: "Remove EG-1")
     } else if choice.choice == .on, hasModel {
       ModelUpdateRows()
+      unloadPolicyControl
       size.accessibilityIdentifier("EG-1 is on")
     } else if hasModel {
       EG1Preparing()
@@ -605,6 +613,73 @@ private struct EG1Block: View {
         quiet(used)
         ModelRemoveButton(title: "Remove EG-1")
       }
+    }
+  }
+
+  private var unloadPolicyControl: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          unloadPolicyTitle
+          Spacer()
+          unloadPolicyPicker
+        }
+        .lineLimit(1)
+        VStack(alignment: .leading, spacing: 2) {
+          unloadPolicyTitle
+          unloadPolicyPicker.padding(.leading, -12)
+        }
+      }
+      Text("Keeps EG-1 ready between dictations in the app.")
+        .font(.footnote)
+        .foregroundStyle(Color(Palette.secondaryText))
+        .fixedSize(horizontal: false, vertical: true)
+      if let unloadPolicyProblem {
+        Text(unloadPolicyProblem)
+          .font(.footnote)
+          .foregroundStyle(Color(Palette.problem))
+      }
+    }
+  }
+
+  private var unloadPolicyTitle: some View {
+    Text("Keep model in memory").foregroundStyle(Color(Palette.text))
+  }
+
+  private var unloadPolicyPicker: some View {
+    Picker(
+      "Keep model in memory",
+      selection: Binding(
+        get: { unloadPolicy },
+        set: { selectUnloadPolicy($0) }
+      )
+    ) {
+      Text("Unload right away").tag(ModelUnloadPolicy.immediate)
+      Text("1 minute").tag(ModelUnloadPolicy.oneMinute)
+      Text("5 minutes").tag(ModelUnloadPolicy.fiveMinutes)
+      Text("Keep loaded in app").tag(ModelUnloadPolicy.alwaysKeep)
+    }
+    .pickerStyle(.menu)
+    .labelsHidden()
+    // UIKit-backed menu pickers clip multi-line titles at extreme accessibility sizes.
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    .tint(Color(Palette.accent))
+    .frame(minHeight: 44)
+    .accessibilityIdentifier("Keep model in memory")
+  }
+
+  private func selectUnloadPolicy(_ next: ModelUnloadPolicy) {
+    guard next != unloadPolicy else { return }
+    do {
+      guard let store = ModelUnloadPolicyStore(appGroup: appGroup) else {
+        throw CocoaError(.fileNoSuchFile)
+      }
+      try store.write(ModelUnloadPolicySettings(policy: next))
+      unloadPolicy = next
+      unloadPolicyProblem = nil
+      OnDevicePolish.refreshIdlePolicy()
+    } catch {
+      unloadPolicyProblem = String(localized: "Could not save. Try again.")
     }
   }
 

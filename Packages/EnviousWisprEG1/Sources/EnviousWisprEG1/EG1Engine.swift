@@ -40,6 +40,8 @@ actor EG1Engine {
   nonisolated private let shared = Mutex(Shared())
   nonisolated private let folders: EG1Folders
   private let loader: EG1Loader
+  private let idleDuration: @Sendable () -> Duration?
+  private let allowsKeepLoaded: Bool
   private let pause: @Sendable (Duration) async throws -> Void
   private let beforeCommit: @Sendable () -> Void
   private var loaded: (any EG1Model)?
@@ -55,6 +57,8 @@ actor EG1Engine {
 
   init(
     folders: EG1Folders, loader: @escaping EG1Loader,
+    idleDuration: @escaping @Sendable () -> Duration? = { .seconds(60) },
+    allowsKeepLoaded: Bool = true,
     pause: @escaping @Sendable (Duration) async throws -> Void = {
       try await Task.sleep(for: $0)
     },
@@ -62,6 +66,8 @@ actor EG1Engine {
   ) {
     self.folders = folders
     self.loader = loader
+    self.idleDuration = idleDuration
+    self.allowsKeepLoaded = allowsKeepLoaded
     self.pause = pause
     self.beforeCommit = beforeCommit
   }
@@ -245,10 +251,38 @@ actor EG1Engine {
     }
   }
 
-  private func rest() {
+  func finishPolish(allowsKeepLoaded: Bool? = nil) {
+    guard isLoaded else {
+      idleTimer?.cancel()
+      idleTimer = nil
+      return
+    }
+    if let duration = effectiveIdleDuration(allowsKeepLoaded: allowsKeepLoaded), duration <= .zero {
+      unload()
+    } else {
+      rest(allowsKeepLoaded: allowsKeepLoaded)
+    }
+  }
+
+  func refreshIdlePolicy(allowsKeepLoaded: Bool? = nil) {
+    finishPolish(allowsKeepLoaded: allowsKeepLoaded)
+  }
+
+  private func effectiveIdleDuration(allowsKeepLoaded: Bool?) -> Duration? {
+    let duration = idleDuration()
+    guard allowsKeepLoaded ?? self.allowsKeepLoaded else {
+      return duration ?? Self.idle
+    }
+    return duration
+  }
+
+  private func rest(allowsKeepLoaded: Bool? = nil) {
     idleTimer?.cancel()
+    idleTimer = nil
+    guard let duration = effectiveIdleDuration(allowsKeepLoaded: allowsKeepLoaded), duration > .zero
+    else { return }
     idleTimer = Task { [pause] in
-      guard (try? await pause(Self.idle)) != nil, !Task.isCancelled else { return }
+      guard (try? await pause(duration)) != nil, !Task.isCancelled else { return }
       unload()
     }
   }

@@ -32,16 +32,39 @@ private final class EchoModel: EG1Model {
 
 /// Stands in for the wait after which an idle model goes: it ends when the test says so.
 private final class IdleClock: Sendable {
-  private let state = Mutex<(woken: Bool, waiting: [AsyncStream<Void>.Continuation])>((false, []))
+  private struct State {
+    var woken = false
+    var waiting: [AsyncStream<Void>.Continuation] = []
+    var durations: [Duration] = []
+    var pauseWaiters: [AsyncStream<Void>.Continuation] = []
+  }
 
-  func pause() async throws {
+  private let state = Mutex(State())
+
+  var recordedDurations: [Duration] { state.withLock(\.durations) }
+
+  func pause(for duration: Duration = EG1Engine.idle) async throws {
     let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
     let woken = state.withLock {
+      $0.durations.append(duration)
+      let waiters = $0.pauseWaiters
+      $0.pauseWaiters = []
+      for waiter in waiters { waiter.finish() }
       if !$0.woken { $0.waiting.append(continuation) }
       return $0.woken
     }
     if !woken { for await _ in stream {} }
     try Task.checkCancellation()
+  }
+
+  func waitUntilPaused() async {
+    let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+    let alreadyPaused = state.withLock {
+      if !$0.waiting.isEmpty { return true }
+      $0.pauseWaiters.append(continuation)
+      return false
+    }
+    if !alreadyPaused { for await _ in stream {} }
   }
 
   func wake() {
@@ -84,6 +107,8 @@ private struct Bench {
   init(
     root: URL = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString),
     brokenLoad: Bool = false,
+    idleDuration: @escaping @Sendable () -> Duration? = { EG1Engine.idle },
+    allowsKeepLoaded: Bool = true,
     reply: @escaping @Sendable (String) -> String? = { $0 },
     onLoad: @escaping @Sendable (_ loadCount: Int, _ engine: EG1Engine?) -> Void = { _, _ in },
     beforeCommit: @escaping @Sendable (_ engine: EG1Engine?) -> Void = { _ in }
@@ -106,7 +131,9 @@ private struct Bench {
         onLoad(loadCount, ref.value.withLock { $0 })
         return EchoModel(reply, gone: continuation)
       },
-      pause: { _ in try await clock.pause() },
+      idleDuration: idleDuration,
+      allowsKeepLoaded: allowsKeepLoaded,
+      pause: { try await clock.pause(for: $0) },
       beforeCommit: { beforeCommit(ref.value.withLock { $0 }) })
     ref.value.withLock { $0 = engine }
     try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
@@ -388,6 +415,79 @@ struct EngineTests {
     #expect(FileManager.default.fileExists(atPath: bench.copy.appending(path: "ready.json").path))
   }
 
+  @Test func fiveMinuteIdlePolicyArmsFiveMinuteTimerAndUnloadsOnWake() async throws {
+    let bench = try Bench(idleDuration: { .seconds(300) })
+    defer { bench.remove() }
+    #expect(await bench.prepare())
+    var gone = bench.gone.stream.makeAsyncIterator()
+    await gone.next()
+    await bench.clock.waitUntilPaused()
+    #expect(bench.clock.recordedDurations == [.seconds(300)])
+    #expect(await bench.engine.isLoaded)
+
+    let continuation = bench.gone.continuation
+    let giveUp = Task {
+      try await Task.sleep(for: .seconds(30))  // deadline-fallback: bounds the wait below
+      continuation.finish()
+    }
+    defer { giveUp.cancel() }
+    bench.clock.wake()
+    #expect(await gone.next() != nil)
+    #expect(await !bench.engine.isLoaded)
+  }
+
+  @Test func alwaysKeepLoadedSkipsIdleTimerUntilStopOrRelease() async throws {
+    let bench = try Bench(idleDuration: { nil }, allowsKeepLoaded: true)
+    defer { bench.remove() }
+    #expect(await bench.prepare())
+    var gone = bench.gone.stream.makeAsyncIterator()
+    // The load that only wrote the copy.
+    await gone.next()
+    #expect(await bench.engine.isLoaded)
+    #expect(bench.clock.recordedDurations.isEmpty)
+
+    let continuation = bench.gone.continuation
+    let giveUp = Task {
+      try await Task.sleep(for: .seconds(30))  // deadline-fallback: bounds the wait below
+      continuation.finish()
+    }
+    defer { giveUp.cancel() }
+    bench.engine.stop()
+    #expect(await gone.next() != nil)
+    #expect(await !bench.engine.isLoaded)
+
+    #expect(await bench.engine.load(since: bench.engine.stamp))
+    #expect(await bench.engine.isLoaded)
+    #expect(bench.clock.recordedDurations.isEmpty)
+
+    await bench.engine.release()
+    #expect(await !bench.engine.isLoaded)
+  }
+
+  @Test func refreshIdlePolicyAppliesChangesWhenLoadedAndNoOpsWhenUnloaded() async throws {
+    let current = Mutex<Duration?>(nil)
+    let bench = try Bench(idleDuration: { current.withLock(\.self) }, allowsKeepLoaded: true)
+    defer { bench.remove() }
+
+    await bench.engine.refreshIdlePolicy()
+    #expect(await !bench.engine.isLoaded)
+    #expect(bench.clock.recordedDurations.isEmpty)
+
+    #expect(await bench.prepare())
+    #expect(await bench.engine.isLoaded)
+    #expect(bench.clock.recordedDurations.isEmpty)
+
+    current.withLock { $0 = .seconds(60) }
+    await bench.engine.refreshIdlePolicy()
+    await bench.clock.waitUntilPaused()
+    #expect(bench.clock.recordedDurations == [.seconds(60)])
+    #expect(await bench.engine.isLoaded)
+
+    current.withLock { $0 = .zero }
+    await bench.engine.refreshIdlePolicy()
+    #expect(await !bench.engine.isLoaded)
+  }
+
   @Test func stopAtCommitPointPreventsReadyMarkPublication() async throws {
     let stoppedOnce = Mutex(false)
     let bench = try Bench(beforeCommit: { engine in
@@ -495,5 +595,87 @@ struct PolishTests {
     #expect(await bench.prepare() == false)
     #expect(bench.loads.now > loads, "it is tried from the start again")
     #expect(bench.engine.condition == .failed)
+  }
+
+  @Test func immediatePolicyKeepsModelLoadedAcrossMultiPartPolishAndUnloadsAfterFinish()
+    async throws
+  {
+    let bench = try Bench(idleDuration: { .zero }, reply: Self.shorter)
+    defer { bench.remove() }
+    let polish = EG1Polish(engine: bench.engine, allowsKeepLoaded: true)
+    #expect(await bench.prepare())
+    let loadsAfterPrepare = bench.loads.now
+    #expect(await bench.engine.isLoaded)
+
+    let result = await polish.polish(long, locale: english)
+    #expect(result.didPolish)
+    #expect(result.text == Self.shorter(long))
+    #expect(bench.loads.now == loadsAfterPrepare)
+    #expect(await !bench.engine.isLoaded)
+    #expect(bench.clock.recordedDurations.isEmpty)
+  }
+
+  @Test func immediatePolicyUnloadsEvenWhenPolishOutputIsRejected() async throws {
+    let bench = try Bench(
+      idleDuration: { .zero },
+      reply: { $0 == EG1Engine.testText ? $0 : "" })
+    defer { bench.remove() }
+    let polish = EG1Polish(engine: bench.engine, allowsKeepLoaded: true)
+    #expect(await bench.prepare())
+
+    let result = await polish.polish("We met at noon on Tuesday.", locale: english)
+    #expect(!result.didPolish)
+    #expect(result.fallbackReason == .outputRejected)
+    #expect(await !bench.engine.isLoaded)
+  }
+
+  @Test func allowsKeepLoadedFalseClampsAlwaysKeepToSixtySeconds() async throws {
+    let bench = try Bench(idleDuration: { nil }, allowsKeepLoaded: true, reply: Self.shorter)
+    defer { bench.remove() }
+    let polish = EG1Polish(engine: bench.engine, allowsKeepLoaded: false)
+    #expect(await bench.prepare())
+    var gone = bench.gone.stream.makeAsyncIterator()
+    // The load that only wrote the copy.
+    await gone.next()
+
+    let result = await polish.polish("This is a rather short sentence today.", locale: english)
+    #expect(result.didPolish)
+    await bench.clock.waitUntilPaused()
+    #expect(bench.clock.recordedDurations == [.seconds(60)])
+    #expect(await bench.engine.isLoaded)
+
+    let continuation = bench.gone.continuation
+    let giveUp = Task {
+      try await Task.sleep(for: .seconds(30))  // deadline-fallback: bounds the wait below
+      continuation.finish()
+    }
+    defer { giveUp.cancel() }
+    bench.clock.wake()
+    #expect(await gone.next() != nil)
+    #expect(await !bench.engine.isLoaded)
+  }
+
+  @Test func livePolicySwitchViaEG1PolishRefreshIdlePolicy() async throws {
+    let policy = Mutex<Duration?>(nil)
+    let bench = try Bench(
+      idleDuration: { policy.withLock(\.self) }, allowsKeepLoaded: true, reply: Self.shorter)
+    defer { bench.remove() }
+    let polish = EG1Polish(engine: bench.engine, allowsKeepLoaded: true)
+    #expect(await bench.prepare())
+
+    let result = await polish.polish("This is a rather short sentence today.", locale: english)
+    #expect(result.didPolish)
+    #expect(await bench.engine.isLoaded)
+    #expect(bench.clock.recordedDurations.isEmpty)
+
+    policy.withLock { $0 = .seconds(60) }
+    await polish.refreshIdlePolicy()
+    await bench.clock.waitUntilPaused()
+    #expect(bench.clock.recordedDurations == [.seconds(60)])
+    #expect(await bench.engine.isLoaded)
+
+    policy.withLock { $0 = .zero }
+    await polish.refreshIdlePolicy()
+    #expect(await !bench.engine.isLoaded)
   }
 }

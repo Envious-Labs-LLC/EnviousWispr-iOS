@@ -116,7 +116,7 @@ struct SpokenEmojiFormatterTests {
     #expect(cleanup.clean("\(snip) emoji") == "\(snip) emoji")
   }
 
-  @Test("TextCleanup runs spoken emoji before ITN and handles spoken comma prefix")
+  @Test("TextCleanup runs spoken emoji before ITN and handles spoken comma spacing")
   func textCleanupRunsBeforeITNAndHandlesCommaPrefix() {
     let spoken = TextCleanup(
       options: TextCleanupOptions(
@@ -132,8 +132,11 @@ struct SpokenEmojiFormatterTests {
     #expect(spoken.clean("one hundred points emoji") == "one 💯")
     #expect(spoken.clean("three o'clock emoji") == "🕒")
     #expect(spoken.clean("say red question mark") == "say red?")
-    #expect(spoken.clean("hello comma thumbs up emoji") == "hello 👍")
-    #expect(spoken.clean("comma, thumbs up emoji") == "👍")
+    #expect(spoken.clean("hello comma thumbs up emoji") == "hello, 👍")
+    #expect(spoken.clean("Say thumbs up comma emoji period") == "Say 👍.")
+    #expect(spoken.clean("Say thumbs up, emoji period") == "Say 👍.")
+    #expect(spoken.clean("say comma hello emoji") == "say, hello emoji")
+    #expect(spoken.clean("say comma wave emoji") == "say, 👋")
 
     let plain = TextCleanup(
       options: TextCleanupOptions(
@@ -145,6 +148,7 @@ struct SpokenEmojiFormatterTests {
     )
     #expect(plain.clean("hello comma thumbs up emoji") == "hello comma 👍")
     #expect(plain.clean("comma, thumbs up emoji") == "comma, 👍")
+    #expect(plain.clean("Say thumbs up comma emoji") == "Say thumbs up comma emoji")
     #expect(plain.clean("red question mark emoji") == "❓")
     #expect(plain.clean("three o'clock emoji") == "🕒")
   }
@@ -158,7 +162,12 @@ struct SpokenEmojiFormatterTests {
     #expect(formatter.format("fire emojis") == "fire emojis")
     #expect(formatter.format("heart emoticons") == "heart emoticons")
     #expect(
+      formatter.format("fire comma emojis", spokenPunctuation: true) == "fire comma emojis")
+    #expect(
       formatter.format("The fire emoji's color changed.") == "The fire emoji's color changed.")
+    #expect(
+      formatter.format("The fire comma emoji's color changed.", spokenPunctuation: true)
+        == "The fire comma emoji's color changed.")
     #expect(
       formatter.format("The fire emoji\u{2019}s color changed.")
         == "The fire emoji\u{2019}s color changed.")
@@ -188,7 +197,7 @@ struct SpokenEmojiFormatterTests {
       )
     )
     #expect(punctuationOnly.clean("thumbs up emoji period") == "👍.")
-    #expect(punctuationOnly.clean("say comma thumbs up emoji period") == "say 👍.")
+    #expect(punctuationOnly.clean("say thumbs up comma emoji period") == "say 👍.")
     #expect(punctuationOnly.clean("say thumbs up, emoji period") == "say 👍.")
 
     let bareEnglish = TextCleanup(

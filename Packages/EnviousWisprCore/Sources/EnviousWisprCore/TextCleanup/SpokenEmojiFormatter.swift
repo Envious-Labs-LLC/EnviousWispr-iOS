@@ -52,10 +52,11 @@ package struct SpokenEmojiFormatter: Sendable {
   private static let triggerPattern =
     "(?<![\\p{L}\\p{N}]['\u{2019}-])\\b(?:emoji|emoticon)\\b"
     + "(?!['\u{2019}-][\\p{L}\\p{N}])"
+  private static let spokenCommaTriggerPattern =
+    "(?:\\bcomma,?[ \\t]+)?" + triggerPattern
   private static let tokenPattern = "[\\p{L}\\p{N}]+(?:['\u{2019}-][\\p{L}\\p{N}]+)*"
   private static let horizontalSeparatorPattern = #"[ \t-]+"#
   private static let dictionaryPunctuationPattern = "[:.,!()\"]"
-  private static let leadingCommaPattern = #"\bcomma,?[ \t]+$"#
 
   /// Literal-discussion nouns after `"emoji"`/`"emoticon"` that suppress glyph conversion.
   private static let discussionNouns: Set<String> = [
@@ -90,7 +91,9 @@ package struct SpokenEmojiFormatter: Sendable {
     spokenPunctuation: Bool = false,
     protectedSentinels: [String] = []
   ) -> String {
-    let triggers = reMatches(Self.triggerPattern, text)
+    let activeTriggerPattern =
+      spokenPunctuation ? Self.spokenCommaTriggerPattern : Self.triggerPattern
+    let triggers = reMatches(activeTriggerPattern, text)
     guard !triggers.isEmpty else { return text }
 
     let data: DictionaryData? =
@@ -159,16 +162,6 @@ package struct SpokenEmojiFormatter: Sendable {
       }
 
       guard let emoji = chosenEmoji else { continue }
-      if spokenPunctuation, chosenStart > cursor {
-        let prefix = ns.substring(with: NSRange(location: cursor, length: chosenStart - cursor))
-        if let commaMatch = reMatches(Self.leadingCommaPattern, prefix).first {
-          let adjustedStart = cursor + commaMatch.result.range.location
-          let extendedRange = NSRange(location: adjustedStart, length: triggerEnd - adjustedStart)
-          if !Self.overlapsProtectedRange(extendedRange, protectedRanges: protectedRanges) {
-            chosenStart = adjustedStart
-          }
-        }
-      }
 
       output += ns.substring(with: NSRange(location: cursor, length: chosenStart - cursor))
       if let prev = output.last, !prev.isWhitespace, !Self.noSpaceAfter.contains(prev) {

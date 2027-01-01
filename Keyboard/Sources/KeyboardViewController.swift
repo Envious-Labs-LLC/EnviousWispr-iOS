@@ -357,7 +357,7 @@ final class KeyboardViewController: UIInputViewController {
         keepStart: snippets.atStart, keepEnd: snippets.atEnd,
         isOrdinaryLowercaseWord: oracle)
       if !snippets.any {
-        leadingDotIsPartOfWord = NearbyFileNames.startsWithDotfile(written)
+        leadingDotIsPartOfWord = NearbyWriting.startsWithDotfile(written)
       }
     }
     return (written, leadingDotIsPartOfWord)

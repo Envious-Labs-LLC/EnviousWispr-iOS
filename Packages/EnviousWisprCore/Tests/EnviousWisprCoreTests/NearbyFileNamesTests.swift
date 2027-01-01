@@ -26,6 +26,7 @@ struct NearbyFileNamesTests {
       ".eslintrc.json",
       ".prettierrc.yaml",
       "café notes.txt",
+      "Icon@2x.png",
       "He came at 9 a.m. to see example.com",
     ])
 
@@ -63,6 +64,7 @@ struct NearbyFileNamesTests {
       ("Edit dot prettierrc dot yaml.", "Edit .prettierrc.yaml."),
       ("Open .eslintrc.json.", "Open .eslintrc.json."),
       ("Open cafe notes dot txt.", "Open café notes.txt."),
+      ("Open icon two x dot PNG.", "Open Icon@2x.png."),
       ("I think package Jason still pins it.", "I think package.json still pins it."),
       ("Check the version in package Jason.", "Check the version in package.json."),
       ("Update the README MD with it.", "Update the README.md with it."),
@@ -95,6 +97,17 @@ struct NearbyFileNamesTests {
     #expect(
       typed("open session store dot swift", before: box, locale: Locale(identifier: "de_DE"))
         == "open session store dot swift")
+    #expect(
+      typed("session store dot swift.", before: "Yesterday I finally updated SessionStore.swift.")
+        == "SessionStore.swift.")
+    #expect(
+      typed(
+        "Open project notes dot docx.",
+        before: "Yesterday I finally updated Meeting notes.docx.")
+        == "Open project notes dot docx.")
+    #expect(
+      typed("Open banner three x dot webp.", before: "Check Banner@3X.webp.")
+        == "Open Banner@3X.webp.")
   }
 
   @Test(
@@ -109,6 +122,7 @@ struct NearbyFileNamesTests {
       ("https://docs.rs/tokio", "open tokio dot rs"),
       ("https://my-tool.sh/install", "run install dot sh"),
       ("www.example.rs/docs", "open docs dot rs"),
+      ("alex@2x.com", "email alex at two x dot com"),
     ])
   func excludesWebTLDsAndURLs(text: String, said: String) {
     #expect(NearbyFileNames(texts: [text]).isEmpty)
@@ -157,6 +171,8 @@ struct NearbyFileNamesTests {
     #expect(!NearbyFileNames.startsWithDotfile("..."))
     #expect(!NearbyFileNames.startsWithDotfile(".swift"))
     #expect(!NearbyFileNames.startsWithDotfile(".com"))
+    #expect(NearbyWriting.startsWithDotfile(".gitignore"))
+    #expect(!NearbyWriting.startsWithDotfile("..."))
   }
 
   @Test(

@@ -400,9 +400,10 @@ extension NearbyFileNames {
     for (i, word) in words.enumerated() {
       let isLast = i == words.count - 1
       defer { if word.endsPhrase { phrase = i + 1 } }
-      // URLs and email addresses must not split on `:` or `/` into file names like `.rs` or `.sh`.
+      // URLs and email addresses must not split on `:` or `/` into file names like `.rs` or `.sh`,
+      // except `@2x`/`@3x` scaled image assets (`Icon@2x.png`).
       if word.text.contains("://") || word.text.lowercased().contains("www.")
-        || word.text.contains("@")
+        || (word.text.contains("@") && !isScaledAssetToken(word.text))
       {
         phrase = i + 1
         continue
@@ -445,11 +446,46 @@ extension NearbyFileNames {
       }
       if !multiCandidates.isEmpty {
         names.append(contentsOf: multiCandidates)
+        names.append(contentsOf: singleCandidates.filter(isCodeStyleCandidate))
       } else {
         names.append(contentsOf: singleCandidates)
       }
     }
     return names
+  }
+
+  private static let scaledAssetExtensions: Set<String> = [
+    "png", "jpg", "jpeg", "webp", "pdf", "svg", "heic", "gif", "tif", "tiff", "avif",
+  ]
+
+  private static func isScaledAssetToken(_ token: String) -> Bool {
+    guard let at = token.lastIndex(of: "@") else { return false }
+    let prefix = token[..<at]
+    guard !prefix.isEmpty else { return false }
+    let suffix = token[token.index(after: at)...].lowercased()
+    for scale in ["2x.", "3x."] where suffix.hasPrefix(scale) {
+      let rest = String(suffix.dropFirst(scale.count))
+      let ext = rest.split(separator: ":", maxSplits: 1).first.map(String.init) ?? rest
+      return scaledAssetExtensions.contains(ext)
+    }
+    return false
+  }
+
+  /// Keeps code-style filenames (`SessionStore.swift`, `0042_drop_flags.sql`, `Icon@2x.png`,
+  /// `.gitignore`) when extracted from an ordinary sentence, while suppressing lowercase trailing
+  /// words (`notes.docx` from `Meeting notes.docx`).
+  private static func isCodeStyleCandidate(_ name: String) -> Bool {
+    if name.hasPrefix(".") { return true }
+    guard let dot = name.lastIndex(of: ".") else { return false }
+    let stem = name[..<dot]
+    guard stem.contains(where: \.isLetter) else { return false }
+    if stem.contains(where: { $0 == "_" || $0 == "-" || $0 == "@" || $0.isNumber }) {
+      return true
+    }
+    if stem.contains(where: \.isLowercase), stem.dropFirst().contains(where: \.isUppercase) {
+      return true
+    }
+    return stem.count >= 3 && stem.allSatisfy(\.isUppercase)
   }
 
   private static func isLeadingProseWord(_ word: String) -> Bool {

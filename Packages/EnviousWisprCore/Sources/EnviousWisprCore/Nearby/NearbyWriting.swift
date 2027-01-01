@@ -21,6 +21,10 @@ public enum NearbyWriting {
     }
   }
 
+  public static func startsWithDotfile(_ text: String) -> Bool {
+    NearbyFileNames.startsWithDotfile(text)
+  }
+
   public static func text(
     _ words: String, in around: Surroundings, locale: Locale, savedWords: [String] = []
   ) -> String {

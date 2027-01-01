@@ -33,9 +33,12 @@ import XCTest
     // 2. Open word editor, set Match strictness to Strict, save, and verify across relaunch.
     let zephyrlyRow = app.buttons["Zephyrly, Instead of zefirly"]
     XCTAssertTrue(zephyrlyRow.appears(within: 10))
+    scrollToElement(zephyrlyRow)
     zephyrlyRow.tap()
+
     let strictButton = app.buttons["Strict"]
     XCTAssertTrue(strictButton.appears(within: 10))
+    scrollToElement(strictButton)
     strictButton.tap()
     capture("02-word-strictness-editor")
 
@@ -49,9 +52,11 @@ import XCTest
     reopen(app)
     app.openDictionary()
     XCTAssertTrue(zephyrlyRow.appears(within: 10))
+    scrollToElement(zephyrlyRow)
     zephyrlyRow.tap()
-    XCTAssertTrue(app.buttons["Strict"].appears(within: 10))
-    XCTAssertTrue(app.buttons["Strict"].isSelected)
+    XCTAssertTrue(strictButton.appears(within: 10))
+    scrollToElement(strictButton)
+    XCTAssertTrue(strictButton.isSelected)
     app.navigationBars.buttons.element(boundBy: 0).tap()
 
     // 3. Open Import or export menu and verify all four actions exist.
@@ -75,18 +80,36 @@ import XCTest
     }
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
 
-    XCTAssertTrue(app.staticTexts["2 to add, 1 already saved."].appears(within: 5))
+    let previewLabel = app.staticTexts["2 to add, 1 already saved."]
+    XCTAssertTrue(previewLabel.appears(within: 5))
+    let importButton = app.buttons["Import"]
+    scrollToElement(importButton)
     capture("03-paste-words-sheet")
 
     try app.audit(
       for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
     )
 
-    app.buttons["Import"].tap()
-    XCTAssertTrue(app.buttons["Siobhan"].appears(within: 10))
-    XCTAssertTrue(app.buttons["Kubernetes"].appears(within: 10))
-    XCTAssertTrue(app.staticTexts["Added 2 words (1 already saved)."].appears(within: 5))
+    importButton.tap()
+    let addedBanner = app.staticTexts["Added 2 words (1 already saved)."]
+    XCTAssertTrue(addedBanner.appears(within: 5))
     capture("04-dictionary-after-import")
+
+    let siobhanRow = app.buttons["Siobhan"]
+    XCTAssertTrue(siobhanRow.appears(within: 10))
+    scrollToElement(siobhanRow)
+    let kubernetesRow = app.buttons["Kubernetes"]
+    XCTAssertTrue(kubernetesRow.appears(within: 10))
+    scrollToElement(kubernetesRow)
+  }
+
+  private func scrollToElement(_ element: XCUIElement, maxSwipes: Int = 5) {
+    for _ in 0..<maxSwipes {
+      if element.exists && element.isHittable { return }
+      app.swipeUp()
+    }
+    XCTAssertTrue(
+      element.exists && element.isHittable, "Element not reachable after scrolling: \(element)")
   }
 
   private func dismissSystemKeyboardIfPresent() {

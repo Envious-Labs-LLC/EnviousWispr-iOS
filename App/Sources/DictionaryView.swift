@@ -544,6 +544,7 @@ private struct WordView: View {
   private let initialHeardAs: String
 
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var textSize
   @State private var word: String
   @State private var heardAs: String
   @State private var strictness: CustomWordMatchStrictness
@@ -551,6 +552,13 @@ private struct WordView: View {
   @FocusState private var typing: Field?
 
   private enum Field { case word, heardAs }
+
+  private static let matchOptions:
+    [(title: LocalizedStringKey, strictness: CustomWordMatchStrictness)] = [
+      ("Default", .standard),
+      ("Loose", .loose),
+      ("Strict", .strict),
+    ]
 
   init(record: CustomWordRecord, words: OwnWordList) {
     self.record = record
@@ -618,13 +626,34 @@ private struct WordView: View {
       }
       .listRowBackground(Color(Palette.surface))
       Section {
-        Picker("Match", selection: $strictness) {
-          Text("Default").tag(CustomWordMatchStrictness.standard)
-          Text("Loose").tag(CustomWordMatchStrictness.loose)
-          Text("Strict").tag(CustomWordMatchStrictness.strict)
+        if textSize.isAccessibilitySize {
+          ForEach(Self.matchOptions, id: \.strictness) { option in
+            Button {
+              strictness = option.strictness
+            } label: {
+              HStack {
+                Text(option.title)
+                  .foregroundStyle(Color(Palette.text))
+                Spacer()
+                ChoiceMark(isChosen: strictness == option.strictness)
+              }
+              .frame(minHeight: 44)
+              .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(strictness == option.strictness ? .isSelected : [])
+          }
+          .accessibilityElement(children: .contain)
+          .accessibilityIdentifier("word strictness")
+        } else {
+          Picker("Match", selection: $strictness) {
+            Text("Default").tag(CustomWordMatchStrictness.standard)
+            Text("Loose").tag(CustomWordMatchStrictness.loose)
+            Text("Strict").tag(CustomWordMatchStrictness.strict)
+          }
+          .pickerStyle(.segmented)
+          .accessibilityIdentifier("word strictness")
         }
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier("word strictness")
       } header: {
         Text("Match").quiet()
       } footer: {

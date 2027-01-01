@@ -428,7 +428,9 @@ public enum CustomWordsTransfer {
       .replacingOccurrences(of: "-", with: "_")
   }
 
-  private static func headerColumns(from row: [String]) -> [CSVColumn]? {
+  private static func headerColumns(from row: [String]) -> (
+    columns: [CSVColumn], macSemicolonMode: Bool
+  )? {
     guard !row.isEmpty else { return nil }
     let keys = row.map(headerKey)
     if row.count == 1 {
@@ -436,12 +438,16 @@ public enum CustomWordsTransfer {
       guard trimmed == "word" || trimmed == "canonical" || trimmed == "term" else {
         return nil
       }
-      return [.word]
+      return ([.word], false)
     }
     guard keys.contains(where: { $0 == "word" || $0 == "canonical" || $0 == "term" }) else {
       return nil
     }
-    return keys.map { key in
+    let macHeaderKeys: Set<String> = [
+      "self_learning", "self_learning_word", "category", "force_replace", "priority",
+    ]
+    let macSemicolonMode = keys.contains(where: { macHeaderKeys.contains($0) })
+    let columns: [CSVColumn] = keys.map { key in
       switch key {
       case "word", "canonical", "term":
         return .word
@@ -458,6 +464,7 @@ public enum CustomWordsTransfer {
         return .ignore
       }
     }
+    return (columns, macSemicolonMode)
   }
 
   private static func parseCSV(
@@ -470,12 +477,15 @@ public enum CustomWordsTransfer {
     }
 
     let columns: [CSVColumn]
+    let macSemicolonMode: Bool
     let dataStartIndex: Int
     if let detected = headerColumns(from: firstRow) {
-      columns = detected
+      columns = detected.columns
+      macSemicolonMode = detected.macSemicolonMode
       dataStartIndex = 1
     } else {
       columns = [.word, .aliases, .caseSensitive, .strictness]
+      macSemicolonMode = false
       dataStartIndex = 0
     }
 
@@ -498,9 +508,9 @@ public enum CustomWordsTransfer {
         case .word:
           word = cell
         case .aliases:
-          aliases.append(contentsOf: parseAliasList(cell))
+          aliases.append(contentsOf: parseAliasList(cell, macSemicolonMode: macSemicolonMode))
         case .selfLearning:
-          selfLearningAliases.append(contentsOf: parseAliasList(cell))
+          selfLearningAliases.append(contentsOf: parseAliasList(cell, macSemicolonMode: true))
         case .caseSensitive:
           caseSensitive = parseBool(cell)
         case .strictness:
@@ -739,7 +749,7 @@ public enum CustomWordsTransfer {
     row.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   }
 
-  private static func parseAliasList(_ raw: String) -> [String] {
+  private static func parseAliasList(_ raw: String, macSemicolonMode: Bool = false) -> [String] {
     var values: [String] = []
     var current = ""
     var sawMacEncoding = false
@@ -770,7 +780,7 @@ public enum CustomWordsTransfer {
     }
     values.append(current)
 
-    if sawMacEncoding {
+    if macSemicolonMode || sawMacEncoding {
       return values.map(cleanSingleLineText).filter { !$0.isEmpty }
     }
 

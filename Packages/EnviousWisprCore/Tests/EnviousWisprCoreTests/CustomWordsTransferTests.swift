@@ -312,6 +312,22 @@ struct CustomWordsTransferTests {
         ),
       ]
     )
+
+    let singleCommaAliasMacCSV = #"""
+      word,aliases,self_learning,self_learning_word,category,case_sensitive,force_replace,priority,strictness,notes
+      "Jonathan Smith","Smith, Jr.",,false,person,false,false,0,strict,
+      """#
+    let singleCommaPreview = try CustomWordsTransfer.parse(text: singleCommaAliasMacCSV)
+    #expect(
+      singleCommaPreview.toAdd == [
+        CustomWordsTransferEntry(
+          word: "Jonathan Smith",
+          aliases: ["Smith, Jr."],
+          caseSensitive: false,
+          strictness: .strict
+        )
+      ]
+    )
   }
 
   @Test("Blank CSV spacer rows neither drop trailing words nor bypass 5000 limit")

@@ -5,6 +5,7 @@ import Observation
 /// The person's own keys, as the AI polish page keeps them.
 public protocol PolishKeyKeeping: Sendable {
   func presence(for provider: CloudPolishProvider) async -> KeyPresence
+  func readKey(for provider: CloudPolishProvider) async -> KeyReadResult
   func isSaved(for provider: CloudPolishProvider) async -> Bool
   func save(_ key: String, for provider: CloudPolishProvider) async throws
   func remove(for provider: CloudPolishProvider) async throws
@@ -71,6 +72,18 @@ extension PolishKeys: PolishKeyKeeping {}
     }
   }
 
+  public enum DiscoveryState: Equatable, Sendable {
+    case idle
+    case checking
+    case ready(count: Int)
+    case rejected
+    case accessDenied
+    case unreachable(String)
+  }
+
+  public typealias ModelDiscoverer =
+    @Sendable (CloudPolishProvider, String) async -> DiscoveryResult
+
   public static let didChangeNotification = Notification.Name("PolishSetupDidChange")
   private static let lastEditedProviderKey = "polish.lastEditedProvider"
   private static let dismissedEpisodeKey = "polish.dismissedEpisode"
@@ -78,6 +91,7 @@ extension PolishKeys: PolishKeyKeeping {}
   @ObservationIgnored private let settings: PolishSettings?
   @ObservationIgnored private let keys: any PolishKeyKeeping
   @ObservationIgnored private let defaults: UserDefaults?
+  @ObservationIgnored private let discoverModels: ModelDiscoverer
   /// Saves the company, or Off. It is the only thing here that leaves EG-1.
   @ObservationIgnored private let takeUp: @MainActor (CloudPolishProvider?) -> Void
   @ObservationIgnored private let couldNot: (save: String, remove: String)
@@ -86,6 +100,11 @@ extension PolishKeys: PolishKeyKeeping {}
   private var inMemoryLastEditedProvider: CloudPolishProvider?
   private var inMemoryDismissedEpisode: String?
   private var lastEditedKeyPresence: KeyPresence?
+  private var persistedDiscoveredModels: [CloudPolishProvider: [CloudPolishModel]] = [:]
+  private var verifiedDraftKey:
+    (provider: CloudPolishProvider, key: String, models: [CloudPolishModel])?
+  private var discoveryEpoch: UInt64 = 0
+  private var discoveryTask: Task<Void, Never>?
 
   /// The company saved: the one that polishes, or is remembered. Saved by `take`, never by reading
   /// it: opening the page changes nothing.
@@ -108,7 +127,16 @@ extension PolishKeys: PolishKeyKeeping {}
     set { if !newValue { asking = nil } }
   }
   public private(set) var isAllowed = false
-  public var typedKey = ""
+  public var typedKey = "" {
+    didSet {
+      guard keyPresence == .absent,
+        typedKey.trimmingCharacters(in: .whitespacesAndNewlines)
+          != oldValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      else { return }
+      cancelDiscovery()
+    }
+  }
+  public private(set) var discoveryState: DiscoveryState = .idle
   /// Three-valued Keychain presence for the current provider; nil until the Keychain answers.
   public private(set) var keyPresence: KeyPresence?
   /// Nil until the Keychain has answered or while the Keychain item is unreadable.
@@ -141,16 +169,21 @@ extension PolishKeys: PolishKeyKeeping {}
     settings: PolishSettings?, keys: any PolishKeyKeeping,
     defaults: UserDefaults? = nil,
     couldNotSave: String, couldNotRemove: String,
+    discoverModels: @escaping ModelDiscoverer = { provider, apiKey in
+      await CloudModelDiscovery().discover(provider: provider, apiKey: apiKey)
+    },
     takeUp: @escaping @MainActor (CloudPolishProvider?) -> Void,
     announce: @escaping @MainActor (String) -> Void = { _ in }
   ) {
     self.settings = settings
     self.keys = keys
     self.defaults = defaults
+    self.discoverModels = discoverModels
     couldNot = (couldNotSave, couldNotRemove)
     self.takeUp = takeUp
     self.announce = announce
     saved = settings?.provider
+    loadPersistedDiscoveredModels()
     refresh()
   }
 
@@ -289,12 +322,21 @@ extension PolishKeys: PolishKeyKeeping {}
   }
 
   /// EG-1 was tapped, so no company's row stays open for it.
-  public func close() { open(nil) }
+  public func close() {
+    cancelDiscovery()
+    open(nil)
+  }
+
+  public func discardDraft() {
+    cancelDiscovery()
+    typedKey = ""
+  }
 
   /// Removing EG-1 while it was on leaves AI polish off.
   public func reload() {
     let before = provider
     saved = settings?.provider
+    loadPersistedDiscoveredModels()
     if settings?.onDevice != nil {
       storedLastEditedProvider = nil
       lastEditedKeyPresence = nil
@@ -365,21 +407,111 @@ extension PolishKeys: PolishKeyKeeping {}
     notifyDidChange()
   }
 
+  public func availableModels(for provider: CloudPolishProvider) -> [CloudPolishModel] {
+    let draftModels = verifiedDraftKey?.provider == provider ? verifiedDraftKey?.models : nil
+    let discovered =
+      draftModels
+      ?? persistedDiscoveredModels[provider]
+      ?? settings?.discoveredModels(for: provider)
+      ?? []
+    let savedModel = provider == self.provider ? model : settings?.model(for: provider)
+    return CloudModelDiscovery.merge(
+      discovered: discovered,
+      for: provider,
+      savedModel: savedModel
+    )
+  }
+
   /// A model chosen in an older version stays on offer.
   public var models: [CloudPolishModel] {
-    guard let provider else { return [] }
-    let choices = CloudPolishModel.choices(for: provider)
-    guard let model, !choices.contains(where: { $0.id == model.id }) else { return choices }
-    return choices + [model]
+    provider.map(availableModels(for:)) ?? []
+  }
+
+  public func checkKeyAndDiscoverModels() async {
+    guard let targetProvider = provider else { return }
+    let trimmedDraft = typedKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    let isDraftKey = !trimmedDraft.isEmpty
+    if !isDraftKey, keyPresence != .present {
+      return
+    }
+
+    cancelDiscovery(resetState: false)
+    let epoch = discoveryEpoch
+    discoveryState = .checking
+
+    let task = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer {
+        if self.discoveryEpoch == epoch {
+          self.discoveryTask = nil
+        }
+      }
+
+      let apiKey: String
+      if isDraftKey {
+        apiKey = trimmedDraft
+      } else {
+        let readResult = await self.keys.readKey(for: targetProvider)
+        guard !Task.isCancelled, self.discoveryEpoch == epoch, self.provider == targetProvider
+        else { return }
+        switch readResult {
+        case .found(let key):
+          apiKey = key
+        case .absent:
+          self.keyPresence = .absent
+          self.discoveryState = .idle
+          return
+        case .unreadable(let error):
+          self.keyPresence = .unreadable(error)
+          self.discoveryState = .idle
+          return
+        }
+      }
+
+      let result = await self.discoverModels(targetProvider, apiKey)
+      guard !Task.isCancelled, self.discoveryEpoch == epoch, self.provider == targetProvider
+      else { return }
+
+      switch result.verdict {
+      case .valid:
+        if isDraftKey {
+          self.verifiedDraftKey = (targetProvider, apiKey, result.models)
+        } else {
+          self.settings?.saveDiscoveredModels(result.models, for: targetProvider)
+          self.persistedDiscoveredModels[targetProvider] = result.models
+        }
+        self.discoveryState = .ready(count: result.models.count)
+      case .rejected:
+        self.discoveryState = .rejected
+      case .accessDenied:
+        self.discoveryState = .accessDenied
+      case .unreachable(let message):
+        self.discoveryState = .unreachable(message)
+      }
+    }
+    discoveryTask = task
+    await task.value
   }
 
   public func saveKey() async {
     guard let provider, hasUnsavedTypedKey else { return }
     let key = typedKey
+    let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    let verifiedModels =
+      (verifiedDraftKey?.provider == provider && verifiedDraftKey?.key == trimmedKey)
+      ? verifiedDraftKey?.models : nil
+    cancelDiscovery()
     let didChange = await changeKey(of: provider, to: .present, orSay: couldNot.save) {
       try await keys.save(key, for: provider)
     }
     guard didChange else { return }
+    if let verifiedModels {
+      settings?.saveDiscoveredModels(verifiedModels, for: provider)
+      persistedDiscoveredModels[provider] = verifiedModels
+      if self.provider == provider {
+        discoveryState = .ready(count: verifiedModels.count)
+      }
+    }
     storedDismissedEpisode = nil
     if !isOn, settings?.onDevice == nil {
       storedLastEditedProvider = provider
@@ -391,11 +523,15 @@ extension PolishKeys: PolishKeyKeeping {}
   /// Polish without a key would only fail, so its model goes as well.
   public func removeKey() async {
     guard let provider else { return }
+    cancelDiscovery()
     let didChange = await changeKey(of: provider, to: .absent, orSay: couldNot.remove) {
       try await keys.remove(for: provider)
       settings?.choose(nil, for: provider)
+      settings?.saveDiscoveredModels([], for: provider)
     }
     guard didChange else { return }
+    persistedDiscoveredModels[provider] = []
+    if verifiedDraftKey?.provider == provider { verifiedDraftKey = nil }
     storedDismissedEpisode = nil
     if settings?.provider == nil, storedLastEditedProvider == provider {
       storedLastEditedProvider = nil
@@ -461,7 +597,26 @@ extension PolishKeys: PolishKeyKeeping {}
     }
   }
 
+  private func cancelDiscovery(resetState: Bool = true) {
+    discoveryEpoch &+= 1
+    discoveryTask?.cancel()
+    discoveryTask = nil
+    verifiedDraftKey = nil
+    if resetState {
+      discoveryState = .idle
+    }
+  }
+
+  private func loadPersistedDiscoveredModels() {
+    guard let settings else { return }
+    for company in CloudPolishProvider.allCases {
+      persistedDiscoveredModels[company] = settings.discoveredModels(for: company)
+    }
+  }
+
   private func show(keyPresence: KeyPresence?) {
+    cancelDiscovery()
+    loadPersistedDiscoveredModels()
     typedKey = ""
     keyProblem = nil
     answer = nil

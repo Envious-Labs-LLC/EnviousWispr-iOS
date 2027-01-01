@@ -1,9 +1,19 @@
 import Dispatch
 import EnviousWisprCore
+import Security
+
+/// What reading a saved key from the Keychain returned, keeping unreadable errors distinct from
+/// missing keys.
+public enum KeyReadResult: Equatable, Sendable {
+  case found(String)
+  case absent
+  case unreadable(KeychainError)
+}
 
 /// The Keychain, or what stands in for it in a test.
 protocol APIKeyStoring: Sendable {
   func keyPresence(for provider: CloudPolishProvider) -> KeyPresence
+  func readKey(for provider: CloudPolishProvider) throws -> String?
   func saveKey(_ key: String, for provider: CloudPolishProvider) throws
   func deleteKey(for provider: CloudPolishProvider) throws
 }
@@ -30,6 +40,21 @@ public struct PolishKeys: Sendable {
 
   public func presence(for provider: CloudPolishProvider) async -> KeyPresence {
     await inLine { store.keyPresence(for: provider) }
+  }
+
+  public func readKey(for provider: CloudPolishProvider) async -> KeyReadResult {
+    await inLine {
+      do {
+        if let key = try store.readKey(for: provider) {
+          return .found(key)
+        }
+        return .absent
+      } catch let error as KeychainError {
+        return .unreadable(error)
+      } catch {
+        return .unreadable(.operationFailed(errSecParam))
+      }
+    }
   }
 
   public func isSaved(for provider: CloudPolishProvider) async -> Bool {

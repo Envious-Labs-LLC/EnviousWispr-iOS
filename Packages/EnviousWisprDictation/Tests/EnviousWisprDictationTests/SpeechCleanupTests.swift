@@ -226,4 +226,80 @@ import Testing
     )
     #expect(endFallback.text == "See you soon Best regards.")
   }
+
+  @Test func spokenPunctuationAfterPeriodEndingSnippetIsPreservedAcrossPolishAndFallback()
+    async throws
+  {
+    let vocab = SnippetVocabulary(
+      snippets: [
+        Snippet(trigger: "company name", expansion: "Acme Inc."),
+        Snippet(trigger: "my email", expansion: "alex@example.com"),
+      ],
+      keyword: "backslash"
+    )
+    let cleanup = SpeechCleanup(
+      cleanupSettings: { CleanupSettings(isOn: true, spokenPunctuation: true, casualMode: true) },
+      snippets: { vocab },
+      now: { .current() }
+    )
+    let locale = Locale(identifier: "en_US")
+
+    // Spoken "?" immediately after period-ending snippet stays across deterministic, polish, and fallback.
+    let question = await cleanup.clean(
+      "Did the invoice come from backslash company name question mark?",
+      locale: locale
+    )
+    let qSentinel = try #require(question.snippetRecords.first).sentinel
+    #expect(question.text == "Did the invoice come from Acme Inc.?")
+    #expect(
+      question.resolvingPolish(
+        CloudPolishResult(text: "Did the invoice come from \(qSentinel)?", didPolish: true)
+      ).text == "Did the invoice come from Acme Inc.?"
+    )
+    #expect(
+      question.resolvingPolish(
+        CloudPolishResult(
+          text: question.textForPolish, didPolish: false, fallbackReason: .timedOut)
+      ).text == "Did the invoice come from Acme Inc.?"
+    )
+
+    // Spoken "!" immediately after period-ending snippet stays too.
+    let exclamation = await cleanup.clean(
+      "We signed with backslash company name exclamation point!",
+      locale: locale
+    )
+    let eSentinel = try #require(exclamation.snippetRecords.first).sentinel
+    #expect(exclamation.text == "We signed with Acme Inc.!")
+    #expect(
+      exclamation.resolvingPolish(
+        CloudPolishResult(text: "We signed with \(eSentinel)!", didPolish: true)
+      ).text == "We signed with Acme Inc.!"
+    )
+    #expect(
+      exclamation.resolvingPolish(
+        CloudPolishResult(
+          text: exclamation.textForPolish, didPolish: false, fallbackReason: .timedOut)
+      ).text == "We signed with Acme Inc.!"
+    )
+
+    // Spoken "." after period-ending snippet never doubles into "..".
+    let spokenPeriod = await cleanup.clean(
+      "I work at backslash company name period",
+      locale: locale
+    )
+    #expect(spokenPeriod.text == "I work at Acme Inc.")
+
+    // Spoken "." after whole-dictation non-period snippet keeps its explicit period even in Casual mode.
+    let emailWithSpokenPeriod = await cleanup.clean(
+      "backslash my email period",
+      locale: locale
+    )
+    let mSentinel = try #require(emailWithSpokenPeriod.snippetRecords.first).sentinel
+    #expect(emailWithSpokenPeriod.text == "alex@example.com.")
+    #expect(
+      emailWithSpokenPeriod.resolvingPolish(
+        CloudPolishResult(text: "\(mSentinel).", didPolish: true)
+      ).text == "alex@example.com."
+    )
+  }
 }

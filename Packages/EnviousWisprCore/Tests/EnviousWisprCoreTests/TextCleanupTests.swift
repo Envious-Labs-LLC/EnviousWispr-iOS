@@ -828,4 +828,17 @@ struct TextCleanupTests {
     #expect(result.text == "Hallo. \(sentinel)")
     #expect(result.spokenFinalFullStop == false)
   }
+
+  @Test("German capitalization preserves mixed-case names while capitalizing ordinary words")
+  func germanPreservesMixedCaseNames() {
+    let german = TextCleanup(
+      options: TextCleanupOptions(language: "de-DE", spokenPunctuation: true, normalizeText: true)
+    )
+    #expect(
+      german.clean("Das war günstig. eBay hat es auf Lager.")
+        == "Das war günstig. eBay hat es auf Lager.")
+    #expect(german.clean("Hallo Diktiere Punkt eBay") == "Hallo. eBay")
+    #expect(german.clean("Hallo Diktiere Punkt ebay") == "Hallo. Ebay")
+    #expect(german.clean("Hallo Diktiere Punkt hallo") == "Hallo. Hallo")
+  }
 }

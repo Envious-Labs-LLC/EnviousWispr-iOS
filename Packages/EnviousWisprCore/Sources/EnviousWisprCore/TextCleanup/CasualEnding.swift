@@ -10,21 +10,15 @@ import Foundation
 ///
 /// Exceptions:
 /// - an ellipsis (`...`, `…`);
-/// - a dotted abbreviation as the final word (`a.m.`, `U.S.`, `e.g.`, `Ph.D.`);
-/// - a dot right after a digit outside English, where it can be an ordinal (`am 3.`);
+/// - a protected dot token (`InverseTextNormalizer.isProtectedDotToken`: dotted initialisms like
+///   `a.m.` / `U.S.`, single-capital initials like `J.`, abbreviations like `Inc.` / `Dr.`, and
+///   digit ordinals outside English like `am 3.`);
 /// - a full stop the user dictated (`spokenFinalFullStop`);
 /// - a text that would be left blank.
 public enum CasualEnding {
 
   /// The full stops Casual mode removes: Latin, CJK ideographic, Devanagari danda.
   static let fullStops: Set<Character> = [".", "\u{3002}", "\u{0964}"]
-
-  /// A final word made only of one- or two-letter pieces each followed by a dot, at least two pieces.
-  private static let dottedAbbreviation = try? NSRegularExpression(
-    pattern: #"^(?:\p{L}{1,2}\.){2,}$"#)
-
-  /// Opening marks that may sit in front of the final word and are not part of it.
-  private static let leadingOpeners: Set<Character> = ["(", "[", "\"", "'", "\u{201C}", "\u{2018}"]
 
   public static func removingFinalFullStop(
     _ text: String,
@@ -41,34 +35,21 @@ public enum CasualEnding {
     // An ellipsis written as dots, or a dot run ending in another script's full stop.
     if before.last == "." { return text }
     if mark == "." {
-      // A dot right after a digit is an ordinal outside English.
-      if let previous = before.last, previous.isNumber,
-        LanguageNormalizer.baseCode(language) != "en"
-      {
+      let token =
+        before.last?.isWhitespace == true
+        ? ""
+        : String(before.reversed().prefix { !$0.isWhitespace }.reversed())
+      if InverseTextNormalizer.isProtectedDotToken(
+        token,
+        digitIsOrdinal: LanguageNormalizer.baseCode(language) != "en",
+        language: language ?? ""
+      ) {
         return text
       }
-      // A dotted abbreviation as the final word.
-      if isDottedAbbreviation(finalWord(of: text[...lastIndex])) { return text }
     }
 
     let remaining = String(before) + String(text[text.index(after: lastIndex)...])
     guard remaining.contains(where: { !$0.isWhitespace }) else { return text }
     return remaining
-  }
-
-  /// The final whitespace-delimited word, without opening quotes or brackets in front of it.
-  private static func finalWord(of text: Substring) -> Substring {
-    let start =
-      text.lastIndex(where: \.isWhitespace).map { text.index(after: $0) } ?? text.startIndex
-    var word = text[start...]
-    while let first = word.first, leadingOpeners.contains(first) { word = word.dropFirst() }
-    return word
-  }
-
-  private static func isDottedAbbreviation(_ word: Substring) -> Bool {
-    guard let dottedAbbreviation else { return false }
-    let candidate = String(word)
-    let range = NSRange(candidate.startIndex..., in: candidate)
-    return dottedAbbreviation.firstMatch(in: candidate, range: range) != nil
   }
 }

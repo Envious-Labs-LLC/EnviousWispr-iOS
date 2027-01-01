@@ -347,10 +347,7 @@ extension InverseTextNormalizer {
     pending = false
     let rest = gap[index...]
     if sentinels.contains(where: { !$0.isEmpty && rest.hasPrefix($0) }) { return gap }
-    let character = gap[index]
-    guard character.isLowercase else { return gap }
-    return String(gap[..<index]) + String(character).uppercased()
-      + String(gap[gap.index(after: index)...])
+    return String(gap[..<index]) + TextCleanup.capitalizingFirstWord(in: String(rest))
   }
 
   /// Whitespace, or a character that opens a quotation or a bracket (`"`, `'`, `«`, `(`, `¿`, `¡`).

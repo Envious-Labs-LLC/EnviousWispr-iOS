@@ -51,8 +51,21 @@ public struct CleanupSettingsStore: Sendable {
     return settings
   }
 
+  private var lockURL: URL {
+    fileURL.deletingLastPathComponent().appendingPathComponent("\(fileURL.lastPathComponent).lock")
+  }
+
+  private func withFileLock<T: Sendable>(
+    _ body: @escaping @Sendable () throws -> T
+  ) throws -> T {
+    try DurableFileIO.prepareDirectory(at: fileURL.deletingLastPathComponent())
+    return try DurableFileIO.withExclusiveLock(lockURL: lockURL, body)
+  }
+
   public func write(_ settings: CleanupSettings) throws {
-    try DurableFileIO.writeJSONAtomically(settings, to: fileURL, tempPrefix: "cleanup-settings")
+    try withFileLock {
+      try DurableFileIO.writeJSONAtomically(settings, to: fileURL, tempPrefix: "cleanup-settings")
+    }
   }
 
   /// Saves one switch and leaves the others as they are saved now, whatever a page was showing.
@@ -60,9 +73,18 @@ public struct CleanupSettingsStore: Sendable {
   public func save(
     _ isOn: Bool, to key: WritableKeyPath<CleanupSettings, Bool>
   ) throws -> CleanupSettings {
-    var next = read()
-    next[keyPath: key] = isOn
-    try write(next)
-    return next
+    let apply: @Sendable (inout CleanupSettings) -> Void =
+      switch key {
+      case \.isOn: { $0.isOn = isOn }
+      case \.spokenPunctuation: { $0.spokenPunctuation = isOn }
+      case \.casualMode: { $0.casualMode = isOn }
+      default: { _ in }
+      }
+    return try withFileLock {
+      var next = read()
+      apply(&next)
+      try DurableFileIO.writeJSONAtomically(next, to: fileURL, tempPrefix: "cleanup-settings")
+      return next
+    }
   }
 }

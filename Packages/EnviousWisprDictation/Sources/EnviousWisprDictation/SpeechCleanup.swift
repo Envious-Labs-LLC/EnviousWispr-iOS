@@ -12,6 +12,7 @@ struct Transcript: Sendable, Equatable {
   /// back from disk.
   var maskedText = ""
   var snippetRecords: [SnippetExpansionRecord] = []
+  var preservedFollowingMarksBySentinel: [String: Set<Character>] = [:]
   var skipsPolish = false
   var snippets: SnippetPresence = .none
   var casualMode = false
@@ -19,6 +20,12 @@ struct Transcript: Sendable, Equatable {
   var languageCode: String?
 
   var textForPolish: String { snippetRecords.isEmpty ? text : maskedText }
+
+  func finalizedText(_ text: String, snippets: SnippetPresence) -> String {
+    guard casualMode, !snippets.atEnd else { return text }
+    return CasualEnding.removingFinalFullStop(
+      text, language: languageCode, spokenFinalFullStop: spokenFinalFullStop)
+  }
 
   func shouldPolish(locale: Locale) -> Bool {
     !skipsPolish
@@ -39,17 +46,16 @@ struct Transcript: Sendable, Equatable {
           strippedPolished: result.text
         )
         : result.text
-      let finalText =
-        (casualMode && !snippets.atEnd)
-        ? CasualEnding.removingFinalFullStop(
-          restored, language: languageCode, spokenFinalFullStop: spokenFinalFullStop)
-        : restored
-      return (finalText, snippets, result.didPolish, result.fallbackReason)
+      return (
+        finalizedText(restored, snippets: snippets),
+        snippets, result.didPolish, result.fallbackReason
+      )
     }
     let finalized = SnippetFinalizer.resolve(
       deterministicText: maskedText,
       polishedText: result.didPolish ? result.text : nil,
-      records: snippetRecords
+      records: snippetRecords,
+      preservedFollowingMarksBySentinel: preservedFollowingMarksBySentinel
     ) { strippedMaskedPolish in
       Self.restoreEmoji(
         prePolish: maskedText,
@@ -57,11 +63,7 @@ struct Transcript: Sendable, Equatable {
         strippedPolished: strippedMaskedPolish
       )
     }
-    let finalText =
-      (casualMode && !finalized.snippets.atEnd)
-      ? CasualEnding.removingFinalFullStop(
-        finalized.finalText, language: languageCode, spokenFinalFullStop: spokenFinalFullStop)
-      : finalized.finalText
+    let finalText = finalizedText(finalized.finalText, snippets: finalized.snippets)
     if result.didPolish, finalized.rejectedPolish {
       return (finalText, finalized.snippets, false, .outputRejected)
     }
@@ -187,44 +189,94 @@ public struct SpeechCleanup: Sendable {
       spokenFinalFullStop = false
     }
     guard expansion.didFire else {
-      let outputText =
-        useCasualMode
-        ? CasualEnding.removingFinalFullStop(
-          maskedText, language: locale.identifier, spokenFinalFullStop: spokenFinalFullStop)
-        : maskedText
-      return Transcript(
+      var transcript = Transcript(
         heard: heard,
-        text: outputText,
+        text: maskedText,
         tidied: tidied,
         casualMode: useCasualMode,
         spokenFinalFullStop: spokenFinalFullStop,
         languageCode: locale.identifier
       )
+      transcript.text = transcript.finalizedText(maskedText, snippets: .none)
+      return transcript
+    }
+    let preservedMarks: [String: Set<Character>]
+    if useCleanup, useSpokenPunctuation,
+      expansion.records.contains(where: \.suppressFollowingSentenceEnding)
+    {
+      let unspokenMasked = TextCleanup(
+        dictionary: words,
+        options: Self.tidying(
+          locale,
+          spokenPunctuation: false,
+          protectedSentinels: snippetSentinels
+        )
+      ).clean(input)
+      preservedMarks = Self.spokenMarksAfterSentinels(
+        records: expansion.records,
+        unspokenMasked: unspokenMasked,
+        spokenMasked: maskedText
+      )
+    } else {
+      preservedMarks = [:]
     }
     let deterministic = SnippetFinalizer.resolve(
       deterministicText: maskedText,
       polishedText: nil,
-      records: expansion.records
+      records: expansion.records,
+      preservedFollowingMarksBySentinel: preservedMarks
     )
-    let outputText =
-      (useCasualMode && !deterministic.snippets.atEnd)
-      ? CasualEnding.removingFinalFullStop(
-        deterministic.finalText,
-        language: locale.identifier,
-        spokenFinalFullStop: spokenFinalFullStop
-      )
-      : deterministic.finalText
-    return Transcript(
+    var transcript = Transcript(
       heard: heard,
-      text: outputText,
+      text: deterministic.finalText,
       tidied: tidied,
       maskedText: maskedText,
       snippetRecords: expansion.records,
+      preservedFollowingMarksBySentinel: preservedMarks,
       skipsPolish: expansion.containsOnlySnippets,
       snippets: deterministic.snippets,
       casualMode: useCasualMode,
       spokenFinalFullStop: spokenFinalFullStop,
       languageCode: locale.identifier
     )
+    transcript.text = transcript.finalizedText(
+      deterministic.finalText, snippets: deterministic.snippets)
+    return transcript
+  }
+
+  private static func spokenMarksAfterSentinels(
+    records: [SnippetExpansionRecord],
+    unspokenMasked: String,
+    spokenMasked: String
+  ) -> [String: Set<Character>] {
+    var result: [String: Set<Character>] = [:]
+    for record in records where record.suppressFollowingSentenceEnding && !record.sentinel.isEmpty {
+      let spokenMarks = sentenceEndingsAfter(record.sentinel, in: spokenMasked)
+      guard !spokenMarks.isEmpty else { continue }
+      let unspokenMarks = sentenceEndingsAfter(record.sentinel, in: unspokenMasked)
+      let expansionEnding = trailingSentenceEnding(of: record.expansion)
+      let emitted = spokenMarks.filter {
+        !unspokenMarks.contains($0) && $0 != expansionEnding
+      }
+      if !emitted.isEmpty {
+        result[record.sentinel] = Set(emitted)
+      }
+    }
+    return result
+  }
+
+  private static func sentenceEndingsAfter(_ sentinel: String, in text: String) -> [Character] {
+    guard let found = text.range(of: sentinel) else { return [] }
+    let run = SnippetText.punctuationRunPrefix(of: text[found.upperBound...])
+    return run.filter { SnippetText.sentenceEnding.contains($0) }
+  }
+
+  private static func trailingSentenceEnding(of text: String) -> Character? {
+    var trimmed = Substring(text)
+    while let last = trimmed.last, last.isWhitespace || SnippetText.closing.contains(last) {
+      trimmed = trimmed.dropLast()
+    }
+    guard let last = trimmed.last, SnippetText.sentenceEnding.contains(last) else { return nil }
+    return last
   }
 }

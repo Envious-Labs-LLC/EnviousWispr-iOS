@@ -214,10 +214,7 @@ public struct TextCleanup: Sendable {
         )
         text = result.text
         spokenFinalFullStop = result.spokenFinalFullStop
-        text =
-          normalizer
-          .capitalizingSentenceStarts(text, protectedSentinels: sentinels)
-          .trimmingCharacters(in: .whitespacesAndNewlines)
+        text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
       }
     }
 

@@ -50,15 +50,18 @@ struct CasualEndingTests {
         "Hello world.", language: "en", spokenFinalFullStop: true) == "Hello world.")
   }
 
-  @Test("Keeps ellipsis and dotted abbreviations")
+  @Test("Keeps ellipsis, single-dot abbreviations, initials, and dotted initialisms")
   func keepsEllipsisAndDottedAbbreviations() {
     for text in [
       "Wait...",
       "Wait…",
-      "Meet at 9 a.m.",
+      "See you at 10 a.m.",
       "Made in the U.S.",
       "Pick snacks, e.g.",
       "She earned a Ph.D.",
+      "Please forward this to Acme Inc.",
+      "Meet Dr.",
+      "Ask John J.",
       "(a.m.",
     ] {
       #expect(
@@ -71,16 +74,16 @@ struct CasualEndingTests {
   func handlesNonEnglishOrdinals() {
     #expect(
       CasualEnding.removingFinalFullStop(
-        "Wir treffen uns am 3.", language: "de-DE", spokenFinalFullStop: false)
-        == "Wir treffen uns am 3.")
+        "Heute am 3.", language: "de-DE", spokenFinalFullStop: false)
+        == "Heute am 3.")
     #expect(
       CasualEnding.removingFinalFullStop(
         "Wir treffen uns am 3.", language: nil, spokenFinalFullStop: false)
         == "Wir treffen uns am 3.")
     #expect(
       CasualEnding.removingFinalFullStop(
-        "I finished chapter 3.", language: "en-US", spokenFinalFullStop: false)
-        == "I finished chapter 3")
+        "Third place 3.", language: "en-US", spokenFinalFullStop: false)
+        == "Third place 3")
   }
 
   @Test("Never leaves text blank")

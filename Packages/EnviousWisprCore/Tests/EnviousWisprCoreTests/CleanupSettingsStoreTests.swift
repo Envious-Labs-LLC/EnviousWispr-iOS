@@ -69,4 +69,29 @@ struct CleanupSettingsStoreTests {
       #expect(store.read() == afterMain)
     }
   }
+
+  @Test("concurrent saves preserve sibling toggles")
+  func concurrentSavesPreserveSiblingToggles() async throws {
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = CleanupSettingsStore(rootURL: folder)
+
+    for iteration in 0..<20 {
+      try store.write(CleanupSettings())
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        group.addTask { _ = try store.save(true, to: \.spokenPunctuation) }
+        group.addTask { _ = try store.save(true, to: \.casualMode) }
+        if iteration.isMultiple(of: 2) {
+          group.addTask { _ = try store.save(false, to: \.isOn) }
+        }
+        try await group.waitForAll()
+      }
+      let final = store.read()
+      #expect(final.spokenPunctuation)
+      #expect(final.casualMode)
+      #expect(final.isOn == !iteration.isMultiple(of: 2))
+    }
+  }
 }

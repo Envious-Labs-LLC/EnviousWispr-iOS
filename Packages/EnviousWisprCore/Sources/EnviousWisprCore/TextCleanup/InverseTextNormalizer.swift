@@ -3157,20 +3157,4 @@ package struct InverseTextNormalizer: Sendable {
     t = tightenEnglishPunctuationSpacing(t)
     return (t.trimmingCharacters(in: .whitespacesAndNewlines), spokenFinalFullStop)
   }
-
-  package func capitalizingSentenceStarts(
-    _ text: String, protectedSentinels: [String] = []
-  ) -> String {
-    reSub(#"([.!?]\s+)(\p{Ll})"#, text, caseInsensitive: false) { m in
-      guard let lead = m.g(1), let letter = m.g(2) else { return nil }
-      if !protectedSentinels.isEmpty {
-        let start = m.result.range(at: 2).location
-        let tail = m.ns.substring(from: start)
-        if protectedSentinels.contains(where: { !$0.isEmpty && tail.hasPrefix($0) }) {
-          return nil
-        }
-      }
-      return lead + letter.uppercased()
-    }
-  }
 }

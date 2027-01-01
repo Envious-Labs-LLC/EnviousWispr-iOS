@@ -118,7 +118,7 @@ import Observation
   /// What was to polish when this dictation began. Nothing else may get its words.
   @ObservationIgnored private var polishChoice = PolishChoice.off
   /// Keeps a raw take unpolished across retries until cancelled or a fresh dictation starts.
-  @ObservationIgnored private var pendingSkipPolish = false
+  @ObservationIgnored public private(set) var pendingSkipPolish = false
   /// The words of this dictation may no longer wait for any polish.
   @ObservationIgnored private var gaveUpPolish = false
   /// Signs of life given since the last audio.
@@ -208,6 +208,7 @@ import Observation
 
   public func start(locale: Locale, skipPolish: Bool = false) {
     guard !isBusy else { return }
+    pendingSkipPolish = skipPolish
     timeLimit = nil
     endedByLimit = false
     #if TESTER
@@ -236,7 +237,6 @@ import Observation
     sawNonSilentSample = false
     trailingOddByte = nil
     isLeftover = false
-    pendingSkipPolish = skipPolish
     polishChoice = skipPolish ? .off : PolishChoice(onDevice, polisher)
     #if TESTER
       attempt?.eg1AtStart = skipPolish ? nil : onDevice?.lastLook
@@ -319,23 +319,20 @@ import Observation
     phase = .idle
   }
 
-  public func retry(skipPolish: Bool? = nil) {
+  public func retry(skipPolish: Bool = false) {
     guard case .failed = phase, let kept = unfinishedAudio else { return }
     run += 1
     gaveUpPolish = false
-    let shouldSkip = skipPolish ?? pendingSkipPolish
-    pendingSkipPolish = shouldSkip
-    if shouldSkip {
+    if skipPolish {
+      pendingSkipPolish = true
       polishChoice = .off
-    } else if skipPolish == false, !isLeftover {
-      polishChoice = PolishChoice(onDevice, polisher)
     }
     audio = kept
     unfinishedAudio = nil
     #if TESTER
       if !isLeftover {
         attempt = DictationReport(startedAt: startedAt, language: locale.identifier)
-        if !shouldSkip { attempt?.eg1AtStart = onDevice?.lastLook }
+        if !pendingSkipPolish { attempt?.eg1AtStart = onDevice?.lastLook }
       }
     #endif
     transcribe()

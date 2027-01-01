@@ -860,4 +860,55 @@ import Testing
     #expect(texts == ["We all met on Tuesday morning.", "Let's meet again tomorrow afternoon."])
     #expect(polisher.texts == ["Let us meet again tomorrow afternoon."])
   }
+
+  @Test func pendingSkipPolishPreservedOnTryAgainAfterEarlyAndNothingHeardFailures() async {
+    let speech = FakeSpeech(
+      .success("Um."),
+      .success("We all met on Tuesday morning."),
+      .success("Let us meet again tomorrow afternoon."))
+    let polisher = FakePolisher()
+    let session = DictationSession(microphone: microphone, speech: speech, polisher: polisher)
+    var hasRoom = false
+    session.hasRoomToRecord = { hasRoom }
+    var texts: [String] = []
+    session.deliver = { text, _ in
+      texts.append(text)
+      return true
+    }
+
+    // Early failure before audio still records pendingSkipPolish = true.
+    session.start(locale: english, skipPolish: true)
+    #expect(session.phase == .failed(.notEnoughMemory))
+    #expect(session.pendingSkipPolish)
+
+    // Try again preserves raw mode and encounters .nothingHeard ("Um.").
+    hasRoom = true
+    session.start(locale: english, skipPolish: session.pendingSkipPolish)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+    #expect(session.unfinishedAudio == nil)
+    #expect(session.pendingSkipPolish)
+
+    // Try again after .nothingHeard preserves raw mode and skips polish.
+    session.start(locale: english, skipPolish: session.pendingSkipPolish)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["We all met on Tuesday morning."])
+    #expect(polisher.texts.isEmpty)
+
+    // Subsequent regular Dictate (skipPolish: false) polishes normally.
+    polisher.succeed("Let's meet again tomorrow afternoon.")
+    session.start(locale: english)
+    #expect(!session.pendingSkipPolish)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(texts == ["We all met on Tuesday morning.", "Let's meet again tomorrow afternoon."])
+    #expect(polisher.texts == ["Let us meet again tomorrow afternoon."])
+  }
 }

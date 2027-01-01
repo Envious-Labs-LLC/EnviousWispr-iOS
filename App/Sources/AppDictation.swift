@@ -113,11 +113,8 @@ import UniformTypeIdentifiers
       if note == nil { indicator.wordsAreIn() }
     }
     Announcement.appAsked.whenPosted { [weak self] in Task { await self?.obeyKeyboard() } }
-    DictationCommands.toggle = { [weak self] in
-      try await self?.toggle(openApp: $0, from: .outside)
-    }
-    DictationCommands.toggleRaw = { [weak self] in
-      try await self?.toggle(openApp: $0, from: .outside, skipPolish: true)
+    DictationCommands.toggle = { [weak self] openApp, skipPolish in
+      try await self?.toggle(openApp: openApp, from: .outside, skipPolish: skipPolish)
     }
     DictationCommands.finish = { [weak self] in self?.finish() }
     DictationCommands.recordNote = { [weak self] openApp in
@@ -170,11 +167,7 @@ import UniformTypeIdentifiers
         let raw = UserDefaults.standard.bool(forKey: "simulatorRawDictate")
         Task {
           try? await Task.sleep(for: .seconds(delay))
-          if raw {
-            try? await DictationCommands.toggleRaw?({})
-          } else {
-            try? await DictationCommands.toggle?({})
-          }
+          try? await DictationCommands.toggle?({}, raw)
         }
       }
     #endif
@@ -253,7 +246,7 @@ import UniformTypeIdentifiers
     guard !session.isRecording else { return }
     if session.unfinishedAudio != nil {
       // The same recording again, so it keeps where it came from.
-      session.retry(skipPolish: skipPolish ? true : nil)
+      session.retry(skipPolish: skipPolish)
     } else {
       self.origin = origin
       session.start(locale: DictationSetup.choice.current, skipPolish: skipPolish)

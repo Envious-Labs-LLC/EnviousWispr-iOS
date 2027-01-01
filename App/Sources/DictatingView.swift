@@ -292,7 +292,7 @@ struct DictationBar: View {
       Button("Choose a language") { isChoosingLanguage = true }.buttonStyle(.main)
     case .nothingHeard, .cannotRecord, .notEnoughMemory, .microphoneSilent, .languageNotReady,
       .transcriptionFailed:
-      Button("Try again", action: dictate)
+      Button("Try again", action: retryDictation)
         .buttonStyle(.main)
         .accessibilityAddTraits(.startsMediaSession)
     }
@@ -304,6 +304,11 @@ struct DictationBar: View {
   }
 
   private func dictate() { Task { try? await dictation.toggle() } }
+
+  private func retryDictation() {
+    let skipPolish = session.pendingSkipPolish
+    Task { try? await dictation.toggle(skipPolish: skipPolish) }
+  }
 
   private func dictateRaw() { Task { try? await dictation.toggle(skipPolish: true) } }
 }

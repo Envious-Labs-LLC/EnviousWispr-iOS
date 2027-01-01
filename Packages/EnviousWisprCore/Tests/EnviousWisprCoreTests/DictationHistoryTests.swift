@@ -832,6 +832,36 @@ struct DictationHistoryTests {
 
       // Verify expired .failed record was not purged by latestDelivered().
       #expect(try store.record(id: expiredFailed.recordID)?.state == .failed)
+
+      // Clipboard-ready (.ready + isOnClipboard == true) is returned only when requested.
+      clock.advance(by: 1)
+      let readyNotOnClipboard = try store.begin(owner: kbOwner, language: "en")
+      try store.finishCapture(claim: readyNotOnClipboard)
+      try store.saveText(
+        raw: "not copied", final: "Not copied.", claim: readyNotOnClipboard, isOnClipboard: false)
+
+      #expect(
+        try history.latestDelivered(includingClipboardReady: true)?.id == newerDelivered.recordID)
+
+      clock.advance(by: 1)
+      let readyOnClipboard = try store.begin(owner: kbOwner, language: "en")
+      try store.finishCapture(claim: readyOnClipboard)
+      try store.saveText(
+        raw: "copied ready", final: "Copied ready.", claim: readyOnClipboard, isOnClipboard: true)
+
+      // Blank clipboard-ready newer record must be skipped in favor of Copied ready.
+      clock.advance(by: 1)
+      let blankClipboardReady = try store.begin(owner: kbOwner, language: "en")
+      try store.finishCapture(claim: blankClipboardReady)
+      try store.saveText(
+        raw: "   ", final: "  \n ", claim: blankClipboardReady, isOnClipboard: true)
+
+      #expect(try history.latestDelivered()?.id == newerDelivered.recordID)
+      let clipboardLatest = try #require(
+        try history.latestDelivered(includingClipboardReady: true))
+      #expect(clipboardLatest.id == readyOnClipboard.recordID)
+      #expect(clipboardLatest.status == .readyToInsert)
+      #expect(clipboardLatest.displayText == "Copied ready.")
     }
   }
 }

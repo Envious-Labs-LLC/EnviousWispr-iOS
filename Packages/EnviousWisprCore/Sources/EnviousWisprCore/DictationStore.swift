@@ -1,6 +1,12 @@
 import Foundation
+import notify
 
 public final class DictationStore: Sendable {
+  private static let historyChangedNotification = "com.enviouswispr.ios.history-changed"
+
+  private static func postHistoryChanged() {
+    notify_post(historyChangedNotification)
+  }
   public let rootURL: URL
   public let staleAfter: TimeInterval
   public let retentionInterval: TimeInterval
@@ -255,6 +261,7 @@ public final class DictationStore: Sendable {
         )
       }
     }
+    Self.postHistoryChanged()
   }
 
   public func updateFinalText(
@@ -274,6 +281,7 @@ public final class DictationStore: Sendable {
         )
       }
     }
+    Self.postHistoryChanged()
   }
 
   public func beginDelivery(claim: DictationClaim) throws {
@@ -352,6 +360,7 @@ public final class DictationStore: Sendable {
       try? FileManager.default.removeItem(at: audioDir)
       requestUnlink()
     }
+    Self.postHistoryChanged()
   }
 
   public func fail(reason: String, claim: DictationClaim) throws {
@@ -626,6 +635,7 @@ public final class DictationStore: Sendable {
       }
       try? FileManager.default.removeItem(at: pendingURL)
       try? FileManager.default.removeItem(at: audioDirectoryURL(for: id))
+      Self.postHistoryChanged()
       return
     }
 
@@ -634,7 +644,7 @@ public final class DictationStore: Sendable {
     }
 
     let currentNow = now ?? self.now()
-    try withRecordLock(id: id) { [self] requestUnlink in
+    let didDelete = try withRecordLock(id: id) { [self] requestUnlink in
       if FileManager.default.fileExists(atPath: deliveredURL.path) {
         if forceActiveDeliveryDeletion {
           requestUnlink()
@@ -644,11 +654,11 @@ public final class DictationStore: Sendable {
             operation: "claim(forceUserDeliveryRecovery: true)"
           )
         }
-        _ = try Self.removeFileIfPresent(at: deliveredURL)
+        let removed = try Self.removeFileIfPresent(at: deliveredURL)
         try? FileManager.default.removeItem(at: pendingURL)
         try? FileManager.default.removeItem(at: audioDirectoryURL(for: id))
         requestUnlink()
-        return
+        return removed
       }
 
       let record = try loadExistingRecordCleaningOrphanLock(
@@ -686,9 +696,13 @@ public final class DictationStore: Sendable {
         }
       }
 
-      _ = try Self.removeFileIfPresent(at: pendingURL)
+      let removed = try Self.removeFileIfPresent(at: pendingURL)
       try? FileManager.default.removeItem(at: audioDirectoryURL(for: id))
       requestUnlink()
+      return removed
+    }
+    if didDelete {
+      Self.postHistoryChanged()
     }
   }
 
@@ -764,6 +778,9 @@ public final class DictationStore: Sendable {
       }
     }
 
+    if !deletedIDs.isEmpty {
+      Self.postHistoryChanged()
+    }
     return deletedIDs.count
   }
 

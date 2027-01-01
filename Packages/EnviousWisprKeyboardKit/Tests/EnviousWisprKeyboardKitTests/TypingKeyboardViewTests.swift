@@ -574,6 +574,33 @@ final class TypingKeyboardViewTests: XCTestCase {
     view.layoutIfNeeded()
     XCTAssertFalse(words(in: view).contains("Insert last dictation"))
     XCTAssertTrue(pill.isHidden)
+
+    // Regression: stays hidden when target.hasText == true even if offered == [].
+    view.offersLastDictation = true
+    let digitsTarget = FixtureTextTarget(text: "123 ")
+    let digitsView = makeKeyboard(digitsTarget)
+    digitsView.offersLastDictation = true
+    digitsView.layoutIfNeeded()
+    XCTAssertTrue(digitsView.engine.suggestions.isEmpty)
+    XCTAssertFalse(words(in: digitsView).contains("Insert last dictation"))
+
+    let noAutocorrectTarget = FixtureTextTarget(text: "hello")
+    noAutocorrectTarget.autocorrectionType = .no
+    let noAutocorrectView = makeKeyboard(noAutocorrectTarget)
+    noAutocorrectView.offersLastDictation = true
+    noAutocorrectView.layoutIfNeeded()
+    XCTAssertTrue(noAutocorrectView.engine.suggestions.isEmpty)
+    XCTAssertFalse(words(in: noAutocorrectView).contains("Insert last dictation"))
+
+    // Regression: stays hidden when text is selected (hasSelection == true) and offered == [].
+    let selectionTarget = FixtureTextTarget(text: "hello")
+    selectionTarget.selectedText = "hello"
+    let selectionView = makeKeyboard(selectionTarget)
+    selectionView.offersLastDictation = true
+    selectionView.layoutIfNeeded()
+    XCTAssertTrue(selectionView.engine.hasSelection)
+    XCTAssertTrue(selectionView.engine.suggestions.isEmpty)
+    XCTAssertFalse(words(in: selectionView).contains("Insert last dictation"))
   }
 
   // MARK: Own words

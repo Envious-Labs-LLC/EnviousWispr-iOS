@@ -104,16 +104,19 @@ public final class DictationHistory: Sendable {
     return try buildItem(for: record, now: currentNow)
   }
 
-  public func latestDelivered() throws -> DictationHistoryItem? {
+  public func latestDelivered(
+    includingClipboardReady: Bool = false
+  ) throws -> DictationHistoryItem? {
+    let currentNow = store.currentDate
     let records = try store.allRecords()
-    for record in records where record.state == .delivered {
-      let item = DictationHistoryItem(
-        record: record,
-        status: .delivered,
-        hasSavedAudio: false,
-        audioExpiresAt: nil
-      )
-      if !item.displayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    for record in records
+    where record.state == .delivered
+      || (includingClipboardReady && record.state == .ready && record.isOnClipboard == true)
+    {
+      let text = (record.finalText ?? record.rawText ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !text.isEmpty else { continue }
+      if let item = try buildItem(for: record, now: currentNow) {
         return item
       }
     }

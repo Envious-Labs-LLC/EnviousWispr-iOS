@@ -27,11 +27,11 @@ import UniformTypeIdentifiers
     AppDictation.shared.prepare()
     DictationCommands.copyLastDictation = {
       let text = try await Task.detached(priority: .userInitiated) {
-        try DictationHistory(appGroup: appGroup)?.latestDelivered()?.displayText
+        try DictationHistory(appGroup: appGroup)?
+          .latestDelivered(includingClipboardReady: true)?
+          .displayText
       }.value
-      guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        return false
-      }
+      guard let text else { return false }
       UIPasteboard.general.setItems(
         [[UTType.plainText.identifier: text]],
         options: [.localOnly: true]

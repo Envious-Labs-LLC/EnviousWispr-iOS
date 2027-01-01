@@ -68,11 +68,9 @@ public final class TypingKeyboardView: UIView {
   public var onUndo: (() -> Void)?
 
   /// Offers an idle pill to insert the most recent completed dictation when the strip is empty.
-  public var offersLastDictation: Bool {
-    get { strip.offersLastDictation }
-    set {
-      guard newValue != strip.offersLastDictation else { return }
-      strip.offersLastDictation = newValue
+  public var offersLastDictation = false {
+    didSet {
+      guard offersLastDictation != oldValue else { return }
       refreshStrip()
     }
   }
@@ -612,10 +610,14 @@ extension TypingKeyboardView {
 
   func refreshStrip() {
     let offered = withStripEmoji(engine.suggestions)
-    if strip.offersLastDictation,
-      !engine.target.hasText,
-      offered.allSatisfy({ $0.kind == .nextWord })
-    {
+    strip.offersLastDictation =
+      offersLastDictation
+      && !engine.target.hasText
+      && !engine.hasSelection
+      && (engine.typingContext ?? "").isEmpty
+      && engine.field.takesWords
+      && offered.allSatisfy({ $0.kind == .nextWord })
+    if strip.offersLastDictation {
       strip.show([])
     } else {
       strip.show(offered)

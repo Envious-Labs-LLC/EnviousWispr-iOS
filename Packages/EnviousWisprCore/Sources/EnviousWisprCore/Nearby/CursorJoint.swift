@@ -101,20 +101,22 @@ public enum CursorJoint {
   /// The word just before the cursor, on the same line, when all of it is in `before`: iOS reports
   /// only a window, and the end of a longer word must not be taken for a word.
   private static func completeLastWord(of before: String) -> String? {
-    let trimmed = before.reversed().drop { isHorizontalWhitespace($0) }
-    let word = trimmed.prefix { isWordCharacter($0) }
-    guard word.count < trimmed.count else { return nil }
-    let text = String(word.reversed())
-    return isWhole(text) ? text : nil
+    completeBoundaryWord(of: before.reversed(), reversed: true)
   }
 
   /// The word just after the cursor, on the same line, when all of it is in `after`: iOS reports
   /// only a window, and the start of a longer word must not be taken for a word.
   private static func completeFirstWord(of after: String) -> String? {
-    let trimmed = after.drop { isHorizontalWhitespace($0) }
+    completeBoundaryWord(of: after[...], reversed: false)
+  }
+
+  private static func completeBoundaryWord<S: BidirectionalCollection<Character>>(
+    of characters: S, reversed: Bool
+  ) -> String? {
+    let trimmed = characters.drop { isHorizontalWhitespace($0) }
     let word = trimmed.prefix { isWordCharacter($0) }
     guard word.count < trimmed.count else { return nil }
-    let text = String(word)
+    let text = reversed ? String(word.reversed()) : String(word)
     return isWhole(text) ? text : nil
   }
 
@@ -142,6 +144,7 @@ public enum CursorJoint {
   private static func droppingTrailing(_ right: String, from words: String) -> String? {
     var body = words.reversed().drop { isHorizontalWhitespace($0) }
     if body.first == "." {
+      guard right.first?.isUppercase != true else { return nil }
       body = body.dropFirst()
     }
     let last = body.prefix { isWordCharacter($0) }
@@ -151,7 +154,7 @@ public enum CursorJoint {
     guard let space = prefix.first, isHorizontalWhitespace(space) else { return nil }
     prefix = prefix.drop { isHorizontalWhitespace($0) }
     guard prefix.first?.isNewline == false,
-      prefix.contains(where: { $0.isLetter || $0.isNumber })
+      prefix.prefix(while: { !$0.isNewline }).contains(where: { $0.isLetter || $0.isNumber })
     else { return nil }
     return String(prefix.reversed())
   }

@@ -471,9 +471,16 @@ struct CursorJointTests {
     }
 
     // Single-word dictations, non-word prefixes, or newline before trailing word are never emptied.
-    for words in ["To.", "To", "  To.", "- to.", "Send it\nto.", "Send it\n to."] {
+    for words in [
+      "To.", "To", "  To.", "- to.", "Send it\nto.", "Send it\n to.", "Send it.\n- to.",
+    ] {
       #expect(joint(words, after: "", then: "to the office") == words)
     }
+
+    // Period-terminated sentence before an uppercase sentence keeps its period and word.
+    #expect(joint("I said no.", after: "", then: "No one listened.") == "I said no.")
+    #expect(joint("I said no.", after: "Earlier, ", then: "No one listened.") == "I said no.")
+    #expect(joint("Tell them no.", after: "can you ", then: "No one listened.") == "tell them no.")
 
     // Left-seam dedup leaving a single word must not be emptied by right-seam dedup.
     #expect(joint("Send to.", after: "can you send ", then: "to the office") == "to.")

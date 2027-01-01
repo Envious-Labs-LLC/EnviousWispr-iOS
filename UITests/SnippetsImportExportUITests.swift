@@ -100,8 +100,10 @@ import XCTest
     let replaceSegment = app.buttons["Replace existing"]
     app.bringOnScreen(replaceSegment, named: "Replace existing")
     replaceSegment.tap()
-    capture("05-replace-existing")
+    waitUntil("Replace existing selected") { replaceSegment.isSelected && importButton.isEnabled }
+    XCTAssertTrue(replaceSegment.isSelected)
     XCTAssertTrue(importButton.isEnabled)
+    capture("05-replace-existing")
     app.bringOnScreen(importButton, named: "Import")
     importButton.tap()
 
@@ -168,6 +170,15 @@ import XCTest
     let prefix =
       expansionPrefix.map { "Say backslash \(trigger), get \($0)" } ?? "Say backslash \(trigger)"
     return app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+  }
+
+  private func waitUntil(_ description: String, _ condition: @escaping @MainActor () -> Bool) {
+    if condition() { return }
+    let predicate = NSPredicate { _, _ in MainActor.assumeIsolated { condition() } }
+    let exp = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+    // deadline-fallback: the signal is the condition itself, polled by XCTest
+    let result = XCTWaiter.wait(for: [exp], timeout: 5)
+    XCTAssertTrue(result == .completed || condition(), "Timed out: \(description)")
   }
 
   private func capture(_ name: String) {

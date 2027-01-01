@@ -1042,11 +1042,13 @@ private struct SnippetImportControls: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .fixedSize(horizontal: false, vertical: true)
         ChoiceMark(isChosen: isChosen)
+          .animation(nil, value: isChosen)
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 12)
       .frame(minHeight: 44)
       .background(Color(Palette.surface), in: RoundedRectangle.card)
+      .contentShape(.rect)
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(isChosen ? .isSelected : [])

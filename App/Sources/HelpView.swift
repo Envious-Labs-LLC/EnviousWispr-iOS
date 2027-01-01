@@ -60,6 +60,12 @@ struct HelpView: View {
 
   private var troubles: some View {
     Section {
+      NavigationLink {
+        SetupCheckView()
+      } label: {
+        HelpRow(symbol: "checkmark.shield", title: "Check setup")
+      }
+      .accessibilityIdentifier("Check setup")
       topic("The keyboard does not show up", symbol: "keyboard", opensSettings: true) {
         Text(
           "Tap Open Settings, then Keyboards. Turn on EnviousWispr, then turn on Allow Full Access and tap Allow. If Settings opens on its main page, tap Apps, then EnviousWispr. You can also add the keyboard in Settings under General, Keyboard, Keyboards."

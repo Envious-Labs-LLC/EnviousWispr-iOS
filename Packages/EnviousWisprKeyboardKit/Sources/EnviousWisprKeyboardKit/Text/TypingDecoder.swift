@@ -435,7 +435,7 @@ nonisolated struct TypingDecoder: Sendable {
     var carefulDoubt = 1.5
     var carefulLength = 8
     /// The share of that for two letters swapped: the right letters are all there ("mray").
-    var swapDoubt = 0.75
+    var swapDoubt = 0.50
     /// The cost of a neighbouring key's middle: a slip nearer the edge has less of that doubt.
     var squareSlipCost = 6.0
     /// The share by which each slip costs more, for each of those letters.
@@ -781,9 +781,10 @@ nonisolated struct TypingDecoder: Sendable {
   ) -> Double {
     var short = shortDoubt(care: care, letters: letters.count)
     guard short > 0 else { return 0 }
+    let plainCodes = model.apostropheCode.map { ap in codes.filter { $0 != ap } } ?? codes
     var slips = max(0, spatial - parameters.deletionCost)
-    if codes.count == letters.count {
-      let aligned = codes.indices.reduce(0) { $0 + costs[$1][Int(codes[$1])] }
+    if plainCodes.count == letters.count {
+      let aligned = plainCodes.indices.reduce(0) { $0 + costs[$1][Int(plainCodes[$1])] }
       if aligned <= spatial + 0.01 {
         slips = aligned
         short *= min(1, aligned / parameters.squareSlipCost)
@@ -792,10 +793,101 @@ nonisolated struct TypingDecoder: Sendable {
         slips = max(0, spatial - parameters.transpositionCost)
         short *= parameters.swapDoubt
       }
+    } else if plainCodes.count == letters.count - 1, letters.count >= 4,
+      isRepeatedOrBounceInsertion(plainCodes: plainCodes, letters: letters, costs: costs)
+    {
+      short = 0
+    } else if plainCodes.count == letters.count + 1, letters.count >= 4,
+      !plainCodes.starts(with: letters),
+      isInteriorDoubledOmission(plainCodes: plainCodes, letters: letters, costs: costs)
+    {
+      short *= 0.35
     }
     slips *= parameters.slipDoubt * Double(parameters.carefulLength - letters.count)
     let near = parameters.farReading + parameters.farReadingPerLetter * Double(letters.count)
     return short + care * (slips + max(0, spatial - near))
+  }
+
+  private func isRepeatedOrBounceInsertion(
+    plainCodes: [UInt8], letters: [UInt8], costs: [[Double]]
+  ) -> Bool {
+    var bestCost = Double.infinity
+    var bestIndices: [Int] = []
+    for k in letters.indices {
+      var total = 0.0
+      var j = 0
+      var valid = true
+      for i in letters.indices where i != k {
+        let c = costs[i][Int(plainCodes[j])]
+        if !c.isFinite {
+          valid = false
+          break
+        }
+        total += c
+        j += 1
+      }
+      guard valid else { continue }
+      if total + 0.01 < bestCost {
+        bestCost = total
+        bestIndices = [k]
+      } else if abs(total - bestCost) <= 0.01 {
+        bestIndices.append(k)
+      }
+    }
+    for k in bestIndices {
+      let isRepeated =
+        (k > 0 && letters[k] == letters[k - 1])
+        || (k + 1 < letters.count && letters[k] == letters[k + 1])
+      let isTrailingFourLetterRepeat =
+        letters.count == 4
+        && (k == letters.count - 1
+          || (k == letters.count - 2 && letters[k] == letters[letters.count - 1]))
+      if isRepeated && (letters.count >= 5 || !isTrailingFourLetterRepeat) {
+        return true
+      }
+      let droppedBase = Int(model.baseCodes[Int(letters[k])])
+      for neighbor in [k - 1, k + 1] where letters.indices.contains(neighbor) {
+        let neighborBase = Int(model.baseCodes[Int(letters[neighbor])])
+        if neighborBase != droppedBase,
+          costs[k][neighborBase] <= 3.6 || costs[neighbor][droppedBase] <= 3.6
+        {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  private func isInteriorDoubledOmission(
+    plainCodes: [UInt8], letters: [UInt8], costs: [[Double]]
+  ) -> Bool {
+    var bestCost = Double.infinity
+    var bestIndices: [Int] = []
+    for ins in plainCodes.indices {
+      var total = 0.0
+      var i = 0
+      var valid = true
+      for j in plainCodes.indices where j != ins {
+        let c = costs[i][Int(plainCodes[j])]
+        if !c.isFinite {
+          valid = false
+          break
+        }
+        total += c
+        i += 1
+      }
+      guard valid else { continue }
+      if total + 0.01 < bestCost {
+        bestCost = total
+        bestIndices = [ins]
+      } else if abs(total - bestCost) <= 0.01 {
+        bestIndices.append(ins)
+      }
+    }
+    return bestIndices.contains { ins in
+      (ins > 0 && plainCodes[ins] == plainCodes[ins - 1])
+        || (ins + 1 < plainCodes.count && plainCodes[ins] == plainCodes[ins + 1])
+    }
   }
 
   /// The text with acute, grave, circumflex and diaeresis marks removed (é -> e, ü -> u),
@@ -940,14 +1032,24 @@ nonisolated struct TypingDecoder: Sendable {
       : letterChoices.indices.map { tap in
         guard let code = letterChoices[tap].first?.0 else { return parameters.insertionCost }
         let key = model.baseCodes[code]
+        var neighborBounce = false
         for neighbor in [tap - 1, tap + 1] where letterChoices.indices.contains(neighbor) {
-          if let other = letterChoices[neighbor].first?.0, model.baseCodes[other] == key {
-            return parameters.insertionCost
+          if let other = letterChoices[neighbor].first?.0 {
+            let otherKey = model.baseCodes[other]
+            if otherKey == key {
+              return parameters.insertionCost
+            }
+            if costs[range.lowerBound + tap][Int(otherKey)] <= 3.6
+              || costs[range.lowerBound + neighbor][Int(key)] <= 3.6
+            {
+              neighborBounce = true
+            }
           }
         }
         let gap =
           letterChoices[tap].first { model.baseCodes[$0.0] != key }?.1 ?? parameters.maxTapCost
-        return parameters.insertionCost + min(4, gap)
+        let maxExtra = neighborBounce ? 1.5 : 4.0
+        return parameters.insertionCost + min(maxExtra, gap)
       }
     let apostrophe = model.apostropheCode.map(Int.init)
     let allCodes = (1..<model.characters.count).filter { $0 != apostrophe }

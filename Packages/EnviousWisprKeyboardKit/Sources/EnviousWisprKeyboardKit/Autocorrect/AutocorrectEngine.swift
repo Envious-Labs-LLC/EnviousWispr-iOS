@@ -606,7 +606,7 @@ final class AutocorrectEngine {
 
     // Deterministic contractions and common QWERTY transpositions.
     if let fixed = Self.unambiguousFixes[lower] {
-      if isAllCaps && token.count < 3 { return nil }
+      if isAllCaps && (token.count < 3 || Self.allCapsProtectedKeys.contains(lower)) { return nil }
       return Self.matchCase(of: token, onto: fixed)
     }
 

@@ -1,0 +1,424 @@
+import UIKit
+import XCTest
+
+@testable import EnviousWisprKeyboardKit
+
+@MainActor
+final class AppleParityAutocorrectTests: XCTestCase {
+  private var now: TimeInterval = 1_000
+
+  private func makeHarness(
+    before: String = "",
+    autocapitalization: UITextAutocapitalizationType = UITextAutocapitalizationType.none,
+    autocorrection: UITextAutocorrectionType = .default,
+    keyboardType: UIKeyboardType = .default,
+    isSecure: Bool? = nil
+  ) throws -> (engine: TypingEngine, target: FixtureTextTarget, autocorrect: AutocorrectEngine) {
+    let model = try XCTUnwrap(TypingDecoderModel.bundled)
+    let target = FixtureTextTarget(text: before)
+    target.autocapitalizationType = autocapitalization
+    target.autocorrectionType = autocorrection
+    target.keyboardType = keyboardType
+    target.isSecureTextEntry = isSecure
+    let autocorrect = AutocorrectEngine(checker: SystemTextChecker())
+    autocorrect.contextModel = model
+    autocorrect.decoder = TypingDecoder(model: model)
+    let engine = TypingEngine(
+      suggestionExecution: .immediate, target: target, autocorrect: autocorrect)
+    engine.width = 402
+    engine.letterOdds = model
+    engine.clock = { [unowned self] in now }
+    engine.configureForField()
+    return (engine, target, autocorrect)
+  }
+
+  private func tap(_ kind: KeyKind, on engine: TypingEngine, offset: CGPoint = .zero) throws {
+    if engine.layout.key(kind) == nil {
+      let toNumbers = KeyKind.layerSwitch(.numbers)
+      if engine.layout.key(toNumbers) != nil {
+        try tapDirect(toNumbers, on: engine, offset: .zero)
+      }
+      if engine.layout.key(kind) == nil {
+        let toSymbols = KeyKind.layerSwitch(.symbols)
+        if engine.layout.key(toSymbols) != nil {
+          try tapDirect(toSymbols, on: engine, offset: .zero)
+        }
+      }
+    }
+    try tapDirect(kind, on: engine, offset: offset)
+  }
+
+  private func tapDirect(_ kind: KeyKind, on engine: TypingEngine, offset: CGPoint) throws {
+    let frame = try XCTUnwrap(engine.layout.key(kind), "missing key \(kind)").frame
+    let point = CGPoint(x: frame.midX + offset.x, y: frame.midY + offset.y)
+    engine.touchBegan(id: 1, at: point)
+    engine.touchEnded(id: 1, at: point)
+    now += 0.12
+  }
+
+  private func typeCentered(_ text: String, on engine: TypingEngine) throws {
+    for ch in text {
+      if ch == " " {
+        try tap(.space, on: engine)
+        continue
+      }
+      if ch == "\n" {
+        try tap(.returnKey, on: engine)
+        continue
+      }
+      if ch.isLetter {
+        let wantUpper = ch.isUppercase
+        if engine.layout.layer != .letters {
+          try tap(.layerSwitch(.letters), on: engine)
+        }
+        if engine.isUppercase != wantUpper {
+          try tap(.shift, on: engine)
+        }
+        try tap(.character(String(ch).lowercased()), on: engine)
+      } else {
+        try tap(.character(String(ch)), on: engine)
+      }
+    }
+  }
+
+  private func typedOutcome(
+    _ typed: String,
+    ending: String = " ",
+    before: String = "we ",
+    autocorrection: UITextAutocorrectionType = .default
+  ) throws -> String {
+    let (engine, target, _) = try makeHarness(before: before, autocorrection: autocorrection)
+    try typeCentered(typed + ending, on: engine)
+    let result = SmartPunctuation.plain(target.text)
+    XCTAssertTrue(result.hasPrefix(before), "expected prefix \(before) in \(result)")
+    return String(result.dropFirst(before.count))
+  }
+
+  // MARK: - 1. Centered-Tap Positive Matrix
+
+  func testCenteredTapPositiveMatrixFixesOnSpaceReturnAndPunctuation() throws {
+    let centeredTypos: [(typed: String, expected: String)] = [
+      ("hte", "the"), ("taht", "that"), ("helpo", "help"), ("becuase", "because"),
+      ("recieve", "receive"), ("definately", "definitely"), ("seperate", "separate"),
+      ("untill", "until"), ("thier", "their"), ("wiht", "with"), ("cmputr", "computer"),
+      ("tommorow", "tomorrow"), ("probly", "probably"), ("goign", "going"),
+      ("mispell", "misspell"), ("ninty", "ninety"), ("tyrany", "tyranny"),
+      ("quizes", "quizzes"), ("gueses", "guesses"), ("awsome", "awesome"),
+      ("occassion", "occasion"), ("wonderfull", "wonderful"), ("tihs", "this"),
+      ("waht", "what"), ("jsut", "just"), ("knwo", "know"), ("ahve", "have"),
+      ("abotu", "about"), ("yatch", "yacht"), ("necesssary", "necessary"),
+      ("accomodate", "accommodate"), ("occured", "occurred"), ("enviornment", "environment"),
+      ("restaraunt", "restaurant"), ("goverment", "government"), ("amature", "amateur"),
+      ("batchelor", "bachelor"), ("aquire", "acquire"), ("wellcome", "welcome"),
+      ("vacume", "vacuum"), ("tounge", "tongue"), ("publically", "publicly"),
+      ("truley", "truly"), ("leasure", "leisure"), ("monkies", "monkeys"),
+      ("collegue", "colleague"), ("eigth", "eighth"), ("develope", "develop"),
+      ("greatful", "grateful"), ("carefull", "careful"),
+    ]
+
+    for correctionType in [UITextAutocorrectionType.default, .yes] {
+      for (typed, expected) in centeredTypos {
+        XCTAssertEqual(
+          try typedOutcome(typed, ending: " ", autocorrection: correctionType),
+          expected + " ",
+          "centered space failed for \(typed) with autocorrection=\(correctionType.rawValue)"
+        )
+      }
+    }
+
+    // Return & punctuation commits
+    for ending in ["\n", ".", ",", "!", "?", ";", ":"] {
+      XCTAssertEqual(
+        try typedOutcome("recieve", ending: ending),
+        "receive" + ending,
+        "punctuation commit failed for \(ending)"
+      )
+      XCTAssertEqual(
+        try typedOutcome("occassion", ending: ending),
+        "occasion" + ending,
+        "punctuation commit failed for occassion + \(ending)"
+      )
+    }
+
+    // Interior doubled-letter omission via TypingDecoder (`helo -> hello`), while ALL-CAPS `HELO`
+    // stays untouched.
+    XCTAssertEqual(try typedOutcome("helo", ending: " ", before: "say "), "hello ")
+    XCTAssertEqual(try typedOutcome("HELO", ending: " ", before: "say "), "HELO ")
+  }
+
+  func testCenteredContractionsAndStandaloneIPositiveMatrix() throws {
+    let contractions: [(typed: String, expected: String)] = [
+      ("dont", "don't"), ("cant", "can't"), ("wont", "won't"), ("im", "I'm"),
+      ("ive", "I've"), ("youre", "you're"), ("thats", "that's"), ("didnt", "didn't"),
+      ("isnt", "isn't"), ("wasnt", "wasn't"), ("couldnt", "couldn't"),
+      ("wouldnt", "wouldn't"), ("shouldnt", "shouldn't"), ("hes", "he's"),
+      ("shes", "she's"), ("theyre", "they're"), ("wheres", "where's"),
+      ("whats", "what's"), ("whod", "who'd"), ("thered", "there'd"),
+    ]
+    for (typed, expected) in contractions {
+      XCTAssertEqual(try typedOutcome(typed, ending: " "), expected + " ", typed)
+    }
+    XCTAssertEqual(try typedOutcome("i", ending: " ", before: "yes "), "I ")
+    XCTAssertEqual(try typedOutcome("i", ending: ",", before: "yes "), "I,")
+    XCTAssertEqual(try typedOutcome("i", ending: ".", before: "yes "), "I.")
+  }
+
+  // MARK: - 2. Scatter / Bounce-Tap Positive Matrix
+
+  func testScatterAndBounceTapsFixOrdinarySlips() throws {
+    // 1. Single-tap drift: `tge` with `g` tapped 0.3 * pitch toward `h` -> `the`
+    do {
+      let (engine, target, _) = try makeHarness(before: "in ")
+      let g = try XCTUnwrap(engine.layout.key(.character("g"))).frame
+      let h = try XCTUnwrap(engine.layout.key(.character("h"))).frame
+      let dx = (h.midX - g.midX) * 0.3
+      try tap(.character("t"), on: engine)
+      try tap(.character("g"), on: engine, offset: CGPoint(x: dx, y: 0))
+      try tap(.character("e"), on: engine)
+      try tap(.space, on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), "in the ")
+    }
+
+    // 2. Transpositions with realistic scatter: `wrok`, `frined`, `langauge`, `cna`
+    let scatteredTranspositions: [(before: String, typed: String, expected: String)] = [
+      ("at ", "wrok", "work"),
+      ("my ", "frined", "friend"),
+      ("swift ", "langauge", "language"),
+      ("we ", "cna", "can"),
+    ]
+    for (before, typed, expected) in scatteredTranspositions {
+      let (engine, target, _) = try makeHarness(before: before)
+      for (idx, ch) in typed.enumerated() {
+        let sign: CGFloat = idx.isMultiple(of: 2) ? 1 : -1
+        try tap(.character(String(ch)), on: engine, offset: CGPoint(x: sign * 4, y: -sign * 3))
+      }
+      try tap(.space, on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), before + expected + " ", typed)
+    }
+
+    // 3. Repeated-letter and non-listed bounce insertions
+    for (before, typed, expected) in [
+      ("say ", "helllo", "hello"),
+      ("is ", "goood", "good"),
+      ("see ", "thatt", "that"),
+      ("it ", "reallly", "really"),
+      ("please ", "stopp", "stop"),
+    ] {
+      XCTAssertEqual(try typedOutcome(typed, ending: " ", before: before), expected + " ", typed)
+    }
+
+    // 4. Non-listed physical edge-bounce tap: `staret` where `e` bounced 0.72 * pitch from `r`
+    //    (still inside `e`, within <= 0.78 pitch of `r`, so `costs[e][r] <= 3.6`) -> `start`.
+    do {
+      let (engine, target, _) = try makeHarness(before: "we ")
+      let r = try XCTUnwrap(engine.layout.key(.character("r"))).frame
+      let e = try XCTUnwrap(engine.layout.key(.character("e"))).frame
+      let keys = try XCTUnwrap(TypingDecoder.Keys(layout: engine.layout))
+      let bounceX = (r.midX - e.midX) * 0.28
+      try typeCentered("star", on: engine)
+      try tap(.character("e"), on: engine, offset: CGPoint(x: bounceX, y: 0))
+      try tap(.character("t"), on: engine)
+      // Verify the bounce tap landed within 0.78 pitch of `r` while resolving to `e`.
+      let bounceTap = CGPoint(x: e.midX + bounceX, y: e.midY)
+      XCTAssertLessThanOrEqual(abs(bounceTap.x - r.midX) / keys.pitch.width, 0.78)
+      try tap(.space, on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), "we start ")
+    }
+  }
+
+  // MARK: - 3. Long-Field Sliding-Window Echo Test
+
+  @MainActor
+  private final class SlidingWindowTextTarget: FixtureTextTarget {
+    let windowLimit: Int
+    var lagDropAfterWrite = 0
+    var trimLeftOnLag = 0
+    private var activeLagDrop = 0
+    private var activeTrimLeft = 0
+
+    init(text: String, windowLimit: Int) {
+      self.windowLimit = windowLimit
+      super.init(text: text)
+    }
+
+    override func insertText(_ inserted: String) {
+      super.insertText(inserted)
+      activeLagDrop = lagDropAfterWrite
+      activeTrimLeft = trimLeftOnLag
+      lagDropAfterWrite = 0
+      trimLeftOnLag = 0
+    }
+
+    func clearSimulatedLag() {
+      activeLagDrop = 0
+      activeTrimLeft = 0
+    }
+
+    override var documentContextBeforeInput: String? {
+      guard let full = super.documentContextBeforeInput else { return nil }
+      let effective = activeLagDrop > 0 ? String(full.dropLast(activeLagDrop)) : full
+      let limit = max(64, windowLimit - activeTrimLeft)
+      if effective.count <= limit { return effective }
+      return String(effective.suffix(limit))
+    }
+  }
+
+  func testLongFieldSlidingWindowEchoPreservesTokenTapsAndSettlesShadow() throws {
+    let model = try XCTUnwrap(TypingDecoderModel.bundled)
+    let longPrefix = String(repeating: "notes and updates from today ", count: 9)  // > 250 chars
+    XCTAssertGreaterThan(longPrefix.count, 250)
+
+    let target = SlidingWindowTextTarget(text: longPrefix, windowLimit: 240)
+    target.autocapitalizationType = UITextAutocapitalizationType.none
+    let autocorrect = AutocorrectEngine(checker: SystemTextChecker())
+    autocorrect.contextModel = model
+    autocorrect.decoder = TypingDecoder(model: model)
+    let engine = TypingEngine(
+      suggestionExecution: .immediate, target: target, autocorrect: autocorrect)
+    engine.width = 402
+    engine.letterOdds = model
+    engine.clock = { [unowned self] in now }
+    engine.configureForField()
+
+    // Type `t` -> `g` (drifted toward `h`) -> `e`, firing delayed host `textDidChange` echoes,
+    // including a 1-char lag + left-window trim and duplicate caught-up notifications.
+    let g = try XCTUnwrap(engine.layout.key(.character("g"))).frame
+    let h = try XCTUnwrap(engine.layout.key(.character("h"))).frame
+    let gOffset = CGPoint(x: (h.midX - g.midX) * 0.3, y: 0)
+
+    // Step 1: `t` with 1-char lag + 4-char left window trim, then caught-up + duplicate echo.
+    target.lagDropAfterWrite = 1
+    target.trimLeftOnLag = 4
+    try tap(.character("t"), on: engine)
+    XCTAssertTrue(engine.hostIsBehind)
+    XCTAssertTrue(engine.isOwnEditEcho)
+    engine.textDidChange()
+    XCTAssertEqual(engine.autocorrect.decoderTaps?.count, 1, "lag + trim must keep tokenTaps")
+
+    target.clearSimulatedLag()
+    XCTAssertFalse(engine.hostIsBehind)
+    XCTAssertTrue(engine.isOwnEditEcho)
+    engine.textDidChange()
+    XCTAssertEqual(engine.hostShadow?.sawExpected, true)
+    // Duplicate UIKit echo after settle must also stay recognized.
+    XCTAssertTrue(engine.isOwnEditEcho)
+    engine.textDidChange()
+    XCTAssertEqual(engine.autocorrect.decoderTaps?.count, 1)
+
+    // Step 2: drifted `g` and centered `e`, with caught-up trimmed echoes.
+    try tap(.character("g"), on: engine, offset: gOffset)
+    engine.textDidChange()
+    XCTAssertEqual(engine.hostShadow?.sawExpected, true)
+    XCTAssertEqual(engine.autocorrect.decoderTaps?.count, 2)
+
+    try tap(.character("e"), on: engine)
+    engine.textDidChange()
+    XCTAssertEqual(engine.autocorrect.decoderTaps?.count, 3)
+
+    // Step 3: Space must still see `decoderTaps` and fix `tge ` -> `the `!
+    try tap(.space, on: engine)
+    XCTAssertEqual(SmartPunctuation.plain(target.text), longPrefix + "the ")
+  }
+
+  // MARK: - 4. Negative Controls & #185/#190 Guards
+
+  func testNegativeControlsAndExistingProtectionsStayIntact() throws {
+    // 1. #190 centered identifiers, names, slang, and half-typed words
+    for (before, word, expected) in [
+      ("build with ", "cmake", "cmake"), ("ask ", "fadil", "fadil"), ("hi ", "Lok", "Lok"),
+      ("ask ", "siri", "Siri"), ("ask ", "Siri", "Siri"),
+      ("meet ", "mila", "Mila"), ("meet ", "Mila", "Mila"),
+      ("play ", "sonos", "Sonos"), ("play ", "Sonos", "Sonos"),
+      ("listening to ", "Weeknd", "Weeknd"),
+      ("that is ", "highkey", "highkey"), ("see you ", "tomor", "tomor"),
+      ("at the ", "libr", "libr"), ("go ", "anywh", "anywh"),
+      ("at that ", "restau", "restau"), ("lunch with ", "linh", "linh"),
+      ("hello to ", "duc", "duc"), ("so ", "adorbs", "adorbs"),
+      ("open ", "trello", "trello"), ("use ", "zapier", "zapier"),
+      ("with ", "haruto", "haruto"), ("stop ", "drivi", "drivi"),
+      ("run ", "kubectl", "kubectl"),
+    ] {
+      XCTAssertEqual(
+        try typedOutcome(word, ending: " ", before: before), expected + " ",
+        "expected \(word) -> \(expected)"
+      )
+    }
+
+    // 2. Centered title-case & punctuation boundaries (AutocorrectEngineTests:685, 694, 697, 648)
+    XCTAssertEqual(try typedOutcome("Independant", ending: " ", before: ""), "Independant ")
+    XCTAssertEqual(try typedOutcome("Independant", ending: " ", before: "see "), "Independant ")
+    XCTAssertEqual(try typedOutcome("independant", ending: " ", before: "ok,"), "independant ")
+    XCTAssertEqual(try typedOutcome("alot", ending: "/", before: "say "), "alot/")
+
+    // 3. ALL-CAPS acronyms stay untouched (while DONT -> DON'T, TEH -> THE)
+    for acronym in ["CNA", "LSAT", "API", "HELO", "WHOD", "HOWD", "TIHS", "KEPP"] {
+      XCTAssertEqual(try typedOutcome(acronym, ending: " ", before: "use "), acronym + " ", acronym)
+    }
+    XCTAssertEqual(try typedOutcome("DONT", ending: " ", before: ""), "DON'T ")
+    XCTAssertEqual(try typedOutcome("TEH", ending: " ", before: ""), "THE ")
+
+    // 4. #185 AutocorrectEngine.misspelled boundary controls (MisspellingTests:44, 47, 50)
+    XCTAssertNil(AutocorrectEngine.misspelled("buisy", among: [("busy", 13)]))
+    XCTAssertNil(AutocorrectEngine.misspelled("dunkin", among: [("duncan", 11)]))
+    XCTAssertNil(AutocorrectEngine.misspelled("lisence", among: [("license", 15)]))
+
+    // 5. Ambiguous valid words
+    XCTAssertEqual(try typedOutcome("ill", ending: " ", before: "I feel "), "ill ")
+    XCTAssertEqual(try typedOutcome("id", ending: " ", before: "the "), "id ")
+    XCTAssertEqual(try typedOutcome("were", ending: " ", before: "they "), "were ")
+    XCTAssertEqual(try typedOutcome("going", ending: " ", before: "they were "), "going ")
+    XCTAssertEqual(try typedOutcome("lets", ending: " ", before: "he "), "lets ")
+    XCTAssertEqual(try typedOutcome("form", ending: " ", before: "the "), "form ")
+    XCTAssertEqual(try typedOutcome("from", ending: " ", before: "sent "), "from ")
+    XCTAssertEqual(try typedOutcome("bday", ending: " ", before: "happy "), "bday ")
+    XCTAssertEqual(try typedOutcome("well", ending: " ", before: ""), "well ")
+
+    // 6. CustomDictionaryStore ownWords protect custom terms even if listed in unambiguousFixes
+    do {
+      let (engine, target, autocorrect) = try makeHarness(before: "say ")
+      autocorrect.setVocabulary(["helpo", "Saurabh"])
+      try typeCentered("helpo ", on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), "say helpo ")
+    }
+
+    // 7. Structural tokens stay literal
+    for structural in ["@hte", "https://example.com/hte", "snake_hte"] {
+      let (_, _, autocorrect) = try makeHarness()
+      XCTAssertNil(
+        autocorrect.replacementOnSpace(
+          beforeInput: structural, field: .text, autocorrectionType: .default),
+        structural
+      )
+    }
+
+    // 8. Disabled field traits never autocorrect
+    XCTAssertEqual(try typedOutcome("teh", ending: " ", autocorrection: .no), "teh ")
+    do {
+      let (engine, target, _) = try makeHarness(keyboardType: .emailAddress)
+      try typeCentered("teh ", on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), "teh ")
+    }
+    do {
+      let (engine, target, _) = try makeHarness(keyboardType: .URL)
+      try typeCentered("teh ", on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), "teh ")
+    }
+    do {
+      let (engine, target, _) = try makeHarness(isSecure: true)
+      try typeCentered("teh ", on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), "teh ")
+    }
+
+    // 9. Backspace revert + retype suppression
+    do {
+      let (engine, target, _) = try makeHarness(before: "we ")
+      try typeCentered("occassion ", on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), "we occasion ")
+      while SmartPunctuation.plain(target.text) != "we " {
+        try tap(.delete, on: engine)
+      }
+      try typeCentered("occassion ", on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), "we occassion ")
+    }
+  }
+}

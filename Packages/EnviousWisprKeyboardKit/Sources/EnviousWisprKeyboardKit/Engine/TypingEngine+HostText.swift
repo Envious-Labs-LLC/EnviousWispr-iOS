@@ -335,8 +335,41 @@ extension TypingEngine {
     if reported == shadow.expected { return false }
     // Anywhere on the way there: the old text going, then the new text coming in.
     let old = shadow.reported ?? ""
-    return reported.count >= min(old.count, shadow.kept.count)
+    if reported.count >= min(old.count, shadow.kept.count)
       && (old.hasPrefix(reported) || shadow.expected.hasPrefix(reported))
+    {
+      return true
+    }
+    if isTrimmedCatchUp(reported: reported, shadow: shadow) {
+      return false
+    }
+    return isTrimmedLag(reported: reported, shadow: shadow)
+  }
+
+  private func isTrimmedCatchUp(reported: String, shadow: HostShadowText) -> Bool {
+    guard let old = shadow.reported, old.count >= 64, reported.count >= 64,
+      shadow.expected.count > reported.count
+    else { return false }
+    return shadow.expected.hasSuffix(reported)
+      && shadow.expected.count - reported.count <= max(64, old.count / 2)
+  }
+
+  private func isTrimmedLag(reported: String, shadow: HostShadowText) -> Bool {
+    guard let old = shadow.reported, old.count >= 64, reported.count >= 64,
+      shadow.expected.count > reported.count
+    else { return false }
+    let maxLag = min(32, shadow.expected.count - min(old.count, shadow.kept.count))
+    guard maxLag >= 1 else { return false }
+    let trimLimit = max(64, old.count / 2)
+    for k in 1...maxLag {
+      let prefix = shadow.expected.dropLast(k)
+      if prefix.count > reported.count, prefix.hasSuffix(reported),
+        prefix.count - reported.count <= trimLimit
+      {
+        return true
+      }
+    }
+    return false
   }
 
   /// Whether `target.documentContextBeforeInput` has not yet caught up to our own recent edit.
@@ -362,7 +395,10 @@ extension TypingEngine {
       return !target.hasText || (textBefore ?? "").isEmpty
     }
     guard target.hasText else { return false }
-    return (textBefore ?? "") == shadow.expected
+    let reported = textBefore ?? ""
+    if reported == shadow.expected { return true }
+    return !shadow.sawExpected && clock() <= shadow.until
+      && isTrimmedCatchUp(reported: reported, shadow: shadow)
   }
 
   /// The text before the cursor as word boundaries, suggestions, and casing read it: the host's,
@@ -425,6 +461,12 @@ extension TypingEngine {
   /// `textDidChange()` notifications for the same edit remain recognized as echoes.
   func settleTypingContext() {
     guard hostShadow != nil, !hostIsBehind else { return }
+    if let shadow = hostShadow, !shadow.sawExpected, let reported = textBefore,
+      isTrimmedCatchUp(reported: reported, shadow: shadow)
+    {
+      hostShadow?.expected = reported
+      hostShadow?.raw = target.documentContextBeforeInput ?? reported
+    }
     if target.hasText { hostShadow?.sawHasText = true }
     hostShadow?.sawExpected = true
   }

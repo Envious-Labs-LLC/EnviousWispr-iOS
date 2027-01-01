@@ -16,6 +16,7 @@ struct HomeView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.dynamicTypeSize) private var textSize
   @State private var isKeyboardReady = KeyboardSetup.isDone
+  @State private var setupRefreshToken = 0
   @State private var path: [HomePlace] = []
   @State private var search = ""
   @State private var isDeletingAll = false
@@ -131,7 +132,8 @@ struct HomeView: View {
   private func rows(of found: [DictationHistoryItem]) -> some View {
     List {
       if search.isEmpty, !hasTrouble {
-        NextStep(isKeyboardReady: isKeyboardReady, openPolish: openPolish)
+        NextStep(
+          isKeyboardReady: isKeyboardReady, refreshToken: setupRefreshToken, openPolish: openPolish)
       }
       if past.all?.isEmpty == true {
         FirstWords(isKeyboardReady: isKeyboardReady)
@@ -261,7 +263,17 @@ struct HomeView: View {
   }
 
   private func refresh() {
+    #if targetEnvironment(simulator)
+      if let ready = UserDefaults.standard.string(forKey: "simulatorKeyboardReady") {
+        if (ready as NSString).boolValue {
+          KeyboardSetup.markDone()
+        } else {
+          KeyboardSetup.clear()
+        }
+      }
+    #endif
     isKeyboardReady = KeyboardSetup.isDone
+    setupRefreshToken += 1
   }
 }
 

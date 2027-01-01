@@ -4,22 +4,88 @@ import Observation
 
 /// The person's own keys, as the AI polish page keeps them.
 public protocol PolishKeyKeeping: Sendable {
+  func presence(for provider: CloudPolishProvider) async -> KeyPresence
   func isSaved(for provider: CloudPolishProvider) async -> Bool
   func save(_ key: String, for provider: CloudPolishProvider) async throws
   func remove(for provider: CloudPolishProvider) async throws
+}
+
+extension PolishKeyKeeping {
+  public func isSaved(for provider: CloudPolishProvider) async -> Bool {
+    await presence(for: provider) == .present
+  }
 }
 
 extension PolishKeys: PolishKeyKeeping {}
 
 /// What is saved now. Nothing here is a draft except the key being typed.
 @MainActor @Observable public final class PolishSetup {
+  public enum IncompleteReason: Equatable, Sendable {
+    case missingKey(CloudPolishProvider)
+    case missingModel(CloudPolishProvider)
+    case missingConsent(CloudPolishProvider)
+
+    public var provider: CloudPolishProvider {
+      switch self {
+      case .missingKey(let provider), .missingModel(let provider), .missingConsent(let provider):
+        provider
+      }
+    }
+
+    public var episodeKey: String {
+      switch self {
+      case .missingKey(let provider): "missingKey:\(provider.rawValue)"
+      case .missingModel(let provider): "missingModel:\(provider.rawValue)"
+      case .missingConsent(let provider): "missingConsent:\(provider.rawValue)"
+      }
+    }
+  }
+
+  public enum KeychainDiagnostic: Equatable, Sendable {
+    case unreadable(CloudPolishProvider, KeychainError)
+
+    public var provider: CloudPolishProvider {
+      switch self {
+      case .unreadable(let provider, _): provider
+      }
+    }
+
+    public var episodeKey: String {
+      switch self {
+      case .unreadable(let provider, _): "unreadable:\(provider.rawValue)"
+      }
+    }
+  }
+
+  public struct SetupStatus: Equatable, Sendable {
+    public let incomplete: IncompleteReason?
+    public let unreadable: KeychainDiagnostic?
+
+    public init(incomplete: IncompleteReason?, unreadable: KeychainDiagnostic?) {
+      self.incomplete = incomplete
+      self.unreadable = unreadable
+    }
+
+    public var episodeKey: String? {
+      incomplete?.episodeKey ?? unreadable?.episodeKey
+    }
+  }
+
+  public static let didChangeNotification = Notification.Name("PolishSetupDidChange")
+  private static let lastEditedProviderKey = "polish.lastEditedProvider"
+  private static let dismissedEpisodeKey = "polish.dismissedEpisode"
+
   @ObservationIgnored private let settings: PolishSettings?
   @ObservationIgnored private let keys: any PolishKeyKeeping
+  @ObservationIgnored private let defaults: UserDefaults?
   /// Saves the company, or Off. It is the only thing here that leaves EG-1.
   @ObservationIgnored private let takeUp: @MainActor (CloudPolishProvider?) -> Void
   @ObservationIgnored private let couldNot: (save: String, remove: String)
   /// Says aloud what the page has just put up.
   @ObservationIgnored private let announce: @MainActor (String) -> Void
+  private var inMemoryLastEditedProvider: CloudPolishProvider?
+  private var inMemoryDismissedEpisode: String?
+  private var lastEditedKeyPresence: KeyPresence?
 
   /// The company saved: the one that polishes, or is remembered. Saved by `take`, never by reading
   /// it: opening the page changes nothing.
@@ -41,10 +107,25 @@ extension PolishKeys: PolishKeyKeeping {}
     get { asking != nil }
     set { if !newValue { asking = nil } }
   }
-  private var isAllowed = false
+  public private(set) var isAllowed = false
   public var typedKey = ""
-  /// Nil until the Keychain has answered.
-  public private(set) var hasKey: Bool?
+  /// Three-valued Keychain presence for the current provider; nil until the Keychain answers.
+  public private(set) var keyPresence: KeyPresence?
+  /// Nil until the Keychain has answered or while the Keychain item is unreadable.
+  public var hasKey: Bool? {
+    switch keyPresence {
+    case .present: true
+    case .absent: false
+    case .unreadable, nil: nil
+    }
+  }
+  public var keychainError: KeychainError? {
+    if case .unreadable(let error) = keyPresence { return error }
+    return nil
+  }
+  public var hasUnsavedTypedKey: Bool {
+    !typedKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
   public private(set) var isChangingKey = false
   public private(set) var keyProblem: String? {
     didSet { if let keyProblem { announce(keyProblem) } }
@@ -58,12 +139,14 @@ extension PolishKeys: PolishKeyKeeping {}
   /// The words are the app's: `couldNotSave` and `couldNotRemove` are shown under the key.
   public init(
     settings: PolishSettings?, keys: any PolishKeyKeeping,
+    defaults: UserDefaults? = nil,
     couldNotSave: String, couldNotRemove: String,
     takeUp: @escaping @MainActor (CloudPolishProvider?) -> Void,
     announce: @escaping @MainActor (String) -> Void = { _ in }
   ) {
     self.settings = settings
     self.keys = keys
+    self.defaults = defaults
     couldNot = (couldNotSave, couldNotRemove)
     self.takeUp = takeUp
     self.announce = announce
@@ -71,7 +154,114 @@ extension PolishKeys: PolishKeyKeeping {}
     refresh()
   }
 
-  public var isOn: Bool { hasKey == true && model != nil && isAllowed }
+  public var isOn: Bool { keyPresence == .present && model != nil && isAllowed }
+
+  public var incompleteReason: IncompleteReason? {
+    guard settings?.onDevice != .on, settings?.chosenModel == nil else { return nil }
+    if let provider {
+      guard let keyPresence else { return nil }
+      return Self.evaluate(
+        provider: provider, presence: keyPresence, hasSavedProvider: settings?.provider == provider,
+        model: model, isAllowed: isAllowed
+      ).incomplete
+    }
+    if let candidate = storedLastEditedProvider, let presence = lastEditedKeyPresence {
+      return Self.evaluate(
+        provider: candidate, presence: presence, hasSavedProvider: false,
+        model: settings?.model(for: candidate), isAllowed: settings?.isAllowed(candidate) == true
+      ).incomplete
+    }
+    return nil
+  }
+
+  public static func lastEditedProvider(in defaults: UserDefaults?) -> CloudPolishProvider? {
+    defaults?.string(forKey: lastEditedProviderKey).flatMap(CloudPolishProvider.init)
+  }
+
+  public static func setLastEditedProvider(
+    _ provider: CloudPolishProvider?, in defaults: UserDefaults?
+  ) {
+    defaults?.set(provider?.rawValue, forKey: lastEditedProviderKey)
+  }
+
+  public static func dismissedEpisode(in defaults: UserDefaults?) -> String? {
+    defaults?.string(forKey: dismissedEpisodeKey)
+  }
+
+  public static func dismissEpisode(_ episodeKey: String?, in defaults: UserDefaults?) {
+    defaults?.set(episodeKey, forKey: dismissedEpisodeKey)
+  }
+
+  public static func currentStatus(
+    settings: PolishSettings?, keys: any PolishKeyKeeping, defaults: UserDefaults? = nil
+  ) async -> SetupStatus {
+    guard let settings else { return SetupStatus(incomplete: nil, unreadable: nil) }
+    guard settings.onDevice != .on, settings.chosenModel == nil else {
+      return SetupStatus(incomplete: nil, unreadable: nil)
+    }
+    if let active = settings.provider {
+      let presence = await keys.presence(for: active)
+      return evaluate(
+        provider: active, presence: presence, hasSavedProvider: true,
+        model: settings.model(for: active), isAllowed: settings.isAllowed(active))
+    }
+    if let candidate = lastEditedProvider(in: defaults) {
+      let presence = await keys.presence(for: candidate)
+      return evaluate(
+        provider: candidate, presence: presence, hasSavedProvider: false,
+        model: settings.model(for: candidate), isAllowed: settings.isAllowed(candidate))
+    }
+    return SetupStatus(incomplete: nil, unreadable: nil)
+  }
+
+  private static func evaluate(
+    provider: CloudPolishProvider,
+    presence: KeyPresence,
+    hasSavedProvider: Bool,
+    model: CloudPolishModel?,
+    isAllowed: Bool
+  ) -> SetupStatus {
+    switch presence {
+    case .unreadable(let error):
+      return SetupStatus(incomplete: nil, unreadable: .unreadable(provider, error))
+    case .absent:
+      return SetupStatus(
+        incomplete: hasSavedProvider ? .missingKey(provider) : nil,
+        unreadable: nil)
+    case .present:
+      if model == nil {
+        return SetupStatus(incomplete: .missingModel(provider), unreadable: nil)
+      }
+      if !isAllowed {
+        return SetupStatus(incomplete: .missingConsent(provider), unreadable: nil)
+      }
+      return SetupStatus(incomplete: nil, unreadable: nil)
+    }
+  }
+
+  private var storedLastEditedProvider: CloudPolishProvider? {
+    get {
+      defaults != nil
+        ? Self.lastEditedProvider(in: defaults)
+        : inMemoryLastEditedProvider
+    }
+    set {
+      if let defaults { Self.setLastEditedProvider(newValue, in: defaults) }
+      inMemoryLastEditedProvider = newValue
+    }
+  }
+
+  private var storedDismissedEpisode: String? {
+    get {
+      defaults != nil
+        ? Self.dismissedEpisode(in: defaults)
+        : inMemoryDismissedEpisode
+    }
+    set {
+      if let defaults { Self.dismissEpisode(newValue, in: defaults) }
+      inMemoryDismissedEpisode = newValue
+    }
+  }
 
   /// A company, or Off. Off is saved at once. A company is saved only when it can polish, with a
   /// key, a model and a yes to what it is sent: until then what was chosen goes on, and refusing,
@@ -90,8 +280,28 @@ extension PolishKeys: PolishKeyKeeping {}
   public func reload() {
     let before = provider
     saved = settings?.provider
+    if settings?.onDevice != nil {
+      storedLastEditedProvider = nil
+      lastEditedKeyPresence = nil
+    }
     if provider != before { refresh() }
   }
+
+  public func clearIncompleteProvider() {
+    storedLastEditedProvider = nil
+    lastEditedKeyPresence = nil
+    storedDismissedEpisode = nil
+    notifyDidChange()
+  }
+
+  public func resumeIncompleteIfNeeded() {
+    guard saved == nil, tapped == nil, settings?.onDevice == nil,
+      let candidate = storedLastEditedProvider
+    else { return }
+    open(candidate)
+  }
+
+  public func retryKeyRead() { refresh() }
 
   /// Before the first words can go to a company, the person is asked.
   public func choose(_ picked: CloudPolishModel) {
@@ -100,14 +310,18 @@ extension PolishKeys: PolishKeyKeeping {}
       return
     }
     model = picked
+    storedDismissedEpisode = nil
     takeIfAble()
+    notifyDidChange()
   }
 
   public func allowSending(with picked: CloudPolishModel) {
     settings?.allow(true, for: picked.provider)
     isAllowed = true
     model = picked
+    storedDismissedEpisode = nil
     takeIfAble()
+    notifyDidChange()
   }
 
   private func open(_ company: CloudPolishProvider?) {
@@ -129,7 +343,11 @@ extension PolishKeys: PolishKeyKeeping {}
     takeUp(company)
     saved = company
     tapped = nil
+    storedLastEditedProvider = nil
+    lastEditedKeyPresence = nil
+    storedDismissedEpisode = nil
     if provider != before { refresh() }
+    notifyDidChange()
   }
 
   /// A model chosen in an older version stays on offer.
@@ -141,25 +359,41 @@ extension PolishKeys: PolishKeyKeeping {}
   }
 
   public func saveKey() async {
-    guard let provider, !typedKey.allSatisfy(\.isWhitespace) else { return }
+    guard let provider, hasUnsavedTypedKey else { return }
     let key = typedKey
-    await changeKey(of: provider, to: true, orSay: couldNot.save) {
+    await changeKey(of: provider, to: .present, orSay: couldNot.save) {
       try await keys.save(key, for: provider)
+    }
+    if keyProblem == nil {
+      storedDismissedEpisode = nil
+      if !isOn, settings?.onDevice != .on {
+        storedLastEditedProvider = provider
+        lastEditedKeyPresence = .present
+      }
+      notifyDidChange()
     }
   }
 
   /// Polish without a key would only fail, so its model goes as well.
   public func removeKey() async {
     guard let provider else { return }
-    await changeKey(of: provider, to: false, orSay: couldNot.remove) {
+    await changeKey(of: provider, to: .absent, orSay: couldNot.remove) {
       try await keys.remove(for: provider)
       settings?.choose(nil, for: provider)
+    }
+    if keyProblem == nil {
+      storedDismissedEpisode = nil
+      if settings?.provider == nil, storedLastEditedProvider == provider {
+        storedLastEditedProvider = nil
+        lastEditedKeyPresence = nil
+      }
+      notifyDidChange()
     }
   }
 
   /// Another company may be chosen before the Keychain answers. The answer is not about that one.
   private func changeKey(
-    of changed: CloudPolishProvider, to isSaved: Bool, orSay problem: String,
+    of changed: CloudPolishProvider, to newPresence: KeyPresence, orSay problem: String,
     _ change: () async throws -> Void
   ) async {
     guard !isChangingKey else { return }
@@ -167,7 +401,7 @@ extension PolishKeys: PolishKeyKeeping {}
     defer { isChangingKey = false }
     do {
       try await change()
-      if changed == provider { show(hasKey: isSaved) }
+      if changed == provider { show(keyPresence: newPresence) }
     } catch {
       if changed == provider { keyProblem = problem }
     }
@@ -185,24 +419,44 @@ extension PolishKeys: PolishKeyKeeping {}
   }
 
   private func refresh() {
-    show(hasKey: nil)
-    guard let provider else { return }
+    show(keyPresence: nil)
+    guard let provider else {
+      if let candidate = storedLastEditedProvider, settings?.onDevice != .on,
+        settings?.chosenModel == nil
+      {
+        Task {
+          let presence = await keys.presence(for: candidate)
+          if self.provider == nil, self.storedLastEditedProvider == candidate {
+            self.lastEditedKeyPresence = presence
+          }
+        }
+      }
+      return
+    }
     Task {
-      let isSaved = await keys.isSaved(for: provider)
-      if provider == self.provider, hasKey == nil {
-        hasKey = isSaved
+      let presence = await keys.presence(for: provider)
+      if provider == self.provider, keyPresence == nil {
+        keyPresence = presence
+        if presence == .present, !isOn, settings?.onDevice != .on {
+          storedLastEditedProvider = provider
+          lastEditedKeyPresence = presence
+        }
         takeIfAble()
       }
     }
   }
 
-  private func show(hasKey: Bool?) {
+  private func show(keyPresence: KeyPresence?) {
     typedKey = ""
     keyProblem = nil
     answer = nil
     asking = nil
-    self.hasKey = hasKey
+    self.keyPresence = keyPresence
     isAllowed = provider.map { settings?.isAllowed($0) == true } ?? false
     model = provider.flatMap { settings?.model(for: $0) }
+  }
+
+  private func notifyDidChange() {
+    NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
   }
 }

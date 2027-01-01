@@ -7,34 +7,38 @@ import Testing
 
 private final class FakeKeys: PolishKeyKeeping {
   private struct State {
-    var saved: Set<CloudPolishProvider> = []
+    var presence: [CloudPolishProvider: KeyPresence] = [:]
     var refuses = false
   }
   private struct Refused: Error {}
   private let state = Mutex(State())
 
   init(saved: CloudPolishProvider? = nil) {
-    if let saved { state.withLock { _ = $0.saved.insert(saved) } }
+    if let saved { state.withLock { $0.presence[saved] = .present } }
   }
 
   /// The Keychain saves and removes nothing from now on.
   func refuse() { state.withLock { $0.refuses = true } }
 
-  func isSaved(for provider: CloudPolishProvider) async -> Bool {
-    state.withLock { $0.saved.contains(provider) }
+  func setPresence(_ presence: KeyPresence, for provider: CloudPolishProvider) {
+    state.withLock { $0.presence[provider] = presence }
+  }
+
+  func presence(for provider: CloudPolishProvider) async -> KeyPresence {
+    state.withLock { $0.presence[provider] ?? .absent }
   }
 
   func save(_ key: String, for provider: CloudPolishProvider) async throws {
     try state.withLock {
       guard !$0.refuses else { throw Refused() }
-      $0.saved.insert(provider)
+      $0.presence[provider] = .present
     }
   }
 
   func remove(for provider: CloudPolishProvider) async throws {
     try state.withLock {
       guard !$0.refuses else { throw Refused() }
-      $0.saved.remove(provider)
+      $0.presence[provider] = .absent
     }
   }
 }
@@ -42,6 +46,7 @@ private final class FakeKeys: PolishKeyKeeping {
 /// The AI polish page's rules: what is saved, and when. `taken` is what the page told EG-1.
 @MainActor private final class Page {
   let name = "polish-setup-\(UUID().uuidString)"
+  let defaults: UserDefaults
   let settings: PolishSettings
   let keys: FakeKeys
   private(set) var taken: [CloudPolishProvider?] = []
@@ -50,6 +55,7 @@ private final class FakeKeys: PolishKeyKeeping {
 
   init(keys: FakeKeys = FakeKeys()) throws {
     let defaults = try #require(UserDefaults(suiteName: name))
+    self.defaults = defaults
     settings = PolishSettings(defaults: defaults)
     self.keys = keys
     model = try #require(CloudPolishModel.choices(for: .claude).first)
@@ -59,7 +65,8 @@ private final class FakeKeys: PolishKeyKeeping {
 
   func setup() -> PolishSetup {
     PolishSetup(
-      settings: settings, keys: keys, couldNotSave: "not saved", couldNotRemove: "not removed",
+      settings: settings, keys: keys, defaults: defaults,
+      couldNotSave: "not saved", couldNotRemove: "not removed",
       takeUp: { [unowned self] company in
         taken.append(company)
         settings.provider = company
@@ -169,19 +176,138 @@ private final class FakeKeys: PolishKeyKeeping {
     #expect(setup.answer == "Tidied.")
     #expect(!setup.isTrying)
   }
+
+  @Test func unreadableKeychainDoesNotCollapseIntoMissingKey() async throws {
+    let keys = FakeKeys()
+    keys.setPresence(.unreadable(.interactionNotAllowed), for: .claude)
+    let page = try Page(keys: keys)
+    page.settings.provider = .claude
+    let setup = page.setup()
+    #expect(await eventually { setup.keyPresence == .unreadable(.interactionNotAllowed) })
+    #expect(setup.hasKey == nil)
+    #expect(setup.keychainError == .interactionNotAllowed)
+    #expect(setup.incompleteReason == nil)
+
+    let status = await PolishSetup.currentStatus(
+      settings: page.settings, keys: keys, defaults: page.defaults)
+    #expect(status.incomplete == nil)
+    #expect(status.unreadable == .unreadable(.claude, .interactionNotAllowed))
+  }
+
+  @Test func activeProviderDetectsMissingKeyModelAndConsent() async throws {
+    let page = try Page()
+    page.settings.provider = .claude
+    let setup = page.setup()
+    #expect(await eventually { setup.keyPresence == .absent })
+    #expect(setup.incompleteReason == .missingKey(.claude))
+
+    setup.typedKey = "sk-test"
+    await setup.saveKey()
+    #expect(setup.incompleteReason == .missingModel(.claude))
+
+    page.settings.choose(page.model, for: .claude)
+    setup.reload()
+    let reloaded = page.setup()
+    #expect(await eventually { reloaded.keyPresence == .present })
+    #expect(reloaded.incompleteReason == .missingConsent(.claude))
+
+    page.settings.save(provider: .claude, onDevice: .on)
+    let statusWithEG1 = await PolishSetup.currentStatus(
+      settings: page.settings, keys: page.keys, defaults: page.defaults)
+    #expect(statusWithEG1.incomplete == nil)
+  }
+
+  @Test func unsavedProviderWithSavedKeyTracksIncompleteStateUntilOffOrFinished() async throws {
+    let page = try Page()
+    let openAIModel = try #require(CloudPolishModel.choices(for: .openAI).first)
+    let setup = page.setup()
+    setup.pick(.openAI)
+    #expect(await eventually { setup.keyPresence == .absent })
+    #expect(setup.incompleteReason == nil)
+
+    setup.typedKey = "sk-openai"
+    await setup.saveKey()
+    #expect(setup.incompleteReason == .missingModel(.openAI))
+
+    setup.close()
+    #expect(setup.incompleteReason == .missingModel(.openAI))
+    let statusModel = await PolishSetup.currentStatus(
+      settings: page.settings, keys: page.keys, defaults: page.defaults)
+    #expect(statusModel.incomplete == .missingModel(.openAI))
+
+    page.settings.choose(openAIModel, for: .openAI)
+    let statusConsent = await PolishSetup.currentStatus(
+      settings: page.settings, keys: page.keys, defaults: page.defaults)
+    #expect(statusConsent.incomplete == .missingConsent(.openAI))
+
+    let reopened = page.setup()
+    #expect(await eventually { reopened.incompleteReason == .missingConsent(.openAI) })
+
+    reopened.pick(nil)
+    #expect(reopened.incompleteReason == nil)
+    let statusOff = await PolishSetup.currentStatus(
+      settings: page.settings, keys: page.keys, defaults: page.defaults)
+    #expect(statusOff.incomplete == nil)
+  }
+
+  @Test func removingKeyFromActiveProviderLeavesMissingKeyIncompleteReason() async throws {
+    let page = try Page.usingClaude()
+    let setup = page.setup()
+    #expect(await eventually { setup.hasKey == true })
+    await setup.removeKey()
+    #expect(page.settings.provider == .claude)
+    #expect(setup.incompleteReason == .missingKey(.claude))
+  }
+
+  @Test func hasUnsavedTypedKeyIgnoresWhitespaceAndNewlines() throws {
+    let page = try Page()
+    let setup = page.setup()
+    #expect(!setup.hasUnsavedTypedKey)
+    setup.typedKey = "   \n\t  "
+    #expect(!setup.hasUnsavedTypedKey)
+    setup.typedKey = " sk-real-key "
+    #expect(setup.hasUnsavedTypedKey)
+  }
+
+  @Test func episodeDismissalPersistsAndClearsOnSetupChange() async throws {
+    let page = try Page()
+    let setup = page.setup()
+    setup.pick(.claude)
+    #expect(await eventually { setup.keyPresence == .absent })
+    setup.typedKey = "sk-test"
+    await setup.saveKey()
+
+    let episode = try #require(setup.incompleteReason?.episodeKey)
+    PolishSetup.dismissEpisode(episode, in: page.defaults)
+    #expect(PolishSetup.dismissedEpisode(in: page.defaults) == episode)
+
+    await setup.removeKey()
+    #expect(PolishSetup.dismissedEpisode(in: page.defaults) == nil)
+  }
 }
 
 /// A yes to sending words goes with the key it was given for.
 struct PolishKeysTests {
   private struct Keychain: APIKeyStoring {
+    var presence: KeyPresence = .absent
     var refuses = false
     struct Refused: Error {}
-    func keyPresence(for provider: CloudPolishProvider) -> KeyPresence { .absent }
+    func keyPresence(for provider: CloudPolishProvider) -> KeyPresence { presence }
     func saveKey(_ key: String, for provider: CloudPolishProvider) throws {
       if refuses { throw Refused() }
     }
     func deleteKey(for provider: CloudPolishProvider) throws {
       if refuses { throw Refused() }
+    }
+  }
+
+  @Test func presencePreservesPresentAbsentAndUnreadableStates() async {
+    let name = "polish-keys-presence-\(UUID().uuidString)"
+    defer { UserDefaults.standard.removePersistentDomain(forName: name) }
+    for expected: KeyPresence in [.present, .absent, .unreadable(.missingEntitlement)] {
+      let keys = PolishKeys(appGroup: name, store: Keychain(presence: expected))
+      #expect(await keys.presence(for: .claude) == expected)
+      #expect(await keys.isSaved(for: .claude) == (expected == .present))
     }
   }
 

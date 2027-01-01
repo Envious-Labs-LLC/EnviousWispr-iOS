@@ -3,6 +3,8 @@ import Foundation
 public enum SnippetTransferLimits {
   public static let maxBytes = 2 * 1024 * 1024
   public static let maxCount = 2_000
+  public static let maxJSONBytes = 8 * 1024 * 1024
+  public static let maxJSONSnippets = 10_000
 }
 
 public enum SnippetTransferError: Error, LocalizedError, Equatable, Sendable {
@@ -16,9 +18,7 @@ public enum SnippetTransferError: Error, LocalizedError, Equatable, Sendable {
   public var errorDescription: String? {
     switch self {
     case .tooLarge:
-      return String(
-        localized: "That is too large to import here. Keep files under 2 MB and 2,000 snippets."
-      )
+      return String(localized: "That is too large to import here.")
     case .notAnEnviousWisprSnippetsFile:
       return String(localized: "That file is not an EnviousWispr snippets file.")
     case .unsupportedVersion(let version):
@@ -84,7 +84,7 @@ public struct SnippetTransferDocument: Codable, Sendable, Equatable {
     }
     guard header.version >= 1 else { throw SnippetTransferError.malformed }
     guard header.version <= 1 else { throw SnippetTransferError.unsupportedVersion(header.version) }
-    guard header.snippets.count <= SnippetTransferLimits.maxCount else {
+    guard header.snippets.count <= SnippetTransferLimits.maxJSONSnippets else {
       throw SnippetTransferError.tooLarge
     }
     do {
@@ -145,6 +145,13 @@ public struct SnippetTransferImportPreview: Sendable, Equatable {
 }
 
 public enum SnippetTransfer {
+  public enum FormatHint: String, CaseIterable, Sendable {
+    case auto
+    case json
+    case csv
+    case plainText
+  }
+
   public static func exportJSON(
     snippets: [Snippet],
     keyword: String = SnippetVocabulary.defaultKeyword
@@ -157,45 +164,82 @@ public enum SnippetTransfer {
     return try encoder.encode(document)
   }
 
-  public static func parse(data: Data) throws -> SnippetTransferParseResult {
-    guard data.count <= SnippetTransferLimits.maxBytes else {
+  public static func parse(data: Data, format: FormatHint = .auto) throws
+    -> SnippetTransferParseResult
+  {
+    let byteLimit =
+      (format == .csv || format == .plainText)
+      ? SnippetTransferLimits.maxBytes
+      : SnippetTransferLimits.maxJSONBytes
+    guard data.count <= byteLimit else {
       throw SnippetTransferError.tooLarge
     }
     guard let text = decodeText(from: data) else {
       throw SnippetTransferError.malformed
     }
-    return try parse(text: text)
+    return try parse(text: text, format: format)
   }
 
-  public static func parse(text: String) throws -> SnippetTransferParseResult {
-    guard text.utf8.count <= SnippetTransferLimits.maxBytes else {
-      throw SnippetTransferError.tooLarge
-    }
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+  public static func parse(text: String, format: FormatHint = .auto) throws
+    -> SnippetTransferParseResult
+  {
+    let normalized = stripLeadingBOM(from: text)
+    let trimmed = stripLeadingBOM(from: normalized.trimmingCharacters(in: .whitespacesAndNewlines))
     guard !trimmed.isEmpty else {
       throw SnippetTransferError.emptyInput
     }
 
-    if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+    let isAutoJSON =
+      format == .auto
+      && (trimmed.hasPrefix("{") || trimmed.hasPrefix("["))
+      && SnippetTransferDocument.isJSON(Data(trimmed.utf8))
+
+    if format == .json || isAutoJSON {
       let jsonData = Data(trimmed.utf8)
-      if SnippetTransferDocument.isJSON(jsonData) {
-        let document = try SnippetTransferDocument(data: jsonData)
-        return try normalizeAndDeduplicate(
-          document.snippets.map { ($0.trigger, $0.expansion) },
-          initialSkipped: 0
-        )
+      guard jsonData.count <= SnippetTransferLimits.maxJSONBytes else {
+        throw SnippetTransferError.tooLarge
       }
+      let document = try SnippetTransferDocument(data: jsonData)
+      return try normalizeAndDeduplicate(
+        document.snippets.map { ($0.trigger, $0.expansion) },
+        initialSkipped: 0,
+        maxEntries: SnippetTransferLimits.maxJSONSnippets
+      )
     }
 
-    let rawLines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+    guard normalized.utf8.count <= SnippetTransferLimits.maxBytes else {
+      throw SnippetTransferError.tooLarge
+    }
+
+    let rawLines = normalized.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
     let trimmedLines = rawLines.map { String($0).trimmingCharacters(in: .whitespaces) }
 
-    if shouldParseAsCSV(trimmedLines: trimmedLines) {
-      let parsed = try parseCSV(text)
-      return try normalizeAndDeduplicate(parsed.pairs, initialSkipped: parsed.skipped)
+    let useCSV: Bool
+    switch format {
+    case .csv:
+      useCSV = true
+    case .plainText:
+      useCSV = false
+    case .auto:
+      useCSV = shouldParseAsCSV(trimmedLines: trimmedLines)
+    case .json:
+      useCSV = false
+    }
+
+    if useCSV {
+      let parsed = try parseCSV(normalized)
+      return try normalizeAndDeduplicate(
+        parsed.pairs,
+        initialSkipped: parsed.skipped,
+        maxEntries: SnippetTransferLimits.maxCount
+      )
     } else {
       let parsed = try parsePlainLines(trimmedLines)
-      return try normalizeAndDeduplicate(parsed.pairs, initialSkipped: parsed.skipped)
+      return try normalizeAndDeduplicate(
+        parsed.pairs,
+        initialSkipped: parsed.skipped,
+        maxEntries: SnippetTransferLimits.maxCount
+      )
     }
   }
 
@@ -203,9 +247,14 @@ public enum SnippetTransfer {
     _ result: SnippetTransferParseResult,
     against existing: [Snippet]
   ) -> SnippetTransferImportPreview {
+    let existingKeys = Set(existing.compactMap(\.collisionKey))
     var deduplicated: [SnippetTransferEntry] = []
+    deduplicated.reserveCapacity(result.entries.count)
     var seenKeys: Set<String> = []
+    seenKeys.reserveCapacity(result.entries.count)
     var extraSkipped = 0
+    var duplicateCount = 0
+    var newCount = 0
 
     for entry in result.entries {
       let candidate = Snippet(trigger: entry.trigger, expansion: entry.expansion)
@@ -215,18 +264,12 @@ public enum SnippetTransfer {
         extraSkipped += 1
         continue
       }
-      if seenKeys.insert(key).inserted {
-        deduplicated.append(entry)
-      } else {
+      guard seenKeys.insert(key).inserted else {
         extraSkipped += 1
+        continue
       }
-    }
-
-    var duplicateCount = 0
-    var newCount = 0
-    for entry in deduplicated {
-      let candidate = Snippet(trigger: entry.trigger, expansion: entry.expansion)
-      if existing.contains(where: { $0.collidesWith(candidate) }) {
+      deduplicated.append(entry)
+      if existingKeys.contains(key) {
         duplicateCount += 1
       } else {
         newCount += 1
@@ -243,6 +286,14 @@ public enum SnippetTransfer {
 
   // MARK: - Private Helpers
 
+  private static func stripLeadingBOM(from text: String) -> String {
+    var slice = Substring(text)
+    while slice.first == "\u{FEFF}" {
+      slice = slice.dropFirst()
+    }
+    return String(slice)
+  }
+
   private static func decodeText(from data: Data) -> String? {
     if data.starts(with: [0xEF, 0xBB, 0xBF]) {
       return String(data: data.dropFirst(3), encoding: .utf8)
@@ -258,10 +309,13 @@ public enum SnippetTransfer {
 
   private static func normalizeAndDeduplicate(
     _ rawPairs: [(String, String)],
-    initialSkipped: Int
+    initialSkipped: Int,
+    maxEntries: Int
   ) throws -> SnippetTransferParseResult {
     var entries: [SnippetTransferEntry] = []
+    entries.reserveCapacity(min(rawPairs.count, maxEntries))
     var seenKeys: Set<String> = []
+    seenKeys.reserveCapacity(min(rawPairs.count, maxEntries))
     var skipped = initialSkipped
 
     for (rawTrigger, rawExpansion) in rawPairs {
@@ -278,7 +332,7 @@ public enum SnippetTransfer {
         continue
       }
       entries.append(SnippetTransferEntry(trigger: trigger, expansion: rawExpansion))
-      if entries.count > SnippetTransferLimits.maxCount {
+      if entries.count > maxEntries {
         throw SnippetTransferError.tooLarge
       }
     }

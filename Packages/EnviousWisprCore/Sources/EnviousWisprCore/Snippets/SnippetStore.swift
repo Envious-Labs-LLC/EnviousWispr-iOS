@@ -307,7 +307,18 @@ public final class SnippetStore: Sendable {
       var updated = 0
       var skipped = 0
       var newSnippets: [Snippet] = []
+      newSnippets.reserveCapacity(entries.count)
       var seenBatchKeys: Set<String> = []
+      seenBatchKeys.reserveCapacity(entries.count)
+
+      var existingIndexByKey: [String: Int] = [:]
+      existingIndexByKey.reserveCapacity(file.snippets.count)
+      for (index, snippet) in file.snippets.enumerated() {
+        if let key = snippet.collisionKey, existingIndexByKey[key] == nil {
+          existingIndexByKey[key] = index
+        }
+      }
+
       let timestamp = now()
 
       for entry in entries {
@@ -329,7 +340,7 @@ public final class SnippetStore: Sendable {
           continue
         }
 
-        if let existingIndex = file.snippets.firstIndex(where: { $0.collidesWith(candidate) }) {
+        if let existingIndex = existingIndexByKey[key] {
           switch policy {
           case .skipExisting:
             skipped += 1

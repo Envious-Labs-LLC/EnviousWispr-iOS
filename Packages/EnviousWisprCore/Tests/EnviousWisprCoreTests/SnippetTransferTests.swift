@@ -145,9 +145,103 @@ struct SnippetTransferTests {
       _ = try SnippetTransfer.parse(text: tooManyText)
     }
 
-    let tooBigBytes = Data(repeating: 0x20, count: SnippetTransferLimits.maxBytes + 1)
+    let tooBigPlain = Data(repeating: 0x20, count: SnippetTransferLimits.maxBytes + 1)
     #expect(throws: SnippetTransferError.tooLarge) {
-      _ = try SnippetTransfer.parse(data: tooBigBytes)
+      _ = try SnippetTransfer.parse(data: tooBigPlain, format: .plainText)
+    }
+
+    let tooBigCSV = String(repeating: "a,b\n", count: (SnippetTransferLimits.maxBytes / 4) + 1)
+    #expect(throws: SnippetTransferError.tooLarge) {
+      _ = try SnippetTransfer.parse(text: tooBigCSV, format: .csv)
+    }
+
+    let tooBigJSON = Data(repeating: 0x20, count: SnippetTransferLimits.maxJSONBytes + 1)
+    #expect(throws: SnippetTransferError.tooLarge) {
+      _ = try SnippetTransfer.parse(data: tooBigJSON, format: .json)
+    }
+  }
+
+  @Test("Leading UTF-8 BOM is stripped in parse(text:) for JSON, CSV headers, and plain lines")
+  func stripsLeadingBOMFromText() throws {
+    let bomJSON =
+      "\u{FEFF}"
+      + #"{"version":1,"keyword":"macro","snippets":[{"id":"9F1C7A20-4E6B-4C31-9E2A-1D5B8F0A3C71","trigger":"bom json","expansion":"works","createdAt":100}]}"#
+    let jsonParsed = try SnippetTransfer.parse(text: bomJSON)
+    #expect(jsonParsed.entries == [SnippetTransferEntry(trigger: "bom json", expansion: "works")])
+
+    let bomCSV = "\u{FEFF}trigger,expansion\nbom csv,hello"
+    let csvParsed = try SnippetTransfer.parse(text: bomCSV)
+    #expect(csvParsed.entries == [SnippetTransferEntry(trigger: "bom csv", expansion: "hello")])
+
+    let bomPlain = "\u{FEFF}bom plain => there"
+    let plainParsed = try SnippetTransfer.parse(text: bomPlain)
+    #expect(
+      plainParsed.entries == [SnippetTransferEntry(trigger: "bom plain", expansion: "there")]
+    )
+  }
+
+  @Test("Explicit CSV format hint keeps => inside expansion instead of splitting as plain text")
+  func csvFormatHintPreservesArrowInCell() throws {
+    let csvText = "code example,input => output\nnext item,value"
+    let parsed = try SnippetTransfer.parse(text: csvText, format: .csv)
+    #expect(parsed.skippedCount == 0)
+    #expect(
+      parsed.entries == [
+        SnippetTransferEntry(trigger: "code example", expansion: "input => output"),
+        SnippetTransferEntry(trigger: "next item", expansion: "value"),
+      ]
+    )
+
+    let dataParsed = try SnippetTransfer.parse(data: Data(csvText.utf8), format: .csv)
+    #expect(dataParsed == parsed)
+  }
+
+  @Test("JSON backup export and restore round-trips 2,002 snippets cleanly")
+  func jsonBackupRoundTripOverTwoThousandSnippets() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let store = SnippetStore(rootURL: rootURL)
+      let snippets = (0..<2_002).map { index in
+        Snippet(trigger: "snippet \(index)", expansion: "Expansion \(index)")
+      }
+      let exported = try SnippetTransfer.exportJSON(snippets: snippets, keyword: "macro")
+      let parsed = try SnippetTransfer.parse(data: exported)
+      #expect(parsed.entries.count == 2_002)
+
+      let result = try store.importSnippets(parsed.entries, policy: .skipExisting)
+      #expect(result == SnippetImportResult(added: 2_002, updated: 0, skipped: 0))
+    }
+  }
+
+  @Test("O(N + M) preview and import complete well under 1s for 2,000 x 2,000 snippets")
+  func largePreviewAndImportPerformance() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let store = SnippetStore(rootURL: rootURL)
+      let existingEntries = (0..<2_000).map { index in
+        SnippetTransferEntry(trigger: "item \(index)", expansion: "Old \(index)")
+      }
+      _ = try store.importSnippets(existingEntries, policy: .skipExisting)
+      let existing = try store.readVocabulary().snippets
+
+      let incomingEntries = (1_000..<3_000).map { index in
+        SnippetTransferEntry(trigger: "item \(index)", expansion: "New \(index)")
+      }
+      let parsed = SnippetTransferParseResult(entries: incomingEntries, skippedCount: 0)
+
+      let clock = ContinuousClock()
+      let previewStart = clock.now
+      let preview = SnippetTransfer.preview(parsed, against: existing)
+      let previewElapsed = previewStart.duration(to: clock.now)
+
+      #expect(preview.newCount == 1_000)
+      #expect(preview.duplicateCount == 1_000)
+      #expect(previewElapsed < .seconds(1))
+
+      let importStart = clock.now
+      let importResult = try store.importSnippets(incomingEntries, policy: .replaceExisting)
+      let importElapsed = importStart.duration(to: clock.now)
+
+      #expect(importResult == SnippetImportResult(added: 1_000, updated: 1_000, skipped: 0))
+      #expect(importElapsed < .seconds(1))
     }
   }
 

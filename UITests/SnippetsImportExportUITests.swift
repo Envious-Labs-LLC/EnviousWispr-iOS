@@ -48,6 +48,9 @@ import XCTest
 
     editor.tap()
     editor.typeText("my email => ignored@example.com\nmeeting link => https://meet.example.com")
+    if app.buttons["Done"].appears(within: 3) {
+      app.buttons["Done"].tap()
+    }
 
     XCTAssertTrue(
       app.staticTexts["1 new, 1 already in your list"].appears(within: 5)
@@ -101,14 +104,39 @@ import XCTest
       scrollDownUntilExists(updatedMeetingCard) || scrollUntilExists(updatedMeetingCard))
     XCTAssertTrue(scrollUntilExists(starterCard) || scrollDownUntilExists(starterCard))
 
-    // 4. Clean up imported test snippet so shared simulator state returns to the two starters.
-    let importedCard = card("meeting link")
-    XCTAssertTrue(scrollDownUntilExists(importedCard) || scrollUntilExists(importedCard))
-    importedCard.tap()
-    let deleteButton = app.buttons["Delete"]
-    XCTAssertTrue(deleteButton.appears(within: 10))
-    app.bringOnScreen(deleteButton, named: "Delete")
-    deleteButton.tap()
+    // 4. Verify explicit CSV format option preserves => inside an expansion cell.
+    app.buttons["Import or export"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Paste snippets"].appears(within: 5))
+    app.buttons["Paste snippets"].tap()
+    XCTAssertTrue(editor.appears(within: 10))
+    editor.tap()
+    editor.typeText("code example,input => output")
+    if app.buttons["Done"].appears(within: 3) {
+      app.buttons["Done"].tap()
+    }
+    let formatPicker = app.buttons["import format picker"].firstMatch
+    XCTAssertTrue(formatPicker.appears(within: 5))
+    app.bringOnScreen(formatPicker, named: "Import format")
+    formatPicker.tap()
+    let csvChoice = app.buttons["CSV"]
+    XCTAssertTrue(csvChoice.appears(within: 5))
+    csvChoice.tap()
+    XCTAssertTrue(app.staticTexts["1 new"].appears(within: 5))
+    app.bringOnScreen(importButton, named: "Import")
+    importButton.tap()
+    let csvCard = card("code example", expansionPrefix: "input => output")
+    XCTAssertTrue(scrollDownUntilExists(csvCard) || scrollUntilExists(csvCard))
+
+    // 5. Clean up imported test snippets so shared simulator state returns to the two starters.
+    for trigger in ["meeting link", "code example"] {
+      let importedCard = card(trigger)
+      XCTAssertTrue(scrollDownUntilExists(importedCard) || scrollUntilExists(importedCard))
+      importedCard.tap()
+      let deleteButton = app.buttons["Delete"]
+      XCTAssertTrue(deleteButton.appears(within: 10))
+      app.bringOnScreen(deleteButton, named: "Delete")
+      deleteButton.tap()
+    }
     XCTAssertTrue(scrollUntilExists(app.buttons["Change \u{201C}backslash\u{201D}"]))
   }
 

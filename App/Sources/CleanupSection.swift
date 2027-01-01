@@ -33,6 +33,11 @@ struct CleanupSection: View {
           to: \.casualMode,
           note: "Leaves off the final period."
         )
+        choice(
+          "Spoken emoji",
+          to: \.spokenEmoji,
+          note: "Turns spoken phrases like thumbs up emoji into emoji."
+        )
       }
       if let problem {
         Text(problem).foregroundStyle(Color(Palette.problem))

@@ -1,20 +1,23 @@
 import Foundation
 
-/// The switches on the app's Cleanup and AI polish page. Cleanup is on until the person turns it
-/// off; spoken punctuation and casual mode start off.
+/// The switches on the app's Cleanup and AI polish page. Cleanup and spoken emoji are on until
+/// the person turns them off; spoken punctuation and casual mode start off.
 public struct CleanupSettings: Codable, Equatable, Sendable {
   public var isOn = true
   public var spokenPunctuation = false
   public var casualMode = false
+  public var spokenEmoji = true
 
   public init(
     isOn: Bool = true,
     spokenPunctuation: Bool = false,
-    casualMode: Bool = false
+    casualMode: Bool = false,
+    spokenEmoji: Bool = true
   ) {
     self.isOn = isOn
     self.spokenPunctuation = spokenPunctuation
     self.casualMode = casualMode
+    self.spokenEmoji = spokenEmoji
   }
 
   /// A choice the file does not name keeps its starting value.
@@ -23,6 +26,7 @@ public struct CleanupSettings: Codable, Equatable, Sendable {
     isOn = try values.decodeIfPresent(Bool.self, forKey: .isOn) ?? true
     spokenPunctuation = try values.decodeIfPresent(Bool.self, forKey: .spokenPunctuation) ?? false
     casualMode = try values.decodeIfPresent(Bool.self, forKey: .casualMode) ?? false
+    spokenEmoji = try values.decodeIfPresent(Bool.self, forKey: .spokenEmoji) ?? true
   }
 }
 
@@ -78,6 +82,7 @@ public struct CleanupSettingsStore: Sendable {
       case \.isOn: { $0.isOn = isOn }
       case \.spokenPunctuation: { $0.spokenPunctuation = isOn }
       case \.casualMode: { $0.casualMode = isOn }
+      case \.spokenEmoji: { $0.spokenEmoji = isOn }
       default: { _ in }
       }
     return try withFileLock {

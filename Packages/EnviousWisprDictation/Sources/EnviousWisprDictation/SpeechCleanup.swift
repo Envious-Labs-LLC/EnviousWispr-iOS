@@ -124,7 +124,8 @@ public struct SpeechCleanup: Sendable {
     _ = TextCleanup(
       options: Self.tidying(
         locale,
-        spokenPunctuation: settings.isOn && settings.spokenPunctuation
+        spokenPunctuation: settings.isOn && settings.spokenPunctuation,
+        spokenEmoji: settings.isOn && settings.spokenEmoji
       )
     ).clean(Self.example)
   }
@@ -146,11 +147,13 @@ public struct SpeechCleanup: Sendable {
   private static func tidying(
     _ locale: Locale,
     spokenPunctuation: Bool = false,
+    spokenEmoji: Bool = false,
     protectedSentinels: [String] = []
   ) -> TextCleanupOptions {
     TextCleanupOptions(
       language: locale.identifier,
       spokenPunctuation: spokenPunctuation,
+      spokenEmoji: spokenEmoji,
       protectedSentinels: protectedSentinels
     )
   }
@@ -171,6 +174,7 @@ public struct SpeechCleanup: Sendable {
     let useCleanup = forceCleanup || settings.isOn
     let useSpokenPunctuation = useCleanup && settings.spokenPunctuation
     let useCasualMode = useCleanup && settings.casualMode
+    let useSpokenEmoji = useCleanup && settings.spokenEmoji
     let expansion = SnippetExpander().expand(heard, using: snippets(), values: now())
     let input = expansion.text
     let snippetSentinels = expansion.records.map(\.sentinel)
@@ -178,6 +182,7 @@ public struct SpeechCleanup: Sendable {
       Self.tidying(
         locale,
         spokenPunctuation: useSpokenPunctuation,
+        spokenEmoji: useSpokenEmoji,
         protectedSentinels: snippetSentinels
       )
     ).cleanWithMetadata(input)
@@ -190,7 +195,7 @@ public struct SpeechCleanup: Sendable {
     } else {
       let asHeard = TextCleanupOptions(
         language: locale.identifier, removeFillers: false, spokenPunctuation: false,
-        normalizeText: false, protectedSentinels: snippetSentinels)
+        normalizeText: false, spokenEmoji: false, protectedSentinels: snippetSentinels)
       maskedText = makeCleanup(asHeard).clean(input)
       spokenFinalFullStop = false
     }
@@ -214,6 +219,7 @@ public struct SpeechCleanup: Sendable {
         Self.tidying(
           locale,
           spokenPunctuation: false,
+          spokenEmoji: useSpokenEmoji,
           protectedSentinels: snippetSentinels
         )
       ).clean(input)

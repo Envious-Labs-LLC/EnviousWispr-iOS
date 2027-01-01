@@ -159,6 +159,10 @@ struct EnviousWisprShortcuts: AppShortcutsProvider {
       intent: DictateIntent(), phrases: ["Dictate with \(.applicationName)"],
       shortTitle: "Dictate", systemImageName: "mic.fill")
     AppShortcut(
+      intent: DictateWithoutPolishIntent(),
+      phrases: ["Dictate without AI polish with \(.applicationName)"],
+      shortTitle: "Dictate without AI polish", systemImageName: "mic")
+    AppShortcut(
       intent: CopyLastDictationIntent(),
       phrases: [
         "Copy last dictation with \(.applicationName)",

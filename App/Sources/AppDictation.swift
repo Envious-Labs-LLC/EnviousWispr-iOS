@@ -37,6 +37,8 @@ import UniformTypeIdentifiers
   /// Words have come from there since the app began to run. The page that says how to set it up
   /// says so.
   private(set) var workedFrom: Set<Origin> = []
+  /// Whether AI polish (on-device EG-1 or a cloud provider with a present Keychain key) is active.
+  private(set) var isPolishActive = false
 
   @ObservationIgnored private let indicator = DictationIndicator()
   @ObservationIgnored private let board = VoiceNoteBoard()
@@ -52,6 +54,7 @@ import UniformTypeIdentifiers
   @ObservationIgnored private var isAskingKeyboard = false
   /// The download that the recording on the page waits for, by the person's wish.
   private var awaitedDownload: UUID?
+  @ObservationIgnored private var polishActiveToken = 0
 
   private struct Moment: Equatable, Sendable {
     var phase: DictationSession.Phase
@@ -110,8 +113,8 @@ import UniformTypeIdentifiers
       if note == nil { indicator.wordsAreIn() }
     }
     Announcement.appAsked.whenPosted { [weak self] in Task { await self?.obeyKeyboard() } }
-    DictationCommands.toggle = { [weak self] in
-      try await self?.toggle(openApp: $0, from: .outside)
+    DictationCommands.toggle = { [weak self] openApp, skipPolish in
+      try await self?.toggle(openApp: openApp, from: .outside, skipPolish: skipPolish)
     }
     DictationCommands.finish = { [weak self] in self?.finish() }
     DictationCommands.recordNote = { [weak self] openApp in
@@ -137,22 +140,62 @@ import UniformTypeIdentifiers
     for name in [
       UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification,
     ] {
-      Task {
+      Task { [weak self] in
         for await _ in NotificationCenter.default.notifications(named: name).map({ _ in }) {
           MicrophonePermission.note(AVAudioApplication.shared.recordPermission == .granted)
+          if name == UIApplication.didBecomeActiveNotification {
+            self?.refreshPolishActive()
+          }
         }
+      }
+    }
+    refreshPolishActive()
+    Task { [weak self] in
+      let changes = NotificationCenter.default.notifications(
+        named: PolishSetup.didChangeNotification)
+      for await _ in changes.map({ _ in }) { self?.refreshPolishActive() }
+    }
+    Task { [weak self] in
+      for await _ in Observations({ OnDevicePolish.choice.isChosen }) {
+        self?.refreshPolishActive()
       }
     }
     #if targetEnvironment(simulator)
       // As the Action button does, for a UI test: `-simulatorDictateAfter 8`, in seconds.
       let delay = UserDefaults.standard.integer(forKey: "simulatorDictateAfter")
       if delay > 0 {
+        let raw = UserDefaults.standard.bool(forKey: "simulatorRawDictate")
         Task {
           try? await Task.sleep(for: .seconds(delay))
-          try? await DictationCommands.toggle?({})
+          try? await DictationCommands.toggle?({}, raw)
         }
       }
     #endif
+  }
+
+  private func refreshPolishActive() {
+    polishActiveToken &+= 1
+    let token = polishActiveToken
+    if OnDevicePolish.choice.isChosen {
+      isPolishActive = true
+      return
+    }
+    guard let chosenProvider = PolishSettings(appGroup: appGroup)?.chosenModel?.provider else {
+      isPolishActive = false
+      return
+    }
+    let group = appGroup
+    Task.detached(priority: .utility) {
+      let presence = await PolishKeys(appGroup: group).presence(for: chosenProvider)
+      await MainActor.run { [weak self] in
+        guard let self, self.polishActiveToken == token else { return }
+        if OnDevicePolish.choice.isChosen {
+          self.isPolishActive = true
+        } else if PolishSettings(appGroup: group)?.chosenModel?.provider == chosenProvider {
+          self.isPolishActive = presence == .present
+        }
+      }
+    }
   }
 
   /// How loud the voice is, from 0 to 1. The Simulator hears none, so it shows a made-up one.
@@ -173,7 +216,10 @@ import UniformTypeIdentifiers
       : String(localized: "Ready to insert from the keyboard.")
   }
 
-  func toggle(openApp: DictationCommands.OpenApp = {}, from origin: Origin = .app) async throws {
+  func toggle(
+    openApp: DictationCommands.OpenApp = {}, from origin: Origin = .app,
+    skipPolish: Bool = false
+  ) async throws {
     guard !session.isRecording else { return finish() }
     guard !session.isWriting, !isAskingKeyboard else { return }
     // One dictation at a time: while a keyboard records, this finishes that one.
@@ -200,24 +246,24 @@ import UniformTypeIdentifiers
     guard !session.isRecording else { return }
     if session.unfinishedAudio != nil {
       // The same recording again, so it keeps where it came from.
-      session.retry()
+      session.retry(skipPolish: skipPolish)
     } else {
       self.origin = origin
-      session.start(locale: DictationSetup.choice.current)
+      session.start(locale: DictationSetup.choice.current, skipPolish: skipPolish)
       await session.hasStarted()
-      try await startOnScreen(openApp)
+      try await startOnScreen(openApp, skipPolish: skipPolish)
     }
   }
 
   /// Once more, if iOS did not let the app record from where it was: on screen it does.
-  private func startOnScreen(_ openApp: DictationCommands.OpenApp) async throws {
+  private func startOnScreen(_ openApp: DictationCommands.OpenApp, skipPolish: Bool) async throws {
     guard session.phase == .failed(.cannotRecord),
       UIApplication.shared.applicationState != .active
     else { return }
     try await openApp()
     guard session.phase == .failed(.cannotRecord) else { return }
     indicator.show(.starting)
-    session.start(locale: DictationSetup.choice.current)
+    session.start(locale: DictationSetup.choice.current, skipPolish: skipPolish)
     await session.hasStarted()
   }
 

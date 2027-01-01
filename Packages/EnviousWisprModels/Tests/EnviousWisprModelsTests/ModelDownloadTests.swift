@@ -661,6 +661,7 @@ import Testing
 
   @Test func aFirstDownloadOffWiFiAsksNothing() async throws {
     let phone = try await Phone(on: .cellular)
+    for name in phone.files.keys { phone.server.hold(name, after: 0) }
     await phone.download.start()
     try await phone.download.reaches("waiting for Wi-Fi") { $0.wait == .wifi }
     #expect(!phone.download.asksAboutCellularData)
@@ -920,6 +921,7 @@ extension ModelDownload {
   @MainActor fileprivate func reaches(
     _ name: String, _ isThere: @escaping @Sendable (State) -> Bool
   ) async throws {
+    if isThere(state) { return }
     let states = Observations { self.state }
     try await withDeadline(name) { for await state in states where isThere(state) { return } }
   }

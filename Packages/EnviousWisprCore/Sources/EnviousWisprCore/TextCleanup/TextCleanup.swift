@@ -78,7 +78,7 @@ public struct TextCleanup: Sendable {
 
     let customWords =
       Self.makeCustomWords(from: dictionary, source: .user)
-      + Self.makeCustomWords(from: packWords, source: .pack)
+      + (baseLanguage == "en" ? Self.makeCustomWords(from: packWords, source: .pack) : [])
 
     self.lookups = customWords.isEmpty ? nil : WordCorrector.buildLookups(words: customWords)
   }

@@ -164,6 +164,9 @@ public struct SpeechCleanup: Sendable {
     }
     let words = ownWords()
     let packs = packWords()
+    let makeCleanup = { (options: TextCleanupOptions) in
+      TextCleanup(dictionary: words, packWords: packs, options: options)
+    }
     let settings = activeSettings()
     let useCleanup = forceCleanup || settings.isOn
     let useSpokenPunctuation = useCleanup && settings.spokenPunctuation
@@ -171,10 +174,8 @@ public struct SpeechCleanup: Sendable {
     let expansion = SnippetExpander().expand(heard, using: snippets(), values: now())
     let input = expansion.text
     let snippetSentinels = expansion.records.map(\.sentinel)
-    let tidiedResult = TextCleanup(
-      dictionary: words,
-      packWords: packs,
-      options: Self.tidying(
+    let tidiedResult = makeCleanup(
+      Self.tidying(
         locale,
         spokenPunctuation: useSpokenPunctuation,
         protectedSentinels: snippetSentinels
@@ -190,7 +191,7 @@ public struct SpeechCleanup: Sendable {
       let asHeard = TextCleanupOptions(
         language: locale.identifier, removeFillers: false, spokenPunctuation: false,
         normalizeText: false, protectedSentinels: snippetSentinels)
-      maskedText = TextCleanup(dictionary: words, packWords: packs, options: asHeard).clean(input)
+      maskedText = makeCleanup(asHeard).clean(input)
       spokenFinalFullStop = false
     }
     guard expansion.didFire else {
@@ -209,10 +210,8 @@ public struct SpeechCleanup: Sendable {
     if useCleanup, useSpokenPunctuation,
       expansion.records.contains(where: \.suppressFollowingSentenceEnding)
     {
-      let unspokenMasked = TextCleanup(
-        dictionary: words,
-        packWords: packs,
-        options: Self.tidying(
+      let unspokenMasked = makeCleanup(
+        Self.tidying(
           locale,
           spokenPunctuation: false,
           protectedSentinels: snippetSentinels

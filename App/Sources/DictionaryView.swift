@@ -256,16 +256,12 @@ private struct WordList: View {
         }
         if words.records.isEmpty {
           example
-          if !isSelecting, trimmedQuery.isEmpty {
-            vocabularyPacksRow
-          }
-        } else {
-          if !isSelecting, trimmedQuery.isEmpty {
-            vocabularyPacksRow
-          }
-          if visibleRecords.isEmpty {
-            noSearchResults
-          }
+        }
+        if !isSelecting, trimmedQuery.isEmpty {
+          vocabularyPacksRow
+        }
+        if !words.records.isEmpty, visibleRecords.isEmpty {
+          noSearchResults
         }
         ForEach(visibleRecords) { record in
           wordRow(for: record)

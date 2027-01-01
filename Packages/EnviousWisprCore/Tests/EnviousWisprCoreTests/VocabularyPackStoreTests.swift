@@ -125,6 +125,62 @@ struct VocabularyPackStoreTests {
     #expect(withUserCanonical.clean("Check njenx logs.") == "Check njenx logs.")
   }
 
+  @Test("personal fuzzy match beats exact pack alias")
+  func userFuzzyBeatsExactPackAlias() {
+    VocabularyPackStore.clearCache()
+    defer { VocabularyPackStore.clearCache() }
+
+    let namesWords = VocabularyPackStore().entries(for: .names)
+    let cleanup = TextCleanup(
+      dictionary: [CustomWordEntry(word: "Clark")],
+      packWords: namesWords,
+      options: TextCleanupOptions(language: "en-US")
+    )
+    #expect(cleanup.clean("Send it to clarka") == "Send it to Clark")
+
+    let packOnly = TextCleanup(
+      packWords: namesWords,
+      options: TextCleanupOptions(language: "en-US")
+    )
+    #expect(packOnly.clean("Send it to clarka") == "Send it to Clarke")
+  }
+
+  @Test("packs apply only to English routes and leave Italian and Spanish untouched")
+  func nonEnglishRoutesIgnorePacks() {
+    VocabularyPackStore.clearCache()
+    defer { VocabularyPackStore.clearCache() }
+
+    let store = VocabularyPackStore()
+    let legalWords = store.entries(for: .legal)
+    let brandWords = store.entries(for: .brands)
+
+    let italian = TextCleanup(
+      packWords: legalWords,
+      options: TextCleanupOptions(language: "it-IT")
+    )
+    #expect(
+      italian.clean("Il totale è diviso in tre parti.") == "Il totale è diviso in tre parti."
+    )
+
+    let spanish = TextCleanup(
+      packWords: brandWords,
+      options: TextCleanupOptions(language: "es-ES")
+    )
+    #expect(spanish.clean("Los datos revelan algo.") == "Los datos revelan algo.")
+
+    let englishLegal = TextCleanup(
+      packWords: legalWords,
+      options: TextCleanupOptions(language: "en-US")
+    )
+    #expect(englishLegal.clean("That is a diviso.") == "That is a devise.")
+
+    let englishBrands = TextCleanup(
+      packWords: brandWords,
+      options: TextCleanupOptions(language: "en-US")
+    )
+    #expect(englishBrands.clean("Try revelan today.") == "Try Revlon today.")
+  }
+
   @Test("CustomDictionaryStore stays isolated from enabled vocabulary packs")
   func customDictionaryExcludesPackTerms() throws {
     VocabularyPackStore.clearCache()

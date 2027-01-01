@@ -179,12 +179,16 @@ public struct TextCleanup: Sendable {
       )
     }
 
+    if isEnglishRoute, options.spokenEmoji {
+      text = SpokenEmojiFormatter().format(
+        text,
+        spokenPunctuation: options.spokenPunctuation,
+        protectedSentinels: options.protectedSentinels
+      )
+    }
+
     let finalize: (String) -> String = { input in
-      var out = input
-      if isEnglishRoute, options.spokenEmoji {
-        out = SpokenEmojiFormatter().format(out, protectedSentinels: options.protectedSentinels)
-      }
-      out = Self.restoreLeadingCapital(in: out, like: raw)
+      var out = Self.restoreLeadingCapital(in: input, like: raw)
       if !protectedValues.isEmpty {
         out = Self.restoreSentinels(
           in: out,

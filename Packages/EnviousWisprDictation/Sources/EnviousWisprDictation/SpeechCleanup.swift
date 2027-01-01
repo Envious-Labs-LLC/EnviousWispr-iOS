@@ -124,8 +124,7 @@ public struct SpeechCleanup: Sendable {
     _ = TextCleanup(
       options: Self.tidying(
         locale,
-        spokenPunctuation: settings.isOn && settings.spokenPunctuation,
-        spokenEmoji: settings.isOn && settings.spokenEmoji
+        spokenPunctuation: settings.isOn && settings.spokenPunctuation
       )
     ).clean(Self.example)
   }
@@ -195,7 +194,7 @@ public struct SpeechCleanup: Sendable {
     } else {
       let asHeard = TextCleanupOptions(
         language: locale.identifier, removeFillers: false, spokenPunctuation: false,
-        normalizeText: false, spokenEmoji: false, protectedSentinels: snippetSentinels)
+        normalizeText: false, protectedSentinels: snippetSentinels)
       maskedText = makeCleanup(asHeard).clean(input)
       spokenFinalFullStop = false
     }

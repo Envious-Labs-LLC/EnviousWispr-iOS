@@ -82,13 +82,25 @@ struct SpokenEmojiFormatterTests {
     #expect(
       formatter.format("\(snip) thumbs up emoji", protectedSentinels: [snip])
         == "\(snip) 👍")
-    // Direct word+snippet cannot span across sentinel.
+    // Direct word+snippet cannot span across sentinel, including enclosing or underscore-split sentinels.
     #expect(
       formatter.format("\u{E000}0\u{E001} emoji", protectedSentinels: [])
         == "\u{E000}0\u{E001} emoji")
     #expect(
+      formatter.format("\u{E000}thumbs up emoji\u{E001}", protectedSentinels: [])
+        == "\u{E000}thumbs up emoji\u{E001}")
+    #expect(
       formatter.format("\(snip) emoji", protectedSentinels: [snip])
         == "\(snip) emoji")
+    #expect(
+      formatter.format("EWSNIP_100 emoji", protectedSentinels: ["EWSNIP_100"])
+        == "EWSNIP_100 emoji")
+    #expect(
+      formatter.format("EWSNIP_thumbs up emoji", protectedSentinels: ["EWSNIP_thumbs"])
+        == "EWSNIP_thumbs up emoji")
+    #expect(
+      formatter.format("EWSNIP_0 fire emoji", protectedSentinels: ["EWSNIP_0"])
+        == "EWSNIP_0 🔥")
 
     // Full TextCleanup integration protects custom dictionary words and snippet sentinels.
     let cleanup = TextCleanup(
@@ -102,6 +114,57 @@ struct SpokenEmojiFormatterTests {
     #expect(cleanup.clean("swiftui thumbs up emoji") == "SwiftUI 👍")
     #expect(cleanup.clean("\(snip) thumbs up emoji") == "\(snip) 👍")
     #expect(cleanup.clean("\(snip) emoji") == "\(snip) emoji")
+  }
+
+  @Test("TextCleanup runs spoken emoji before ITN and handles spoken comma prefix")
+  func textCleanupRunsBeforeITNAndHandlesCommaPrefix() {
+    let spoken = TextCleanup(
+      options: TextCleanupOptions(
+        language: "en-US",
+        spokenPunctuation: true,
+        normalizeText: true,
+        spokenEmoji: true
+      )
+    )
+    #expect(spoken.clean("red question mark emoji") == "❓")
+    #expect(spoken.clean("red exclamation mark emoji") == "❗")
+    #expect(spoken.clean("hundred points emoji") == "💯")
+    #expect(spoken.clean("one hundred points emoji") == "one 💯")
+    #expect(spoken.clean("three o'clock emoji") == "🕒")
+    #expect(spoken.clean("say red question mark") == "say red?")
+    #expect(spoken.clean("hello comma thumbs up emoji") == "hello 👍")
+    #expect(spoken.clean("comma, thumbs up emoji") == "👍")
+
+    let plain = TextCleanup(
+      options: TextCleanupOptions(
+        language: "en-US",
+        spokenPunctuation: false,
+        normalizeText: true,
+        spokenEmoji: true
+      )
+    )
+    #expect(plain.clean("hello comma thumbs up emoji") == "hello comma 👍")
+    #expect(plain.clean("comma, thumbs up emoji") == "comma, 👍")
+    #expect(plain.clean("red question mark emoji") == "❓")
+    #expect(plain.clean("three o'clock emoji") == "🕒")
+  }
+
+  @Test("Possessives, hyphenated compounds, and plural triggers stay literal without loading cache")
+  func possessivesHyphensAndPluralsStayLiteral() {
+    TextCleanup.rest()
+    #expect(SpokenEmojiFormatter.isDictionaryLoaded == false)
+
+    let formatter = SpokenEmojiFormatter()
+    #expect(formatter.format("fire emojis") == "fire emojis")
+    #expect(formatter.format("heart emoticons") == "heart emoticons")
+    #expect(
+      formatter.format("The fire emoji's color changed.") == "The fire emoji's color changed.")
+    #expect(
+      formatter.format("The fire emoji\u{2019}s color changed.")
+        == "The fire emoji\u{2019}s color changed.")
+    #expect(formatter.format("A heart emoji-themed party") == "A heart emoji-themed party")
+    #expect(formatter.format("pre-emoji fire text") == "pre-emoji fire text")
+    #expect(SpokenEmojiFormatter.isDictionaryLoaded == false)
   }
 
   @Test("TextCleanup applies spoken emoji across normalized, punctuation-only, and bare English")
@@ -125,7 +188,8 @@ struct SpokenEmojiFormatterTests {
       )
     )
     #expect(punctuationOnly.clean("thumbs up emoji period") == "👍.")
-    #expect(punctuationOnly.clean("say thumbs up comma emoji period") == "say 👍.")
+    #expect(punctuationOnly.clean("say comma thumbs up emoji period") == "say 👍.")
+    #expect(punctuationOnly.clean("say thumbs up, emoji period") == "say 👍.")
 
     let bareEnglish = TextCleanup(
       options: TextCleanupOptions(

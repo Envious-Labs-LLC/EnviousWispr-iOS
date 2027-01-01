@@ -49,10 +49,13 @@ package struct SpokenEmojiFormatter: Sendable {
     func forget() { lock.withLock { cached = nil } }
   }
 
-  private static let triggerPattern = #"\b(?:emoji|emoticon)\b"#
+  private static let triggerPattern =
+    "(?<![\\p{L}\\p{N}]['\u{2019}-])\\b(?:emoji|emoticon)\\b"
+    + "(?!['\u{2019}-][\\p{L}\\p{N}])"
   private static let tokenPattern = "[\\p{L}\\p{N}]+(?:['\u{2019}-][\\p{L}\\p{N}]+)*"
   private static let horizontalSeparatorPattern = #"[ \t-]+"#
   private static let dictionaryPunctuationPattern = "[:.,!()\"]"
+  private static let leadingCommaPattern = #"\bcomma,?[ \t]+$"#
 
   /// Literal-discussion nouns after `"emoji"`/`"emoticon"` that suppress glyph conversion.
   private static let discussionNouns: Set<String> = [
@@ -82,11 +85,13 @@ package struct SpokenEmojiFormatter: Sendable {
 
   package static func forgetCache() { Cache.shared.forget() }
 
-  package func format(_ text: String, protectedSentinels: [String] = []) -> String {
-    guard
-      text.range(of: "emoji", options: .caseInsensitive) != nil
-        || text.range(of: "emoticon", options: .caseInsensitive) != nil
-    else { return text }
+  package func format(
+    _ text: String,
+    spokenPunctuation: Bool = false,
+    protectedSentinels: [String] = []
+  ) -> String {
+    let triggers = reMatches(Self.triggerPattern, text)
+    guard !triggers.isEmpty else { return text }
 
     let data: DictionaryData? =
       if let customEntries {
@@ -96,12 +101,11 @@ package struct SpokenEmojiFormatter: Sendable {
       }
     guard let data else { return text }
 
-    let triggers = reMatches(Self.triggerPattern, text)
-    guard !triggers.isEmpty else { return text }
     let tokens = reMatches(Self.tokenPattern, text)
 
     let ns = text as NSString
     let length = ns.length
+    let protectedRanges = Self.collectProtectedRanges(in: ns, extra: protectedSentinels)
     var cursor = 0
     var tokenCursor = 0
     var output = ""
@@ -131,6 +135,7 @@ package struct SpokenEmojiFormatter: Sendable {
       let gap = ns.substring(with: NSRange(location: lastEnd, length: trigRange.location - lastEnd))
       guard Self.isAllowedTriggerGap(gap) else { continue }
 
+      let triggerEnd = trigRange.location + trigRange.length
       var chosenEmoji: String? = nil
       var chosenStart = trigRange.location
 
@@ -139,9 +144,8 @@ package struct SpokenEmojiFormatter: Sendable {
         let span = preceding.suffix(size)
         guard let firstToken = span.first else { continue }
         let start = firstToken.result.range.location
-        let sentinelWindow = ns.substring(
-          with: NSRange(location: start, length: trigRange.location - start))
-        guard !Self.containsProtectedSentinel(sentinelWindow, extra: protectedSentinels) else {
+        let candidateRange = NSRange(location: start, length: triggerEnd - start)
+        guard !Self.overlapsProtectedRange(candidateRange, protectedRanges: protectedRanges) else {
           continue
         }
         let raw = ns.substring(with: NSRange(location: start, length: lastEnd - start))
@@ -155,12 +159,22 @@ package struct SpokenEmojiFormatter: Sendable {
       }
 
       guard let emoji = chosenEmoji else { continue }
+      if spokenPunctuation, chosenStart > cursor {
+        let prefix = ns.substring(with: NSRange(location: cursor, length: chosenStart - cursor))
+        if let commaMatch = reMatches(Self.leadingCommaPattern, prefix).first {
+          let adjustedStart = cursor + commaMatch.result.range.location
+          let extendedRange = NSRange(location: adjustedStart, length: triggerEnd - adjustedStart)
+          if !Self.overlapsProtectedRange(extendedRange, protectedRanges: protectedRanges) {
+            chosenStart = adjustedStart
+          }
+        }
+      }
+
       output += ns.substring(with: NSRange(location: cursor, length: chosenStart - cursor))
       if let prev = output.last, !prev.isWhitespace, !Self.noSpaceAfter.contains(prev) {
         output.append(" ")
       }
       output += emoji
-      let triggerEnd = trigRange.location + trigRange.length
       if triggerEnd < length {
         let rest = ns.substring(
           with: NSRange(location: triggerEnd, length: min(2, length - triggerEnd)))
@@ -190,9 +204,47 @@ package struct SpokenEmojiFormatter: Sendable {
     return true
   }
 
-  private static func containsProtectedSentinel(_ text: String, extra: [String]) -> Bool {
-    if text.contains("\u{E000}") || text.contains("\u{E001}") { return true }
-    return extra.contains { !$0.isEmpty && text.contains($0) }
+  private static func collectProtectedRanges(in ns: NSString, extra: [String]) -> [NSRange] {
+    var ranges: [NSRange] = []
+    let length = ns.length
+    var pos = 0
+    while pos < length {
+      let start = ns.range(
+        of: "\u{E000}", options: [], range: NSRange(location: pos, length: length - pos))
+      if start.location == NSNotFound { break }
+      let afterStart = start.location + start.length
+      let end = ns.range(
+        of: "\u{E001}",
+        options: [],
+        range: NSRange(location: afterStart, length: length - afterStart)
+      )
+      if end.location != NSNotFound {
+        ranges.append(
+          NSRange(location: start.location, length: (end.location + end.length) - start.location))
+        pos = end.location + end.length
+      } else {
+        ranges.append(start)
+        pos = afterStart
+      }
+    }
+    for sentinel in extra + ["\u{E001}"] where !sentinel.isEmpty {
+      var searchPos = 0
+      while searchPos < length {
+        let found = ns.range(
+          of: sentinel,
+          options: [],
+          range: NSRange(location: searchPos, length: length - searchPos)
+        )
+        if found.location == NSNotFound { break }
+        ranges.append(found)
+        searchPos = found.location + found.length
+      }
+    }
+    return ranges
+  }
+
+  private static func overlapsProtectedRange(_ range: NSRange, protectedRanges: [NSRange]) -> Bool {
+    protectedRanges.contains { NSIntersectionRange(range, $0).length > 0 }
   }
 
   private static func hasDiscussionNounFollow(ns: NSString, after index: Int) -> Bool {

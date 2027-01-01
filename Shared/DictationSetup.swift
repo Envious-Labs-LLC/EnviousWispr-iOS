@@ -5,6 +5,9 @@ import Foundation
 /// What the app, the keyboard and the history write with. Only the microphone differs.
 enum DictationSetup {
   private static let ownWords = { @Sendable in CustomDictionaryStore.words(in: appGroup) }
+  private static let packWords = { @Sendable in
+    VocabularyPackSettingsStore(appGroup: appGroup)?.enabledPackWords() ?? []
+  }
 
   static var speech: any SpeechTranscribing {
     #if targetEnvironment(simulator) && DEBUG
@@ -38,6 +41,7 @@ enum DictationSetup {
   }
   static let cleanup = SpeechCleanup(
     ownWords: ownWords,
+    packWords: packWords,
     cleanupSettings: { CleanupSettingsStore(appGroup: appGroup)?.read() ?? CleanupSettings() },
     snippets: { SnippetStore.vocabulary(in: appGroup) })
   static let polisher = AIPolish(appGroup: appGroup)

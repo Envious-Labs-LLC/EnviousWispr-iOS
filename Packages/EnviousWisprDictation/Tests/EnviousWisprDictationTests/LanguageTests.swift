@@ -753,4 +753,66 @@ private final class FakeLanguages: SpeechLanguageSource {
     #expect(await retrying.value == 1)
     #expect(source.downloads == ["es-ES", "de-DE", "es-ES"])
   }
+
+  @Test func retryFailedDoesNotCountSupersededStalledDownloadAsRecovered() async throws {
+    let (clock, pause) = (ManualClock(), ManualPause())
+    let source = FakeLanguages(downloaded: [english], pause: pause)
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    let list = list(source, clock: clock)
+    await list.refresh()
+
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    let initial = Task { await list.download(spanish) }
+    #expect(await eventually { clock.begun[.seconds(30)] == 2 })
+    pause.elapse(.seconds(1))
+    #expect(await initial.value == false)
+
+    source.fail(with: nil)
+    let retrying = Task { await list.retryFailed() }
+    #expect(await eventually { list.isRetryingFailed && clock.begun[.seconds(30)] == 4 })
+    clock.advance(by: .seconds(30))
+    try #require(await eventually { list.need(of: spanish) == .failed(.stalled) })
+
+    // Supersede the stalled retry with a fresh download that later fails.
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    let replacement = Task { await list.download(spanish) }
+    #expect(await eventually { clock.begun[.seconds(30)] == 6 })
+    #expect(await retrying.value == 0)
+    #expect(!list.isRetryingFailed)
+
+    pause.elapse(.seconds(1))
+    #expect(await replacement.value == false)
+    #expect(list.need(of: spanish) == .failed(.other))
+  }
+
+  @Test func retryFailedStopsWhenTaskIsCancelled() async {
+    let pause = ManualPause()
+    let source = FakeLanguages(downloaded: [english], pause: pause)
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(german)
+    let list = list(source)
+    await list.refresh()
+
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    let firstFail = Task { await list.download(spanish) }
+    pause.elapse(.seconds(1))
+    #expect(await firstFail.value == false)
+    let secondFail = Task { await list.download(german) }
+    pause.elapse(.seconds(1))
+    #expect(await secondFail.value == false)
+
+    source.fail(with: nil)
+    let retrying = Task { await list.retryFailed() }
+    #expect(
+      await eventually { list.isRetryingFailed && list.need(of: spanish) == .downloading(0.5) })
+    retrying.cancel()
+    pause.elapse(.seconds(1))
+
+    #expect(await retrying.value == 1)
+    #expect(!list.isRetryingFailed)
+    #expect(source.downloads == ["es-ES", "de-DE", "es-ES"])
+    #expect(list.failedLanguages.map(\.bcp47) == ["de-DE"])
+  }
 }

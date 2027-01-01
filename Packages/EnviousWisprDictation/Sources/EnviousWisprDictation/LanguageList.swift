@@ -270,12 +270,11 @@ public enum DownloadProblem: Equatable, Sendable {
     defer { isRetryingFailed = false }
     var recovered = 0
     for locale in failedLanguages {
+      guard !Task.isCancelled else { break }
       guard yours.contains(where: { $0.bcp47 == locale.bcp47 }),
         case .failed = need(of: locale)
       else { continue }
-      _ = await download(locale)
-      if case .failed = need(of: locale) { continue }
-      recovered += 1
+      if await download(locale) { recovered += 1 }
     }
     return recovered
   }

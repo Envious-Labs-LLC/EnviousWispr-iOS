@@ -121,7 +121,9 @@ public struct SpeechCleanup: Sendable {
     )
   }
 
-  @concurrent func clean(_ heard: String, locale: Locale) async -> Transcript {
+  @concurrent func clean(
+    _ heard: String, locale: Locale, forceCleanup: Bool = false
+  ) async -> Transcript {
     // Apple's engine writes speech in a language it was not asked for as ", , , ,": no words.
     guard heard.contains(where: { $0.isLetter || $0.isNumber }) else {
       return Transcript(heard: heard, text: "")
@@ -133,7 +135,7 @@ public struct SpeechCleanup: Sendable {
       dictionary: words, options: Self.tidying(locale)
     ).clean(input)
     let maskedText: String
-    if isOn() {
+    if forceCleanup || isOn() {
       maskedText = tidied
     } else {
       let asHeard = TextCleanupOptions(

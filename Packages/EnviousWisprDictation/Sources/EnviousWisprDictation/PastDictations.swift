@@ -2,12 +2,22 @@ import EnviousWisprCore
 import Foundation
 import Observation
 
+/// A one-off polish choice for writing a past dictation again, without changing saved settings.
+public enum PolishChoiceOverride: Equatable, Sendable {
+  case current
+  case off
+  case onDevice
+  case cloud(CloudPolishModel)
+}
+
 /// What was dictated before, for the app's history.
 @MainActor @Observable public final class PastDictations {
   /// Why a dictation is still as it was.
   public enum Problem: Equatable, Sendable {
     case speech(DictationSession.Problem)
     case polish(PolishProblem)
+    /// Short or snippet-only dictations are skipped by AI polish.
+    case notEligibleForPolish
     /// The iPhone would not take it, most likely because it is full.
     case notSaved
     /// The words were changed elsewhere after the new version was made from them.
@@ -92,21 +102,44 @@ import Observation
     if case .off = PolishChoice(onDevice, polisher) { false } else { true }
   }
 
-  /// Writes a dictation again from what was heard, with the dictionary and the AI polish of today,
-  /// and saves nothing: `keep` does that. Nil when it cannot be written again, or is being now.
-  public func writeAgain(_ item: DictationHistoryItem) async -> Rewrite? {
+  /// Writes a dictation again from what was heard, with the dictionary and either the saved AI
+  /// polish choice or a one-off override, and saves nothing: `keep` does that. Nil when it
+  /// cannot be written again, or is being now.
+  public func writeAgain(
+    _ item: DictationHistoryItem, using override: PolishChoiceOverride = .current
+  ) async -> Rewrite? {
     guard history != nil, item.canBeWrittenAgain, let heard = item.record.rawText,
       writing.insert(item.id).inserted
     else { return nil }
     defer { writing.remove(item.id) }
     let locale = Locale(identifier: item.record.language)
-    let words = await cleanup.clean(heard, locale: locale)
+    let words = await cleanup.clean(heard, locale: locale, forceCleanup: override == .off)
     var text = words.text
     var snippets = words.snippets
     let limit = { @Sendable [pause] in try await pause(DictationSession.Limits().polish) }
-    let choice: PolishChoice =
-      words.shouldPolish(locale: locale)
-      ? PolishChoice(onDevice, polisher) : .off
+    let choice: PolishChoice
+    if !words.shouldPolish(locale: locale) {
+      switch override {
+      case .current, .off:
+        choice = .off
+      case .onDevice, .cloud:
+        return .problem(.notEligibleForPolish)
+      }
+    } else {
+      switch override {
+      case .current:
+        choice = PolishChoice(onDevice, polisher)
+      case .off:
+        choice = .off
+      case .onDevice:
+        guard let onDevice, onDevice.isReady else {
+          return .problem(.polish(PolishProblem(source: .thisIPhone, reason: .modelUnavailable)))
+        }
+        choice = .onDevice(onDevice)
+      case .cloud(let model):
+        choice = .cloud(polisher, model)
+      }
+    }
     switch choice {
     case .off: break
     case .onDevice(let onDevice):

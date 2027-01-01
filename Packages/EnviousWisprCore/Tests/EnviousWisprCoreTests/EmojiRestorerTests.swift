@@ -80,17 +80,42 @@ struct EmojiRestorerTests {
     #expect(detoned.restored == 0)
   }
 
-  @Test("Excludes keycap digits and copyright/trademark symbols")
+  @Test(
+    "Excludes keycap digits and copyright/trademark symbols while restoring mixed dropped emoji")
   func excludesKeycapsAndLegalSymbols() {
     let pre = "Option 1️⃣ from Acme© and Brand® and Foo™"
     let polished = "Option 1 from Acme, Brand, and Foo."
     let result = restorer.restoreResult(prePolish: pre, polished: polished)
     #expect(result.text == polished)
     #expect(result.emojiInInput == 0)
+
+    let mixed = restorer.restoreResult(
+      prePolish: "Pick 1️⃣ today 👍 please",
+      polished: "Pick 1 today please."
+    )
+    #expect(mixed.text == "Pick 1 today 👍 please.")
+    #expect(mixed.emojiInInput == 1)
+    #expect(mixed.dropped == 1)
+    #expect(mixed.restored == 1)
   }
 
-  @Test("Disambiguates repeated words and repeated emoji via LCS and left-anchor")
-  func repeatedAnchorsAndEmoji() {
+  @Test(
+    "Detects Unicode emoji outside base astral blocks, ZWJ sequences, and flags",
+    arguments: [
+      "‼️", "⁉️", "ℹ️", "Ⓜ️", "▪️", "▫️", "▶️", "◀️", "◻️", "◼️", "◽", "◾", "⤴️",
+      "⤵️", "〰️", "〽️", "㊗️", "㊙️", "👨‍👩‍👧‍👦", "🇺🇸",
+    ]
+  )
+  func detectsExtendedEmojiZWJAndFlags(glyph: String) {
+    let restored = restorer.restore(
+      prePolish: "That was an amazing finish \(glyph)",
+      polished: "That was an amazing finish."
+    )
+    #expect(restored == "That was an amazing finish \(glyph).")
+  }
+
+  @Test("Disambiguates repeated occurrences via LCS alignment and prefers exact tone matches")
+  func repeatedAnchorsAndExactFirstMatching() {
     let repeatedWord = restorer.restore(
       prePolish: "Run tests then run deploy 🚀 now",
       polished: "Run tests, then run deploy now."
@@ -103,6 +128,46 @@ struct EmojiRestorerTests {
       polished: "Morning tea and afternoon coffee ☕."
     )
     #expect(repeatedEmoji == "Morning tea ☕ and afternoon coffee ☕.")
+
+    // Same preceding word "job" at two positions -> Maya gets her dropped thumb, Alex keeps his.
+    let mayaAlex = restorer.restore(
+      prePolish: "Great job 👍, Maya. Great job 👍, Alex.",
+      polished: "Great job, Maya. Great job 👍, Alex."
+    )
+    #expect(mayaAlex == "Great job 👍, Maya. Great job 👍, Alex.")
+
+    // Exact match reserves 👍🏻 for 👍🏻 so 👍🏽 restores before it without colliding.
+    let exactToneFirst = restorer.restore(
+      prePolish: "Thanks to both of you 👍🏽👍🏻 today",
+      polished: "Thanks to both of you 👍🏻 today."
+    )
+    #expect(exactToneFirst == "Thanks to both of you 👍🏽👍🏻 today.")
+  }
+
+  @Test("Preserves inline anchor and source spacing in no-space CJK runs")
+  func cjkNoSpaceAnchorAndSpacing() {
+    let restored = restorer.restore(
+      prePolish: "我们一起为今天的胜利👏欢呼吧",
+      polished: "我们一起为今天的胜利欢呼吧！"
+    )
+    #expect(restored == "我们一起为今天的胜利👏欢呼吧！")
+  }
+
+  @Test("Handles opening and closing quotes and delimiters without stray spaces")
+  func quoteAndDelimiterSpacing() {
+    #expect(
+      restorer.restore(prePolish: "She said \"yes 👍\"", polished: "She said \"yes\"")
+        == "She said \"yes 👍\""
+    )
+    #expect(
+      restorer.restore(prePolish: "She said “yes 👍”", polished: "She said “yes”")
+        == "She said “yes 👍”"
+    )
+    #expect(restorer.restore(prePolish: "(👍 hello)", polished: "(hello)") == "(👍 hello)")
+    #expect(restorer.restore(prePolish: "\"👍 hello\"", polished: "\"hello\"") == "\"👍 hello\"")
+    #expect(restorer.restore(prePolish: "[👍 hello]", polished: "[hello]") == "[👍 hello]")
+    #expect(restorer.restore(prePolish: "{👍 hello}", polished: "{hello}") == "{👍 hello}")
+    #expect(restorer.restore(prePolish: "‘👍 hello’", polished: "‘hello’") == "‘👍 hello’")
   }
 
   @Test(
@@ -231,6 +296,7 @@ struct EmojiRestorerTests {
   func preservesEWSNIPSentinelsAtomically() {
     let s1 = "EWSNIP0a1b2c3d4e5f67890123456789abcdef"
     let s2 = "EWSNIPfallback0"
+    let s3 = "EWSNIP1_def"
 
     let beforeSentinel = restorer.restore(
       prePolish: "Hey 👋 \(s1) please check",
@@ -246,6 +312,13 @@ struct EmojiRestorerTests {
     #expect(afterSentinel == "Send to \(s1) 👍 and \(s2) 🚀.")
     #expect(afterSentinel.contains(s1))
     #expect(afterSentinel.contains(s2))
+
+    let underscoreSentinel = restorer.restore(
+      prePolish: "Use \(s3) 🎉 please",
+      polished: "Use \(s3) please."
+    )
+    #expect(underscoreSentinel == "Use \(s3) 🎉 please.")
+    #expect(underscoreSentinel.contains(s3))
 
     let adjacentNoSpace = restorer.restore(
       prePolish: "\(s1)👍",

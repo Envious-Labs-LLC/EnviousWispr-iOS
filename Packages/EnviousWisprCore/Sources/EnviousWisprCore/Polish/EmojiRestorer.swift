@@ -3,8 +3,8 @@ import Foundation
 /// Deterministic post-polish emoji restorer.
 ///
 /// Small on-device or cloud polish models can drop emoji present in the transcript. This value type
-/// compares pre-polish text against polished text using bounded word-stream LCS alignment and
-/// re-inserts dropped emoji runs at their original anchors without moving kept emoji.
+/// compares pre-polish text against polished text using bounded LCS alignment and re-inserts
+/// dropped emoji runs at their original anchors without moving kept emoji.
 public struct EmojiRestorer: Sendable {
   public static let maxInputUTF16 = 4_096
   public static let maxAlignmentTokens = 200
@@ -26,16 +26,6 @@ public struct EmojiRestorer: Sendable {
   }
 
   public init() {}
-
-  public static func alignmentTokenCount(_ text: String) -> Int {
-    guard text.utf16.count <= maxInputUTF16 else { return maxAlignmentTokens + 1 }
-    var chars: [Character] = []
-    for c in text {
-      if chars.count >= maxGraphemes { return maxAlignmentTokens + 1 }
-      chars.append(c)
-    }
-    return wordTokens(chars, maxTokens: Int.max)?.words.count ?? 0
-  }
 
   public func restore(prePolish: String, polished: String) -> String {
     restoreResult(prePolish: prePolish, polished: polished).text
@@ -65,42 +55,61 @@ public struct EmojiRestorer: Sendable {
     let postWords = after.words
     let preEmoji: [(idx: Int, glyph: String)] = before.emojiIndices.map { ($0, String(pre[$0])) }
 
-    func leftKey(_ words: [WTok], _ idx: Int) -> String {
-      var ans = ""
-      for w in words {
-        if w.end <= idx { ans = w.key } else { break }
+    // Align tokens before matching emoji so occurrence disambiguation uses monotonic LCS anchors.
+    let matchPost = Self.alignWords(preWords, postWords)
+
+    func anchorWord(_ words: [WTok], _ idx: Int) -> Int? {
+      var ans: Int?
+      for (wIdx, w) in words.enumerated() {
+        if w.end <= idx { ans = wIdx } else { break }
       }
       return ans
     }
 
-    var postGlyphs: [(key: String, leftKey: String, idx: Int, consumed: Bool)] = []
+    let preAnchorWord: [Int?] = preEmoji.map { anchorWord(preWords, $0.idx) }
+    var postGlyphs: [(glyph: String, key: String, anchorWord: Int?, idx: Int, consumed: Bool)] = []
     for i in after.emojiIndices {
-      postGlyphs.append((Self.matchKey(String(post[i])), leftKey(postWords, i), i, false))
+      let glyph = String(post[i])
+      postGlyphs.append((glyph, Self.matchKey(glyph), anchorWord(postWords, i), i, false))
     }
 
-    var droppedFlags = [Bool](repeating: true, count: preEmoji.count)
     var keptPostIdx = [Int?](repeating: nil, count: preEmoji.count)
 
-    for (k, e) in preEmoji.enumerated() {
-      let key = Self.matchKey(e.glyph)
-      let lk = leftKey(preWords, e.idx)
-      if let j = postGlyphs.firstIndex(where: { !$0.consumed && $0.key == key && $0.leftKey == lk })
-      {
-        postGlyphs[j].consumed = true
-        droppedFlags[k] = false
-        keptPostIdx[k] = postGlyphs[j].idx
-      }
-    }
-    for (k, e) in preEmoji.enumerated() where droppedFlags[k] {
-      let key = Self.matchKey(e.glyph)
-      if let j = postGlyphs.firstIndex(where: { !$0.consumed && $0.key == key }) {
-        postGlyphs[j].consumed = true
-        droppedFlags[k] = false
-        keptPostIdx[k] = postGlyphs[j].idx
+    func assignMatches(requireAlignedOccurrence: Bool, requireExactGlyph: Bool) {
+      for (k, e) in preEmoji.enumerated() where keptPostIdx[k] == nil {
+        let targetKey = requireExactGlyph ? e.glyph : Self.matchKey(e.glyph)
+        let expectedPostAnchor: Int?
+        if requireAlignedOccurrence {
+          if let preAnchor = preAnchorWord[k] {
+            guard let mapped = matchPost[preAnchor] else { continue }
+            expectedPostAnchor = mapped
+          } else {
+            expectedPostAnchor = nil
+          }
+        } else {
+          expectedPostAnchor = nil
+        }
+        if let j = postGlyphs.firstIndex(where: { postGlyph in
+          guard !postGlyph.consumed else { return false }
+          let postKey = requireExactGlyph ? postGlyph.glyph : postGlyph.key
+          guard postKey == targetKey else { return false }
+          if requireAlignedOccurrence {
+            return postGlyph.anchorWord == expectedPostAnchor
+          }
+          return true
+        }) {
+          postGlyphs[j].consumed = true
+          keptPostIdx[k] = postGlyphs[j].idx
+        }
       }
     }
 
-    let droppedCount = droppedFlags.filter { $0 }.count
+    assignMatches(requireAlignedOccurrence: true, requireExactGlyph: true)
+    assignMatches(requireAlignedOccurrence: true, requireExactGlyph: false)
+    assignMatches(requireAlignedOccurrence: false, requireExactGlyph: true)
+    assignMatches(requireAlignedOccurrence: false, requireExactGlyph: false)
+
+    let droppedCount = keptPostIdx.count(where: { $0 == nil })
     if droppedCount == 0 {
       return Result(text: polished, emojiInInput: emojiInInput, dropped: 0, restored: 0)
     }
@@ -111,12 +120,14 @@ public struct EmojiRestorer: Sendable {
       let endIdx: Int
       let preStart: Int
       let preEnd: Int
+      let hadSpaceLeft: Bool
+      let hadSpaceRight: Bool
     }
 
     var runs: [Run] = []
     var k = 0
     while k < preEmoji.count {
-      if !droppedFlags[k] {
+      if keptPostIdx[k] != nil {
         k += 1
         continue
       }
@@ -124,7 +135,7 @@ public struct EmojiRestorer: Sendable {
       var glyph = preEmoji[k].glyph
       var lastIdx = preEmoji[k].idx
       var kk = k + 1
-      while kk < preEmoji.count, droppedFlags[kk] {
+      while kk < preEmoji.count, keptPostIdx[kk] == nil {
         let between = pre[(lastIdx + 1)..<preEmoji[kk].idx]
         if between.allSatisfy({ $0.isWhitespace }) {
           glyph += String(between) + preEmoji[kk].glyph
@@ -134,12 +145,21 @@ public struct EmojiRestorer: Sendable {
           break
         }
       }
+      let endIdx = lastIdx + 1
+      let hadSpaceLeft = startIdx > 0 && pre[startIdx - 1].isWhitespace
+      let hadSpaceRight = endIdx < pre.count && pre[endIdx].isWhitespace
       runs.append(
-        Run(glyphs: glyph, startIdx: startIdx, endIdx: lastIdx + 1, preStart: k, preEnd: kk))
+        Run(
+          glyphs: glyph,
+          startIdx: startIdx,
+          endIdx: endIdx,
+          preStart: k,
+          preEnd: kk,
+          hadSpaceLeft: hadSpaceLeft,
+          hadSpaceRight: hadSpaceRight
+        ))
       k = kk
     }
-
-    let matchPost = Self.alignWords(preWords, postWords)
 
     func postImageStart(_ i: Int) -> Int? { matchPost[i].map { postWords[$0].start } }
     func postImageEnd(_ i: Int) -> Int? { matchPost[i].map { postWords[$0].end } }
@@ -229,28 +249,30 @@ public struct EmojiRestorer: Sendable {
       var pos = resolvePosCore(run)
       var lo = 0
       var hi = post.count
-      if run.preStart > 0, !droppedFlags[run.preStart - 1],
+      if run.preStart > 0,
         let pidx = keptPostIdx[run.preStart - 1],
         pre[(preEmoji[run.preStart - 1].idx + 1)..<run.startIdx].allSatisfy({ $0.isWhitespace })
       {
         lo = pidx + 1
       }
-      if run.preEnd < preEmoji.count, !droppedFlags[run.preEnd],
+      if run.preEnd < preEmoji.count,
         let pidx = keptPostIdx[run.preEnd],
         pre[run.endIdx..<preEmoji[run.preEnd].idx].allSatisfy({ $0.isWhitespace })
       {
         hi = pidx
+        if run.endIdx == preEmoji[run.preEnd].idx {
+          lo = max(lo, pidx)
+        }
       }
       if lo <= hi { pos = min(max(pos, lo), hi) }
-      // Never split an atomic EWSNIP sentinel token.
       for range in after.sentinelRanges where pos > range.lowerBound && pos < range.upperBound {
         pos = range.upperBound
       }
       return pos
     }
 
-    var insertions: [(pos: Int, glyph: String)] = []
-    for run in runs { insertions.append((resolvePos(run), run.glyphs)) }
+    var insertions: [(pos: Int, run: Run)] = []
+    for run in runs { insertions.append((resolvePos(run), run)) }
     let ordered = insertions.enumerated().sorted {
       $0.element.pos != $1.element.pos ? $0.element.pos < $1.element.pos : $0.offset < $1.offset
     }.map { $0.element }
@@ -261,10 +283,22 @@ public struct EmojiRestorer: Sendable {
       let p = max(cursor, min(ins.pos, post.count))
       result.append(contentsOf: post[cursor..<p])
       var piece = ""
-      if let lc = result.last, !lc.isWhitespace { piece += " " }
-      piece += ins.glyph
+      if let lc = result.last, !lc.isWhitespace, !Self.isTrailingOpener(result) {
+        let suppressLeft =
+          (Self.isNoSpaceScript(lc) || Self.isEmoji(lc)) && !ins.run.hadSpaceLeft
+        if !suppressLeft {
+          piece += " "
+        }
+      }
+      piece += ins.run.glyphs
       let rightChar = p < post.count ? post[p] : nil
-      if let rc = rightChar, !rc.isWhitespace, !Self.noSpaceBefore.contains(rc) { piece += " " }
+      if let rc = rightChar, !rc.isWhitespace, !Self.noSpaceBefore.contains(rc) {
+        let suppressRight =
+          (Self.isNoSpaceScript(rc) || Self.isEmoji(rc)) && !ins.run.hadSpaceRight
+        if !suppressRight {
+          piece += " "
+        }
+      }
       result.append(contentsOf: Array(piece))
       cursor = p
     }
@@ -296,16 +330,34 @@ public struct EmojiRestorer: Sendable {
   private static let boundTrailingSymbols: Set<Character> = ["%", "°", "+", "#", "*", "‰"]
   private static let noSpaceBefore: Set<Character> = [
     ".", ",", "!", "?", ";", ":", ")", "]", "}", "%", "°", "'", "\u{2019}", "\u{2026}",
+    "\"", "\u{201D}",
+    "。", "！", "？", "，", "、", "；", "：", "）", "」", "』", "】", "》",
   ]
+  private static let unambiguousOpeners: Set<Character> = [
+    "(", "[", "{", "\u{201C}", "\u{2018}", "（", "「", "『", "【", "《",
+  ]
+  private static let ambiguousQuotes: Set<Character> = ["\"", "'"]
+
+  private static func isTrailingOpener(_ result: [Character]) -> Bool {
+    guard let lc = result.last else { return false }
+    if unambiguousOpeners.contains(lc) { return true }
+    if ambiguousQuotes.contains(lc) {
+      guard let prev = result.dropLast().last else { return true }
+      return prev.isWhitespace || unambiguousOpeners.contains(prev)
+        || ambiguousQuotes.contains(prev)
+    }
+    return false
+  }
 
   private static func isEmoji(_ c: Character) -> Bool {
     guard let s = c.unicodeScalars.first else { return false }
     let v = s.value
-    return (0x1F000...0x1FAFF).contains(v)
-      || (0x2600...0x27BF).contains(v)
-      || (0x2B00...0x2BFF).contains(v)
-      || (0x2190...0x21FF).contains(v)
-      || (0x2300...0x23FF).contains(v)
+    if (0x0030...0x0039).contains(v) || v == 0x0023 || v == 0x002A
+      || v == 0x00A9 || v == 0x00AE || v == 0x2122
+    {
+      return false
+    }
+    return s.properties.isEmoji
   }
 
   private static func matchKey(_ glyph: String) -> String {
@@ -322,8 +374,23 @@ public struct EmojiRestorer: Sendable {
     (c.isLetter || c.isNumber) && !isEmoji(c)
   }
 
+  private static func isNoSpaceScript(_ c: Character) -> Bool {
+    guard let v = c.unicodeScalars.first?.value else { return false }
+    return (0x3040...0x30FF).contains(v)
+      || (0x31F0...0x31FF).contains(v)
+      || (0x3400...0x4DBF).contains(v)
+      || (0x4E00...0x9FFF).contains(v)
+      || (0xF900...0xFAFF).contains(v)
+      || (0xFF66...0xFF9F).contains(v)
+      || (0x20000...0x2EBEF).contains(v)
+      || (0x0E00...0x0E7F).contains(v)
+      || (0x0E80...0x0EFF).contains(v)
+      || (0x1000...0x109F).contains(v)
+      || (0x1780...0x17FF).contains(v)
+  }
+
   private static func isEnder(_ c: Character) -> Bool {
-    c == "." || c == "!" || c == "?"
+    c == "." || c == "!" || c == "?" || c == "。" || c == "！" || c == "？"
   }
 
   private static func scan(_ text: String) -> Prepared? {
@@ -360,9 +427,26 @@ public struct EmojiRestorer: Sendable {
         continue
       }
       if out.count >= maxTokens { return nil }
+      if isNoSpaceScript(chars[i]) {
+        let start = i
+        i += 1
+        out.append(WTok(key: String(chars[start..<i]), start: start, end: i))
+        continue
+      }
       let start = i
       while i < n, isWordChar(chars[i]) { i += 1 }
-      if i < n, chars[i] == "'" || chars[i] == "\u{2019}", i + 1 < n, isWordChar(chars[i + 1]) {
+      let isSentinel = i - start >= 6 && String(chars[start..<(start + 6)]) == "EWSNIP"
+      if isSentinel {
+        while i < n,
+          isWordChar(chars[i])
+            || (chars[i] == "_" && i + 1 < n
+              && (isWordChar(chars[i + 1]) || chars[i + 1] == "_"))
+        {
+          i += 1
+        }
+      } else if i < n, chars[i] == "'" || chars[i] == "\u{2019}", i + 1 < n,
+        isWordChar(chars[i + 1])
+      {
         i += 1
         while i < n, isWordChar(chars[i]) { i += 1 }
       }

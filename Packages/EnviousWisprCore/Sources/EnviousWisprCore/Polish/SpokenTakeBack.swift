@@ -28,42 +28,110 @@ public enum SpokenTakeBack {
   public static func explains(
     _ answer: String, of dictation: String, leftUnfinished: Bool = false
   ) -> Bool {
+    deletedRange(explaining: answer, of: dictation, leftUnfinished: leftUnfinished) != nil
+  }
+
+  /// Returns the validated range of `dictation` that `answer` took back, or `nil` when `answer`
+  /// is not explained as a take-back cut of `dictation`.
+  public static func deletedRange(
+    explaining answer: String, of dictation: String, leftUnfinished: Bool = false
+  ) -> Range<String.Index>? {
     let answered = words(in: answer)
     // Phrases that only take back, then words that do so after a pause: "actually" in the middle
     // of a clause is ordinary speech. No sentence ends on "the", so a "no" after it takes back too.
     // Where phrases run together, "no, wait", the longer one counts.
     let cue =
       #/(?i)\b(?:never ?mind|scratch that|no[,.]? wait|wait[,.]? no|make (?:that|it)|forget (?:that|it)|or,? (?:rather|sorry)|let me rephrase(?: that)?|let me (?:start over|say that again|try that again)(?=[.,:;!?])|maybe better)\b|(?:\b(?:the|an?|my|your|our|their)\s+|\bactually,? |(?:^|[.!?,;:])\s*)no(?![,.] wait\b)(?=[,.])|(?:^|[.!?,;:])\s*(?:actually(?!,? (?:never ?mind|no)\b)|i mean|sorry)\b/#
-    return dictation.matches(of: cue).contains { found in
+    for found in dictation.matches(of: cue) {
+      let rawBefore = dictation[..<found.range.lowerBound]
       // "Actually, never mind": what leads into the phrase is part of it.
-      let before = String(dictation[..<found.range.lowerBound])
-        .replacing(#/(?i)(?:\b(?:actually|no|wait|oh|um|uh)\W*)+$/#, with: "")
+      let before: Substring
+      if let leadIn = rawBefore.firstMatch(of: #/(?i)(?:\b(?:actually|no|wait|oh|um|uh)\W*)+$/#) {
+        before = rawBefore[..<leadIn.range.lowerBound]
+      } else {
+        before = rawBefore
+      }
       if leftUnfinished,
         before.firstMatch(of: #/(?i)\b(?:the|an?|my|your|our|their)\W*$/#) == nil,
         found.output.firstMatch(of: #/(?i)^(?:the|an?|my|your|our|their)\s/#) == nil
       {
-        return false
+        continue
       }
       let after = words(in: String(dictation[found.range.upperBound...]))
       let kept = answered.count - after.count
       guard !after.isEmpty, kept >= 0, Array(answered.suffix(after.count)) == after else {
-        return false
+        continue
       }
       // The cut reaches back no further than the sentence being taken back: every sentence
       // before it is something else the person said, and stays.
-      var sentences = before.split(separator: #/[.!?。！？](?:\s+|$)/#).map { words(in: String($0)) }
+      var sentences: [(slice: Substring, words: [String])] =
+        before
+        .split(separator: #/[.!?。！？](?:\s+|$)/#)
+        .compactMap { slice in
+          let sliceWords = words(in: String(slice))
+          return sliceWords.isEmpty ? nil : (slice, sliceWords)
+        }
       // A cue that opens its sentence starts with the mark that ended the one it takes back.
-      sentences.removeAll(where: \.isEmpty)
-      let taken = sentences.popLast() ?? []
-      let earlier = sentences.flatMap { $0 }
-      let head = earlier + taken
+      guard let taken = sentences.popLast() else {
+        return dictation.startIndex..<found.range.upperBound
+      }
+      let earlier = sentences.flatMap(\.words)
+      let head = earlier + taken.words
       guard kept >= earlier.count, kept <= head.count,
         answered.prefix(kept) == head.prefix(kept)
-      else { return false }
+      else { continue }
       // Cutting part of a sentence must not cut its "not": that would turn it round.
-      return kept == earlier.count
-        || !head.dropFirst(kept).contains { negations.contains($0) || $0.hasSuffix("n't") }
+      guard
+        kept == earlier.count
+          || !head.dropFirst(kept).contains(where: {
+            negations.contains($0) || $0.hasSuffix("n't")
+          })
+      else { continue }
+      let keptInTaken = kept - earlier.count
+      let cutStart: String.Index
+      if keptInTaken == 0 {
+        cutStart = taken.slice.startIndex
+      } else {
+        cutStart = endOfKeptWords(in: taken.slice, count: keptInTaken)
+      }
+      return cutStart..<found.range.upperBound
     }
+    return nil
+  }
+
+  private static func endOfKeptWords(in slice: Substring, count: Int) -> String.Index {
+    var chunkRanges: [Range<String.Index>] = []
+    var idx = slice.startIndex
+    while idx < slice.endIndex {
+      while idx < slice.endIndex, slice[idx].isWhitespace {
+        idx = slice.index(after: idx)
+      }
+      guard idx < slice.endIndex else { break }
+      let start = idx
+      while idx < slice.endIndex, !slice[idx].isWhitespace {
+        idx = slice.index(after: idx)
+      }
+      chunkRanges.append(start..<idx)
+    }
+    for (k, range) in chunkRanges.enumerated() {
+      let current = words(in: String(slice[slice.startIndex..<range.upperBound]))
+      if current.count >= count {
+        var end = range.upperBound
+        var nextIndex = k + 1
+        while nextIndex < chunkRanges.count {
+          let nextEnd = chunkRanges[nextIndex].upperBound
+          let nextWords = words(in: String(slice[slice.startIndex..<nextEnd]))
+          if nextWords.count == current.count, nextWords != current {
+            end = nextEnd
+            nextIndex += 1
+          } else {
+            break
+          }
+        }
+        return end
+      }
+    }
+    return slice.endIndex
   }
 
   /// The words, lowercased, with every number in digits: "three thousand five hundred", "3,500"

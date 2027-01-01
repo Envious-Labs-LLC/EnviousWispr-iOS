@@ -17,9 +17,12 @@ final class KeyboardViewController: UIInputViewController {
   private var explainsFullAccess = false
   /// What follows the keyboard's preferred height, from `holdToBottom(of:)`.
   private var heights: [NSLayoutConstraint] = []
+  private var appearanceTask: Task<Void, Never>?
 
   /// When its app is closed for good, a keyboard is told nothing before it goes.
   isolated deinit {
+    appearanceTask?.cancel()
+    appearanceTask = nil
     NotificationCenter.default.removeObserver(self)
     if let root = viewIfLoaded {
       NSLayoutConstraint.deactivate(root.constraints)
@@ -51,6 +54,13 @@ final class KeyboardViewController: UIInputViewController {
   override func viewDidLoad() {
     super.viewDidLoad()
     heights = keys.holdToBottom(of: view)
+    applyAppearance()
+    appearanceTask = Task { [weak self] in
+      for await _ in Announcement.appearanceChanged.posts {
+        guard !Task.isCancelled else { break }
+        self?.applyAppearance()
+      }
+    }
     keys.onMicrophoneTap = { [weak self] in self?.microphoneTapped() }
     keys.onMicrophoneHoldEnd = { [weak self] in self?.dictation.session?.finish() }
     keys.onEdit = { [weak self] in self?.typed() }
@@ -94,6 +104,7 @@ final class KeyboardViewController: UIInputViewController {
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
+    applyAppearance()
     // Asks iOS to leave out its own microphone key. It ignores this when set earlier, and
     // sometimes here too.
     hasDictationKey = true
@@ -339,7 +350,24 @@ final class KeyboardViewController: UIInputViewController {
 
   @objc private func hostResigned() { dictation.appResigned(self) }
 
-  @objc private func hostBecameActive() { dictation.appBecameActive(self) }
+  @objc private func hostBecameActive() {
+    applyAppearance()
+    dictation.appBecameActive(self)
+  }
+
+  private func applyAppearance() {
+    let preference = AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
+    let style: UIUserInterfaceStyle =
+      switch preference {
+      case .system: .unspecified
+      case .light: .light
+      case .dark: .dark
+      }
+    if overrideUserInterfaceStyle != style {
+      overrideUserInterfaceStyle = style
+    }
+    (inputView as? KeyboardInputView)?.applyAppearanceBackdrop(preference)
+  }
 
   @objc private func hostLeft() { dictation.appLeft(self) }
 }

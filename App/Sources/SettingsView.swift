@@ -1,10 +1,15 @@
+import EnviousWisprCore
 import EnviousWisprDictation
 import SwiftUI
 
-/// Everything that is set once, in four panels.
+/// Everything that is set once, in five panels.
 struct SettingsView: View {
   @Environment(\.dynamicTypeSize) private var textSize
   private let languages = LanguageList.app
+  private let appearanceStore = AppearanceSettingsStore(appGroup: appGroup)
+  @State private var appearance =
+    AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
+  @State private var appearanceProblem: String?
 
   var body: some View {
     NavigationStack {
@@ -24,6 +29,7 @@ struct SettingsView: View {
             }
           }
           .fixedSize(horizontal: false, vertical: true)
+          appearanceCard
           panel(
             "Help and privacy", symbol: "questionmark.circle",
             note: Text("Your audio is never sent anywhere.")
@@ -44,8 +50,12 @@ struct SettingsView: View {
       .foregroundStyle(Color(Palette.text))
       .navigationTitle("Settings")
       .toolbarTitleDisplayMode(.inlineLarge)
+      .announcing(appearanceProblem)
     }
-    .task { await languages.refresh() }
+    .task {
+      appearance = appearanceStore?.read().preference ?? .system
+      await languages.refresh()
+    }
   }
 
   /// The largest of them, with a picture of where the button is.
@@ -89,6 +99,51 @@ struct SettingsView: View {
       .contentShape(.rect)
     }
     .accessibilityIdentifier(title.key)
+  }
+
+  private var appearanceCard: some View {
+    Card(spacing: 10) {
+      HStack(spacing: CardSymbol.gap) {
+        if !textSize.isAccessibilitySize { CardSymbol(name: "circle.lefthalf.filled") }
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Appearance").font(.headline)
+          Text("App and keyboard look")
+            .font(.subheadline)
+            .foregroundStyle(Color(Palette.secondaryText))
+        }
+      }
+      Picker(
+        "Appearance",
+        selection: Binding(
+          get: { appearance },
+          set: { saveAppearance($0) }
+        )
+      ) {
+        Text("System").tag(AppearancePreference.system)
+        Text("Light").tag(AppearancePreference.light)
+        Text("Dark").tag(AppearancePreference.dark)
+      }
+      .pickerStyle(.segmented)
+      .accessibilityIdentifier("Appearance")
+      if let appearanceProblem {
+        Text(appearanceProblem)
+          .font(.footnote)
+          .foregroundStyle(Color(Palette.problem))
+      }
+    }
+  }
+
+  private func saveAppearance(_ next: AppearancePreference) {
+    guard next != appearance else { return }
+    do {
+      guard let appearanceStore else { throw CocoaError(.fileNoSuchFile) }
+      try appearanceStore.write(AppearanceSettings(preference: next))
+      appearance = next
+      appearanceProblem = nil
+      Announcement.appearanceChanged.post()
+    } catch {
+      appearanceProblem = String(localized: "Could not save. Try again.")
+    }
   }
 }
 

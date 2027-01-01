@@ -44,16 +44,73 @@ import SwiftUI
 
   private var scene: some Scene {
     WindowGroup {
-      // A download that an earlier run left goes on by itself, and so does a new model.
-      AppView()
-        .asksAboutCellularData()
-        .task { await OnDevicePolish.look() }
+      AppRootView()
     }
     // iOS runs this when it wakes the app for the download.
     .backgroundTask(
       .urlSession(matching: { $0.hasPrefix(ModelDownload.Environment.defaultSessionName) })
     ) { name in
       await ModelDownload.eg1.handleBackgroundEvents(session: name)
+    }
+  }
+}
+
+private struct AppRootView: View {
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var appearance =
+    AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
+
+  var body: some View {
+    // A download that an earlier run left goes on by itself, and so does a new model.
+    AppView()
+      .asksAboutCellularData()
+      .preferredColorScheme(appearance.colorScheme)
+      .onAppear { applyWindowStyle(appearance) }
+      .onChange(of: appearance) { _, next in applyWindowStyle(next) }
+      .onChange(of: scenePhase) { _, phase in
+        if phase == .active { applyWindowStyle(appearance) }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) {
+        _ in
+        applyWindowStyle(appearance)
+      }
+      .task { await OnDevicePolish.look() }
+      .task {
+        appearance = AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
+        applyWindowStyle(appearance)
+        for await _ in Announcement.appearanceChanged.posts {
+          appearance = AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
+          applyWindowStyle(appearance)
+        }
+      }
+  }
+
+  @MainActor
+  private func applyWindowStyle(_ preference: AppearancePreference) {
+    let style = preference.userInterfaceStyle
+    for scene in UIApplication.shared.connectedScenes {
+      guard let windowScene = scene as? UIWindowScene else { continue }
+      for window in windowScene.windows where window.overrideUserInterfaceStyle != style {
+        window.overrideUserInterfaceStyle = style
+      }
+    }
+  }
+}
+
+extension AppearancePreference {
+  var colorScheme: ColorScheme? {
+    switch self {
+    case .system: nil
+    case .light: .light
+    case .dark: .dark
+    }
+  }
+
+  var userInterfaceStyle: UIUserInterfaceStyle {
+    switch self {
+    case .system: .unspecified
+    case .light: .light
+    case .dark: .dark
     }
   }
 }

@@ -191,6 +191,8 @@ struct EmailEnvelopeTests {
       ("it", "Quando me l'hanno offerto ho detto no, grazie."),
       ("it", "Potete mandare i documenti, a presto."),
       ("it", "Inoltra il file alla Sig.ra. Grazie, Luca."),
+      ("it", "Inoltra il file all’Ing. Grazie, Luca."),
+      ("it", "Inoltra il file all’Sig.ra. Grazie, Luca."),
       ("it", "Caro prezzo, è troppo alto."),
       ("it", "Ciao Marco,\n\nCome stai?\n\nCordiali saluti,\nLuca"),
       ("it", "Gentile Sig.ra Rossi,\n\nAllego il file. Cordiali saluti, Sig.ra Rossi."),
@@ -261,6 +263,22 @@ struct EmailEnvelopeTests {
         language: .portuguese)
         == EmailEnvelope.Layout(
           text: "Olá Ana,\n\nAnexei o arquivo. Sr.ª Costa, pode confirmar? Obrigada, Sr.ª Costa.",
+          hasSignOff: false))
+
+    // Newline sentence breaks keep body addressees intact and elided titles guard trailing stops.
+    #expect(
+      EmailEnvelope.layout(
+        "Hi Maya, I sent the file\nTom, can you check it? Thanks, Tom.",
+        language: .english)
+        == EmailEnvelope.Layout(
+          text: "Hi Maya,\n\nI sent the file\nTom, can you check it? Thanks, Tom.",
+          hasSignOff: false))
+    #expect(
+      EmailEnvelope.layout(
+        "Ciao Marco, inoltra il file all’Ing. Grazie, Luca.",
+        language: .italian)
+        == EmailEnvelope.Layout(
+          text: "Ciao Marco,\n\nInoltra il file all’Ing. Grazie, Luca.",
           hasSignOff: false))
   }
 

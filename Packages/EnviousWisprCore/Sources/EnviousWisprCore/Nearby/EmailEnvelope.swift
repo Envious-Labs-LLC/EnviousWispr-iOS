@@ -334,11 +334,17 @@ package enum EmailEnvelope {
     case ".":
       // "the report to Dr. Best, Elena": the stop belongs to a title or an initial.
       let lastLetters = before.dropLast().split(whereSeparator: { !$0.isLetter }).last ?? ""
-      let lastToken =
+      let rawToken =
         before.dropLast().split(whereSeparator: \.isWhitespace).last?
         .drop(while: { "¿¡\"“«('’".contains($0) }) ?? ""
+      let elidedToken =
+        rawToken.lastIndex(where: { $0 == "'" || $0 == "’" }).map {
+          rawToken[rawToken.index(after: $0)...]
+        } ?? rawToken
       guard lastLetters.count != 1 || lastLetters.first?.isUppercase != true,
-        !words.titles.contains(lastToken.lowercased())
+        !words.titles.contains(lastLetters.lowercased()),
+        !words.titles.contains(rawToken.lowercased()),
+        !words.titles.contains(elidedToken.lowercased())
       else { return nil }
     case _ where breaks == 1:
       if "-•*".contains(lead[end]) { return nil }
@@ -417,9 +423,7 @@ package enum EmailEnvelope {
     while index < text.endIndex {
       let ch = text[index]
       let next = text.index(after: index)
-      if ch.isWhitespace || "¿¡\"“«('’".contains(ch) {
-        tokenStart = next
-      } else if ".!?…\n".contains(ch) {
+      if ".!?…".contains(ch) || ch.isNewline {
         var isTitleOrInitialDot = false
         if ch == "." {
           if let titleEnd = words.titles.lazy
@@ -441,6 +445,8 @@ package enum EmailEnvelope {
           start = next
           tokenStart = next
         }
+      } else if ch.isWhitespace || "¿¡\"“«('’".contains(ch) {
+        tokenStart = next
       }
       index = next
     }

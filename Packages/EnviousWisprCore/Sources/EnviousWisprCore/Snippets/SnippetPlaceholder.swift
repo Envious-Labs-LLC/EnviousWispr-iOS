@@ -1,10 +1,13 @@
 import Foundation
 
-/// Supported fire-time snippet fill-ins (`{{date}}` and `{{time}}` on iOS v1).
-/// Unrecognized `{{...}}` tokens such as `{{clipboard}}` stay literal.
+/// Supported fire-time snippet fill-ins (`{{date}}`, `{{time}}`, `{{day}}`, `{{month}}`, and
+/// `{{year}}` on iOS). Unrecognized `{{...}}` tokens such as `{{clipboard}}` stay literal.
 public enum SnippetPlaceholder: String, CaseIterable, Codable, Sendable {
   case date
   case time
+  case day
+  case month
+  case year
 
   public var token: String { "{{\(rawValue)}}" }
 }
@@ -107,6 +110,33 @@ extension SnippetPlaceholder {
           calendar: values.locale.calendar,
           timeZone: values.timeZone
         ))
+    case .day:
+      return values.now.formatted(
+        Date.FormatStyle(
+          date: nil,
+          time: nil,
+          locale: values.locale,
+          calendar: values.locale.calendar,
+          timeZone: values.timeZone
+        ).weekday(.wide))
+    case .month:
+      return values.now.formatted(
+        Date.FormatStyle(
+          date: nil,
+          time: nil,
+          locale: values.locale,
+          calendar: values.locale.calendar,
+          timeZone: values.timeZone
+        ).month(.wide))
+    case .year:
+      return values.now.formatted(
+        Date.FormatStyle(
+          date: nil,
+          time: nil,
+          locale: values.locale,
+          calendar: values.locale.calendar,
+          timeZone: values.timeZone
+        ).year(.defaultDigits))
     }
   }
 }

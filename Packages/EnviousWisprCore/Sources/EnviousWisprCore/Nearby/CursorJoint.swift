@@ -19,18 +19,18 @@ public enum CursorJoint {
   /// `before` is nil where iOS did not report it, and then nothing changes. `spellings` are the
   /// words written the person's way, which keep their capital. `language` is the one dictated,
   /// as "en" or "es-MX". `keepStart` and `keepEnd` protect the edges of a saved snippet from
-  /// lowercasing, first-word deduplication, and touching-full-stop removal.
+  /// lowercasing, first-word or trailing-word deduplication, and touching-full-stop removal.
   public static func text(
     _ words: String, before: String?, after: String, spellings: [String], language: String?,
     keepStart: Bool = false, keepEnd: Bool = false,
     isOrdinaryLowercaseWord: ContinuationCasing.OrdinaryWordOracle? = nil
   ) -> String {
-    guard let before, let anchor = anchor(of: before), !isInsideWord(before, after) else {
+    guard let before, !isInsideWord(before, after) else {
       return words
     }
     var words = words
     if !keepStart {
-      if continues(before, anchor: anchor),
+      if let anchor = anchor(of: before), continues(before, anchor: anchor),
         let lowered = ContinuationCasing.loweredContinuation(
           words, before: before, spellings: spellings, language: language,
           ordinaryWordOracle: isOrdinaryLowercaseWord)
@@ -41,8 +41,15 @@ public enum CursorJoint {
         words = shorter
       }
     }
-    // Only where ours would touch a full stop that is already there.
-    if !keepEnd, after.first == ".", words.last == "." { words.removeLast() }
+    if !keepEnd {
+      if let right = completeFirstWord(of: after),
+        let shorter = droppingTrailing(right, from: words)
+      {
+        words = shorter
+      }
+      // Only where ours would touch a full stop that is already there.
+      if after.first == ".", words.last == "." { words.removeLast() }
+    }
     return words
   }
 
@@ -79,13 +86,37 @@ public enum CursorJoint {
 
   // MARK: - A word said twice
 
+  private static func isHorizontalWhitespace(_ character: Character) -> Bool {
+    character.isWhitespace && !character.isNewline
+  }
+
+  private static func isWordCharacter(_ character: Character) -> Bool {
+    character.isLetter || character.isNumber || joiners.contains(character)
+  }
+
+  private static func plain(_ word: String) -> String {
+    word.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
+  }
+
   /// The word just before the cursor, on the same line, when all of it is in `before`: iOS reports
   /// only a window, and the end of a longer word must not be taken for a word.
   private static func completeLastWord(of before: String) -> String? {
-    let trimmed = before.reversed().drop { $0.isWhitespace && !$0.isNewline }
-    let word = trimmed.prefix { $0.isLetter || $0.isNumber || joiners.contains($0) }
+    completeBoundaryWord(of: before.reversed(), reversed: true)
+  }
+
+  /// The word just after the cursor, on the same line, when all of it is in `after`: iOS reports
+  /// only a window, and the start of a longer word must not be taken for a word.
+  private static func completeFirstWord(of after: String) -> String? {
+    completeBoundaryWord(of: after[...], reversed: false)
+  }
+
+  private static func completeBoundaryWord<S: BidirectionalCollection<Character>>(
+    of characters: S, reversed: Bool
+  ) -> String? {
+    let trimmed = characters.drop { isHorizontalWhitespace($0) }
+    let word = trimmed.prefix { isWordCharacter($0) }
     guard word.count < trimmed.count else { return nil }
-    let text = String(word.reversed())
+    let text = reversed ? String(word.reversed()) : String(word)
     return isWhole(text) ? text : nil
   }
 
@@ -97,18 +128,34 @@ public enum CursorJoint {
 
   /// `words` without their first word where it is `left` again and more follows on the same line.
   private static func dropping(_ left: String, from words: String) -> String? {
-    let first = String(
-      words.prefix { $0.isLetter || $0.isNumber || joiners.contains($0) })
-    func plain(_ word: String) -> String {
-      word.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
-    }
+    let first = String(words.prefix { isWordCharacter($0) })
     guard isWhole(first), plain(first) == plain(left) else { return nil }
     var rest = words.dropFirst(first.count)
-    guard let space = rest.first, space.isWhitespace, !space.isNewline else { return nil }
-    rest = rest.drop { $0.isWhitespace && !$0.isNewline }
+    guard let space = rest.first, isHorizontalWhitespace(space) else { return nil }
+    rest = rest.drop { isHorizontalWhitespace($0) }
     guard rest.first?.isNewline == false,
       rest.contains(where: { $0.isLetter || $0.isNumber })
     else { return nil }
     return String(rest)
+  }
+
+  /// `words` without their final word (and an optional single trailing `"."` attached to it)
+  /// where it is `right` again and more precedes it on the same line.
+  private static func droppingTrailing(_ right: String, from words: String) -> String? {
+    var body = words.reversed().drop { isHorizontalWhitespace($0) }
+    if body.first == "." {
+      guard let first = right.first, !first.isUppercase, !first.isNumber else { return nil }
+      body = body.dropFirst()
+    }
+    let last = body.prefix { isWordCharacter($0) }
+    let word = String(last.reversed())
+    guard isWhole(word), plain(word) == plain(right) else { return nil }
+    var prefix = body.dropFirst(last.count)
+    guard let space = prefix.first, isHorizontalWhitespace(space) else { return nil }
+    prefix = prefix.drop { isHorizontalWhitespace($0) }
+    guard prefix.first?.isNewline == false,
+      prefix.prefix(while: { !$0.isNewline }).contains(where: { $0.isLetter || $0.isNumber })
+    else { return nil }
+    return String(prefix.reversed())
   }
 }

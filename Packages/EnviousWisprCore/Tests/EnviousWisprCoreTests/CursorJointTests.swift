@@ -407,4 +407,101 @@ struct CursorJointTests {
         "IJs,", after: "Ik wil graag ", language: "nl",
         isOrdinaryLowercaseWord: { word, lang in lang == "nl" && word == "ijs" }) == "ijs,")
   }
+
+  @Test("A repeated word at the right seam is typed once, including at field and line starts")
+  func rightSeamDoubled() {
+    #expect(joint("Send it to.", after: "", then: "to the office") == "Send it")
+    #expect(joint("Send it to", after: "", then: "to the office") == "Send it")
+    #expect(joint("Send it to.", after: "", then: " to the office") == "Send it")
+    #expect(joint("Send it to.", after: "", then: "to.") == "Send it")
+    #expect(joint("Send it to.", after: "", then: "to\nthe office") == "Send it")
+    #expect(joint("Send it to ", after: "", then: "to the office") == "Send it")
+    #expect(joint("Send it to. ", after: "", then: "to the office") == "Send it")
+
+    for start in ["", "   ", "Hello\n", "Done. ", "Shopping:\n- "] {
+      #expect(joint("Send it to.", after: start, then: "to the office") == "Send it")
+    }
+    // Continuation lowering still applies when before is continuing, and both seams can deduplicate.
+    #expect(joint("Send it to.", after: "can you ", then: "to the office") == "send it")
+    #expect(joint("Send it to.", after: "can you", then: " to the office") == "send it")
+    #expect(joint("Send it to.", after: "can you send ", then: "to the office") == "it")
+    #expect(joint("Send it.", after: "", then: ".") == "Send it")
+    #expect(joint("Send it.", after: "Hello\n", then: ".") == "Send it")
+
+    // Unreported before still refuses all edits.
+    #expect(joint("Send it to.", after: nil, then: "to the office") == "Send it to.")
+  }
+
+  @Test("Right-seam deduplication preserves keepEnd snippets and non-period terminal punctuation")
+  func rightSeamKeepEndAndPunctuation() {
+    #expect(
+      joint("Send it to.", after: "", then: "to the office", keepEnd: true) == "Send it to.")
+    #expect(
+      joint(
+        "Send it to.", after: "can you ", then: "to the office", keepStart: false, keepEnd: true)
+        == "send it to.")
+    #expect(
+      joint(
+        "Send it to.", after: "can you ", then: "to the office", keepStart: true, keepEnd: false)
+        == "Send it")
+
+    for protected in [
+      "Send it to?",
+      "Send it to!",
+      "Send it to...",
+      "Send it to..",
+      "Send it to,",
+      "Send it to .",
+      "Send it to\u{2026}",
+      "Send it to.\n",
+    ] {
+      #expect(joint(protected, after: "", then: "to the office") == protected)
+    }
+  }
+
+  @Test(
+    "Right-seam deduplication refuses truncated prefixes, single words, joiners, and line breaks")
+  func rightSeamRefusesAmbiguousOrSingleWordCases() {
+    // Truncated right-window prefixes without a trailing delimiter, or different words.
+    for after in [
+      "to", " to", "tomorrow", "tomorrow morning", "today.", "to-day ", "to' ", "to- ",
+      "'t stop", "-bar baz", "_bar baz", "\nto the office", "  \nto the office", ", to the office",
+    ] {
+      #expect(joint("Send it to.", after: "", then: after) == "Send it to.")
+    }
+
+    // Single-word dictations, non-word prefixes, or newline before trailing word are never emptied.
+    for words in [
+      "To.", "To", "  To.", "- to.", "Send it\nto.", "Send it\n to.", "Send it.\n- to.",
+    ] {
+      #expect(joint(words, after: "", then: "to the office") == words)
+    }
+
+    // Period-terminated sentence before an uppercase or numeric sentence keeps its period and word.
+    #expect(joint("I said no.", after: "", then: "No one listened.") == "I said no.")
+    #expect(joint("I said no.", after: "Earlier, ", then: "No one listened.") == "I said no.")
+    #expect(joint("Tell them no.", after: "can you ", then: "No one listened.") == "tell them no.")
+    #expect(
+      joint("The final count was 10.", after: "", then: "10 people signed up.")
+        == "The final count was 10.")
+    #expect(
+      joint("The final count was 10.", after: "Earlier, ", then: "10 people signed up.")
+        == "The final count was 10.")
+    #expect(joint("The count was 10", after: "", then: "10 more arrived") == "The count was")
+
+    // Left-seam dedup leaving a single word must not be emptied by right-seam dedup.
+    #expect(joint("Send to.", after: "can you send ", then: "to the office") == "to.")
+
+    // Dotted abbreviations stay intact when the prefix before the final letter is not whitespace.
+    #expect(joint("Send it U.S.", after: "", then: "S today") == "Send it U.S.")
+    #expect(joint("Send it U.S.", after: "", then: "U.S. policy") == "Send it U.S.")
+  }
+
+  @Test("Right-seam deduplication matches case-insensitively and normalizes apostrophes")
+  func rightSeamApostrophesAndCasing() {
+    #expect(joint("We can\u{2019}t.", after: "", then: "can't wait") == "We")
+    #expect(joint("We can't", after: "", then: "Can\u{2019}t wait") == "We")
+    #expect(joint("Send it TO.", after: "", then: "to the office") == "Send it")
+    #expect(joint("We can\u{2019}t.", after: "", then: "can't") == "We can\u{2019}t.")
+  }
 }

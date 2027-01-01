@@ -320,6 +320,27 @@ public final class CustomDictionaryStore: Sendable {
   }
 
   @discardableResult
+  public func removeMany(ids: Set<UUID>) throws -> Int {
+    guard !ids.isEmpty, FileManager.default.fileExists(atPath: fileURL.path) else {
+      return 0
+    }
+
+    return try withFileLock { [self] in
+      guard var file = try readFileIfPresent() else {
+        return 0
+      }
+      let originalCount = file.words.count
+      file.words.removeAll { ids.contains($0.id) }
+      let removedCount = originalCount - file.words.count
+      guard removedCount > 0 else {
+        return 0
+      }
+      try saveFile(file)
+      return removedCount
+    }
+  }
+
+  @discardableResult
   public func quarantineCorruptedFile() throws -> URL? {
     let fileManager = FileManager.default
     guard fileManager.fileExists(atPath: fileURL.path) else {

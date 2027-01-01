@@ -42,6 +42,10 @@ struct DictionaryView: View {
 private struct WordList: View {
   @State private var words = OwnWordList()
   @State private var newWord = ""
+  @State private var query = ""
+  @State private var isSelecting = false
+  @State private var selectedIDs: Set<UUID> = []
+  @State private var isConfirmingBulkDelete = false
   @State private var problem: String?
   @State private var transferNotice: String?
   @State private var isImportingFile = false
@@ -54,73 +58,163 @@ private struct WordList: View {
 
   private var isBlank: Bool { newWord.allSatisfy(\.isWhitespace) }
 
+  private var trimmedQuery: String {
+    query.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private var filteredRecords: [CustomWordRecord] {
+    guard !trimmedQuery.isEmpty else { return words.records }
+    return words.records.filter { record in
+      record.word.localizedCaseInsensitiveContains(trimmedQuery)
+        || record.aliases.contains { $0.localizedCaseInsensitiveContains(trimmedQuery) }
+    }
+  }
+
+  private var visibleIDs: Set<UUID> {
+    Set(filteredRecords.map(\.id))
+  }
+
+  private var areAllVisibleSelected: Bool {
+    !visibleIDs.isEmpty && visibleIDs.isSubset(of: selectedIDs)
+  }
+
   var body: some View {
-    ScrollViewReader { page in
-      list
-        .onKeyboardGrowth {
-          // In the largest text the row is stacked, and its field is at the top of it.
-          let anchor: UnitPoint = textSize.isAccessibilitySize ? .top : .bottom
-          if isAdding { withAnimation { page.scrollTo("new word", anchor: anchor) } }
+    searchableContent
+      // It may have been about a word that was changed or deleted on its page.
+      .onChange(of: words.records) {
+        problem = nil
+        let validIDs = Set(words.records.map(\.id))
+        selectedIDs = selectedIDs.intersection(validIDs)
+        if selectedIDs.isEmpty {
+          isConfirmingBulkDelete = false
         }
-    }
-    // It may have been about a word that was changed or deleted on its page.
-    .onChange(of: words.records) { problem = nil }
-    // Or iOS brings the keyboard back up when the person returns from a word.
-    .onDisappear { isAdding = false }
-    .toolbar {
-      if !words.isUnreadable {
-        ToolbarItem(placement: .topBarTrailing) {
-          Menu("Import or export", systemImage: "ellipsis.circle") {
-            Button("Import file", systemImage: "square.and.arrow.down") {
-              problem = nil
-              transferNotice = nil
-              isImportingFile = true
+        if words.records.isEmpty {
+          isSelecting = false
+          query = ""
+        }
+      }
+      // Or iOS brings the keyboard back up when the person returns from a word.
+      .onDisappear {
+        isAdding = false
+        isSelecting = false
+        isConfirmingBulkDelete = false
+        selectedIDs.removeAll()
+      }
+      .toolbar {
+        if !words.isUnreadable {
+          if isSelecting {
+            ToolbarItem(placement: .topBarTrailing) {
+              Button("Done") {
+                exitSelection()
+              }
             }
-            Button("Paste words", systemImage: "doc.on.clipboard") {
-              problem = nil
-              transferNotice = nil
-              isPastingWords = true
+          } else {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+              if !words.records.isEmpty {
+                Button("Select") {
+                  enterSelection()
+                }
+              }
+              Menu("Import or export", systemImage: "ellipsis.circle") {
+                Button("Import file", systemImage: "square.and.arrow.down") {
+                  problem = nil
+                  transferNotice = nil
+                  isImportingFile = true
+                }
+                Button("Paste words", systemImage: "doc.on.clipboard") {
+                  problem = nil
+                  transferNotice = nil
+                  isPastingWords = true
+                }
+                Divider()
+                Button("Export dictionary", systemImage: "square.and.arrow.up") {
+                  prepareJSONExport()
+                }
+                .disabled(words.records.isEmpty)
+                Button("Export plain text", systemImage: "doc.plaintext") {
+                  prepareTextExport()
+                }
+                .disabled(words.records.isEmpty)
+              }
+              .accessibilityIdentifier("dictionary transfer menu")
             }
-            Divider()
-            Button("Export dictionary", systemImage: "square.and.arrow.up") {
-              prepareJSONExport()
-            }
-            .disabled(words.records.isEmpty)
-            Button("Export plain text", systemImage: "doc.plaintext") {
-              prepareTextExport()
-            }
-            .disabled(words.records.isEmpty)
           }
-          .accessibilityIdentifier("dictionary transfer menu")
         }
       }
-    }
-    .sheet(isPresented: $isPastingWords) {
-      ClosableSheet {
-        PasteWordsSheet(words: words) { message in
-          transferNotice = message
+      .alert(
+        selectedIDs.count == 1 ? "Delete 1 word?" : "Delete \(selectedIDs.count) words?",
+        isPresented: $isConfirmingBulkDelete
+      ) {
+        Button("Delete", role: .destructive) {
+          performBulkDelete()
         }
+        Button("Cancel", role: .cancel) {}
       }
-      .dictationBar()
+      .closesForDictation($isConfirmingBulkDelete)
+      .sheet(isPresented: $isPastingWords) {
+        ClosableSheet {
+          PasteWordsSheet(words: words) { message in
+            transferNotice = message
+          }
+        }
+        .dictationBar()
+      }
+      .fileImporter(
+        isPresented: $isImportingFile,
+        allowedContentTypes: [.json, .commaSeparatedText, .plainText]
+      ) { result in
+        handleFileImport(result)
+      }
+      .fileExporter(
+        isPresented: $isExportingFile,
+        document: exportDocument,
+        contentType: exportDocument?.contentType ?? .json,
+        defaultFilename: exportFilename
+      ) { result in
+        handleFileExport(result)
+      }
+  }
+
+  @ViewBuilder private var searchableContent: some View {
+    if !words.records.isEmpty, !words.isUnreadable {
+      mainContent
+        .searchable(
+          text: $query,
+          placement: .navigationBarDrawer(displayMode: .always),
+          prompt: "Search words"
+        )
+    } else {
+      mainContent
     }
-    .fileImporter(
-      isPresented: $isImportingFile,
-      allowedContentTypes: [.json, .commaSeparatedText, .plainText]
-    ) { result in
-      handleFileImport(result)
-    }
-    .fileExporter(
-      isPresented: $isExportingFile,
-      document: exportDocument,
-      contentType: exportDocument?.contentType ?? .json,
-      defaultFilename: exportFilename
-    ) { result in
-      handleFileExport(result)
+  }
+
+  private var mainContent: some View {
+    VStack(spacing: 0) {
+      ScrollViewReader { page in
+        list
+          .onKeyboardGrowth {
+            // In the largest text the row is stacked, and its field is at the top of it.
+            let anchor: UnitPoint = textSize.isAccessibilitySize ? .top : .bottom
+            if isAdding { withAnimation { page.scrollTo("new word", anchor: anchor) } }
+          }
+          .onChange(of: transferNotice) { _, notice in
+            if notice != nil {
+              withAnimation { page.scrollTo("transfer notice", anchor: .top) }
+            }
+          }
+          .onChange(of: isPastingWords) { _, isPresented in
+            if !isPresented, transferNotice != nil {
+              withAnimation { page.scrollTo("transfer notice", anchor: .top) }
+            }
+          }
+      }
+      selectionBar
     }
   }
 
   private var list: some View {
-    List {
+    let visibleRecords = filteredRecords
+    return List {
       about
       if let transferNotice {
         HStack(spacing: 10) {
@@ -135,47 +229,167 @@ private struct WordList: View {
           .foregroundStyle(Color(Palette.secondaryText))
           .buttonStyle(.borderless)
         }
+        .id("transfer notice")
         .cardListRow()
       }
       if words.isUnreadable {
         startOver
       } else {
-        addRow
-        if words.records.isEmpty { example }
-        ForEach(words.records) { record in
-          NavigationLink {
-            WordView(record: record, words: words)
-          } label: {
-            VStack(alignment: .leading, spacing: 4) {
-              HStack(spacing: 6) {
-                // Smaller before broken: a hyphen here would look like part of the word. Only one
-                // too long for the smallest of these wraps, so that none is ever cut off.
-                ViewThatFits(in: .horizontal) {
-                  wholeWord(record.word, atMost: .accessibility5)
-                  wholeWord(record.word, atMost: .accessibility3)
-                  wholeWord(record.word, atMost: .accessibility1)
-                  wholeWord(record.word, atMost: .xxxLarge)
-                  Text(verbatim: record.word).font(.headline)
-                }
-                if record.learned == true {
-                  Image(systemName: "sparkles")
-                    .foregroundStyle(Color(Palette.accent))
-                    .accessibilityLabel("Learned from your correction")
-                }
-              }
-              if !record.aliases.isEmpty {
-                Text("Instead of \(record.aliases.formatted(.list(type: .or)))")
-                  .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
-              }
-            }
-          }
-          .cardListRow()
+        if isSelecting, let problem {
+          Text(problem)
+            .foregroundStyle(Color(Palette.problem))
+            .cardListRow()
         }
-        .onDelete { rows in problem = words.remove(rows.map { words.records[$0].id }) }
+        if !isSelecting {
+          addRow
+        }
+        if words.records.isEmpty {
+          example
+        } else if visibleRecords.isEmpty {
+          noSearchResults
+        }
+        ForEach(visibleRecords) { record in
+          wordRow(for: record)
+        }
+        .onDelete { rows in problem = words.remove(rows.map { visibleRecords[$0].id }) }
+        .deleteDisabled(isSelecting)
       }
     }
     .listStyle(.plain)
     .environment(\.defaultMinListRowHeight, 1)
+  }
+
+  @ViewBuilder private func wordRow(for record: CustomWordRecord) -> some View {
+    if isSelecting {
+      let isSelected = selectedIDs.contains(record.id)
+      Button {
+        toggleSelection(record.id)
+      } label: {
+        HStack(spacing: 12) {
+          ChoiceMark(isChosen: isSelected)
+          rowSummary(for: record)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minHeight: 44)
+        .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .accessibilityAddTraits(isSelected ? .isSelected : [])
+      .cardListRow(isNew: isSelected)
+    } else {
+      NavigationLink {
+        WordView(record: record, words: words)
+      } label: {
+        rowSummary(for: record)
+      }
+      .cardListRow()
+    }
+  }
+
+  private func rowSummary(for record: CustomWordRecord) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 6) {
+        // Smaller before broken: a hyphen here would look like part of the word. Only one
+        // too long for the smallest of these wraps, so that none is ever cut off.
+        ViewThatFits(in: .horizontal) {
+          wholeWord(record.word, atMost: .accessibility5)
+          wholeWord(record.word, atMost: .accessibility3)
+          wholeWord(record.word, atMost: .accessibility1)
+          wholeWord(record.word, atMost: .xxxLarge)
+          Text(verbatim: record.word).font(.headline)
+        }
+        if record.learned == true {
+          Image(systemName: "sparkles")
+            .foregroundStyle(Color(Palette.accent))
+            .accessibilityLabel("Learned from your correction")
+        }
+      }
+      if !record.aliases.isEmpty {
+        Text("Instead of \(record.aliases.formatted(.list(type: .or)))")
+          .font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
+      }
+    }
+  }
+
+  private var noSearchResults: some View {
+    Text("No matching words.")
+      .foregroundStyle(Color(Palette.secondaryText))
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .cardListRow()
+  }
+
+  @ViewBuilder private var selectionBar: some View {
+    if isSelecting {
+      VStack(spacing: 8) {
+        if !selectedIDs.isEmpty {
+          Text(
+            selectedIDs.count == 1
+              ? "1 word selected" : "\(selectedIDs.count) words selected"
+          )
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Color(Palette.secondaryText))
+        }
+        ButtonPair {
+          Button(areAllVisibleSelected ? "Deselect all" : "Select all") {
+            if areAllVisibleSelected {
+              selectedIDs.subtract(visibleIDs)
+            } else {
+              selectedIDs.formUnion(visibleIDs)
+            }
+          }
+          .buttonStyle(.second)
+          .disabled(visibleIDs.isEmpty)
+        } main: {
+          Button(role: .destructive) {
+            isConfirmingBulkDelete = true
+          } label: {
+            Text("Delete (\(selectedIDs.count))")
+              .foregroundStyle(Color(Palette.problem))
+          }
+          .buttonStyle(.second)
+          .disabled(selectedIDs.isEmpty)
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.top, 8)
+      .padding(.bottom, 10)
+    }
+  }
+
+  private func enterSelection() {
+    problem = nil
+    transferNotice = nil
+    isAdding = false
+    UIApplication.shared.sendAction(
+      #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    selectedIDs.removeAll()
+    isSelecting = true
+  }
+
+  private func exitSelection() {
+    isSelecting = false
+    isConfirmingBulkDelete = false
+    selectedIDs.removeAll()
+  }
+
+  private func toggleSelection(_ id: UUID) {
+    if selectedIDs.contains(id) {
+      selectedIDs.remove(id)
+    } else {
+      selectedIDs.insert(id)
+    }
+  }
+
+  private func performBulkDelete() {
+    let idsToDelete = Array(selectedIDs)
+    guard !idsToDelete.isEmpty else { return }
+    transferNotice = nil
+    let deleteProblem = words.remove(idsToDelete)
+    problem = deleteProblem
+    if deleteProblem == nil {
+      selectedIDs.removeAll()
+      isSelecting = false
+    }
   }
 
   private var addRow: some View {
@@ -729,7 +943,7 @@ private struct WordView: View {
   }
 
   func remove(_ ids: [UUID]) -> String? {
-    save { store in for id in ids { try store.remove(id: id) } }
+    save { store in _ = try store.removeMany(ids: Set(ids)) }
   }
 
   func startOver() -> String? { save { try $0.quarantineCorruptedFile() } }

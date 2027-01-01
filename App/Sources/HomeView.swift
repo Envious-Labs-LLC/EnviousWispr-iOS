@@ -129,11 +129,17 @@ struct HomeView: View {
     if case .failed = dictation.page { true } else { false }
   }
 
+  /// Nil until `past.refresh()` has finished reading history.
+  private var deliveredItems: [DictationHistoryItem]? {
+    past.all?.filter { $0.status == .delivered }
+  }
+
   private func rows(of found: [DictationHistoryItem]) -> some View {
     List {
       if search.isEmpty, !hasTrouble {
         NextStep(
-          isKeyboardReady: isKeyboardReady, refreshToken: setupRefreshToken, openPolish: openPolish)
+          isKeyboardReady: isKeyboardReady, refreshToken: setupRefreshToken,
+          deliveredItems: deliveredItems, openPolish: openPolish)
       }
       if past.all?.isEmpty == true {
         FirstWords(isKeyboardReady: isKeyboardReady)

@@ -12,6 +12,7 @@ public enum SnippetStoreError: Error, Equatable, Sendable {
   case unsupportedVersion(Int)
   case busy
   case snippetNotFound(UUID)
+  case libraryLimitReached
 }
 
 public enum SnippetStoreReadState: Equatable, Sendable {
@@ -19,6 +20,18 @@ public enum SnippetStoreReadState: Equatable, Sendable {
   case loaded(SnippetVocabulary)
   case unreadable
   case unsupportedVersion(Int)
+}
+
+public struct SnippetImportResult: Equatable, Sendable {
+  public let added: Int
+  public let updated: Int
+  public let skipped: Int
+
+  public init(added: Int, updated: Int, skipped: Int) {
+    self.added = added
+    self.updated = updated
+    self.skipped = skipped
+  }
 }
 
 private struct StoredVersionEnvelope: Decodable {
@@ -45,6 +58,9 @@ private struct StoredSnippetsFile: Codable, Sendable {
 
 /// App Group JSON store for snippets using `version: 1` compatibility with Mac and Android.
 public final class SnippetStore: Sendable {
+  public static let maxSnippets = 5_000
+  public static let maxFileBytes = 8 * 1024 * 1024
+
   private static let lockActivityReason = "EnviousWisprCore.SnippetStore.lock"
   private static let fileName = "snippets.json"
 
@@ -108,9 +124,17 @@ public final class SnippetStore: Sendable {
 
   // MARK: - Lock-free Reads (Keyboard Extension Safe)
 
-  public func readState() -> SnippetStoreReadState {
+  public func readState(maxBytes: Int? = nil) -> SnippetStoreReadState {
     guard FileManager.default.fileExists(atPath: fileURL.path) else {
       return .missing
+    }
+
+    if let maxBytes,
+      let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+      let fileSize = attributes[.size] as? Int,
+      fileSize > maxBytes
+    {
+      return .unreadable
     }
 
     let data: Data
@@ -146,8 +170,8 @@ public final class SnippetStore: Sendable {
     return .loaded(SnippetVocabulary(snippets: file.snippets, keyword: keyword))
   }
 
-  public func readVocabulary() throws -> SnippetVocabulary {
-    switch readState() {
+  public func readVocabulary(maxBytes: Int? = nil) throws -> SnippetVocabulary {
+    switch readState(maxBytes: maxBytes) {
     case .missing:
       return .empty
     case .loaded(let vocabulary):
@@ -163,7 +187,11 @@ public final class SnippetStore: Sendable {
     guard let store = SnippetStore(appGroup: appGroup) else {
       return .empty
     }
-    return (try? store.readVocabulary()) ?? .empty
+    return vocabulary(using: store)
+  }
+
+  package static func vocabulary(using store: SnippetStore) -> SnippetVocabulary {
+    (try? store.readVocabulary(maxBytes: maxFileBytes)) ?? .empty
   }
 
   // MARK: - Locked App Mutations
@@ -274,9 +302,93 @@ public final class SnippetStore: Sendable {
         }
         var snippets = vocabulary.snippets
         snippets.remove(at: index)
-        try saveFile(StoredSnippetsFile(keyword: vocabulary.keyword, snippets: snippets))
+        try saveFile(
+          StoredSnippetsFile(keyword: vocabulary.keyword, snippets: snippets),
+          enforcingLimits: false
+        )
         return true
       }
+    }
+  }
+
+  public enum DuplicatePolicy: String, CaseIterable, Sendable {
+    case skipExisting
+    case replaceExisting
+  }
+
+  public func importSnippets(
+    _ entries: [SnippetTransferEntry],
+    policy: DuplicatePolicy = .skipExisting
+  ) throws -> SnippetImportResult {
+    try withFileLock { [self] in
+      var file = try loadFileForMutation()
+      var added = 0
+      var updated = 0
+      var skipped = 0
+      var newSnippets: [Snippet] = []
+      newSnippets.reserveCapacity(entries.count)
+      var seenBatchKeys: Set<String> = []
+      seenBatchKeys.reserveCapacity(entries.count)
+
+      var existingIndexByKey: [String: Int] = [:]
+      existingIndexByKey.reserveCapacity(file.snippets.count)
+      for (index, snippet) in file.snippets.enumerated() {
+        if let key = snippet.collisionKey, existingIndexByKey[key] == nil {
+          existingIndexByKey[key] = index
+        }
+      }
+
+      let timestamp = now()
+
+      for entry in entries {
+        let trimmedTrigger = entry.trigger.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = Snippet(
+          id: UUID(),
+          trigger: trimmedTrigger,
+          expansion: entry.expansion,
+          createdAt: timestamp
+        )
+        guard let key = candidate.collisionKey,
+          !entry.expansion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+          skipped += 1
+          continue
+        }
+        guard seenBatchKeys.insert(key).inserted else {
+          skipped += 1
+          continue
+        }
+
+        if let existingIndex = existingIndexByKey[key] {
+          switch policy {
+          case .skipExisting:
+            skipped += 1
+          case .replaceExisting:
+            let existing = file.snippets[existingIndex]
+            file.snippets[existingIndex] = Snippet(
+              id: existing.id,
+              trigger: existing.trigger,
+              expansion: entry.expansion,
+              createdAt: existing.createdAt
+            )
+            updated += 1
+          }
+        } else {
+          newSnippets.append(candidate)
+          added += 1
+          if file.snippets.count + newSnippets.count > Self.maxSnippets {
+            throw SnippetStoreError.libraryLimitReached
+          }
+        }
+      }
+
+      if !newSnippets.isEmpty {
+        file.snippets.insert(contentsOf: newSnippets, at: 0)
+      }
+      if added > 0 || updated > 0 {
+        try saveFile(file)
+      }
+      return SnippetImportResult(added: added, updated: updated, skipped: skipped)
     }
   }
 
@@ -379,11 +491,25 @@ public final class SnippetStore: Sendable {
     }
   }
 
-  private func saveFile(_ file: StoredSnippetsFile) throws {
-    try DurableFileIO.writeJSONAtomically(
-      file,
+  private func saveFile(_ file: StoredSnippetsFile, enforcingLimits: Bool = true) throws {
+    if enforcingLimits {
+      guard file.snippets.count <= Self.maxSnippets else {
+        throw SnippetStoreError.libraryLimitReached
+      }
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let data = try encoder.encode(file)
+    if enforcingLimits {
+      guard data.count <= Self.maxFileBytes else {
+        throw SnippetStoreError.libraryLimitReached
+      }
+    }
+    try DurableFileIO.writeAtomically(
+      data: data,
       to: fileURL,
-      tempPrefix: ".\(Self.fileName)"
+      tempPrefix: ".\(Self.fileName)",
+      fullSync: true
     )
   }
 

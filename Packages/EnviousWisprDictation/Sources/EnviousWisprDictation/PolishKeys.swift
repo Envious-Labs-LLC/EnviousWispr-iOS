@@ -28,8 +28,12 @@ public struct PolishKeys: Sendable {
     self.store = store
   }
 
+  public func presence(for provider: CloudPolishProvider) async -> KeyPresence {
+    await inLine { store.keyPresence(for: provider) }
+  }
+
   public func isSaved(for provider: CloudPolishProvider) async -> Bool {
-    await inLine { store.keyPresence(for: provider) == .present }
+    await presence(for: provider) == .present
   }
 
   /// A yes to sending words goes with the key it was given for. A new key asks again, also after a

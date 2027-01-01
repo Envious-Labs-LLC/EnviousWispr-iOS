@@ -3,11 +3,18 @@ import EnviousWisprDictation
 import EnviousWisprModels
 import SwiftUI
 
+private enum PendingProviderAction {
+  case provider(CloudPolishProvider)
+  case off
+  case eg1
+}
+
 /// How spoken words are written: AI polish by EG-1 on this iPhone or by a company with the
 /// person's own key, one of them or none, and the cleanup switch. Each choice is saved as it is
 /// made, and the keyboard uses it from the next dictation.
 struct PolishView: View {
   @State private var setup = PolishSetup.ofTheApp()
+  @State private var pendingAction: PendingProviderAction?
   @Environment(\.accessibilityReduceMotion) private var reducesMotion
   @FocusState private var isTypingKey: Bool
   private static let saveKeyRow = "save key"
@@ -72,6 +79,7 @@ struct PolishView: View {
       .closesForDictation($setup.isAsking)
       // Removing EG-1 can change what is saved.
       .onChange(of: eg1.choice) { setup.reload() }
+      .onAppear { setup.resumeIncompleteIfNeeded() }
       // A tap whose answer from the Keychain has not come goes with the page, so that it never
       // undoes a choice made later.
       .onDisappear { setup.close() }
@@ -83,6 +91,40 @@ struct PolishView: View {
         }
       }
     }
+    .alert(
+      "Save API key?",
+      isPresented: Binding(
+        get: { pendingAction != nil },
+        set: { if !$0 { pendingAction = nil } }
+      ),
+      presenting: pendingAction
+    ) { action in
+      Button("Save key") {
+        Task {
+          await setup.saveKey()
+          if setup.keyProblem == nil { perform(action) }
+          pendingAction = nil
+        }
+      }
+      Button("Discard", role: .destructive) {
+        setup.typedKey = ""
+        perform(action)
+        pendingAction = nil
+      }
+      Button("Keep editing", role: .cancel) {
+        pendingAction = nil
+      }
+    } message: { _ in
+      if let provider = setup.provider {
+        Text("Your \(provider.name) key is not saved yet.")
+      }
+    }
+    .closesForDictation(
+      Binding(
+        get: { pendingAction != nil },
+        set: { if !$0 { pendingAction = nil } }
+      )
+    )
   }
 
   /// One list, so that exactly one choice is on.
@@ -111,11 +153,13 @@ struct PolishView: View {
         .foregroundStyle(Color(Palette.secondaryText))
       }
       ForEach(CloudPolishProvider.allCases, id: \.self) { provider in
-        row(Text(verbatim: provider.name), isChosen: picked == provider) { setup.pick(provider) }
-          .listRowSeparator(opened == provider ? .hidden : .automatic, edges: .bottom)
+        row(Text(verbatim: provider.name), isChosen: picked == provider) {
+          requestProvider(provider)
+        }
+        .listRowSeparator(opened == provider ? .hidden : .automatic, edges: .bottom)
         if opened == provider { details(of: provider) }
       }
-      row(Text("Off"), isChosen: isOffPicked) { setup.pick(nil) }
+      row(Text("Off"), isChosen: isOffPicked) { requestOff() }
         .listRowSeparator(
           isOffPicked && setup.tapped == nil ? .hidden : .automatic, edges: .bottom)
       if isOffPicked, setup.tapped == nil { note }
@@ -147,10 +191,49 @@ struct PolishView: View {
     .accessibilityAddTraits(isChosen ? .isSelected : [])
   }
 
+  private func requestProvider(_ provider: CloudPolishProvider) {
+    guard provider != setup.provider, setup.hasUnsavedTypedKey else {
+      setup.pick(provider)
+      return
+    }
+    isTypingKey = false
+    pendingAction = .provider(provider)
+  }
+
+  private func requestOff() {
+    guard setup.hasUnsavedTypedKey else {
+      setup.pick(nil)
+      return
+    }
+    isTypingKey = false
+    pendingAction = .off
+  }
+
   private func pickEG1() {
+    guard setup.hasUnsavedTypedKey else {
+      performPickEG1()
+      return
+    }
+    isTypingKey = false
+    pendingAction = .eg1
+  }
+
+  private func perform(_ action: PendingProviderAction) {
+    switch action {
+    case .provider(let provider): setup.pick(provider)
+    case .off: setup.pick(nil)
+    case .eg1: performPickEG1()
+    }
+  }
+
+  private func performPickEG1() {
     EG1SetupCard.dismiss()
+    setup.clearIncompleteProvider()
     setup.close()
-    Task { await eg1.choose() }
+    Task {
+      await eg1.choose()
+      NotificationCenter.default.post(name: PolishSetup.didChangeNotification, object: nil)
+    }
   }
 
   /// What AI polish does now, under the choice it is about.
@@ -172,60 +255,95 @@ struct PolishView: View {
           "AI polish is on: \(Self.whatGoes(to: provider.name)) Nothing goes to Envious Labs."
       )
     }
-    guard let hasKey = setup.hasKey else {
+    switch setup.keyPresence {
+    case nil:
       return String(localized: "Looking for your \(provider.name) key.")
-    }
-    let goes = Self.whatGoes(to: provider.name)
-    // What was chosen, EG-1 on included, stays until the company can polish.
-    return hasKey
-      ? String(
+    case .unreadable:
+      return String(
+        localized:
+          "Your \(provider.name) key could not be read from this iPhone's Keychain right now.")
+    case .present:
+      let goes = Self.whatGoes(to: provider.name)
+      if let model = setup.model, !setup.isAllowed {
+        return String(
+          localized:
+            "Turn on \(provider.name) to use \(model.displayName). Nothing changes until you turn it on. Then \(goes)"
+        )
+      }
+      return String(
         localized:
           "Choose a model to use \(provider.name). Nothing changes until you turn it on. Then \(goes)"
       )
-      : String(
+    case .absent:
+      let goes = Self.whatGoes(to: provider.name)
+      // What was chosen, EG-1 on included, stays until the company can polish.
+      return String(
         localized:
           "Add your \(provider.name) key to go on. Nothing changes until you turn it on. Then \(goes)"
       )
+    }
   }
 
   /// The key and the model of the company chosen, under its name.
   @ViewBuilder private func details(of provider: CloudPolishProvider) -> some View {
     Group {
-      if let hasKey = setup.hasKey {
-        if hasKey {
-          note
-          model(of: provider)
-          savedKey
-        } else {
-          let hint: LocalizedStringKey = "Paste your \(provider.name) API key"
-          SecureField(
-            hint, text: $setup.typedKey,
-            prompt: Text(hint).foregroundStyle(Color(Palette.secondaryText))
-          )
-          .focused($isTypingKey)
-          .textContentType(.password)
-          .autocorrectionDisabled()
-          .textInputAutocapitalization(.never)
-          .onSubmit { Task { await setup.saveKey() } }
-          .padding(12)
-          .background(Color(Palette.field), in: .rect(cornerRadius: 14))
-          Button("Save key") { Task { await setup.saveKey() } }
-            .buttonStyle(.main)
-            .disabled(setup.isChangingKey || setup.typedKey.allSatisfy(\.isWhitespace))
-            .id(Self.saveKeyRow)
-          Link(destination: provider.keyPage) {
-            Text("Get a key from \(provider.name)")
-              .frame(maxWidth: .infinity, minHeight: 44)
-              .contentShape(.rect)
+      switch setup.keyPresence {
+      case .present:
+        note
+        if !setup.isOn {
+          if let chosenModel = setup.model, !setup.isAllowed {
+            Text("Next: turn on \(provider.name) to polish your dictations.")
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(Color(Palette.accent))
+            Button("Turn on \(provider.name)") { setup.choose(chosenModel) }
+              .buttonStyle(.main)
+            model(of: provider)
+          } else {
+            Text("Next: choose a model to finish \(provider.name) setup.")
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(Color(Palette.accent))
+            model(of: provider)
           }
-          .font(.subheadline.weight(.semibold))
-          note
+        } else {
+          model(of: provider)
         }
+        savedKey
+      case .absent:
+        let hint: LocalizedStringKey = "Paste your \(provider.name) API key"
+        SecureField(
+          hint, text: $setup.typedKey,
+          prompt: Text(hint).foregroundStyle(Color(Palette.secondaryText))
+        )
+        .focused($isTypingKey)
+        .textContentType(.password)
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .onSubmit { Task { await setup.saveKey() } }
+        .padding(12)
+        .background(Color(Palette.field), in: .rect(cornerRadius: 14))
+        Button("Save key") { Task { await setup.saveKey() } }
+          .buttonStyle(.main)
+          .disabled(setup.isChangingKey || !setup.hasUnsavedTypedKey)
+          .id(Self.saveKeyRow)
+        Link(destination: provider.keyPage) {
+          Text("Get a key from \(provider.name)")
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(.rect)
+        }
+        .font(.subheadline.weight(.semibold))
+        note
         if let problem = setup.keyProblem {
           Text(problem).foregroundStyle(Color(Palette.problem))
         }
-      } else {
+      case .unreadable:
         note
+        Button("Try again") { setup.retryKeyRead() }
+          .buttonStyle(.second)
+      case nil:
+        note
+      }
+      if setup.keyPresence == .present, let problem = setup.keyProblem {
+        Text(problem).foregroundStyle(Color(Palette.problem))
       }
     }
     // Above each row only: the line under the last one parts it from the next choice.
@@ -244,20 +362,33 @@ struct PolishView: View {
         }
       }
     } label: {
-      HStack {
-        Text("Model").foregroundStyle(Color(Palette.text))
-        Spacer()
-        (setup.model.map { Text(verbatim: $0.displayName) } ?? Text("Choose"))
-          .foregroundStyle(Color(Palette.secondaryText))
-        Image(systemName: "chevron.up.chevron.down")
-          .font(.footnote.weight(.semibold))
-          .foregroundStyle(Color(Palette.secondaryText))
-          .accessibilityHidden(true)
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          Text("Model").foregroundStyle(Color(Palette.text))
+          Spacer()
+          modelValue
+        }
+        .lineLimit(1)
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Model").foregroundStyle(Color(Palette.text))
+          modelValue
+        }
       }
       .frame(minHeight: 44)
       .contentShape(.rect)
     }
     .accessibilityIdentifier("polish model")
+  }
+
+  private var modelValue: some View {
+    HStack(spacing: 6) {
+      (setup.model.map { Text(verbatim: $0.displayName) } ?? Text("Choose"))
+        .foregroundStyle(Color(Palette.secondaryText))
+      Image(systemName: "chevron.up.chevron.down")
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(Color(Palette.secondaryText))
+        .accessibilityHidden(true)
+    }
   }
 
   private var savedKey: some View {
@@ -509,6 +640,7 @@ extension PolishSetup {
   static func ofTheApp() -> PolishSetup {
     PolishSetup(
       settings: PolishSettings(appGroup: appGroup), keys: PolishKeys(appGroup: appGroup),
+      defaults: UserDefaults(suiteName: appGroup),
       couldNotSave: String(localized: "Your key could not be saved. Try again."),
       couldNotRemove: String(localized: "Your key could not be removed. Try again."),
       takeUp: { company in

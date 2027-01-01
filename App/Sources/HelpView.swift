@@ -1,3 +1,4 @@
+import EnviousWisprCore
 import SwiftUI
 
 /// One size short of the largest, where a small iPhone would break "microphone".
@@ -8,8 +9,13 @@ private let largestWholeWord = DynamicTypeSize.accessibility4
 struct HelpView: View {
   @Environment(\.openURL) private var openURL
   @State private var isCopied = false
+  @State private var hasUnreadWhatsNew: Bool
+  private let whatsNewStore = WhatsNewStore()
 
   private static let address = "hello@enviouswispr.com"
+
+  private static let shortVersion: String =
+    Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
 
   /// "0.1.0 (1)", as this build says.
   private static let version: String = {
@@ -18,6 +24,23 @@ struct HelpView: View {
     let build = info?["CFBundleVersion"] as? String ?? ""
     return "\(number) (\(build))"
   }()
+
+  #if targetEnvironment(simulator)
+    /// Clears the seen What's New version once per launch when a UI test asks for a fresh badge.
+    private static let resetWhatsNewIfAsked: Void = {
+      if UserDefaults.standard.bool(forKey: "simulatorResetWhatsNew") {
+        WhatsNewStore().reset()
+      }
+    }()
+  #endif
+
+  init() {
+    #if targetEnvironment(simulator)
+      _ = Self.resetWhatsNewIfAsked
+    #endif
+    _hasUnreadWhatsNew = State(
+      initialValue: WhatsNewStore().hasUnread(currentVersion: Self.shortVersion))
+  }
 
   var body: some View {
     Form {
@@ -31,6 +54,9 @@ struct HelpView: View {
     .navigationTitle("Help and privacy")
     .navigationBarTitleDisplayMode(.inline)
     .announcing(isCopied ? String(localized: "Copied") : nil)
+    .onAppear {
+      hasUnreadWhatsNew = whatsNewStore.hasUnread(currentVersion: Self.shortVersion)
+    }
   }
 
   private var troubles: some View {
@@ -192,6 +218,14 @@ struct HelpView: View {
   private var about: some View {
     Section {
       link("Source code", to: "https://github.com/Envious-Labs-LLC/EnviousWispr-iOS")
+      NavigationLink {
+        WhatsNewView(version: Self.shortVersion, store: whatsNewStore) {
+          hasUnreadWhatsNew = whatsNewStore.hasUnread(currentVersion: Self.shortVersion)
+        }
+      } label: {
+        HelpRow(symbol: "gift", title: "What's new", badge: hasUnreadWhatsNew ? "New" : nil)
+      }
+      .accessibilityIdentifier("What's new")
       Button {
         UIPasteboard.general.string = "EnviousWispr \(Self.version)"
         isCopied = true
@@ -247,17 +281,39 @@ private struct HelpRow: View {
   @Environment(\.dynamicTypeSize) private var textSize
   let symbol: String
   let title: LocalizedStringKey
+  var badge: LocalizedStringKey? = nil
 
   var body: some View {
     HStack(spacing: CardSymbol.gap) {
       if CardSymbol.inset(in: textSize) > 0 { CardSymbol(name: symbol) }
-      Text(title)
-        // Named here, or the row's own font ignores the limit below.
-        .font(.body)
-        .foregroundStyle(Color(Palette.text))
-        .dynamicTypeSize(...largestWholeWord)
+      if textSize.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: 6) {
+          titleText
+          if let badge {
+            Chip(text: badge)
+              .fixedSize()
+              .dynamicTypeSize(...largestWholeWord)
+          }
+        }
+      } else {
+        titleText
+        if let badge {
+          Spacer(minLength: 8)
+          Chip(text: badge)
+            .fixedSize()
+            .dynamicTypeSize(...largestWholeWord)
+        }
+      }
     }
     .frame(minHeight: 44)
+  }
+
+  private var titleText: some View {
+    Text(title)
+      // Named here, or the row's own font ignores the limit below.
+      .font(.body)
+      .foregroundStyle(Color(Palette.text))
+      .dynamicTypeSize(...largestWholeWord)
   }
 }
 

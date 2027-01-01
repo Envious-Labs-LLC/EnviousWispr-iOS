@@ -87,6 +87,9 @@ public enum AudioFileDecoder {
     }
 
     try Task.checkCancellation()
+    guard FileManager.default.isReadableFile(atPath: url.path) else {
+      throw Rejection.unreadable
+    }
 
     let asset = AVURLAsset(url: url)
 

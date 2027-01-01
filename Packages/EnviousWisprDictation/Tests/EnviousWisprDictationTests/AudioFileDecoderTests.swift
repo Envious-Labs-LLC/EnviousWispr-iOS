@@ -5,6 +5,7 @@ import Testing
 
 @testable import EnviousWisprDictation
 
+@Suite(.serialized)
 struct AudioFileDecoderTests {
   private static func temporaryURL(extension ext: String) -> URL {
     FileManager.default.temporaryDirectory

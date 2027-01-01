@@ -1,5 +1,6 @@
 import EnviousWisprCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The person's snippets, each drawn as what they say and what they get.
 struct SnippetsList: View {
@@ -7,6 +8,11 @@ struct SnippetsList: View {
   /// The words a new snippet begins with, while its page is open.
   @State private var adding: NewSnippet?
   @State private var isChangingKeyword = false
+  @State private var isImportingFile = false
+  @State private var isPasting = false
+  @State private var isExportingFile = false
+  @State private var exportFile: SnippetsExportFile?
+  @State private var fileImportCandidate: PendingFileImport?
   @State private var problem: String?
   @Environment(\.dynamicTypeSize) private var textSize
 
@@ -15,13 +21,25 @@ struct SnippetsList: View {
     var id: String { trigger }
   }
 
+  private struct PendingFileImport: Identifiable {
+    let id = UUID()
+    let fileName: String
+    let parsed: SnippetTransferParseResult
+  }
+
   var body: some View {
     list
       .onChange(of: store.snippets) { problem = nil }
       .onAppear { store.reload(seedIfMissing: true) }
       .toolbar {
         if !store.isBlocked {
-          ToolbarItem(placement: .topBarTrailing) {
+          ToolbarItemGroup(placement: .topBarTrailing) {
+            Menu("Import or export", systemImage: "square.and.arrow.up.on.square") {
+              Button("Import file", systemImage: "doc") { isImportingFile = true }
+              Button("Paste snippets", systemImage: "doc.on.clipboard") { isPasting = true }
+              Button("Export snippets", systemImage: "square.and.arrow.up") { prepareExport() }
+                .disabled(store.snippets.isEmpty)
+            }
             Button("Add snippet", systemImage: "plus") { adding = NewSnippet(trigger: "") }
           }
         }
@@ -34,6 +52,39 @@ struct SnippetsList: View {
         ClosableSheet { SnippetKeywordView(store: store) }
           .dictationBar()
           .presentationDetents([.medium, .large])
+      }
+      .sheet(isPresented: $isPasting) {
+        ClosableSheet { PasteSnippetsView(store: store) }
+          .dictationBar()
+      }
+      .sheet(item: $fileImportCandidate) { pending in
+        ClosableSheet {
+          FileImportPreviewView(
+            store: store,
+            fileName: pending.fileName,
+            parsed: pending.parsed
+          )
+        }
+        .dictationBar()
+      }
+      .fileImporter(
+        isPresented: $isImportingFile,
+        allowedContentTypes: [.json, .commaSeparatedText, .plainText],
+        allowsMultipleSelection: false
+      ) { result in
+        handlePickedFile(result)
+      }
+      .fileExporter(
+        isPresented: $isExportingFile,
+        document: exportFile,
+        contentType: .json,
+        defaultFilename: "EnviousWispr Snippets"
+      ) { result in
+        if case .failure = result {
+          let message = String(localized: "Your snippets could not be exported. Try again.")
+          problem = message
+          UIAccessibility.announce(message)
+        }
       }
   }
 
@@ -136,6 +187,56 @@ struct SnippetsList: View {
         .font(.footnote)
         .foregroundStyle(Color(Palette.secondaryText))
         .bareListRow()
+    }
+  }
+
+  private func prepareExport() {
+    do {
+      let data = try SnippetTransfer.exportJSON(snippets: store.snippets, keyword: store.keyword)
+      exportFile = SnippetsExportFile(data: data)
+      isExportingFile = true
+      problem = nil
+    } catch {
+      let message = String(localized: "Your snippets could not be exported. Try again.")
+      problem = message
+      UIAccessibility.announce(message)
+    }
+  }
+
+  private func handlePickedFile(_ result: Result<[URL], Error>) {
+    switch result {
+    case .failure:
+      let message = String(localized: "That file could not be opened.")
+      problem = message
+      UIAccessibility.announce(message)
+    case .success(let urls):
+      guard let url = urls.first else { return }
+      let didStartAccessing = url.startAccessingSecurityScopedResource()
+      defer {
+        if didStartAccessing {
+          url.stopAccessingSecurityScopedResource()
+        }
+      }
+      do {
+        let resourceValues = try? url.resourceValues(forKeys: [.fileSizeKey])
+        if let fileSize = resourceValues?.fileSize, fileSize > SnippetTransferLimits.maxBytes {
+          throw SnippetTransferError.tooLarge
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: SnippetTransferLimits.maxBytes + 1) ?? Data()
+        let parsed = try SnippetTransfer.parse(data: data)
+        problem = nil
+        fileImportCandidate = PendingFileImport(fileName: url.lastPathComponent, parsed: parsed)
+      } catch let error as SnippetTransferError {
+        let message = error.errorDescription ?? String(localized: "That file could not be read.")
+        problem = message
+        UIAccessibility.announce(message)
+      } catch {
+        let message = String(localized: "That file could not be read.")
+        problem = message
+        UIAccessibility.announce(message)
+      }
     }
   }
 }
@@ -486,6 +587,21 @@ private struct SnippetKeywordView: View {
     save { _ = try $0.setKeyword(keyword) }
   }
 
+  func previewImport(_ parsed: SnippetTransferParseResult) -> SnippetTransferImportPreview {
+    SnippetTransfer.preview(parsed, against: snippets)
+  }
+
+  func importSnippets(
+    _ entries: [SnippetTransferEntry],
+    policy: SnippetStore.DuplicatePolicy
+  ) -> (result: SnippetImportResult?, problem: String?) {
+    var imported: SnippetImportResult?
+    let problem = save { store in
+      imported = try store.importSnippets(entries, policy: policy)
+    }
+    return (imported, problem)
+  }
+
   func startOver() -> String? {
     save { try $0.quarantineCorruptedFile() }
   }
@@ -542,6 +658,248 @@ private struct SnippetKeywordView: View {
     reload(seedIfMissing: false)
     return problem
   }
+}
+
+private struct SnippetsExportFile: FileDocument, Sendable {
+  static let readableContentTypes: [UTType] = [.json]
+  let data: Data
+
+  init(data: Data) {
+    self.data = data
+  }
+
+  init(configuration: ReadConfiguration) throws {
+    self.data = configuration.file.regularFileContents ?? Data()
+  }
+
+  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+    FileWrapper(regularFileWithContents: data)
+  }
+}
+
+private struct PasteSnippetsView: View {
+  let store: OwnSnippetList
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var text = ""
+  @State private var duplicatePolicy: SnippetStore.DuplicatePolicy = .skipExisting
+  @State private var importProblem: String?
+
+  private var evaluation: Result<SnippetTransferImportPreview, SnippetTransferError>? {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    do {
+      let parsed = try SnippetTransfer.parse(text: text)
+      return .success(store.previewImport(parsed))
+    } catch let error as SnippetTransferError {
+      return .failure(error)
+    } catch {
+      return .failure(.malformed)
+    }
+  }
+
+  private var preview: SnippetTransferImportPreview? {
+    guard case .success(let preview) = evaluation else { return nil }
+    return preview
+  }
+
+  private var canImport: Bool {
+    guard let preview else { return false }
+    switch duplicatePolicy {
+    case .skipExisting:
+      return preview.newCount > 0
+    case .replaceExisting:
+      return preview.totalImportableCount > 0
+    }
+  }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        Text("Paste snippets")
+          .font(.headline(22, like: .title2))
+          .accessibilityAddTraits(.isHeader)
+          .padding(.horizontal, 6)
+        Text("Paste an exported file, CSV, or one line per snippet (trigger => expansion).")
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+          .padding(.horizontal, 6)
+
+        TextEditor(text: $text)
+          .frame(minHeight: 160)
+          .scrollContentBackground(.hidden)
+          .autocorrectionDisabled()
+          .textInputAutocapitalization(.never)
+          .accessibilityLabel("Snippets text")
+          .accessibilityIdentifier("paste snippets editor")
+          .padding(14)
+          .background(Color(Palette.field), in: RoundedRectangle.card)
+
+        Picker("Duplicates", selection: $duplicatePolicy) {
+          Text("Skip duplicates").tag(SnippetStore.DuplicatePolicy.skipExisting)
+          Text("Replace existing").tag(SnippetStore.DuplicatePolicy.replaceExisting)
+        }
+        .pickerStyle(.segmented)
+        .accessibilityLabel("Duplicate handling")
+
+        statusView
+
+        ButtonPair {
+          Button("Paste", action: pasteFromClipboard)
+            .buttonStyle(.second)
+        } main: {
+          Button("Import", action: performImport)
+            .buttonStyle(.main)
+            .disabled(!canImport)
+        }
+      }
+      .padding(20)
+    }
+    .scrollDismissesKeyboard(.interactively)
+    .background(Wall())
+    .foregroundStyle(Color(Palette.text))
+    .navigationBarTitleDisplayMode(.inline)
+    .onChange(of: text) { importProblem = nil }
+  }
+
+  @ViewBuilder private var statusView: some View {
+    if let importProblem {
+      Text(importProblem)
+        .font(.subheadline)
+        .foregroundStyle(Color(Palette.problem))
+        .padding(.horizontal, 6)
+    } else if let evaluation {
+      switch evaluation {
+      case .success(let preview):
+        Text(snippetPreviewSummary(preview))
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+          .padding(.horizontal, 6)
+      case .failure(let error):
+        Text(error.errorDescription ?? String(localized: "That text could not be read."))
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.problem))
+          .padding(.horizontal, 6)
+      }
+    }
+  }
+
+  private func pasteFromClipboard() {
+    guard let pasted = UIPasteboard.general.string, !pasted.isEmpty else {
+      let message = String(localized: "Nothing on the clipboard to paste.")
+      importProblem = message
+      UIAccessibility.announce(message)
+      return
+    }
+    text = pasted
+    importProblem = nil
+  }
+
+  private func performImport() {
+    guard let preview else { return }
+    let outcome = store.importSnippets(preview.entries, policy: duplicatePolicy)
+    if let problem = outcome.problem {
+      importProblem = problem
+      return
+    }
+    if let result = outcome.result {
+      let count = result.added + result.updated
+      UIAccessibility.announce(String(localized: "Imported \(count) snippets."))
+    }
+    dismiss()
+  }
+}
+
+private struct FileImportPreviewView: View {
+  let store: OwnSnippetList
+  let fileName: String
+  let parsed: SnippetTransferParseResult
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var duplicatePolicy: SnippetStore.DuplicatePolicy = .skipExisting
+  @State private var importProblem: String?
+
+  private var preview: SnippetTransferImportPreview {
+    store.previewImport(parsed)
+  }
+
+  private var canImport: Bool {
+    switch duplicatePolicy {
+    case .skipExisting:
+      return preview.newCount > 0
+    case .replaceExisting:
+      return preview.totalImportableCount > 0
+    }
+  }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        Text("Import snippets")
+          .font(.headline(22, like: .title2))
+          .accessibilityAddTraits(.isHeader)
+          .padding(.horizontal, 6)
+        Card(spacing: 8) {
+          Text(verbatim: fileName)
+            .font(.headline)
+          Text(snippetPreviewSummary(preview))
+            .font(.subheadline)
+            .foregroundStyle(Color(Palette.secondaryText))
+        }
+        if preview.duplicateCount > 0 {
+          Picker("Duplicates", selection: $duplicatePolicy) {
+            Text("Skip duplicates").tag(SnippetStore.DuplicatePolicy.skipExisting)
+            Text("Replace existing").tag(SnippetStore.DuplicatePolicy.replaceExisting)
+          }
+          .pickerStyle(.segmented)
+          .accessibilityLabel("Duplicate handling")
+        }
+        if let importProblem {
+          Text(importProblem)
+            .font(.subheadline)
+            .foregroundStyle(Color(Palette.problem))
+            .padding(.horizontal, 6)
+        }
+        Button("Import", action: performImport)
+          .buttonStyle(.main)
+          .disabled(!canImport)
+      }
+      .padding(20)
+    }
+    .background(Wall())
+    .foregroundStyle(Color(Palette.text))
+    .navigationBarTitleDisplayMode(.inline)
+  }
+
+  private func performImport() {
+    let outcome = store.importSnippets(preview.entries, policy: duplicatePolicy)
+    if let problem = outcome.problem {
+      importProblem = problem
+      return
+    }
+    if let result = outcome.result {
+      let count = result.added + result.updated
+      UIAccessibility.announce(String(localized: "Imported \(count) snippets."))
+    }
+    dismiss()
+  }
+}
+
+private func snippetPreviewSummary(_ preview: SnippetTransferImportPreview) -> String {
+  var parts: [String] = []
+  if preview.newCount > 0 {
+    parts.append(String(localized: "\(preview.newCount) new"))
+  }
+  if preview.duplicateCount > 0 {
+    parts.append(String(localized: "\(preview.duplicateCount) already in your list"))
+  }
+  if parts.isEmpty {
+    parts.append(String(localized: "No snippets found"))
+  }
+  if preview.skippedCount > 0 {
+    parts.append(String(localized: "\(preview.skippedCount) skipped"))
+  }
+  return parts.joined(separator: ", ")
 }
 
 #Preview {

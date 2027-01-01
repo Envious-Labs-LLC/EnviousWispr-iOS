@@ -21,6 +21,18 @@ public enum SnippetStoreReadState: Equatable, Sendable {
   case unsupportedVersion(Int)
 }
 
+public struct SnippetImportResult: Equatable, Sendable {
+  public let added: Int
+  public let updated: Int
+  public let skipped: Int
+
+  public init(added: Int, updated: Int, skipped: Int) {
+    self.added = added
+    self.updated = updated
+    self.skipped = skipped
+  }
+}
+
 private struct StoredVersionEnvelope: Decodable {
   let version: Int
 }
@@ -277,6 +289,73 @@ public final class SnippetStore: Sendable {
         try saveFile(StoredSnippetsFile(keyword: vocabulary.keyword, snippets: snippets))
         return true
       }
+    }
+  }
+
+  public enum DuplicatePolicy: String, CaseIterable, Sendable {
+    case skipExisting
+    case replaceExisting
+  }
+
+  public func importSnippets(
+    _ entries: [SnippetTransferEntry],
+    policy: DuplicatePolicy = .skipExisting
+  ) throws -> SnippetImportResult {
+    try withFileLock { [self] in
+      var file = try loadFileForMutation()
+      var added = 0
+      var updated = 0
+      var skipped = 0
+      var newSnippets: [Snippet] = []
+      var seenBatchKeys: Set<String> = []
+      let timestamp = now()
+
+      for entry in entries {
+        let trimmedTrigger = entry.trigger.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = Snippet(
+          id: UUID(),
+          trigger: trimmedTrigger,
+          expansion: entry.expansion,
+          createdAt: timestamp
+        )
+        guard let key = candidate.collisionKey,
+          !entry.expansion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+          skipped += 1
+          continue
+        }
+        guard seenBatchKeys.insert(key).inserted else {
+          skipped += 1
+          continue
+        }
+
+        if let existingIndex = file.snippets.firstIndex(where: { $0.collidesWith(candidate) }) {
+          switch policy {
+          case .skipExisting:
+            skipped += 1
+          case .replaceExisting:
+            let existing = file.snippets[existingIndex]
+            file.snippets[existingIndex] = Snippet(
+              id: existing.id,
+              trigger: existing.trigger,
+              expansion: entry.expansion,
+              createdAt: existing.createdAt
+            )
+            updated += 1
+          }
+        } else {
+          newSnippets.append(candidate)
+          added += 1
+        }
+      }
+
+      if !newSnippets.isEmpty {
+        file.snippets.insert(contentsOf: newSnippets, at: 0)
+      }
+      if added > 0 || updated > 0 {
+        try saveFile(file)
+      }
+      return SnippetImportResult(added: added, updated: updated, skipped: skipped)
     }
   }
 

@@ -188,33 +188,54 @@ struct AudioFileDecoderTests {
     try #require(writer.status == .completed)
   }
 
-  private static func writeVideoOnlyMP4(to url: URL) async throws {
-    let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-    let settings: [String: Any] = [
-      AVVideoCodecKey: AVVideoCodecType.h264,
-      AVVideoWidthKey: 64,
-      AVVideoHeightKey: 64,
-    ]
-    let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+  private static func writeVideoOnlyMOV(to url: URL) async throws {
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: nil)
+    input.expectsMediaDataInRealTime = false
     try #require(writer.canAdd(input))
     writer.add(input)
-    let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-      assetWriterInput: input,
-      sourcePixelBufferAttributes: [
-        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
-        kCVPixelBufferWidthKey as String: 64,
-        kCVPixelBufferHeightKey as String: 64,
-      ]
-    )
     try #require(writer.startWriting())
     writer.startSession(atSourceTime: .zero)
-    var pixelBuffer: CVPixelBuffer?
+
+    var pixelBufferOut: CVPixelBuffer?
     try #require(
       CVPixelBufferCreate(
-        kCFAllocatorDefault, 64, 64, kCVPixelFormatType_32ARGB, nil, &pixelBuffer
+        kCFAllocatorDefault,
+        16,
+        16,
+        kCVPixelFormatType_32BGRA,
+        nil,
+        &pixelBufferOut
       ) == kCVReturnSuccess
     )
-    try #require(adaptor.append(try #require(pixelBuffer), withPresentationTime: .zero))
+    let pixelBuffer = try #require(pixelBufferOut)
+
+    var formatOut: CMVideoFormatDescription?
+    try #require(
+      CMVideoFormatDescriptionCreateForImageBuffer(
+        allocator: kCFAllocatorDefault,
+        imageBuffer: pixelBuffer,
+        formatDescriptionOut: &formatOut
+      ) == noErr
+    )
+    let format = try #require(formatOut)
+
+    var timing = CMSampleTimingInfo(
+      duration: CMTime(value: 1, timescale: 30),
+      presentationTimeStamp: .zero,
+      decodeTimeStamp: .invalid
+    )
+    var sampleBufferOut: CMSampleBuffer?
+    try #require(
+      CMSampleBufferCreateReadyWithImageBuffer(
+        allocator: kCFAllocatorDefault,
+        imageBuffer: pixelBuffer,
+        formatDescription: format,
+        sampleTiming: &timing,
+        sampleBufferOut: &sampleBufferOut
+      ) == noErr
+    )
+    try #require(input.append(try #require(sampleBufferOut)))
     input.markAsFinished()
     await writer.finishWriting()
     try #require(writer.status == .completed)
@@ -284,9 +305,9 @@ struct AudioFileDecoderTests {
       try await AudioFileDecoder.decode(url: emptyWav)
     }
 
-    let videoOnly = Self.temporaryURL(extension: "mp4")
+    let videoOnly = Self.temporaryURL(extension: "mov")
     defer { try? FileManager.default.removeItem(at: videoOnly) }
-    try await Self.writeVideoOnlyMP4(to: videoOnly)
+    try await Self.writeVideoOnlyMOV(to: videoOnly)
     await Self.expectRejection(.noAudioTrack) {
       try await AudioFileDecoder.decode(url: videoOnly)
     }

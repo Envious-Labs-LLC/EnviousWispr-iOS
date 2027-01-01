@@ -192,6 +192,108 @@ struct CustomDictionaryStoreTests {
     }
   }
 
+  @Test("Strictness persists through add, upsert, update, cleanupEntry, and legacy JSON decode")
+  func strictnessPersistenceAndBackwardCompatibility() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let fileURL = rootURL.appendingPathComponent("custom-words.json")
+      let store = CustomDictionaryStore(fileURL: fileURL, now: { clock.now })
+
+      let legacyJSON = Data(
+        """
+        {
+          "schemaVersion": 1,
+          "words": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "word": "LegacyWord",
+              "aliases": ["legasy word"],
+              "caseSensitive": false,
+              "createdAt": 0,
+              "updatedAt": 0
+            }
+          ]
+        }
+        """.utf8
+      )
+      try legacyJSON.write(to: fileURL, options: .atomic)
+
+      let decodedLegacy = try store.readRecords()
+      #expect(decodedLegacy.count == 1)
+      let legacyRecord = try #require(decodedLegacy.first)
+      #expect(legacyRecord.strictness == nil)
+      #expect(legacyRecord.cleanupEntry.minSimilarityOverride == nil)
+
+      let loose = try store.add(word: "Zephyrly", strictness: .loose)
+      #expect(loose.strictness == .loose)
+      #expect(loose.cleanupEntry.minSimilarityOverride == CustomWordStrictness.loose)
+
+      let strict = try store.upsert(word: "Qualtrics", strictness: .strict)
+      #expect(strict.strictness == .strict)
+      #expect(strict.cleanupEntry.minSimilarityOverride == CustomWordStrictness.strict)
+
+      let updated = try store.update(
+        id: loose.id,
+        word: "Zephyrly",
+        aliases: ["zefirly"],
+        strictness: .strict
+      )
+      #expect(updated.strictness == .strict)
+      #expect(updated.cleanupEntry.minSimilarityOverride == CustomWordStrictness.strict)
+
+      let reset = try store.update(
+        id: loose.id,
+        word: "Zephyrly",
+        aliases: ["zefirly"],
+        strictness: nil
+      )
+      #expect(reset.strictness == nil)
+      #expect(reset.cleanupEntry.minSimilarityOverride == nil)
+    }
+  }
+
+  @Test("importRecords deduplicates against live disk state under flock and sets learned false")
+  func importRecordsAtomicDeduplicationAndFields() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let fileURL = rootURL.appendingPathComponent("custom-words.json")
+      let storeA = CustomDictionaryStore(fileURL: fileURL, now: { clock.now })
+      let storeB = CustomDictionaryStore(fileURL: fileURL, now: { clock.now })
+
+      let existing = try storeA.add(word: "SwiftUI", strictness: .strict)
+
+      // Another writer adds a record before importRecords runs; importRecords must re-read inside lock.
+      clock.advance(by: 5)
+      _ = try storeB.add(word: "Kubernetes")
+
+      clock.advance(by: 5)
+      let result = try storeA.importRecords([
+        CustomWordsTransferEntry(word: "swiftui", aliases: ["ignored"]),
+        CustomWordsTransferEntry(word: "kubernetes"),
+        CustomWordsTransferEntry(
+          word: "Siobhan",
+          aliases: ["shivon", "shavonne"],
+          caseSensitive: true,
+          strictness: .loose
+        ),
+        CustomWordsTransferEntry(word: "siobhan", aliases: ["duplicate in batch"]),
+        CustomWordsTransferEntry(word: "   "),
+      ])
+
+      #expect(result == CustomWordsImportResult(added: 1, skippedExisting: 3))
+
+      let records = try storeA.readRecords()
+      #expect(records.count == 3)
+      let siobhan = try #require(records.first { $0.word == "Siobhan" })
+      #expect(siobhan.aliases == ["shivon", "shavonne"])
+      #expect(siobhan.caseSensitive == true)
+      #expect(siobhan.strictness == .loose)
+      #expect(siobhan.learned == false)
+      #expect(siobhan.createdAt == clock.now)
+      #expect(siobhan.id != existing.id)
+    }
+  }
+
   @Test("Fail-closed on corrupt or wrong-schema file and quarantineCorruptedFile moves sidecar")
   func failClosedCorruptionAndQuarantine() throws {
     try withTemporaryStoreDirectory { rootURL in

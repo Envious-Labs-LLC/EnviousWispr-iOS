@@ -1,5 +1,6 @@
 import EnviousWisprCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The Dictionary tab: its title, its wall, and the switch between words and snippets.
 struct DictionaryView: View {
@@ -42,6 +43,13 @@ private struct WordList: View {
   @State private var words = OwnWordList()
   @State private var newWord = ""
   @State private var problem: String?
+  @State private var transferNotice: String?
+  @State private var isImportingFile = false
+  @State private var isPastingWords = false
+  @State private var isExportingFile = false
+  @State private var exportDocument: DictionaryExportDocument?
+  @State private var exportContentType: UTType = .json
+  @State private var exportFilename = "EnviousWispr Words.json"
   @FocusState private var isAdding: Bool
   @Environment(\.dynamicTypeSize) private var textSize
 
@@ -60,11 +68,76 @@ private struct WordList: View {
     .onChange(of: words.records) { problem = nil }
     // Or iOS brings the keyboard back up when the person returns from a word.
     .onDisappear { isAdding = false }
+    .toolbar {
+      if !words.isUnreadable {
+        ToolbarItem(placement: .topBarTrailing) {
+          Menu("Import or export", systemImage: "ellipsis.circle") {
+            Button("Import file", systemImage: "square.and.arrow.down") {
+              problem = nil
+              transferNotice = nil
+              isImportingFile = true
+            }
+            Button("Paste words", systemImage: "doc.on.clipboard") {
+              problem = nil
+              transferNotice = nil
+              isPastingWords = true
+            }
+            Divider()
+            Button("Export dictionary", systemImage: "square.and.arrow.up") {
+              prepareJSONExport()
+            }
+            .disabled(words.records.isEmpty)
+            Button("Export plain text", systemImage: "doc.plaintext") {
+              prepareTextExport()
+            }
+            .disabled(words.records.isEmpty)
+          }
+          .accessibilityIdentifier("dictionary transfer menu")
+        }
+      }
+    }
+    .sheet(isPresented: $isPastingWords) {
+      ClosableSheet {
+        PasteWordsSheet(words: words) { message in
+          transferNotice = message
+        }
+      }
+      .dictationBar()
+    }
+    .fileImporter(
+      isPresented: $isImportingFile,
+      allowedContentTypes: [.json, .commaSeparatedText, .plainText]
+    ) { result in
+      handleFileImport(result)
+    }
+    .fileExporter(
+      isPresented: $isExportingFile,
+      document: exportDocument,
+      contentType: exportContentType,
+      defaultFilename: exportFilename
+    ) { result in
+      handleFileExport(result)
+    }
   }
 
   private var list: some View {
     List {
       about
+      if let transferNotice {
+        HStack(spacing: 10) {
+          Text(transferNotice)
+            .font(.subheadline)
+            .foregroundStyle(Color(Palette.text))
+            .frame(maxWidth: .infinity, alignment: .leading)
+          Button("Dismiss", systemImage: "xmark.circle.fill") {
+            self.transferNotice = nil
+          }
+          .labelStyle(.iconOnly)
+          .foregroundStyle(Color(Palette.secondaryText))
+          .buttonStyle(.borderless)
+        }
+        .cardListRow()
+      }
       if words.isUnreadable {
         startOver
       } else {
@@ -187,9 +260,265 @@ private struct WordList: View {
   /// The field stays open, because names seldom come alone. With nothing in it, done closes it.
   private func add() {
     guard !isBlank else { return }
+    transferNotice = nil
     problem = words.add(newWord)
     if problem == nil { newWord = "" }
     isAdding = true
+  }
+
+  private func prepareJSONExport() {
+    problem = nil
+    transferNotice = nil
+    do {
+      let data = try CustomWordsTransfer.exportJSON(records: words.records)
+      exportDocument = DictionaryExportDocument(data: data, contentType: .json)
+      exportContentType = .json
+      exportFilename = "EnviousWispr Words.json"
+      isExportingFile = true
+    } catch {
+      problem = String(localized: "Could not export your dictionary.")
+    }
+  }
+
+  private func prepareTextExport() {
+    problem = nil
+    transferNotice = nil
+    let text = CustomWordsTransfer.exportText(records: words.records)
+    exportDocument = DictionaryExportDocument(data: Data(text.utf8), contentType: .plainText)
+    exportContentType = .plainText
+    exportFilename = "EnviousWispr Words.txt"
+    isExportingFile = true
+  }
+
+  private func handleFileImport(_ result: Result<URL, any Error>) {
+    switch result {
+    case .failure(let error):
+      if (error as NSError).code == CocoaError.userCancelled.rawValue { return }
+      problem = String(localized: "Could not open that file.")
+    case .success(let url):
+      let scoped = url.startAccessingSecurityScopedResource()
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+      do {
+        let values = try url.resourceValues(forKeys: [.fileSizeKey])
+        if let size = values.fileSize, size > CustomWordsTransfer.maximumBytes {
+          throw CustomWordsTransferError.tooLarge(limit: CustomWordsTransfer.maximumWords)
+        }
+        let data = try Data(contentsOf: url)
+        let hint: CustomWordsTransfer.FormatHint =
+          switch url.pathExtension.lowercased() {
+          case "json": .json
+          case "csv": .csv
+          case "txt": .plainText
+          default: .auto
+          }
+        let preview = try CustomWordsTransfer.parse(
+          data: data, existing: words.records, hint: hint)
+        if preview.toAdd.isEmpty {
+          if preview.duplicatesWithExisting > 0 {
+            transferNotice = String(localized: "All of those words are already in your dictionary.")
+          } else {
+            transferNotice = String(localized: "No words found in that file.")
+          }
+          return
+        }
+        let outcome = words.importWords(preview.toAdd)
+        if let errorMessage = outcome.problem {
+          problem = errorMessage
+        } else {
+          transferNotice = Self.importSummary(
+            outcome.result, skippedInPreview: preview.duplicatesWithExisting)
+        }
+      } catch let error as CustomWordsTransferError {
+        problem = error.errorDescription
+      } catch {
+        problem = String(localized: "Could not import that file.")
+      }
+    }
+  }
+
+  private func handleFileExport(_ result: Result<URL, any Error>) {
+    switch result {
+    case .success:
+      transferNotice = String(localized: "Dictionary exported.")
+    case .failure(let error):
+      if (error as NSError).code == CocoaError.userCancelled.rawValue { return }
+      problem = String(localized: "Could not export your dictionary.")
+    }
+  }
+
+  fileprivate static func importSummary(
+    _ result: CustomWordsImportResult?,
+    skippedInPreview: Int
+  ) -> String {
+    let added = result?.added ?? 0
+    let skipped = (result?.skippedExisting ?? 0) + skippedInPreview
+    if added == 0 {
+      return String(localized: "All of those words are already in your dictionary.")
+    }
+    if skipped > 0 {
+      return String(localized: "Added \(added) words (\(skipped) already saved).")
+    }
+    return added == 1
+      ? String(localized: "Added 1 word.")
+      : String(localized: "Added \(added) words.")
+  }
+}
+
+private struct DictionaryExportDocument: FileDocument {
+  static let readableContentTypes: [UTType] = [.json, .plainText]
+
+  var data: Data
+  var contentType: UTType
+
+  init(data: Data, contentType: UTType) {
+    self.data = data
+    self.contentType = contentType
+  }
+
+  init(configuration: ReadConfiguration) throws {
+    self.data = configuration.file.regularFileContents ?? Data()
+    self.contentType = configuration.contentType
+  }
+
+  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+    FileWrapper(regularFileWithContents: data)
+  }
+}
+
+private struct PasteWordsSheet: View {
+  let words: OwnWordList
+  let onImported: (String) -> Void
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var text = ""
+  @State private var problem: String?
+  @FocusState private var isEditing: Bool
+
+  private var previewResult: Result<CustomWordsTransfer.ImportPreview, CustomWordsTransferError>? {
+    guard !text.allSatisfy(\.isWhitespace) else { return nil }
+    do {
+      return .success(try CustomWordsTransfer.parse(text: text, existing: words.records))
+    } catch let error as CustomWordsTransferError {
+      return .failure(error)
+    } catch {
+      return .failure(.malformed)
+    }
+  }
+
+  private var preview: CustomWordsTransfer.ImportPreview? {
+    if case .success(let value) = previewResult { return value }
+    return nil
+  }
+
+  private var parseErrorMessage: String? {
+    if case .failure(let error) = previewResult { return error.errorDescription }
+    return nil
+  }
+
+  private var canImport: Bool {
+    guard let preview else { return false }
+    return !preview.toAdd.isEmpty
+  }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        Text("Paste words")
+          .font(.headline(22, like: .title2))
+          .accessibilityAddTraits(.isHeader)
+          .padding(.horizontal, 6)
+        Text("Paste a list of names or words, separated by lines or commas.")
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+          .padding(.horizontal, 6)
+
+        TextEditor(text: $text)
+          .frame(minHeight: 160)
+          .padding(12)
+          .scrollContentBackground(.hidden)
+          .background(Color(Palette.field), in: RoundedRectangle.card)
+          .autocorrectionDisabled()
+          .focused($isEditing)
+          .accessibilityLabel("Words to paste")
+          .accessibilityIdentifier("paste words editor")
+
+        previewStatus
+          .padding(.horizontal, 6)
+
+        if let problem {
+          Text(problem)
+            .font(.subheadline)
+            .foregroundStyle(Color(Palette.problem))
+            .padding(.horizontal, 6)
+        }
+
+        ButtonPair {
+          Button("Paste", systemImage: "doc.on.clipboard") {
+            problem = nil
+            if let pasted = UIPasteboard.general.string {
+              text = pasted
+            }
+          }
+          .buttonStyle(.second)
+        } main: {
+          Button("Import", action: performImport)
+            .buttonStyle(.main)
+            .disabled(!canImport)
+        }
+        .padding(.top, 4)
+      }
+      .padding(20)
+    }
+    .scrollDismissesKeyboard(.interactively)
+    .background(Wall())
+    .foregroundStyle(Color(Palette.text))
+    .navigationBarTitleDisplayMode(.inline)
+    .onAppear { isEditing = true }
+    .onChange(of: text) { problem = nil }
+  }
+
+  @ViewBuilder private var previewStatus: some View {
+    if let parseErrorMessage {
+      Text(parseErrorMessage)
+        .font(.subheadline)
+        .foregroundStyle(Color(Palette.problem))
+    } else if let preview {
+      if preview.toAdd.isEmpty && preview.duplicatesWithExisting > 0 {
+        Text("All \(preview.duplicatesWithExisting) already in your dictionary.")
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+      } else if preview.toAdd.isEmpty {
+        Text("No words found to import.")
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+      } else if preview.duplicatesWithExisting > 0 {
+        Text("\(preview.toAdd.count) to add, \(preview.duplicatesWithExisting) already saved.")
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+      } else {
+        Text(preview.toAdd.count == 1 ? "1 word to add." : "\(preview.toAdd.count) words to add.")
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+      }
+    } else {
+      Text("No words entered yet.")
+        .font(.subheadline)
+        .foregroundStyle(Color(Palette.secondaryText))
+    }
+  }
+
+  private func performImport() {
+    guard let preview, !preview.toAdd.isEmpty else { return }
+    isEditing = false
+    let outcome = words.importWords(preview.toAdd)
+    if let errorMessage = outcome.problem {
+      problem = errorMessage
+      return
+    }
+    onImported(
+      WordList.importSummary(outcome.result, skippedInPreview: preview.duplicatesWithExisting))
+    dismiss()
   }
 }
 
@@ -201,6 +530,7 @@ private struct WordView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var word: String
   @State private var heardAs: String
+  @State private var strictness: CustomWordMatchStrictness
   @State private var problem: String?
   @FocusState private var typing: Field?
 
@@ -211,6 +541,7 @@ private struct WordView: View {
     self.words = words
     _word = State(initialValue: record.word)
     _heardAs = State(initialValue: record.aliases.joined(separator: ", "))
+    _strictness = State(initialValue: record.strictness ?? .standard)
   }
 
   var body: some View {
@@ -227,7 +558,14 @@ private struct WordView: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       Button("Save") {
-        problem = words.change(record, to: word, heardAs: heardAs)
+        let chosenStrictness: CustomWordMatchStrictness? =
+          strictness == .standard ? nil : strictness
+        problem = words.change(
+          record,
+          to: word,
+          heardAs: heardAs,
+          strictness: chosenStrictness
+        )
         if problem == nil { dismiss() }
       }
       .disabled(word.allSatisfy(\.isWhitespace))
@@ -259,6 +597,21 @@ private struct WordView: View {
         .quiet()
       }
       .listRowBackground(Color(Palette.surface))
+      Section {
+        Picker("Match", selection: $strictness) {
+          Text("Default").tag(CustomWordMatchStrictness.standard)
+          Text("Loose").tag(CustomWordMatchStrictness.loose)
+          Text("Strict").tag(CustomWordMatchStrictness.strict)
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("word strictness")
+      } header: {
+        Text("Match").quiet()
+      } footer: {
+        Text("Loose catches close mishearings. Strict avoids accidental matches.")
+          .quiet()
+      }
+      .listRowBackground(Color(Palette.surface))
       if let problem {
         Text(problem).foregroundStyle(Color(Palette.problem))
           .listRowBackground(Color(Palette.surface))
@@ -284,13 +637,31 @@ private struct WordView: View {
 
   func add(_ word: String) -> String? { save { _ = try $0.add(word: word) } }
 
-  func change(_ record: CustomWordRecord, to word: String, heardAs: String) -> String? {
+  func change(
+    _ record: CustomWordRecord,
+    to word: String,
+    heardAs: String,
+    strictness: CustomWordMatchStrictness? = nil
+  ) -> String? {
     save {
       _ = try $0.update(
-        id: record.id, word: word,
+        id: record.id,
+        word: word,
         aliases: heardAs.split(whereSeparator: { ",\n".contains($0) }).map(String.init),
-        caseSensitive: record.caseSensitive)
+        caseSensitive: record.caseSensitive,
+        strictness: strictness
+      )
     }
+  }
+
+  func importWords(_ entries: [CustomWordsTransferEntry]) -> (
+    result: CustomWordsImportResult?, problem: String?
+  ) {
+    var result: CustomWordsImportResult?
+    let problem = save { store in
+      result = try store.importRecords(entries)
+    }
+    return (result, problem)
   }
 
   func remove(_ ids: [UUID]) -> String? {

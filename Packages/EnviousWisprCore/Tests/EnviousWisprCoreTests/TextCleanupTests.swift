@@ -500,6 +500,58 @@ struct TextCleanupTests {
     #expect(cleanup.clean("Saoirsa") == "Saoirse")
   }
 
+  @Test("CustomWordMatchStrictness overrides fuzzy matching threshold in TextCleanup")
+  func customWordStrictnessOverridesFuzzyThreshold() throws {
+    #expect(CustomWordMatchStrictness.loose.similarityOverride == 0.72)
+    #expect(CustomWordMatchStrictness.standard.similarityOverride == nil)
+    #expect(CustomWordMatchStrictness.strict.similarityOverride == 0.92)
+    #expect(CustomWordMatchStrictness(similarityOverride: nil) == .standard)
+    #expect(CustomWordMatchStrictness(similarityOverride: 0.72) == .loose)
+    #expect(CustomWordMatchStrictness(similarityOverride: 0.92) == .strict)
+    #expect(CustomWordMatchStrictness(similarityOverride: 0.85) == nil)
+
+    let standardCleanup = TextCleanup(
+      dictionary: [CustomWordEntry(word: "Zephyrly")],
+      options: TextCleanupOptions(language: "en")
+    )
+    let looseCleanup = TextCleanup(
+      dictionary: [
+        CustomWordEntry(
+          word: "Zephyrly",
+          minSimilarityOverride: CustomWordMatchStrictness.loose.similarityOverride
+        )
+      ],
+      options: TextCleanupOptions(language: "en")
+    )
+    let strictCleanup = TextCleanup(
+      dictionary: [
+        CustomWordEntry(
+          word: "Zephyrly",
+          minSimilarityOverride: CustomWordMatchStrictness.strict.similarityOverride
+        )
+      ],
+      options: TextCleanupOptions(language: "en")
+    )
+
+    let corrector = WordCorrector()
+    let looseOnlyScore = corrector.score("zefyrly", against: "zephyrly")
+    let standardScore = corrector.score("zephyrli", against: "zephyrly")
+    let strictScore = corrector.score("zephyrlly", against: "zephyrly")
+    #expect(
+      looseOnlyScore >= CustomWordStrictness.loose && looseOnlyScore < WordCorrector.threshold)
+    #expect(standardScore >= WordCorrector.threshold && standardScore < CustomWordStrictness.strict)
+    #expect(strictScore >= CustomWordStrictness.strict)
+
+    #expect(looseCleanup.clean("zefyrly") == "Zephyrly")
+    #expect(standardCleanup.clean("zefyrly") == "zefyrly")
+    #expect(strictCleanup.clean("zefyrly") == "zefyrly")
+
+    #expect(standardCleanup.clean("zephyrli") == "Zephyrly")
+    #expect(strictCleanup.clean("zephyrli") == "zephyrli")
+
+    #expect(strictCleanup.clean("zephyrlly") == "Zephyrly")
+  }
+
   @Test("Multi-word fuzzy matching protects changed known words while repairing misspelled tokens")
   func multiWordFuzzyKnownWordGuard() {
     let cleanup = TextCleanup(

@@ -42,136 +42,156 @@ public struct SettingsSearchEntry: Identifiable, Equatable, Sendable {
 
 /// Catalog and ranking search for Settings and top-level app destinations.
 public enum SettingsSearchCatalog: Sendable {
-  public static let all: [SettingsSearchEntry] = [
-    SettingsSearchEntry(
-      id: "anywhere",
-      title: "Dictate from anywhere",
-      subtitle: "Use the Action button, Control Center, or a widget",
-      symbol: "mic.fill",
-      destination: .anywhere,
-      keywords: [
-        "action button", "control center", "widget", "shortcut", "siri", "outside app",
-        "lock screen",
-      ]
-    ),
-    SettingsSearchEntry(
-      id: "language",
-      title: "Speech language",
-      subtitle: "Choose, add, download, or remove dictation languages",
-      symbol: "character.bubble",
-      destination: .language,
-      keywords: [
-        "language", "languages", "locale", "multilingual", "download", "replace",
-        "speech", "english", "spanish", "french", "german",
-      ]
-    ),
-    SettingsSearchEntry(
-      id: "typing",
-      title: "Typing",
-      subtitle: "Practice field, autocorrect, capitals, double space period, and vibration",
-      symbol: "keyboard",
-      destination: .typing,
-      keywords: [
-        "keyboard", "autocorrect", "automatic capitals", "capitals", "double space period",
-        "double space", "period", "key vibration", "vibration", "haptics", "practice",
-        "try the keyboard",
-      ]
-    ),
-    SettingsSearchEntry(
-      id: "appearance",
-      title: "Appearance",
-      subtitle: "Switch between System, Light, and Dark for app and keyboard",
-      symbol: "circle.lefthalf.filled",
-      destination: .appearance,
-      keywords: [
-        "theme", "dark", "dark mode", "light", "light mode", "system", "night", "look",
-        "colors", "colours",
-      ]
-    ),
-    SettingsSearchEntry(
-      id: "self-learning",
-      title: "Words it learns",
-      subtitle: "Turn on Learn words I fix or reset learned blocks",
-      symbol: "character.book.closed",
-      destination: .selfLearning,
-      keywords: [
-        "learned", "learn words i fix", "learn words", "self learning", "undo",
-        "reset learned blocks", "blocks", "corrections", "names", "full access",
-      ]
-    ),
-    SettingsSearchEntry(
-      id: "help",
-      title: "Help and privacy",
-      subtitle: "Troubleshooting, audio privacy, Full Access, email support, and version",
-      symbol: "questionmark.circle",
-      destination: .help,
-      keywords: [
-        "help", "privacy", "privacy policy", "troubleshoot", "microphone",
-        "keyboard missing", "full access", "audio", "email", "support", "source code",
-        "github", "version", "keyboard memory",
-      ]
-    ),
-    SettingsSearchEntry(
-      id: "acknowledgements",
-      title: "Acknowledgements",
-      subtitle: "Third-party software and model licenses",
-      symbol: "doc.text",
-      destination: .acknowledgements,
-      keywords: [
-        "licenses", "licences", "third party", "notices", "gpl", "open source", "credits",
-        "eg-1 license",
-      ]
-    ),
-    SettingsSearchEntry(
-      id: "tab-home",
-      title: "Home",
-      subtitle: "Browse, search, copy, repolish, or delete past dictations",
-      symbol: "house",
-      destination: .tabHome,
-      keywords: [
-        "history", "dictations", "past dictations", "transcripts", "search history",
-        "copy", "repolish", "delete all",
-      ]
-    ),
-    SettingsSearchEntry(
-      id: "tab-dictionary",
-      title: "Dictionary",
-      subtitle: "Custom words, Heard as spellings, import and export, and snippets",
-      symbol: "character.book.closed",
-      destination: .tabDictionary,
-      keywords: [
-        "dictionary", "custom words", "vocabulary", "names", "heard as", "aliases",
-        "strictness", "import", "export", "export words", "paste words", "bulk delete",
-        "snippets", "spoken shortcut", "backslash", "trigger", "keyword",
-      ]
-    ),
-    SettingsSearchEntry(
-      id: "tab-ai-polish",
-      title: "AI polish",
-      subtitle:
-        "EG-1 on-device model, memory policy, cellular downloads, API keys, and cleanup",
-      symbol: "sparkles",
-      destination: .tabAIPolish,
-      keywords: [
-        "ai", "polish", "eg-1", "eg1", "on-device", "local model",
-        "keep model in memory", "unload", "download on cellular", "cellular", "cloud",
-        "api key", "byok", "openai", "chatgpt", "gpt", "gemini", "google", "claude",
-        "anthropic", "clean up my words", "cleanup", "filler", "um", "uh", "numbers",
-      ]
-    ),
-  ]
+  public static let all: [SettingsSearchEntry] = entries(hasActionButton: true)
+  private static let withoutActionButton: [SettingsSearchEntry] = entries(hasActionButton: false)
+
+  private static func entries(hasActionButton: Bool) -> [SettingsSearchEntry] {
+    [
+      SettingsSearchEntry(
+        id: "anywhere",
+        title: "Dictate from anywhere",
+        subtitle: hasActionButton
+          ? "Use the Action button, Control Center, or a widget"
+          : "Use Control Center or a widget",
+        symbol: "mic.fill",
+        destination: .anywhere,
+        keywords: (hasActionButton ? ["action button"] : []) + [
+          "control center", "widget", "shortcut", "siri", "outside app", "lock screen",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "language",
+        title: "Speech language",
+        subtitle: "Choose, add, download, or remove dictation languages",
+        symbol: "character.bubble",
+        destination: .language,
+        keywords: [
+          "language", "languages", "locale", "multilingual", "download", "replace",
+          "speech", "english", "spanish", "french", "german",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "typing",
+        title: "Typing",
+        subtitle: "Practice field, autocorrect, capitals, double space period, and vibration",
+        symbol: "keyboard",
+        destination: .typing,
+        keywords: [
+          "keyboard", "autocorrect", "automatic capitals", "capitals", "double space period",
+          "double space", "period", "key vibration", "vibration", "haptics", "practice",
+          "try the keyboard",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "appearance",
+        title: "Appearance",
+        subtitle: "Switch between System, Light, and Dark for app and keyboard",
+        symbol: "circle.lefthalf.filled",
+        destination: .appearance,
+        keywords: [
+          "theme", "dark", "dark mode", "light", "light mode", "system", "night", "look",
+          "colors", "colours",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "self-learning",
+        title: "Words it learns",
+        subtitle: "Turn on Learn words I fix or reset learned blocks",
+        symbol: "character.book.closed",
+        destination: .selfLearning,
+        keywords: [
+          "learned", "learn words i fix", "learn words", "self learning", "undo",
+          "reset learned blocks", "blocks", "corrections", "names", "full access",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "help",
+        title: "Help and privacy",
+        subtitle: "Troubleshooting, audio privacy, Full Access, email support, and version",
+        symbol: "questionmark.circle",
+        destination: .help,
+        keywords: [
+          "help", "privacy", "privacy policy", "troubleshoot", "microphone",
+          "keyboard missing", "full access", "audio", "email", "email us", "support",
+          "source code", "github", "version", "keyboard memory",
+          "the keyboard does not show up", "the microphone key does nothing",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "acknowledgements",
+        title: "Acknowledgements",
+        subtitle: "Third-party software and model licenses",
+        symbol: "doc.text",
+        destination: .acknowledgements,
+        keywords: [
+          "licenses", "licences", "third party", "notices", "gpl", "open source", "credits",
+          "eg-1 license",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "tab-home",
+        title: "Home",
+        subtitle: "Browse, search, copy, repolish, or delete past dictations",
+        symbol: "house",
+        destination: .tabHome,
+        keywords: [
+          "history", "dictations", "past dictations", "transcripts", "search history",
+          "search your history", "copy", "repolish", "polish again", "write again",
+          "clean up only", "delete all",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "tab-dictionary",
+        title: "Dictionary",
+        subtitle: "Custom words, Heard as spellings, import and export, and snippets",
+        symbol: "character.book.closed",
+        destination: .tabDictionary,
+        keywords: [
+          "dictionary", "custom words", "vocabulary", "names", "heard as", "aliases",
+          "strictness", "match", "import", "import file", "export", "export words",
+          "export plain text", "paste words", "bulk delete", "snippets", "spoken shortcut",
+          "backslash", "trigger", "keyword",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "tab-ai-polish",
+        title: "AI polish",
+        subtitle:
+          "EG-1 on-device model, memory policy, cellular downloads, API keys, and cleanup",
+        symbol: "sparkles",
+        destination: .tabAIPolish,
+        keywords: [
+          "ai", "polish", "eg-1", "eg1", "on-device", "local model", "remove eg-1",
+          "keep model in memory", "unload", "unload right away", "keep loaded in app",
+          "download on cellular", "cellular", "cloud", "with your own key", "api key",
+          "save key", "remove key", "byok", "openai", "chatgpt", "gpt", "gemini",
+          "google", "claude", "anthropic", "clean up my words", "cleanup", "filler",
+          "um", "uh", "numbers",
+        ]
+      ),
+    ]
+  }
 
   /// Case-insensitive whitespace-tokenized AND search over title, subtitle, and keywords.
   /// Exact and prefix title matches rank ahead of subtitle and keyword matches.
-  public static func search(_ query: String) -> [SettingsSearchEntry] {
+  public static func search(_ query: String, hasActionButton: Bool = true) -> [SettingsSearchEntry]
+  {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     guard !trimmed.isEmpty else { return [] }
-    let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+    let tokens =
+      trimmed
+      .split(whereSeparator: \.isWhitespace)
+      .map(String.init)
+      .filter { $0.contains { $0.isLetter || $0.isNumber } }
     guard !tokens.isEmpty else { return [] }
 
+    let normalizedQuery = tokens.joined(separator: " ")
+    let catalog = hasActionButton ? all : withoutActionButton
     var ranked: [(tier: Int, index: Int, entry: SettingsSearchEntry)] = []
-    for (index, entry) in all.enumerated() {
-      guard let tier = matchTier(for: entry, query: trimmed, tokens: tokens) else { continue }
+    for (index, entry) in catalog.enumerated() {
+      guard let tier = matchTier(for: entry, query: normalizedQuery, tokens: tokens) else {
+        continue
+      }
       ranked.append((tier, index, entry))
     }
 
@@ -207,13 +227,14 @@ public enum SettingsSearchCatalog: Sendable {
     if tokens.allSatisfy({ token in titleWords.contains { $0.hasPrefix(token) } }) { return 3 }
     if tokens.allSatisfy({ title.contains($0) }) { return 4 }
 
-    if keywords.contains(where: { $0 == query || $0.hasPrefix(query) }) { return 5 }
+    if keywords.contains(query) { return 5 }
+    if keywords.contains(where: { $0.hasPrefix(query) }) { return 6 }
 
     let keywordWords = keywords.flatMap(words(in:))
-    if tokens.allSatisfy({ token in keywordWords.contains { $0.hasPrefix(token) } }) { return 6 }
+    if tokens.allSatisfy({ token in keywordWords.contains { $0.hasPrefix(token) } }) { return 7 }
 
-    if subtitle.contains(query) { return 7 }
-    return 8
+    if subtitle.contains(query) { return 8 }
+    return 9
   }
 
   private static func words(in text: String) -> [String] {

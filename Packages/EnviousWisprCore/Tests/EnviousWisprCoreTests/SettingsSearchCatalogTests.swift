@@ -38,13 +38,22 @@ struct SettingsSearchCatalogTests {
     }
   }
 
-  @Test("empty and whitespace queries return no results")
-  func emptyQueriesReturnEmpty() {
+  @Test(
+    "empty, whitespace, and punctuation-only queries return no results while hyphenated tokens still match"
+  )
+  func emptyAndPunctuationQueriesReturnEmpty() throws {
     #expect(SettingsSearchCatalog.search("").isEmpty)
     #expect(SettingsSearchCatalog.search("   \n\t  ").isEmpty)
+    #expect(SettingsSearchCatalog.search(",").isEmpty)
+    #expect(SettingsSearchCatalog.search(", ").isEmpty)
+    #expect(SettingsSearchCatalog.search("-").isEmpty)
+    #expect(SettingsSearchCatalog.search(" - ").isEmpty)
+
+    let eg1 = SettingsSearchCatalog.search("eg-1")
+    #expect(try #require(eg1.first).destination == .tabAIPolish)
   }
 
-  @Test("synonym queries rank expected destinations first")
+  @Test("synonym and exact control queries rank expected destinations first")
   func synonymQueriesRankExpectedDestinationsFirst() throws {
     let cases: [(query: String, expected: SettingsSearchDestination)] = [
       ("dark", .appearance),
@@ -53,6 +62,10 @@ struct SettingsSearchCatalogTests {
       ("learned", .selfLearning),
       ("backslash", .tabDictionary),
       ("export words", .tabDictionary),
+      ("Export plain text", .tabDictionary),
+      ("Polish again", .tabHome),
+      ("Keep loaded in app", .tabAIPolish),
+      ("Email us", .help),
       ("action button", .anywhere),
       ("privacy", .help),
       ("license", .acknowledgements),
@@ -66,6 +79,16 @@ struct SettingsSearchCatalogTests {
       let first = try #require(results.first, "No match for query \(testCase.query)")
       #expect(first.destination == testCase.expected, "Unexpected top hit for \(testCase.query)")
     }
+  }
+
+  @Test("devices without Action button hide Action button keyword and copy")
+  func actionButtonGatingMatchesDeviceCapability() throws {
+    #expect(SettingsSearchCatalog.search("action button", hasActionButton: false).isEmpty)
+
+    let controlCenter = SettingsSearchCatalog.search("control center", hasActionButton: false)
+    let entry = try #require(controlCenter.first)
+    #expect(entry.destination == .anywhere)
+    #expect(entry.subtitle == "Use Control Center or a widget")
   }
 
   @Test("whitespace-tokenized AND matching requires every token")

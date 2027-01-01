@@ -18,7 +18,7 @@ struct SettingsView: View {
   }
 
   private var searchResults: [SettingsSearchEntry] {
-    SettingsSearchCatalog.search(search)
+    SettingsSearchCatalog.search(search, hasActionButton: UIDevice.hasActionButton)
   }
 
   var body: some View {
@@ -27,7 +27,7 @@ struct SettingsView: View {
         ScrollView {
           if !trimmedSearch.isEmpty {
             SettingsSearchResultsView(results: searchResults) { entry in
-              handleSearchSelection(entry, reader: reader)
+              handleSearchSelection(entry)
             }
           } else {
             bentoGrid(reader: reader)
@@ -110,22 +110,18 @@ struct SettingsView: View {
     }
   }
 
-  private func handleSearchSelection(_ entry: SettingsSearchEntry, reader: ScrollViewProxy) {
+  private func handleSearchSelection(_ entry: SettingsSearchEntry) {
+    search = ""
     switch entry.destination {
     case .tabHome:
-      search = ""
       openPlace(.home)
     case .tabDictionary:
-      search = ""
       openPlace(.dictionary)
     case .tabAIPolish:
-      search = ""
       openPlace(.polish)
     case .appearance:
       pendingScrollTarget = "appearance"
-      search = ""
     case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements:
-      search = ""
       path.append(entry.destination)
     }
   }

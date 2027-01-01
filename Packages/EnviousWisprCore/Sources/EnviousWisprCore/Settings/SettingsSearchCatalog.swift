@@ -79,7 +79,8 @@ public enum SettingsSearchCatalog: Sendable {
         destination: .typing,
         keywords: [
           "keyboard", "autocorrect", "automatic capitals", "capitals", "double space period",
-          "double space", "period", "key vibration", "vibration", "haptics", "practice",
+          "double space", "period", "swipe typing", "glide", "smart punctuation", "smart quotes",
+          "smart dashes", "key vibration", "vibration", "haptics", "practice",
           "try the keyboard",
         ]
       ),

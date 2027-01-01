@@ -78,10 +78,16 @@ extension TypingEngine {
     }
   }
 
-  /// Whether a letter touch may become a swipe now: on the letters page of a text or web
-  /// search field (not an address or a URL), with no accent menu open.
-  var allowsSwipes: Bool {
+  /// Whether a letter touch is on the letters page of a word-taking field with no accent menu
+  /// open (shared by fast-roll tap protection and swipe typing).
+  var isLetterGestureContext: Bool {
     layerState.layer == .letters && field.takesWords && activeAccentMenu == nil
+  }
+
+  /// Whether a letter touch may become a swipe now: when swipe typing is on, on the letters page
+  /// of a text or web search field (not an address or a URL), with no accent menu open.
+  var allowsSwipes: Bool {
+    options.swipes && isLetterGestureContext
   }
 
   /// The letter keys a swipe is read against, where they're drawn.

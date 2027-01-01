@@ -74,4 +74,72 @@ extension TypingEngineTests {
     tap(.space)
     XCTAssertEqual(target.text, "hi. so  ")
   }
+
+  func testSwipeTypingOffStopsSwipesAndKeepsTapTyping() throws {
+    let (onField, onPlane) = try swipeKeyboard()
+    XCTAssertTrue(onPlane.engine.allowsSwipes)
+    swipe("hello", on: onPlane)
+    XCTAssertEqual(onField.text, "hello")
+
+    let (offField, offPlane) = try swipeKeyboard()
+    offPlane.engine.options = TypingOptions(swipes: false)
+    XCTAssertFalse(offPlane.engine.allowsSwipes)
+    swipe("hello", on: offPlane)
+    XCTAssertFalse(offPlane.engine.isSwiping)
+    XCTAssertNotEqual(offField.text, "hello")
+
+    let (tapField, tapPlane) = try swipeKeyboard()
+    tapPlane.engine.options = TypingOptions(swipes: false)
+    for letter in "hi" { tap(.character(String(letter)), on: tapPlane) }
+    XCTAssertEqual(tapField.text, "hi")
+  }
+
+  func testFastRollTapProtectionStaysActiveWhenSwipeTypingIsOff() throws {
+    for swipesEnabled in [false, true] {
+      let (field, plane) = try swipeKeyboard()
+      plane.engine.options = TypingOptions(swipes: swipesEnabled)
+      tap(.character("w"), on: plane, id: 1)
+      tap(.character("h"), on: plane, id: 2)
+      XCTAssertEqual(field.text, "wh")
+
+      let a = try XCTUnwrap(plane.engine.layout.key(.character("a")))
+      let s = try XCTUnwrap(plane.engine.layout.key(.character("s")))
+      let start = CGPoint(x: a.frame.midX, y: a.frame.midY)
+      let end = CGPoint(x: start.x + plane.engine.layout.swipePitch * 1.45, y: s.frame.midY)
+      let steps = 8
+      for i in 0...steps {
+        let frac = CGFloat(i) / CGFloat(steps)
+        let pt = CGPoint(
+          x: start.x + (end.x - start.x) * frac, y: start.y + (end.y - start.y) * frac)
+        let t = 10.0 + 0.08 * Double(frac)
+        let sample = TouchSample(point: pt, timestamp: t)
+        if i == 0 {
+          plane.began(id: 3, sample: sample)
+        } else if i < steps {
+          plane.moved(id: 3, sample: sample)
+        } else {
+          plane.ended(id: 3, sample: sample)
+        }
+      }
+      tap(.character("t"), on: plane, id: 4)
+      XCTAssertEqual(field.text, "what", "fast-roll protection with swipes=\(swipesEnabled)")
+    }
+  }
+
+  func testSmartPunctuationOffKeepsQuotesStraightAndDashesLiteral() {
+    smartField(quotes: .yes, dashes: .yes)
+    keys("'hi' \"yes\" a--b ")
+    XCTAssertEqual(target.text, "‘hi’ “yes” a\u{2014}b ")
+
+    smartField(quotes: .yes, dashes: .yes)
+    engine.options = TypingOptions(smartPunctuation: false)
+    keys("'hi' it's \"yes\" well--known ")
+    type("dont ")
+    XCTAssertEqual(target.text, "'hi' it's \"yes\" well--known don't ")
+
+    type("im")
+    XCTAssertTrue(
+      engine.suggestions.contains { $0.displayText == "I'm" && $0.replacement == "I'm" },
+      "the strip keeps straight apostrophes too")
+  }
 }

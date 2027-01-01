@@ -637,6 +637,24 @@ struct PolishEmojiPreservationTests {
       CloudPolishResult(text: "Great job! We should do it.", didPolish: true)
     )
     #expect(mixedResolved.text == "Great job 🎉! We should do it 🚀.")
+
+    let partialKeptEmojiBeforeComma = await cleanup.clean(
+      "Thanks team 🙏, please send the old draft, scratch that, please send the new draft.",
+      locale: Locale(identifier: "en_US")
+    )
+    let partialKeptResolved = partialKeptEmojiBeforeComma.resolvingPolish(
+      CloudPolishResult(text: "Thanks team, please send the new draft.", didPolish: true)
+    )
+    #expect(partialKeptResolved.text == "Thanks team 🙏, please send the new draft.")
+
+    let partialCutEmojiAfterComma = await cleanup.clean(
+      "Thanks team, 👎 please send the old draft, scratch that, please send the new draft.",
+      locale: Locale(identifier: "en_US")
+    )
+    let partialCutResolved = partialCutEmojiAfterComma.resolvingPolish(
+      CloudPolishResult(text: "Thanks team, please send the new draft.", didPolish: true)
+    )
+    #expect(partialCutResolved.text == "Thanks team, please send the new draft.")
   }
 
   @Test func transcriptResolvingPolishStripsSuppressedSnippetEndingBeforeEmojiRestore() async throws

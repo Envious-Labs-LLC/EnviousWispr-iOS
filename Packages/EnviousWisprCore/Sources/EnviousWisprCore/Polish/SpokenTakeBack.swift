@@ -100,6 +100,7 @@ public enum SpokenTakeBack {
   }
 
   private static func endOfKeptWords(in slice: Substring, count: Int) -> String.Index {
+    let clausePunctuation: Set<Character> = [",", ";", ":"]
     var chunkRanges: [Range<String.Index>] = []
     var idx = slice.startIndex
     while idx < slice.endIndex {
@@ -117,12 +118,24 @@ public enum SpokenTakeBack {
       let current = words(in: String(slice[slice.startIndex..<range.upperBound]))
       if current.count >= count {
         var end = range.upperBound
+        var hasClauseBoundary = slice[range].last.map(clausePunctuation.contains) == true
         var nextIndex = k + 1
         while nextIndex < chunkRanges.count {
-          let nextEnd = chunkRanges[nextIndex].upperBound
-          let nextWords = words(in: String(slice[slice.startIndex..<nextEnd]))
+          let nextRange = chunkRanges[nextIndex]
+          let nextWords = words(in: String(slice[slice.startIndex..<nextRange.upperBound]))
           if nextWords.count == current.count, nextWords != current {
-            end = nextEnd
+            end = nextRange.upperBound
+            hasClauseBoundary = slice[nextRange].last.map(clausePunctuation.contains) == true
+            nextIndex += 1
+          } else if !hasClauseBoundary,
+            nextWords == current,
+            !slice[nextRange].contains(where: { $0.isLetter || $0.isNumber }),
+            slice[nextRange].last.map(clausePunctuation.contains) == true
+          {
+            // Keep trailing emoji+clause-punctuation attached to the kept word (e.g. "team 🙏,"),
+            // but stop once a clause boundary was already seen (e.g. "team, 👎").
+            end = nextRange.upperBound
+            hasClauseBoundary = true
             nextIndex += 1
           } else {
             break

@@ -64,7 +64,7 @@ public struct AppleSpeech: SpeechTranscribing {
     self.ownWords = ownWords
   }
 
-  public func transcribe(_ audio: Data, locale: Locale) async throws -> String {
+  private func readyEngine(for locale: Locale) async throws -> Engine {
     #if TESTER
       used.name.withLock { $0 = nil }
     #endif
@@ -73,19 +73,15 @@ public struct AppleSpeech: SpeechTranscribing {
     guard let engine = await Engine.ready(among: engines) else {
       throw SpeechFailure.languageNotInstalled
     }
-    return try await write(audio, with: engine)
+    return engine
+  }
+
+  public func transcribe(_ audio: Data, locale: Locale) async throws -> String {
+    try await write(audio, with: try await readyEngine(for: locale))
   }
 
   public func transcribeTimed(_ audio: Data, locale: Locale) async throws -> TimedTranscription {
-    #if TESTER
-      used.name.withLock { $0 = nil }
-    #endif
-    let engines = await Engine.all(for: locale)
-    guard !engines.isEmpty else { throw SpeechFailure.languageNotSupported }
-    guard let engine = await Engine.ready(among: engines) else {
-      throw SpeechFailure.languageNotInstalled
-    }
-    return try await writeTimed(audio, with: engine)
+    try await writeTimed(audio, with: try await readyEngine(for: locale))
   }
 
   /// The person's own words. Only one of the two engines takes hints.
@@ -458,41 +454,38 @@ public struct AppleSpeech: SpeechTranscribing {
       }
     }
 
-    func finalText() async throws -> String {
+    private func collectFinalResults() async throws -> (
+      text: String, spans: [(range: CMTimeRange, text: String)]
+    ) {
       var text = ""
+      var spans: [(range: CMTimeRange, text: String)] = []
       switch self {
       case .speech(let transcriber):
         for try await result in transcriber.results where result.isFinal {
-          text += String(result.text.characters)
+          let piece = String(result.text.characters)
+          text += piece
+          spans.append((result.range, piece))
         }
       case .dictation(let transcriber):
         for try await result in transcriber.results where result.isFinal {
-          text += String(result.text.characters)
+          let piece = String(result.text.characters)
+          text += piece
+          spans.append((result.range, piece))
         }
       }
-      return text
+      return (text: text, spans: spans)
+    }
+
+    func finalText() async throws -> String {
+      try await collectFinalResults().text
     }
 
     func finalTimedResults(mediaDurationMs: Int?) async throws -> TimedTranscription {
-      var rawSpans: [(range: CMTimeRange, text: String)] = []
-      var fullText = ""
-      switch self {
-      case .speech(let transcriber):
-        for try await result in transcriber.results where result.isFinal {
-          let piece = String(result.text.characters)
-          fullText += piece
-          rawSpans.append((result.range, piece))
-        }
-      case .dictation(let transcriber):
-        for try await result in transcriber.results where result.isFinal {
-          let piece = String(result.text.characters)
-          fullText += piece
-          rawSpans.append((result.range, piece))
-        }
-      }
-      let trimmedFull = fullText.trimmingCharacters(in: .whitespacesAndNewlines)
+      let collected = try await collectFinalResults()
+      let trimmedFull = collected.text.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !trimmedFull.isEmpty else { return TimedTranscription(text: "", segments: []) }
-      var segments = AppleSpeech.sanitizeSegments(rawSpans, mediaDurationMs: mediaDurationMs)
+      var segments = AppleSpeech.sanitizeSegments(
+        collected.spans, mediaDurationMs: mediaDurationMs)
       if segments.isEmpty {
         let fallbackEnd = max(1, mediaDurationMs ?? 1_000)
         segments = [TimedSpeechSegment(startMs: 0, endMs: fallbackEnd, text: trimmedFull)]

@@ -350,6 +350,58 @@ struct AudioFileDecoderTests {
     }
   }
 
+  @Test func copiesNonContiguousCMBlockBufferChunksAccurately() throws {
+    var emptyBuffer: CMBlockBuffer?
+    try #require(
+      CMBlockBufferCreateEmpty(
+        allocator: kCFAllocatorDefault,
+        capacity: 2,
+        flags: 0,
+        blockBufferOut: &emptyBuffer
+      ) == kCMBlockBufferNoErr
+    )
+    let blockBuffer = try #require(emptyBuffer)
+
+    func appendChunk(_ bytes: [UInt8]) throws {
+      let ptr = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes.count)
+      bytes.withUnsafeBufferPointer { src in
+        if let base = src.baseAddress {
+          ptr.initialize(from: base, count: bytes.count)
+        }
+      }
+      var customSource = CMBlockBufferCustomBlockSource(
+        version: kCMBlockBufferCustomBlockSourceVersion,
+        AllocateBlock: nil,
+        FreeBlock: { _, memoryBlock, _ in
+          memoryBlock.deallocate()
+        },
+        refCon: nil
+      )
+      try #require(
+        CMBlockBufferAppendMemoryBlock(
+          blockBuffer,
+          memoryBlock: ptr,
+          length: bytes.count,
+          blockAllocator: nil,
+          customBlockSource: &customSource,
+          offsetToData: 0,
+          dataLength: bytes.count,
+          flags: 0
+        ) == kCMBlockBufferNoErr
+      )
+    }
+
+    let chunk1: [UInt8] = [0x11, 0x22, 0x33, 0x44, 0x55]
+    let chunk2: [UInt8] = [0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB]
+    try appendChunk(chunk1)
+    try appendChunk(chunk2)
+
+    var pcmData = Data()
+    try AudioFileDecoder.appendPCMBytes(from: blockBuffer, into: &pcmData, limit: 1_024)
+    // Total is 11 bytes across 2 non-contiguous blocks; Int16 frame alignment keeps 10 bytes.
+    #expect(pcmData == Data([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA]))
+  }
+
   @Test func cancelledTaskThrowsCancellationError() async throws {
     let url = Self.temporaryURL(extension: "wav")
     defer { try? FileManager.default.removeItem(at: url) }

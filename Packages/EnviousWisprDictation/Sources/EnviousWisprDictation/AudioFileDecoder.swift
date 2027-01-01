@@ -235,27 +235,40 @@ public enum AudioFileDecoder {
     limit: Int
   ) throws {
     guard let blockBuffer = CMSampleBufferGetDataBuffer(buffer) else { return }
-    var lengthAtOffset = 0
-    var totalLength = 0
-    var dataPointer: UnsafeMutablePointer<CChar>?
-    guard
-      CMBlockBufferGetDataPointer(
-        blockBuffer,
-        atOffset: 0,
-        lengthAtOffsetOut: &lengthAtOffset,
-        totalLengthOut: &totalLength,
-        dataPointerOut: &dataPointer
-      ) == noErr,
-      let dataPointer
-    else { return }
+    try appendPCMBytes(from: blockBuffer, into: &pcmData, limit: limit)
+  }
 
+  package static func appendPCMBytes(
+    from blockBuffer: CMBlockBuffer,
+    into pcmData: inout Data,
+    limit: Int
+  ) throws {
+    let totalLength = CMBlockBufferGetDataLength(blockBuffer)
     let usableBytes = totalLength - (totalLength % MemoryLayout<Int16>.size)
     guard usableBytes > 0 else { return }
     guard pcmData.count <= limit, usableBytes <= limit - pcmData.count else {
       throw Rejection.tooLong
     }
-    dataPointer.withMemoryRebound(to: UInt8.self, capacity: usableBytes) { bytes in
-      pcmData.append(bytes, count: usableBytes)
+
+    var offset = 0
+    while offset < usableBytes {
+      var lengthAtOffset = 0
+      var dataPointer: UnsafeMutablePointer<CChar>?
+      let status = CMBlockBufferGetDataPointer(
+        blockBuffer,
+        atOffset: offset,
+        lengthAtOffsetOut: &lengthAtOffset,
+        totalLengthOut: nil,
+        dataPointerOut: &dataPointer
+      )
+      guard status == kCMBlockBufferNoErr, let dataPointer, lengthAtOffset > 0 else {
+        throw Rejection.decodeFailed("block_buffer_read_failed_\(status)")
+      }
+      let toCopy = min(lengthAtOffset, usableBytes - offset)
+      dataPointer.withMemoryRebound(to: UInt8.self, capacity: toCopy) { bytes in
+        pcmData.append(bytes, count: toCopy)
+      }
+      offset += toCopy
     }
   }
 }

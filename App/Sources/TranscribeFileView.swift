@@ -45,7 +45,6 @@ struct TranscribeFileView: View {
   @State private var errorMessage: String?
   @State private var didCopy = false
   @State private var activeTask: Task<Void, Never>?
-  @State private var activeRunID: UUID?
   @State private var isExportingSubtitles = false
   @State private var subtitleDocument: SubtitleFileDocument?
   @State private var subtitleFilename = "Transcript"
@@ -362,7 +361,6 @@ struct TranscribeFileView: View {
   private func cancelActiveWork() {
     activeTask?.cancel()
     activeTask = nil
-    activeRunID = nil
     if case .result = stage { return }
     stage = .choose
   }
@@ -370,7 +368,6 @@ struct TranscribeFileView: View {
   private func resetToChoose() {
     activeTask?.cancel()
     activeTask = nil
-    activeRunID = nil
     errorMessage = nil
     subtitleExportStatus = nil
     didCopy = false
@@ -380,8 +377,6 @@ struct TranscribeFileView: View {
 
   private func startTranscribing(url: URL, cleanupURL: URL?) {
     activeTask?.cancel()
-    let runID = UUID()
-    activeRunID = runID
     errorMessage = nil
     subtitleExportStatus = nil
     didCopy = false
@@ -401,16 +396,15 @@ struct TranscribeFileView: View {
     activeTask = Task {
       defer {
         if let cleanupURL { try? FileManager.default.removeItem(at: cleanupURL) }
+        if !Task.isCancelled { activeTask = nil }
       }
       do {
         let decoded = try await AudioFileDecoder.decode(url: url)
         try Task.checkCancellation()
-        guard activeRunID == runID else { return }
         stage = .transcribing(fileName: fileName, metadata: decoded.metadata)
 
         let timed = try await speech.transcribeTimed(decoded.pcmData, locale: locale)
         try Task.checkCancellation()
-        guard activeRunID == runID else { return }
 
         let cleaned = Self.cleanTimedTranscription(
           timed,
@@ -421,8 +415,6 @@ struct TranscribeFileView: View {
         guard !cleaned.originalText.isEmpty else {
           errorMessage = String(localized: "Nothing was heard in this file.")
           stage = .choose
-          activeTask = nil
-          activeRunID = nil
           return
         }
 
@@ -456,7 +448,6 @@ struct TranscribeFileView: View {
             }
           }
           try Task.checkCancellation()
-          guard activeRunID == runID else { return }
         }
 
         stage = .result(
@@ -471,25 +462,19 @@ struct TranscribeFileView: View {
           )
         )
       } catch is CancellationError {
-        guard activeRunID == runID else { return }
-        if case .result = stage { return }
-        stage = .choose
+        return
       } catch let rejection as AudioFileDecoder.Rejection {
-        guard activeRunID == runID else { return }
+        guard !Task.isCancelled else { return }
         errorMessage = Self.message(for: rejection)
         stage = .choose
       } catch let failure as SpeechFailure {
-        guard activeRunID == runID else { return }
+        guard !Task.isCancelled else { return }
         errorMessage = Self.message(for: failure, locale: locale)
         stage = .choose
       } catch {
-        guard activeRunID == runID else { return }
+        guard !Task.isCancelled else { return }
         errorMessage = String(localized: "Could not transcribe this file.")
         stage = .choose
-      }
-      if activeRunID == runID {
-        activeTask = nil
-        activeRunID = nil
       }
     }
   }
@@ -518,6 +503,9 @@ struct TranscribeFileView: View {
     cleanupSettings: CleanupSettings,
     customWords: [CustomWordEntry]
   ) -> (originalText: String, segments: [SubtitleSegment]) {
+    guard timed.text.contains(where: { $0.isLetter || $0.isNumber }) else {
+      return (originalText: "", segments: [])
+    }
     let options = TextCleanupOptions(
       language: locale.identifier,
       removeFillers: cleanupSettings.isOn,
@@ -529,13 +517,16 @@ struct TranscribeFileView: View {
     subtitleSegments.reserveCapacity(timed.segments.count)
     for segment in timed.segments {
       let cleaned = cleanup.clean(segment.text).trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !cleaned.isEmpty else { continue }
+      guard cleaned.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
       subtitleSegments.append(
         SubtitleSegment(startMs: segment.startMs, endMs: segment.endMs, text: cleaned))
     }
     let joined = subtitleSegments.map(\.text).joined(separator: " ")
     let fallbackCleaned = cleanup.clean(timed.text).trimmingCharacters(in: .whitespacesAndNewlines)
-    let originalText = joined.isEmpty ? fallbackCleaned : joined
+    let originalText =
+      !joined.isEmpty
+      ? joined
+      : (fallbackCleaned.contains(where: { $0.isLetter || $0.isNumber }) ? fallbackCleaned : "")
     return (originalText: originalText, segments: subtitleSegments)
   }
 

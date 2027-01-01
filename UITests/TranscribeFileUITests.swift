@@ -32,6 +32,32 @@ import XCTest
     )
   }
 
+  func testPunctuationOnlySpeechShowsNothingHeard() throws {
+    app.launchArguments = [
+      "-simulatorSpeech", ", , , ,",
+      "-simulatorAudioFixture", "sample",
+    ]
+    reopen(app)
+    app.launchArguments = []
+
+    let more = app.buttons["More"]
+    XCTAssertTrue(more.appears(within: 10))
+    more.tap()
+
+    let transcribeButton = app.buttons["Transcribe a file"]
+    XCTAssertTrue(transcribeButton.appears(within: 5))
+    transcribeButton.tap()
+
+    let useFixture = app.buttons["use test recording"]
+    XCTAssertTrue(useFixture.appears(within: 5))
+    app.bringOnScreen(useFixture, named: "use test recording")
+    useFixture.tap()
+
+    let errorText = app.staticTexts["transcribe file error"]
+    XCTAssertTrue(errorText.appears(within: 20))
+    XCTAssertEqual(errorText.label, "Nothing was heard in this file.")
+  }
+
   private func runTranscribeFileFlow(
     darkMode: Bool,
     contentSize: String?,
@@ -118,10 +144,9 @@ import XCTest
     let dismiss = app.buttons.matching(
       NSPredicate(format: "label IN %@", ["Cancel", "Close"])
     ).firstMatch
-    if dismiss.appears(within: 6) {
-      dismiss.tap()
-      XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
-    }
+    XCTAssertTrue(dismiss.appears(within: 6), "Subtitle export sheet did not appear")
+    dismiss.tap()
+    XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
   }
 
   private func capture(_ name: String) {

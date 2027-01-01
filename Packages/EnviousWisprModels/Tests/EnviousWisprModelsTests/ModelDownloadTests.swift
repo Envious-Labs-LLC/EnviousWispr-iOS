@@ -661,9 +661,30 @@ import Testing
 
   @Test func aFirstDownloadOffWiFiAsksNothing() async throws {
     let phone = try await Phone(on: .cellular)
+    for name in phone.files.keys { phone.server.hold(name, after: 0) }
     await phone.download.start()
     try await phone.download.reaches("waiting for Wi-Fi") { $0.wait == .wifi }
     #expect(!phone.download.asksAboutCellularData)
+  }
+
+  @Test func initialPathSeedsWaitingStateBeforeNetworkTaskRuns() async throws {
+    let phone = try await Phone()
+    try await phone.end()
+    for name in phone.files.keys { phone.server.hold(name, after: 0) }
+    let (stream, continuation) = AsyncStream.makeStream(of: NetworkPath.self)
+    defer { continuation.finish() }
+    let download = phone.launchedAgain(
+      network: { stream },
+      initialPath: { .cellular })
+
+    await download.start()
+    #expect(download.state == .waiting(.wifi, received: 0))
+    #expect(!download.asksAboutCellularData)
+    try await download.reaches("waiting for Wi-Fi") { $0.wait == .wifi }
+
+    phone.server.letGo()
+    continuation.yield(NetworkPath())
+    try await download.reaches("ready") { $0.isReady }
   }
 
   @Test func theSettingAnswersForEveryUpdate() async throws {
@@ -747,7 +768,11 @@ import Testing
   }
 
   /// A new app process over the same folder.
-  func launchedAgain(holding hold: Life.Hold? = nil) -> ModelDownload {
+  func launchedAgain(
+    holding hold: Life.Hold? = nil,
+    network: (@Sendable () -> AsyncStream<NetworkPath>)? = nil,
+    initialPath: (@Sendable () -> NetworkPath?)? = nil
+  ) -> ModelDownload {
     ModelDownload(
       model: model, root: home.appending(path: "eg1-micro", directoryHint: .isDirectory),
       settings: settings,
@@ -755,7 +780,8 @@ import Testing
         sessionName: "test",
         configuration: { [configurations] in configurations.make($0) },
         freeSpace: { [room] in withExtendedLifetime(hold) { room.free } },
-        network: { [network] in network.changes() },
+        network: network ?? { [network = self.network] in network.changes() },
+        initialPath: initialPath,
         retryDelays: [.zero, .zero, .zero]))
   }
 
@@ -920,6 +946,7 @@ extension ModelDownload {
   @MainActor fileprivate func reaches(
     _ name: String, _ isThere: @escaping @Sendable (State) -> Bool
   ) async throws {
+    if isThere(state) { return }
     let states = Observations { self.state }
     try await withDeadline(name) { for await state in states where isThere(state) { return } }
   }

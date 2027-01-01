@@ -19,7 +19,9 @@ import XCTest
       "Um, call the landlord about the boiler. It gets fixed on Friday morning. "
       + "Also ask him about the parking spot, and send him the insurance paper before the tenth. "
       + "Then book the back room for the birthday, for eight people, and bring our own cake."
-    let note = "Call the landlord about the boiler. It gets fixed on Friday morning."
+    // Its first sentence only: from three notes on, and other tests leave some, the wide widget
+    // shows what follows on a line of its own.
+    let note = "Call the landlord about the boiler."
     // The first one is for the microphone's permission.
     app.launchArguments = [
       "-simulatorFirstRun", "finished", "-simulatorSpeech",

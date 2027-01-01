@@ -203,4 +203,62 @@ struct CustomDictionaryQuickAddTests {
       #expect(record.aliases.count == aliasCount)
     }
   }
+
+  @Test(
+    "Open editor update preserves concurrent quickAdd aliases while honoring explicit deletions")
+  func updatePreservingExternalAliasesSinceSnapshot() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let store = CustomDictionaryStore(rootURL: rootURL, now: { clock.now })
+
+      let opened = try store.add(
+        word: "Qualtrics",
+        aliases: ["qual trix", "call tricks"],
+        caseSensitive: false,
+        strictness: nil,
+        learned: true
+      )
+
+      // Background quickAdd runs while the editor stays open on `opened`.
+      clock.advance(by: 5)
+      _ = try store.quickAdd(
+        word: "Qualtrics",
+        heardAs: ["kwaltrix"],
+        caseSensitive: true
+      )
+
+      // Case 1: Editor changes strictness without touching aliases; concurrent alias & flags survive.
+      clock.advance(by: 5)
+      let strictSaved = try store.update(
+        id: opened.id,
+        word: opened.word,
+        aliases: opened.aliases,
+        caseSensitive: opened.caseSensitive,
+        strictness: .some(.strict),
+        preservingExternalAliasesSince: opened.aliases
+      )
+      #expect(strictSaved.aliases == ["qual trix", "call tricks", "kwaltrix"])
+      #expect(strictSaved.strictness == .strict)
+      #expect(strictSaved.caseSensitive == true)
+      #expect(strictSaved.learned == true)
+
+      // Case 2: Background quickAdd adds another alias while editor deletes "call tricks" and adds "qwal trix".
+      clock.advance(by: 5)
+      _ = try store.quickAdd(word: "Qualtrics", heardAs: ["kwal trix"])
+
+      clock.advance(by: 5)
+      let editedSaved = try store.update(
+        id: opened.id,
+        word: "Qualtrics",
+        aliases: ["qual trix", "qwal trix"],
+        caseSensitive: false,
+        strictness: .some(.loose),
+        preservingExternalAliasesSince: strictSaved.aliases
+      )
+      #expect(editedSaved.aliases == ["qual trix", "qwal trix", "kwal trix"])
+      #expect(editedSaved.strictness == .loose)
+      #expect(editedSaved.caseSensitive == true)
+      #expect(editedSaved.learned == true)
+    }
+  }
 }

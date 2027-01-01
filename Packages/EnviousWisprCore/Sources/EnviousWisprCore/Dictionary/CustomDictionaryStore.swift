@@ -292,7 +292,8 @@ public final class CustomDictionaryStore: Sendable {
     word: String,
     aliases: [String] = [],
     caseSensitive: Bool = false,
-    strictness: CustomWordMatchStrictness?? = nil
+    strictness: CustomWordMatchStrictness?? = nil,
+    preservingExternalAliasesSince baseAliases: [String]? = nil
   ) throws -> CustomWordRecord {
     let normalized = try Self.normalize(word: word, aliases: aliases)
 
@@ -308,12 +309,31 @@ public final class CustomDictionaryStore: Sendable {
       }
 
       let existing = file.words[index]
+      let resolvedAliases: [String]
+      let resolvedCaseSensitive: Bool
+      if let baseAliases {
+        let baseLower = Set(baseAliases.map { $0.lowercased() })
+        var seen = Set([normalized.canonicalLower])
+        seen.formUnion(normalized.aliases.map { $0.lowercased() })
+        var merged = normalized.aliases
+        for existingAlias in existing.aliases {
+          let key = existingAlias.lowercased()
+          if !baseLower.contains(key), seen.insert(key).inserted {
+            merged.append(existingAlias)
+          }
+        }
+        resolvedAliases = merged
+        resolvedCaseSensitive = caseSensitive || existing.caseSensitive
+      } else {
+        resolvedAliases = normalized.aliases
+        resolvedCaseSensitive = caseSensitive
+      }
       let resolvedStrictness = strictness ?? existing.strictness
       let updated = CustomWordRecord(
         id: existing.id,
         word: normalized.word,
-        aliases: normalized.aliases,
-        caseSensitive: caseSensitive,
+        aliases: resolvedAliases,
+        caseSensitive: resolvedCaseSensitive,
         strictness: resolvedStrictness,
         createdAt: existing.createdAt,
         updatedAt: now(),

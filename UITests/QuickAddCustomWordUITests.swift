@@ -18,12 +18,22 @@ import notify
   }
 
   func test1LiveDictionaryRefreshFromQuickAddIntentLightAndDark() throws {
+    var readyToken: Int32 = 0
+    XCTAssertEqual(
+      notify_register_check("ew.simulator.quickAdd.ready", &readyToken),
+      UInt32(NOTIFY_STATUS_OK)
+    )
+    defer { notify_cancel(readyToken) }
+    var unusedCheck: Int32 = 0
+    _ = notify_check(readyToken, &unusedCheck)
+
     app.launchArguments = [
       "-simulatorQuickAddSpec",
-      "Qualtrics=qual trix|||qualtrics=QUAL TRIX|kwaltrix",
+      "Qualtrics=qual trix|||qualtrics=QUAL TRIX|kwaltrix|||Qualtrics=qwal trix",
     ]
     reopen(app)
     app.openDictionary()
+    waitForQuickAddObserver(readyToken: readyToken)
 
     capture("\(shotPrefix)dictionary-empty-light")
 
@@ -45,7 +55,7 @@ import notify
       for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
     )
 
-    // Tap the live-refreshed row to verify aliases in WordView.
+    // Tap the live-refreshed row to verify aliases in WordView, then trigger a 3rd quickAdd while WordView is open.
     mergedRow.tap()
     XCTAssertTrue(app.navigationBars["Qualtrics"].appears(within: 10))
     let heardAsField = app.descendants(matching: .any)["heard as"].firstMatch
@@ -57,10 +67,23 @@ import notify
       for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
     )
 
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    // Quick-add "qwal trix" in the background while WordView is open, then change Match strictness and Save.
+    notify_post("ew.simulator.quickAdd")
+    eventually("WordView shows concurrently quick-added alias") {
+      (heardAsField.value as? String) == "qual trix, kwaltrix, qwal trix"
+    }
+    let strictButton = app.buttons["Strict"]
+    scrollToElement(strictButton)
+    XCTAssertTrue(strictButton.appears(within: 5))
+    strictButton.tap()
+    app.buttons["Save"].tap()
     XCTAssertTrue(app.dictionaryField.appears(within: 10))
 
-    // Verify persistence after foreground/relaunch and Dark mode rendering.
+    let finalRow = app.buttons["Qualtrics, Instead of qual trix, kwaltrix, or qwal trix"]
+    scrollToElement(finalRow)
+    XCTAssertTrue(finalRow.appears(within: 10), app.debugDescription)
+
+    // Verify persistence after relaunch and Dark mode rendering.
     app.openTab("Settings")
     let picker = app.segmentedControls["Appearance"]
     XCTAssertTrue(picker.appears(within: 10))
@@ -70,17 +93,20 @@ import notify
 
     reopen(app)
     app.openDictionary()
-    scrollToElement(mergedRow)
-    XCTAssertTrue(mergedRow.appears(within: 10), app.debugDescription)
+    scrollToElement(finalRow)
+    XCTAssertTrue(finalRow.appears(within: 10), app.debugDescription)
     capture("\(shotPrefix)dictionary-live-merged-dark")
 
     try app.audit(
       for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
     )
 
-    // Restore System appearance and clean up added word.
-    mergedRow.tap()
+    // Confirm Strict strictness persisted too and clean up added word.
+    finalRow.tap()
     XCTAssertTrue(app.navigationBars["Qualtrics"].appears(within: 10))
+    scrollToElement(strictButton)
+    XCTAssertTrue(strictButton.appears(within: 5))
+    XCTAssertTrue(strictButton.isSelected)
     let deleteButton = app.buttons["Delete"]
     scrollToElement(deleteButton)
     deleteButton.tap()
@@ -94,6 +120,15 @@ import notify
   }
 
   func test2Accessibility5DictionaryQuickAddLayout() throws {
+    var readyToken: Int32 = 0
+    XCTAssertEqual(
+      notify_register_check("ew.simulator.quickAdd.ready", &readyToken),
+      UInt32(NOTIFY_STATUS_OK)
+    )
+    defer { notify_cancel(readyToken) }
+    var unusedCheck: Int32 = 0
+    _ = notify_check(readyToken, &unusedCheck)
+
     app.launchArguments = [
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
       "-simulatorQuickAddSpec",
@@ -101,6 +136,7 @@ import notify
     ]
     reopen(app)
     app.openDictionary()
+    waitForQuickAddObserver(readyToken: readyToken)
 
     notify_post("ew.simulator.quickAdd")
     XCTAssertTrue(app.buttons["Select"].appears(within: 10), app.debugDescription)
@@ -121,6 +157,14 @@ import notify
     scrollToElement(deleteButton, maxSwipes: 12)
     deleteButton.tap()
     XCTAssertTrue(app.dictionaryField.appears(within: 10))
+  }
+
+  private func waitForQuickAddObserver(readyToken: Int32) {
+    eventually("simulator quick-add observer ready") {
+      var isReady: Int32 = 0
+      notify_check(readyToken, &isReady)
+      return isReady != 0
+    }
   }
 
   private func scrollToElement(_ element: XCUIElement, maxSwipes: Int = 12) {

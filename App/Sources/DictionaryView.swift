@@ -1,5 +1,6 @@
 import EnviousWisprCore
 import SwiftUI
+import Synchronization
 import UniformTypeIdentifiers
 #if targetEnvironment(simulator)
   import notify
@@ -101,16 +102,6 @@ struct WordList: View {
         }
       }
       // Or iOS brings the keyboard back up when the person returns from a word.
-      .task {
-        for await _ in Announcement.keyboardChanged.posts {
-          words.refresh()
-        }
-      }
-      #if targetEnvironment(simulator)
-        .task {
-          await observeSimulatorQuickAdd()
-        }
-      #endif
       .onAppear {
         words.refresh()
         refreshPackCount()
@@ -362,40 +353,6 @@ struct WordList: View {
     enabledPackCount =
       VocabularyPackSettingsStore(appGroup: appGroup)?.read().enabled.count ?? 0
   }
-
-  #if targetEnvironment(simulator)
-    private func observeSimulatorQuickAdd() async {
-      let notifications = AsyncStream<Void> { continuation in
-        var token: Int32 = 0
-        notify_register_dispatch("ew.simulator.quickAdd", &token, .main) { _ in
-          continuation.yield()
-        }
-        let registered = token
-        continuation.onTermination = { _ in notify_cancel(registered) }
-      }
-      var nextIndex = 0
-      for await _ in notifications {
-        guard let raw = UserDefaults.standard.string(forKey: "simulatorQuickAddSpec"),
-          !raw.isEmpty
-        else { continue }
-        let steps = raw.components(separatedBy: "|||")
-        guard steps.indices.contains(nextIndex) else { continue }
-        let spec = steps[nextIndex]
-        nextIndex += 1
-        let parts = spec.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-        let word = String(parts[0])
-        let aliases: [String]? =
-          parts.count > 1
-          ? parts[1].split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-          : nil
-        let intent = AddCustomWordIntent()
-        intent.word = word
-        intent.heardAs = aliases
-        intent.caseSensitive = false
-        _ = try? await intent.perform()
-      }
-    }
-  #endif
 
   @ViewBuilder private func wordRow(for record: CustomWordRecord) -> some View {
     if isSelecting {
@@ -896,14 +853,16 @@ private struct PasteWordsSheet: View {
 private struct WordView: View {
   let record: CustomWordRecord
   let words: OwnWordList
-  private let initialHeardAs: String
   private let usesNewlineAliases: Bool
   private let otherDictionaryTerms: Set<String>
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.scenePhase) private var scenePhase
   @State private var word: String
   @State private var heardAs: String
+  @State private var initialHeardAs: String
+  @State private var initialAliases: [String]
   @State private var strictness: CustomWordMatchStrictness
   @State private var problem: String?
   @FocusState private var typing: Field?
@@ -921,7 +880,6 @@ private struct WordView: View {
     self.record = record
     self.words = words
     let formatted = CustomWordsTransfer.formatAliasesForEditing(record.aliases)
-    self.initialHeardAs = formatted.text
     self.usesNewlineAliases = formatted.usesNewlineSeparation
     var excludedTerms: Set<String> = []
     for entry in words.records where entry.id != record.id {
@@ -931,7 +889,13 @@ private struct WordView: View {
     self.otherDictionaryTerms = excludedTerms
     _word = State(initialValue: record.word)
     _heardAs = State(initialValue: formatted.text)
+    _initialHeardAs = State(initialValue: formatted.text)
+    _initialAliases = State(initialValue: record.aliases)
     _strictness = State(initialValue: record.strictness ?? .standard)
+  }
+
+  private var latestRecord: CustomWordRecord {
+    words.records.first { $0.id == record.id } ?? record
   }
 
   var body: some View {
@@ -944,22 +908,37 @@ private struct WordView: View {
     .autocorrectionDisabled()
     .scrollContentBackground(.hidden)
     .background(Wall())
-    .navigationTitle(Text(verbatim: record.word))
+    .navigationTitle(Text(verbatim: latestRecord.word))
     .navigationBarTitleDisplayMode(.inline)
+    .onChange(of: latestRecord) { _, updated in
+      if heardAs.trimmingCharacters(in: .whitespacesAndNewlines) == initialHeardAs {
+        let formatted = CustomWordsTransfer.formatAliasesForEditing(updated.aliases)
+        heardAs = formatted.text
+        initialHeardAs = formatted.text
+        initialAliases = updated.aliases
+      }
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active {
+        words.refresh()
+      }
+    }
     .toolbar {
       Button("Save") {
+        let current = latestRecord
         let chosenStrictness: CustomWordMatchStrictness? =
           strictness == .standard ? nil : strictness
         let trimmedHeardAs = heardAs.trimmingCharacters(in: .whitespacesAndNewlines)
         let preservedAliases: [String]? =
-          trimmedHeardAs == initialHeardAs ? record.aliases : nil
+          trimmedHeardAs == initialHeardAs ? current.aliases : nil
         problem = words.change(
-          record,
+          current,
           to: word,
           heardAs: heardAs,
           aliasesOverride: preservedAliases,
           usesNewlineAliases: usesNewlineAliases,
-          strictness: chosenStrictness
+          strictness: chosenStrictness,
+          baseAliases: initialAliases
         )
         if problem == nil { dismiss() }
       }
@@ -1055,6 +1034,7 @@ private struct WordView: View {
 /// The words as they are saved now. Each change says what went wrong, for the page that made it.
 @MainActor @Observable private final class OwnWordList {
   @ObservationIgnored private let store = CustomDictionaryStore(appGroup: appGroup)
+  @ObservationIgnored private let backgroundTasks = Mutex<[Task<Void, Never>]>([])
 
   private(set) var records: [CustomWordRecord] = []
   private(set) var isUnreadable = false
@@ -1064,6 +1044,57 @@ private struct WordView: View {
       seedSimulatorWordsIfNeeded()
     #endif
     refresh()
+    let updates = Task { [weak self] in
+      for await _ in Announcement.keyboardChanged.posts {
+        self?.refresh()
+      }
+    }
+    var tasks = [updates]
+    #if targetEnvironment(simulator)
+      let quickAddStream = AsyncStream<Void> { continuation in
+        var token: Int32 = 0
+        notify_register_dispatch("ew.simulator.quickAdd", &token, .main) { _ in
+          continuation.yield()
+        }
+        let registered = token
+        continuation.onTermination = { _ in notify_cancel(registered) }
+        notify_post("ew.simulator.quickAdd.ready")
+      }
+      let simulatorTask = Task {
+        var nextIndex = 0
+        for await _ in quickAddStream {
+          guard let raw = UserDefaults.standard.string(forKey: "simulatorQuickAddSpec"),
+            !raw.isEmpty
+          else { continue }
+          let steps = raw.components(separatedBy: "|||")
+          guard steps.indices.contains(nextIndex) else { continue }
+          let spec = steps[nextIndex]
+          nextIndex += 1
+          let parts = spec.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+          let word = String(parts[0])
+          let aliases: [String]? =
+            parts.count > 1
+            ? parts[1].split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            : nil
+          let intent = AddCustomWordIntent()
+          intent.word = word
+          intent.heardAs = aliases
+          _ = try? await intent.perform()
+        }
+      }
+      tasks.append(simulatorTask)
+    #endif
+    backgroundTasks.withLock { $0 = tasks }
+  }
+
+  deinit {
+    let tasks = backgroundTasks.withLock { list in
+      defer { list.removeAll() }
+      return list
+    }
+    for task in tasks {
+      task.cancel()
+    }
   }
 
   #if targetEnvironment(simulator)
@@ -1097,7 +1128,8 @@ private struct WordView: View {
     heardAs: String,
     aliasesOverride: [String]? = nil,
     usesNewlineAliases: Bool = false,
-    strictness: CustomWordMatchStrictness? = nil
+    strictness: CustomWordMatchStrictness? = nil,
+    baseAliases: [String]? = nil
   ) -> String? {
     let aliases =
       aliasesOverride
@@ -1105,13 +1137,15 @@ private struct WordView: View {
         heardAs,
         usesNewlineSeparation: usesNewlineAliases
       )
+    let current = records.first { $0.id == record.id } ?? record
     return save {
       _ = try $0.update(
-        id: record.id,
+        id: current.id,
         word: word,
         aliases: aliases,
-        caseSensitive: record.caseSensitive,
-        strictness: .some(strictness)
+        caseSensitive: current.caseSensitive,
+        strictness: .some(strictness),
+        preservingExternalAliasesSince: baseAliases
       )
     }
   }

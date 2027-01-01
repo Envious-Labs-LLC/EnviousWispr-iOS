@@ -10,27 +10,25 @@ struct AddCustomWordIntent: AppIntent {
   )
   static let supportedModes: IntentModes = .background
 
-  @Parameter(title: "Word")
+  @Parameter(
+    title: "Word",
+    requestValueDialog: IntentDialog("What word should I add?")
+  )
   var word: String
 
   @Parameter(title: "Heard as")
   var heardAs: [String]?
-
-  @Parameter(title: "Keep capitalization", default: false)
-  var caseSensitive: Bool
 
   init() {}
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let targetWord = word
     let targetAliases = heardAs ?? []
-    let keepCapitalization = caseSensitive
 
     let outcome = try await Task.detached(priority: .userInitiated) {
       try Self.performQuickAdd(
         word: targetWord,
-        heardAs: targetAliases,
-        caseSensitive: keepCapitalization
+        heardAs: targetAliases
       )
     }.value
 
@@ -48,14 +46,13 @@ struct AddCustomWordIntent: AppIntent {
 
   private static func performQuickAdd(
     word: String,
-    heardAs: [String],
-    caseSensitive: Bool
+    heardAs: [String]
   ) throws(QuickAddWordError) -> QuickAddOutcome {
     guard let store = CustomDictionaryStore(appGroup: appGroup) else {
       throw QuickAddWordError.storeUnavailable
     }
     do {
-      return try store.quickAdd(word: word, heardAs: heardAs, caseSensitive: caseSensitive)
+      return try store.quickAdd(word: word, heardAs: heardAs)
     } catch let error as CustomDictionaryError {
       switch error {
       case .emptyWord:

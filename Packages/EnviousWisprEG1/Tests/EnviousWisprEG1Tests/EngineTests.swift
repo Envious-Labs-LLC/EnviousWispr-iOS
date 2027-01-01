@@ -602,15 +602,15 @@ struct PolishTests {
   {
     let bench = try Bench(idleDuration: { .zero }, reply: Self.shorter)
     defer { bench.remove() }
-    let polish = EG1Polish(engine: bench.engine, allowsKeepLoaded: true)
+    let polish = EG1Polish(engine: bench.engine)
     #expect(await bench.prepare())
     let loadsAfterPrepare = bench.loads.now
-    #expect(await bench.engine.isLoaded)
+    #expect(await !bench.engine.isLoaded)
 
     let result = await polish.polish(long, locale: english)
     #expect(result.didPolish)
     #expect(result.text == Self.shorter(long))
-    #expect(bench.loads.now == loadsAfterPrepare)
+    #expect(bench.loads.now == loadsAfterPrepare + 1)
     #expect(await !bench.engine.isLoaded)
     #expect(bench.clock.recordedDurations.isEmpty)
   }
@@ -620,19 +620,32 @@ struct PolishTests {
       idleDuration: { .zero },
       reply: { $0 == EG1Engine.testText ? $0 : "" })
     defer { bench.remove() }
-    let polish = EG1Polish(engine: bench.engine, allowsKeepLoaded: true)
+    let polish = EG1Polish(engine: bench.engine)
     #expect(await bench.prepare())
+    let loadsAfterPrepare = bench.loads.now
+    #expect(await !bench.engine.isLoaded)
 
     let result = await polish.polish("We met at noon on Tuesday.", locale: english)
     #expect(!result.didPolish)
     #expect(result.fallbackReason == .outputRejected)
+    #expect(bench.loads.now == loadsAfterPrepare + 1)
     #expect(await !bench.engine.isLoaded)
   }
 
   @Test func allowsKeepLoadedFalseClampsAlwaysKeepToSixtySeconds() async throws {
-    let bench = try Bench(idleDuration: { nil }, allowsKeepLoaded: true, reply: Self.shorter)
+    let storeFolder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: storeFolder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: storeFolder) }
+    let store = ModelUnloadPolicyStore(rootURL: storeFolder)
+    try store.write(ModelUnloadPolicySettings(policy: .alwaysKeep))
+    #expect(ModelUnloadPolicyStore.idleDuration(from: store) == nil)
+
+    let bench = try Bench(
+      idleDuration: { ModelUnloadPolicyStore.idleDuration(from: store) },
+      allowsKeepLoaded: false,
+      reply: Self.shorter)
     defer { bench.remove() }
-    let polish = EG1Polish(engine: bench.engine, allowsKeepLoaded: false)
+    let polish = EG1Polish(engine: bench.engine)
     #expect(await bench.prepare())
     var gone = bench.gone.stream.makeAsyncIterator()
     // The load that only wrote the copy.
@@ -641,7 +654,7 @@ struct PolishTests {
     let result = await polish.polish("This is a rather short sentence today.", locale: english)
     #expect(result.didPolish)
     await bench.clock.waitUntilPaused()
-    #expect(bench.clock.recordedDurations == [.seconds(60)])
+    #expect(bench.clock.recordedDurations == [.seconds(60), .seconds(60)])
     #expect(await bench.engine.isLoaded)
 
     let continuation = bench.gone.continuation
@@ -655,12 +668,34 @@ struct PolishTests {
     #expect(await !bench.engine.isLoaded)
   }
 
+  @Test func storeAlwaysKeepRemainsLoadedWhenAllowsKeepLoadedTrue() async throws {
+    let storeFolder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: storeFolder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: storeFolder) }
+    let store = ModelUnloadPolicyStore(rootURL: storeFolder)
+    try store.write(ModelUnloadPolicySettings(policy: .alwaysKeep))
+
+    let bench = try Bench(
+      idleDuration: { ModelUnloadPolicyStore.idleDuration(from: store) },
+      allowsKeepLoaded: true,
+      reply: Self.shorter)
+    defer { bench.remove() }
+    let polish = EG1Polish(engine: bench.engine)
+    #expect(await bench.prepare())
+    #expect(await bench.engine.isLoaded)
+
+    let result = await polish.polish("This is a rather short sentence today.", locale: english)
+    #expect(result.didPolish)
+    #expect(await bench.engine.isLoaded)
+    #expect(bench.clock.recordedDurations.isEmpty)
+  }
+
   @Test func livePolicySwitchViaEG1PolishRefreshIdlePolicy() async throws {
     let policy = Mutex<Duration?>(nil)
     let bench = try Bench(
       idleDuration: { policy.withLock(\.self) }, allowsKeepLoaded: true, reply: Self.shorter)
     defer { bench.remove() }
-    let polish = EG1Polish(engine: bench.engine, allowsKeepLoaded: true)
+    let polish = EG1Polish(engine: bench.engine)
     #expect(await bench.prepare())
 
     let result = await polish.polish("This is a rather short sentence today.", locale: english)

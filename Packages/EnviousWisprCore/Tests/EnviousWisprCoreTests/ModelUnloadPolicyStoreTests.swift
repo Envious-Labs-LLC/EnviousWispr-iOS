@@ -61,4 +61,20 @@ struct ModelUnloadPolicyStoreTests {
     #expect(ModelUnloadPolicy.fiveMinutes.idleDuration == .seconds(300))
     #expect(ModelUnloadPolicy.alwaysKeep.idleDuration == nil)
   }
+
+  @Test("store helper preserves nil for alwaysKeep and defaults nil store to one minute")
+  func storeIdleDurationHelperPreservesAlwaysKeep() throws {
+    #expect(ModelUnloadPolicyStore.idleDuration(from: nil) == .seconds(60))
+    try withFolder { folder in
+      let store = ModelUnloadPolicyStore(rootURL: folder)
+      #expect(ModelUnloadPolicyStore.idleDuration(from: store) == .seconds(60))
+
+      for policy in ModelUnloadPolicy.allCases {
+        try store.write(ModelUnloadPolicySettings(policy: policy))
+        #expect(ModelUnloadPolicyStore.idleDuration(from: store) == policy.idleDuration)
+      }
+      try store.write(ModelUnloadPolicySettings(policy: .alwaysKeep))
+      #expect(ModelUnloadPolicyStore.idleDuration(from: store) == nil)
+    }
+  }
 }

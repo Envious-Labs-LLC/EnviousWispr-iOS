@@ -118,8 +118,6 @@ import UIKit
     let store = ModelUnloadPolicyStore(appGroup: appGroup)
     return EG1Polish(
       cacheRoot: ModelDownload.eg1.root, allowsKeepLoaded: true,
-      idleDuration: {
-        store?.read().policy.idleDuration ?? ModelUnloadPolicy.oneMinute.idleDuration
-      })
+      idleDuration: { ModelUnloadPolicyStore.idleDuration(from: store) })
   }
 }

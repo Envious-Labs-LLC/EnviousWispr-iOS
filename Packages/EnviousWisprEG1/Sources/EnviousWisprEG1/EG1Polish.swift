@@ -34,7 +34,6 @@ public final class EG1Polish: EG1Running {
   /// parts done in time are not lost with the rest.
   private let budget: Duration
   private let engine: EG1Engine
-  private let allowsKeepLoaded: Bool
 
   /// `cacheRoot` holds the copy MNN makes of the model. The model itself lies wherever
   /// `use(modelAt:)` says.
@@ -49,8 +48,7 @@ public final class EG1Polish: EG1Running {
         folders: folders,
         loader: { MNNModel(config: $0, prepared: $1) },
         idleDuration: idleDuration,
-        allowsKeepLoaded: allowsKeepLoaded),
-      allowsKeepLoaded: allowsKeepLoaded)
+        allowsKeepLoaded: allowsKeepLoaded))
   }
 
   /// For the keyboard: reads the model and the copy the app made, and changes neither.
@@ -62,13 +60,12 @@ public final class EG1Polish: EG1Running {
         folders: folders,
         loader: { MNNModel(config: $0, prepared: $1) },
         allowsKeepLoaded: false),
-      budget: budget, allowsKeepLoaded: false)
+      budget: budget)
   }
 
-  init(engine: EG1Engine, budget: Duration = .seconds(9), allowsKeepLoaded: Bool = false) {
+  init(engine: EG1Engine, budget: Duration = .seconds(9)) {
     self.engine = engine
     self.budget = budget
-    self.allowsKeepLoaded = allowsKeepLoaded
   }
 
   public var isReady: Bool { engine.isReady }
@@ -90,7 +87,7 @@ public final class EG1Polish: EG1Running {
   public func release() async { await engine.release() }
 
   public func refreshIdlePolicy() async {
-    await engine.refreshIdlePolicy(allowsKeepLoaded: allowsKeepLoaded)
+    await engine.refreshIdlePolicy()
   }
 
   public func polish(_ text: String, locale: Locale) async -> CloudPolishResult {
@@ -102,7 +99,7 @@ public final class EG1Polish: EG1Running {
     }
     let result = await polishLoaded(
       text, locale: locale, stamp: stamp, clock: clock, deadline: deadline)
-    await engine.finishPolish(allowsKeepLoaded: allowsKeepLoaded)
+    await engine.finishPolish()
     return result
   }
 

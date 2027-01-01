@@ -212,7 +212,7 @@ actor EG1Engine {
         else { return false }
         loaded = model
         loadedFrom = folder
-        rest()
+        applyIdlePolicy()
         return true
       }
     }
@@ -251,36 +251,39 @@ actor EG1Engine {
     }
   }
 
-  func finishPolish(allowsKeepLoaded: Bool? = nil) {
-    guard isLoaded else {
-      idleTimer?.cancel()
-      idleTimer = nil
-      return
-    }
-    if let duration = effectiveIdleDuration(allowsKeepLoaded: allowsKeepLoaded), duration <= .zero {
-      unload()
-    } else {
-      rest(allowsKeepLoaded: allowsKeepLoaded)
-    }
+  func finishPolish() {
+    applyIdlePolicy()
   }
 
-  func refreshIdlePolicy(allowsKeepLoaded: Bool? = nil) {
-    finishPolish(allowsKeepLoaded: allowsKeepLoaded)
+  func refreshIdlePolicy() {
+    applyIdlePolicy()
   }
 
-  private func effectiveIdleDuration(allowsKeepLoaded: Bool?) -> Duration? {
-    let duration = idleDuration()
-    guard allowsKeepLoaded ?? self.allowsKeepLoaded else {
-      return duration ?? Self.idle
-    }
-    return duration
+  private func effectiveIdleDuration() -> Duration? {
+    let raw = idleDuration()
+    return allowsKeepLoaded ? raw : (raw ?? Self.idle)
   }
 
-  private func rest(allowsKeepLoaded: Bool? = nil) {
+  private func applyIdlePolicy() {
     idleTimer?.cancel()
     idleTimer = nil
-    guard let duration = effectiveIdleDuration(allowsKeepLoaded: allowsKeepLoaded), duration > .zero
-    else { return }
+    guard loaded != nil else { return }
+    guard let duration = effectiveIdleDuration() else { return }
+    if duration <= .zero {
+      unload()
+    } else {
+      scheduleIdleUnload(after: duration)
+    }
+  }
+
+  private func rest() {
+    idleTimer?.cancel()
+    idleTimer = nil
+    guard let duration = effectiveIdleDuration(), duration > .zero else { return }
+    scheduleIdleUnload(after: duration)
+  }
+
+  private func scheduleIdleUnload(after duration: Duration) {
     idleTimer = Task { [pause] in
       guard (try? await pause(duration)) != nil, !Task.isCancelled else { return }
       unload()

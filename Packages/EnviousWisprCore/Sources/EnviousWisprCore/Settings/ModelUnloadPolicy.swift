@@ -71,4 +71,11 @@ public struct ModelUnloadPolicyStore: Sendable {
     try DurableFileIO.writeJSONAtomically(
       settings, to: fileURL, tempPrefix: "model-unload-policy")
   }
+
+  /// Resolves the saved idle duration for the engine, keeping `.alwaysKeep` as nil while
+  /// defaulting nil or unreadable stores to one minute.
+  public static func idleDuration(from store: ModelUnloadPolicyStore?) -> Duration? {
+    let policy = store?.read().policy ?? .oneMinute
+    return policy.idleDuration
+  }
 }

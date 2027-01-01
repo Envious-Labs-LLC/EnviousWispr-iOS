@@ -103,4 +103,126 @@ struct LearningTests {
     let record = try #require(try store.readRecords().first)
     #expect(record.aliases.isEmpty && record.learned == nil)
   }
+
+  @Test func memorySummaryAndClearMemoryReEnableBlockedFixesWithoutDeletingDictionary() throws {
+    let (learning, store) = learning()
+    let manual = try store.add(word: "Siobhan", aliases: ["shivon"])
+    #expect(
+      learning.memorySummary()
+        == DictionaryLearning.MemorySummary(
+          blockedCount: 0, pendingUndoCount: 0, seenOnceCount: 0))
+    #expect(!learning.memorySummary().hasStoredMemory)
+
+    // One Undo creates a pending Undo note that is already resettable via clearMemory().
+    let singleUndoFix = Correction(heard: "prianka", right: "Priyanka")
+    let singleLearned = try #require(learning.learn(singleUndoFix))
+    #expect(learning.undo(singleLearned))
+    #expect(
+      learning.memorySummary()
+        == DictionaryLearning.MemorySummary(
+          blockedCount: 0, pendingUndoCount: 1, seenOnceCount: 0))
+    #expect(learning.memorySummary().hasStoredMemory)
+
+    try learning.clearMemory()
+    #expect(
+      learning.memorySummary()
+        == DictionaryLearning.MemorySummary(
+          blockedCount: 0, pendingUndoCount: 0, seenOnceCount: 0))
+    #expect(!learning.memorySummary().hasStoredMemory)
+
+    let blockedFix = Correction(heard: "prianka", right: "Priyanka")
+    let first = try #require(learning.learn(blockedFix))
+    #expect(learning.undo(first))
+    #expect(
+      learning.memorySummary()
+        == DictionaryLearning.MemorySummary(
+          blockedCount: 0, pendingUndoCount: 1, seenOnceCount: 0))
+    #expect(learning.memorySummary().hasStoredMemory)
+
+    let second = try #require(learning.learn(blockedFix))
+    #expect(learning.undo(second))
+    #expect(learning.learn(blockedFix) == nil)
+    #expect(
+      learning.memorySummary()
+        == DictionaryLearning.MemorySummary(
+          blockedCount: 1, pendingUndoCount: 0, seenOnceCount: 0))
+    #expect(learning.memorySummary().hasStoredMemory)
+
+    // First-name sighting increments seenOnceCount and sets hasStoredMemory.
+    let nameFix = Correction(heard: "mark", right: "Maria")
+    #expect(learning.learn(nameFix) == nil)
+    #expect(
+      learning.memorySummary()
+        == DictionaryLearning.MemorySummary(
+          blockedCount: 1, pendingUndoCount: 0, seenOnceCount: 1))
+
+    // Also add an already-learned word that must survive clearMemory().
+    let keptLearned = try #require(learning.learn(Correction(heard: "sarab", right: "Saurabh")))
+    #expect(keptLearned.word == "Saurabh")
+
+    try learning.clearMemory()
+
+    #expect(
+      learning.memorySummary()
+        == DictionaryLearning.MemorySummary(
+          blockedCount: 0, pendingUndoCount: 0, seenOnceCount: 0))
+    #expect(!learning.memorySummary().hasStoredMemory)
+
+    // Manual and already-learned words in custom-words.json stay untouched.
+    let records = try store.readRecords()
+    #expect(records.contains(where: { $0.id == manual.id && $0.aliases == ["shivon"] }))
+    #expect(records.contains(where: { $0.word == "Saurabh" && $0.learned == true }))
+
+    // Blocked fix can be learned again after clearMemory().
+    let relearned = try #require(learning.learn(blockedFix))
+    #expect(relearned.word == "Priyanka")
+
+    // Seen-once pair was also cleared, so the next sighting waits for a second fix.
+    #expect(learning.learn(nameFix) == nil)
+    #expect(learning.learn(nameFix) != nil)
+  }
+
+  @Test func concurrentLearningUndoAndClearMemoryKeepMemoryValid() async throws {
+    let rootURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+
+    let store = CustomDictionaryStore(rootURL: rootURL, lockTimeout: 5.0)
+    let learning = DictionaryLearning(store: store)
+
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      group.addTask {
+        for index in 0..<25 {
+          if let learned = learning.learn(
+            Correction(heard: "hear\(index)", right: "Word\(index)"))
+          {
+            _ = learning.undo(learned)
+          }
+          _ = learning.learn(Correction(heard: "mark", right: "Maria"))
+        }
+      }
+      group.addTask {
+        for _ in 0..<15 {
+          try learning.clearMemory()
+          _ = learning.memorySummary()
+        }
+      }
+      for try await _ in group {}
+    }
+
+    struct DecodedMemory: Decodable {
+      let seenOnce: [String]
+      let undone: [String: Int]
+    }
+
+    let summary = learning.memorySummary()
+    #expect(
+      summary.blockedCount >= 0 && summary.pendingUndoCount >= 0 && summary.seenOnceCount >= 0)
+    let learningURL = rootURL.appendingPathComponent("learning.json")
+    #expect(FileManager.default.fileExists(atPath: learningURL.path))
+    let data = try Data(contentsOf: learningURL)
+    let decoded = try JSONDecoder().decode(DecodedMemory.self, from: data)
+    #expect(decoded.seenOnce.count >= 0 && decoded.undone.count >= 0)
+  }
 }

@@ -114,7 +114,7 @@ struct HelpView: View {
       }
       topic("Words it learns", symbol: "character.book.closed") {
         Text(
-          "With Full Access, when you correct a name or similar word the keyboard typed from your voice, it can save your spelling, and what was heard, to your dictionary on this iPhone. It tells you when it does, with Undo. After two Undos of the same fix it is not learned again. You can delete a word in Dictionary. A short note of some corrections and Undos stays on this iPhone until you delete the app."
+          "With Full Access and \u{201C}Learn words I fix\u{201D} on, when you correct a name or similar word the keyboard typed from your voice, it can save your spelling, and what was heard, to your dictionary on this iPhone. It tells you when it does, with Undo. After two Undos of the same fix it is not learned again. You can turn \u{201C}Words it learns\u{201D} off or reset learned blocks in Settings, and you can delete any word in Dictionary. A short note of some corrections and Undos stays on this iPhone until you reset learned blocks or delete the app."
         )
         Text(
           "If a company polishes your text, the dictionary entries that match a dictation go with it, with the spellings saved under \u{201C}Heard as\u{201D}."

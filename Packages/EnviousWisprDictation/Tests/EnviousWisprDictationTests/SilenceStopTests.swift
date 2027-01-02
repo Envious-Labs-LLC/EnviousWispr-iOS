@@ -251,6 +251,139 @@ struct SilenceStopTrackerTests {
       #expect(oddFrame.isHeard == evenFrame.isHeard)
     }
   }
+
+  @Test("modulated speech does not drag floor up or starve subsequent -25 dBFS soft speech")
+  func modulatedSpeechDoesNotCreepFloor() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    var modulated = Data()
+    for index in 0..<18 {
+      modulated.append(SyntheticPCM.tone(seconds: 0.3, dBFS: index.isMultiple(of: 2) ? -15 : -30))
+    }
+
+    let segments = [
+      SyntheticPCM.noise(seconds: 1.8, dBFS: -35, seed: 60),
+      SyntheticPCM.tone(seconds: 0.4, dBFS: -15),
+      modulated,
+      SyntheticPCM.tone(seconds: 1.0, dBFS: -25),
+    ]
+
+    var prematureTrigger = false
+    for segment in segments {
+      SyntheticPCM.feed(segment, chunkBytes: 3_200) { chunk in
+        let reading = meter.hearFrames(chunk)
+        if tracker.ingest(reading.frames) { prematureTrigger = true }
+      }
+      #expect(!prematureTrigger)
+    }
+    #expect(tracker.isArmed)
+
+    var triggered = false
+    SyntheticPCM.feed(
+      SyntheticPCM.noise(seconds: 2.5, dBFS: -35, seed: 61), chunkBytes: 3_200
+    ) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggered = true }
+    }
+    #expect(triggered)
+  }
+
+  @Test("modulated speech pre-arm followed by -25 dBFS soft speech arms and triggers cleanly")
+  func modulatedPreArmThenSoftSpeech() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    var modulated = Data()
+    for index in 0..<10 {
+      modulated.append(SyntheticPCM.tone(seconds: 0.3, dBFS: index.isMultiple(of: 2) ? -15 : -30))
+    }
+
+    for segment in [
+      SyntheticPCM.noise(seconds: 1.8, dBFS: -35, seed: 70),
+      modulated,
+      SyntheticPCM.tone(seconds: 1.5, dBFS: -25),
+    ] {
+      var triggeredEarly = false
+      SyntheticPCM.feed(segment, chunkBytes: 3_200) { chunk in
+        let reading = meter.hearFrames(chunk)
+        if tracker.ingest(reading.frames) { triggeredEarly = true }
+      }
+      #expect(!triggeredEarly)
+    }
+    #expect(tracker.isArmed)
+
+    var triggered = false
+    SyntheticPCM.feed(
+      SyntheticPCM.noise(seconds: 2.5, dBFS: -35, seed: 71), chunkBytes: 3_200
+    ) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggered = true }
+    }
+    #expect(triggered)
+  }
+
+  @Test("immediate -29 dBFS steady tone does not arm until -23 dBFS speech, then stops on -55")
+  func immediateModerateToneThenSpeechThenQuiet() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    var triggeredEarly = false
+    SyntheticPCM.feed(SyntheticPCM.tone(seconds: 2.0, dBFS: -29), chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggeredEarly = true }
+    }
+    #expect(!triggeredEarly)
+    #expect(!tracker.isArmed)
+
+    SyntheticPCM.feed(SyntheticPCM.tone(seconds: 1.0, dBFS: -23), chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggeredEarly = true }
+    }
+    #expect(!triggeredEarly)
+    #expect(tracker.isArmed)
+
+    var triggered = false
+    SyntheticPCM.feed(
+      SyntheticPCM.noise(seconds: 2.5, dBFS: -55, seed: 80), chunkBytes: 3_200
+    ) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggered = true }
+    }
+    #expect(triggered)
+  }
+
+  @Test("rising stationary -35 dBFS AC noise after speech adapts floor and triggers auto-stop")
+  func risingStationaryNoiseAdaptsAndStops() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    var triggeredBeforeAC = false
+    for segment in [
+      SyntheticPCM.noise(seconds: 1.0, dBFS: -55, seed: 90),
+      SyntheticPCM.tone(seconds: 0.5, dBFS: -15),
+    ] {
+      SyntheticPCM.feed(segment, chunkBytes: 3_200) { chunk in
+        let reading = meter.hearFrames(chunk)
+        if tracker.ingest(reading.frames) { triggeredBeforeAC = true }
+      }
+    }
+    #expect(!triggeredBeforeAC)
+    #expect(tracker.isArmed)
+
+    var triggeredOnAC = false
+    SyntheticPCM.feed(
+      SyntheticPCM.noise(seconds: 6.0, dBFS: -35, seed: 91), chunkBytes: 3_200
+    ) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggeredOnAC = true }
+    }
+    #expect(triggeredOnAC)
+  }
 }
 
 @MainActor @Suite("DictationSession Silence Auto-Stop")

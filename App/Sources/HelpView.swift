@@ -189,7 +189,7 @@ struct HelpView: View {
 
   private static let moreAboutYourKey = String(
     localized:
-      "The app names the company and asks you once before it sends any text there. \u{201C}Polish again\u{201D} sends an older dictation in the same way. The text in your snippets is not sent. iOS can keep your key after you delete the app, so remove the key first."
+      "The app names the company or server and asks you once before it sends any text there. \u{201C}Polish again\u{201D} sends an older dictation in the same way. The text in your snippets is not sent. iOS can keep a saved key after you delete the app, so remove it first."
   )
 
   private var privacy: some View {
@@ -204,7 +204,7 @@ struct HelpView: View {
           "The keyboard keeps no record of what you type and does not send it to us. What it does save is under \u{201C}Words it learns\u{201D}."
         )
         Text(
-          "It reads the text around the cursor, and any text you have selected, to correct and suggest words, to spell names the way they are written there, to lay out a letter's greeting and sign-off, and to fit your dictated words into your sentence. This happens on this iPhone, and that text is not sent to a company that polishes."
+          "It reads the text around the cursor, and any text you have selected, to correct and suggest words, to spell names the way they are written there, to lay out a letter's greeting and sign-off, and to fit your dictated words into your sentence. This happens on this iPhone, and that text is not sent to a company or self-hosted server that polishes."
         )
         Text(
           "For suggestions it also uses a word list that iOS gives keyboards, which can include names from your contacts. The app does not ask for access to your contacts."
@@ -215,7 +215,7 @@ struct HelpView: View {
           "With Full Access and \u{201C}Learn words I fix\u{201D} on, when you correct a name or similar word the keyboard typed from your voice, it can save your spelling, and what was heard, to your dictionary on this iPhone. It tells you when it does, with Undo. After two Undos of the same fix it is not learned again. You can turn \u{201C}Words it learns\u{201D} off or reset learned blocks in Settings, and you can delete any word in Dictionary. A short note of some corrections and Undos stays on this iPhone until you reset learned blocks or delete the app."
         )
         Text(
-          "If a company polishes your text, the dictionary entries that match a dictation go with it, with the spellings saved under \u{201C}Heard as\u{201D}."
+          "If a company or self-hosted server polishes your text, the dictionary entries that match a dictation go with it, with the spellings saved under \u{201C}Heard as\u{201D}."
         )
       }
       topic("Your dictations", symbol: "text.bubble") {
@@ -240,11 +240,17 @@ struct HelpView: View {
             "With your own key, \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
           )
           Text(
+            "With a self-hosted Ollama or OpenAI-compatible server you choose, \(PolishView.whatGoes(to: String(localized: "that server address"))) Nothing goes to Envious Labs. Any optional key stays in this iPhone's Keychain and goes only to that address. Plain HTTP works only on your local network, which needs Local Network access in iOS Settings; remote servers require HTTPS."
+          )
+          Text(
             Self.moreAboutYourKey
           )
         } else {
           Text(
             "Off until you turn it on with your own key. Then \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
+          )
+          Text(
+            "With a self-hosted Ollama or OpenAI-compatible server you choose, \(PolishView.whatGoes(to: String(localized: "that server address"))) Nothing goes to Envious Labs. Any optional key stays in this iPhone's Keychain and goes only to that address. Plain HTTP works only on your local network, which needs Local Network access in iOS Settings; remote servers require HTTPS."
           )
           Text(
             Self.moreAboutYourKey
@@ -253,7 +259,7 @@ struct HelpView: View {
       }
       topic("Full Access", symbol: "lock.open") {
         Text(
-          "iOS needs Allow Full Access before a keyboard can record, vibrate the keys, save your dictations for the app or use AI polish. It is never used to send what you type, except that a word the keyboard learns goes, like any dictionary word, with a matching dictation to a company that polishes. Typing works without it, and so does Dictate in the app."
+          "iOS needs Allow Full Access before a keyboard can record, vibrate the keys, save your dictations for the app or use AI polish. It is never used to send what you type, except that a word the keyboard learns goes, like any dictionary word, with a matching dictation to a company or self-hosted server that polishes. Typing works without it, and so does Dictate in the app."
         )
         #if TESTER
           Text(verbatim: TesterWords.fullAccess)

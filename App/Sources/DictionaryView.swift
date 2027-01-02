@@ -861,9 +861,7 @@ private struct WordView: View {
   @Environment(\.scenePhase) private var scenePhase
   @State private var word: String
   @State private var heardAs: String
-  @State private var initialHeardAs: String
   @State private var initialAliases: [String]
-  @State private var usesNewlineAliases: Bool
   @State private var strictness: CustomWordMatchStrictness
   @State private var problem: String?
   @FocusState private var typing: Field?
@@ -889,14 +887,16 @@ private struct WordView: View {
     self.otherDictionaryTerms = excludedTerms
     _word = State(initialValue: record.word)
     _heardAs = State(initialValue: formatted.text)
-    _initialHeardAs = State(initialValue: formatted.text)
     _initialAliases = State(initialValue: record.aliases)
-    _usesNewlineAliases = State(initialValue: formatted.usesNewlineSeparation)
     _strictness = State(initialValue: record.strictness ?? .standard)
   }
 
   private var latestRecord: CustomWordRecord {
     words.records.first { $0.id == record.id } ?? record
+  }
+
+  private var initialFormattedAliases: (text: String, usesNewlineSeparation: Bool) {
+    CustomWordsTransfer.formatAliasesForEditing(initialAliases)
   }
 
   var body: some View {
@@ -912,12 +912,9 @@ private struct WordView: View {
     .navigationTitle(Text(verbatim: latestRecord.word))
     .navigationBarTitleDisplayMode(.inline)
     .onChange(of: latestRecord) { _, updated in
-      if heardAs.trimmingCharacters(in: .whitespacesAndNewlines) == initialHeardAs {
-        let formatted = CustomWordsTransfer.formatAliasesForEditing(updated.aliases)
-        heardAs = formatted.text
-        initialHeardAs = formatted.text
+      if heardAs.trimmingCharacters(in: .whitespacesAndNewlines) == initialFormattedAliases.text {
+        heardAs = CustomWordsTransfer.formatAliasesForEditing(updated.aliases).text
         initialAliases = updated.aliases
-        usesNewlineAliases = formatted.usesNewlineSeparation
       }
     }
     .onChange(of: scenePhase) { _, phase in
@@ -930,15 +927,16 @@ private struct WordView: View {
         let current = latestRecord
         let chosenStrictness: CustomWordMatchStrictness? =
           strictness == .standard ? nil : strictness
+        let formattedInitial = initialFormattedAliases
         let trimmedHeardAs = heardAs.trimmingCharacters(in: .whitespacesAndNewlines)
         let preservedAliases: [String]? =
-          trimmedHeardAs == initialHeardAs ? current.aliases : nil
+          trimmedHeardAs == formattedInitial.text ? current.aliases : nil
         problem = words.change(
           current,
           to: word,
           heardAs: heardAs,
           aliasesOverride: preservedAliases,
-          usesNewlineAliases: usesNewlineAliases,
+          usesNewlineAliases: formattedInitial.usesNewlineSeparation,
           strictness: chosenStrictness,
           baseAliases: initialAliases
         )
@@ -968,7 +966,7 @@ private struct WordView: View {
           WordAliasSuggestionsRow(
             word: word,
             heardAs: $heardAs,
-            usesNewlineAliases: usesNewlineAliases,
+            usesNewlineAliases: initialFormattedAliases.usesNewlineSeparation,
             existingDictionaryTerms: otherDictionaryTerms
           )
         }
@@ -976,7 +974,7 @@ private struct WordView: View {
         Text("Heard as").quiet()
       } footer: {
         Text(
-          usesNewlineAliases
+          initialFormattedAliases.usesNewlineSeparation
             ? "If EnviousWispr still writes it another way, add that here. Put each one on its own line."
             : "If EnviousWispr still writes it another way, add that here. Put a comma between two of them."
         )

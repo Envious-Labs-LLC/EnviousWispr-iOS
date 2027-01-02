@@ -230,7 +230,11 @@ public final class CustomDictionaryStore: Sendable {
     heardAs: [String] = [],
     caseSensitive: Bool = false
   ) throws -> QuickAddOutcome {
-    let normalized = try Self.normalize(word: word, aliases: heardAs)
+    let singleLineAliases = heardAs.map { alias in
+      guard alias.contains(where: \.isNewline) else { return alias }
+      return alias.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    let normalized = try Self.normalize(word: word, aliases: singleLineAliases)
 
     return try withFileLock { [self] in
       var file = try loadFileForMutation()

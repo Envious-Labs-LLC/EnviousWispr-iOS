@@ -261,4 +261,40 @@ struct CustomDictionaryQuickAddTests {
       #expect(editedSaved.learned == true)
     }
   }
+
+  @Test("Collapses embedded newlines in heardAs aliases on both add and merge")
+  func collapsesEmbeddedNewlinesOnAddAndMerge() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let store = CustomDictionaryStore(rootURL: rootURL, now: { clock.now })
+
+      let addedOutcome = try store.quickAdd(
+        word: "NorthStar",
+        heardAs: ["North\nStar", "north\r\n  star", " \n "]
+      )
+      guard case .added(let added) = addedOutcome else {
+        Issue.record("Expected .added, got \(addedOutcome)")
+        return
+      }
+      #expect(added.aliases == ["North Star"])
+
+      clock.advance(by: 5)
+      let duplicateOutcome = try store.quickAdd(
+        word: "NorthStar",
+        heardAs: ["North\r\nStar"]
+      )
+      #expect(duplicateOutcome == .alreadyPresent(added))
+
+      clock.advance(by: 5)
+      let mergedOutcome = try store.quickAdd(
+        word: "NorthStar",
+        heardAs: ["Polar\r\n  Star", "polar\nstar"]
+      )
+      guard case .mergedAliases(let merged) = mergedOutcome else {
+        Issue.record("Expected .mergedAliases, got \(mergedOutcome)")
+        return
+      }
+      #expect(merged.aliases == ["North Star", "Polar Star"])
+    }
+  }
 }

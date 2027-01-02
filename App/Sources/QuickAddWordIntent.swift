@@ -61,9 +61,7 @@ struct AddCustomWordIntent: AppIntent {
         throw QuickAddWordError.busy
       case .corruptedFile:
         throw QuickAddWordError.corruptedFile
-      case .duplicateWord(let existing):
-        throw QuickAddWordError.duplicateWord(existing)
-      case .wordNotFound:
+      case .duplicateWord, .wordNotFound:
         throw QuickAddWordError.unexpectedFailure
       }
     } catch {
@@ -77,7 +75,6 @@ private enum QuickAddWordError: Error, CustomLocalizedStringResourceConvertible,
 {
   case storeUnavailable
   case emptyWord
-  case duplicateWord(String)
   case busy
   case corruptedFile
   case unexpectedFailure
@@ -88,8 +85,6 @@ private enum QuickAddWordError: Error, CustomLocalizedStringResourceConvertible,
       "Your EnviousWispr dictionary is not available right now."
     case .emptyWord:
       "Enter a word to add to your dictionary."
-    case .duplicateWord(let word):
-      "\(word) is already in your dictionary."
     case .busy:
       "Your dictionary is busy right now. Try again in a moment."
     case .corruptedFile:

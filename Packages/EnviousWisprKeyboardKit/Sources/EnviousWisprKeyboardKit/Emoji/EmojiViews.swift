@@ -462,7 +462,7 @@ final class EmojiSearchField: UIView {
         withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)),
       for: .normal
     )
-    closeButton.accessibilityLabel = String(localized: "Close search")
+    closeButton.accessibilityLabel = String(localized: "Close search", bundle: .module)
     closeButton.addTarget(self, action: #selector(close), for: .touchUpInside)
     addSubview(closeButton)
     isAccessibilityElement = false
@@ -482,9 +482,9 @@ final class EmojiSearchField: UIView {
     icon.tintColor = palette.textMuted
     closeButton.tintColor = palette.textMuted
     caret.backgroundColor = palette.actionFill
-    label.text = query.isEmpty ? String(localized: "Search emoji") : query
+    label.text = query.isEmpty ? String(localized: "Search emoji", bundle: .module) : query
     label.textColor = query.isEmpty ? palette.textMuted : palette.textBase
-    label.accessibilityLabel = String(localized: "Search emoji")
+    label.accessibilityLabel = String(localized: "Search emoji", bundle: .module)
     label.accessibilityValue = query
     setNeedsLayout()
   }

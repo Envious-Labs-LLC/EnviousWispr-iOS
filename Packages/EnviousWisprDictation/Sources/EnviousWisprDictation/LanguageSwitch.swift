@@ -11,6 +11,20 @@ public struct LanguageSwitch: Equatable, Sendable {
 
   /// Nil with one language, or when no other of theirs has its files on the iPhone.
   public init?(current: Locale, languages: [Locale], downloaded: Set<String>) {
+    self.init(
+      current: current,
+      languages: languages,
+      downloaded: downloaded,
+      appLocale: .current
+    )
+  }
+
+  package init?(
+    current: Locale,
+    languages: [Locale],
+    downloaded: Set<String>,
+    appLocale: Locale
+  ) {
     guard languages.count > 1 else { return nil }
     let start = languages.firstIndex { $0.bcp47 == current.bcp47 } ?? -1
     let after = (1...languages.count).map { languages[(start + $0) % languages.count] }
@@ -22,20 +36,30 @@ public struct LanguageSwitch: Equatable, Sendable {
     self.next = next
 
     let code = current.language.languageCode?.identifier ?? current.bcp47
-    let english = Locale(identifier: "en_US")
-    let name = english.localizedString(forLanguageCode: code) ?? code
+    let name = appLocale.localizedString(forLanguageCode: code) ?? code
     let ownName = current.localizedString(forLanguageCode: code)?.startingUppercase(current) ?? name
     let sharesName = languages.contains {
       $0.bcp47 != current.bcp47 && $0.language.languageCode == current.language.languageCode
     }
     if sharesName, let region = current.region?.identifier {
       title = "\(ownName) (\(region == "GB" ? "UK" : region))"
+      let regionName = appLocale.localizedString(forRegionCode: region) ?? region
       spokenName = String(
-        localized:
-          "Language: \(name), \(english.localizedString(forRegionCode: region) ?? region)")
+        localized: LocalizedStringResource(
+          "Language: \(name), \(regionName)",
+          locale: appLocale,
+          bundle: .atURL(Bundle.module.bundleURL)
+        )
+      )
     } else {
       title = ownName
-      spokenName = String(localized: "Language: \(name)")
+      spokenName = String(
+        localized: LocalizedStringResource(
+          "Language: \(name)",
+          locale: appLocale,
+          bundle: .atURL(Bundle.module.bundleURL)
+        )
+      )
     }
   }
 }

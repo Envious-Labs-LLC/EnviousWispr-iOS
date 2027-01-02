@@ -221,9 +221,10 @@ private final class SuggestionButton: UIControl {
     isUserInteractionEnabled = isFilled
     isAccessibilityElement = isFilled
     accessibilityLabel =
-      isUndo ? String(localized: "Undo dictation") : suggestion?.displayText
-    accessibilityHint = isRevert ? String(localized: "Undoes the autocorrection") : nil
-    label.text = isUndo ? String(localized: "Undo") : suggestion?.displayText
+      isUndo ? String(localized: "Undo dictation", bundle: .module) : suggestion?.displayText
+    accessibilityHint =
+      isRevert ? String(localized: "Undoes the autocorrection", bundle: .module) : nil
+    label.text = isUndo ? String(localized: "Undo", bundle: .module) : suggestion?.displayText
     label.textColor = ink
     arrow.isHidden = !(isRevert || isUndo)
     arrow.tintColor = ink
@@ -289,7 +290,7 @@ private final class LastDictationPillButton: UIControl {
     pill.isUserInteractionEnabled = false
     icon.isUserInteractionEnabled = false
     label.font = Self.labelFont
-    label.text = String(localized: "Insert last")
+    label.text = String(localized: "Insert last", bundle: .module)
     label.lineBreakMode = .byTruncatingTail
     label.textAlignment = .center
     accessibilityTraits = .button
@@ -315,7 +316,7 @@ private final class LastDictationPillButton: UIControl {
     isHidden = !isShown
     isUserInteractionEnabled = isShown
     isAccessibilityElement = isShown
-    accessibilityLabel = isShown ? String(localized: "Insert last dictation") : nil
+    accessibilityLabel = isShown ? String(localized: "Insert last dictation", bundle: .module) : nil
     pill.backgroundColor = isHighlighted ? palette.stripPillFill : palette.chipFill
     label.textColor = palette.stripPillText
     icon.tintColor = isHighlighted ? palette.stripPillText : palette.accent

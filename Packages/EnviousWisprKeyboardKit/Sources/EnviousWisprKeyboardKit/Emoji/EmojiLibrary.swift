@@ -1,6 +1,10 @@
 import CoreText
 import Foundation
 
+extension Bundle {
+  package static var keyboardKit: Bundle { .module }
+}
+
 /// The emoji panel's categories, in the order its bar shows them.
 nonisolated enum EmojiCategory: Int, CaseIterable, Sendable {
   case smileysPeople
@@ -14,14 +18,14 @@ nonisolated enum EmojiCategory: Int, CaseIterable, Sendable {
 
   var title: String {
     switch self {
-    case .smileysPeople: String(localized: "Smileys and people")
-    case .animalsNature: String(localized: "Animals and nature")
-    case .foodDrink: String(localized: "Food and drink")
-    case .activity: String(localized: "Activity")
-    case .travelPlaces: String(localized: "Travel and places")
-    case .objects: String(localized: "Objects")
-    case .symbols: String(localized: "Symbols")
-    case .flags: String(localized: "Flags")
+    case .smileysPeople: String(localized: "Smileys and people", bundle: .module)
+    case .animalsNature: String(localized: "Animals and nature", bundle: .module)
+    case .foodDrink: String(localized: "Food and drink", bundle: .module)
+    case .activity: String(localized: "Activity", bundle: .module)
+    case .travelPlaces: String(localized: "Travel and places", bundle: .module)
+    case .objects: String(localized: "Objects", bundle: .module)
+    case .symbols: String(localized: "Symbols", bundle: .module)
+    case .flags: String(localized: "Flags", bundle: .module)
     }
   }
 

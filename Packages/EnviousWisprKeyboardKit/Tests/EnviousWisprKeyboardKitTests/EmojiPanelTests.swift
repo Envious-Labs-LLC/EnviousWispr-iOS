@@ -12,7 +12,9 @@ final class EmojiPanelTests: XCTestCase {
     panel.fill(before: "pizza ")
     panel.layoutIfNeeded()
     let letters = try XCTUnwrap(
-      panel.subviews.first { $0.accessibilityLabel == String(localized: "Letters") })
+      panel.subviews.first {
+        $0.accessibilityLabel == String(localized: "Letters", bundle: .keyboardKit)
+      })
     let keyWidth = min(
       44,
       KeyboardLayout.letterWidth(

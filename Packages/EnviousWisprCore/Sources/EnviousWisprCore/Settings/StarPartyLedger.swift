@@ -212,10 +212,12 @@ public struct StarPartyLedger {
     if pages == 1 {
       return String(
         localized: "That's about a page you didn't type.",
+        bundle: .module,
         comment: "Star card: the person's dictated words fill about one page of text.")
     }
     return String(
       localized: "That's about \(pages) pages you didn't type.",
+      bundle: .module,
       comment:
         "Star card: how many pages of text the person's dictated words fill, always two or more.")
   }

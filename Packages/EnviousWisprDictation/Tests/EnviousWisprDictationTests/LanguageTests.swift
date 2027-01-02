@@ -41,6 +41,68 @@ struct SpeechChoiceTests {
     #expect(keyboard.current.bcp47 == "es-ES")
   }
 
+  @Test func perAppOverridePreservesExistingIPhoneLanguage() {
+    saved.choice(iPhone: spanish).noteIPhoneLanguage()
+    let french = Locale(identifier: "fr-FR")
+    let appWithOverride = SpeechChoice(
+      defaults: saved.defaults,
+      preferred: french,
+      hasPerAppLanguageOverride: { true },
+      globalPreferredLanguage: { english }
+    )
+    appWithOverride.noteIPhoneLanguage()
+    #expect(appWithOverride.iPhoneLanguage.bcp47 == "es-ES")
+    #expect(saved.choice(iPhone: french).current.bcp47 == "es-ES")
+  }
+
+  @Test func perAppOverrideSeedsFreshInstallFromGlobalLanguage() {
+    let french = Locale(identifier: "fr-FR")
+    let appWithOverride = SpeechChoice(
+      defaults: saved.defaults,
+      preferred: french,
+      hasPerAppLanguageOverride: { true },
+      globalPreferredLanguage: { spanish }
+    )
+    appWithOverride.noteIPhoneLanguage()
+    #expect(appWithOverride.iPhoneLanguage.bcp47 == "es-ES")
+    #expect(saved.choice(iPhone: french).current.bcp47 == "es-ES")
+  }
+
+  @Test func perAppOverrideLeavesUnwrittenWhenGlobalLanguageUnavailable() {
+    let french = Locale(identifier: "fr-FR")
+    let appWithOverride = SpeechChoice(
+      defaults: saved.defaults,
+      preferred: french,
+      hasPerAppLanguageOverride: { true },
+      globalPreferredLanguage: { nil }
+    )
+    appWithOverride.noteIPhoneLanguage()
+    #expect(saved.defaults.string(forKey: "speech.iPhoneLanguage") == nil)
+    #expect(appWithOverride.iPhoneLanguage.bcp47 == "fr-FR")
+  }
+
+  @Test func defaultOverrideCheckIgnoresGlobalDomainFallback() {
+    // Only argument/app-persistent/current-app CFPreferences trigger true; NSGlobalDomain alone does not.
+    let hasArgumentOverride =
+      UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["AppleLanguages"]
+      != nil
+    let hasBundleOverride =
+      Bundle.main.bundleIdentifier.flatMap {
+        UserDefaults.standard.persistentDomain(forName: $0)?["AppleLanguages"]
+      } != nil
+    let hasCFPrefOverride =
+      CFPreferencesCopyValue(
+        "AppleLanguages" as CFString,
+        kCFPreferencesCurrentApplication,
+        kCFPreferencesCurrentUser,
+        kCFPreferencesAnyHost
+      ) != nil
+    #expect(
+      SpeechChoice.defaultHasPerAppLanguageOverride()
+        == (hasArgumentOverride || hasBundleOverride || hasCFPrefOverride)
+    )
+  }
+
   @Test func aSecondLanguageStaysBesideTheFirst() {
     let choice = saved.choice()
     choice.use(spanish, beside: english)
@@ -103,6 +165,51 @@ struct LanguageSwitchTests {
     #expect(button(british, languages)?.title == "English (UK)")
     #expect(button(british, languages)?.spokenName == "Language: English, United Kingdom")
     #expect(button(spanish, languages)?.title == "Español")
+  }
+
+  @Test func localizesSpokenNameAcrossSupportedAppLocales() throws {
+    let languages = [english, british, spanish]
+    let deSingle = try #require(
+      LanguageSwitch(
+        current: spanish,
+        languages: [english, spanish],
+        downloaded: ["en-US", "es-ES"],
+        appLocale: Locale(identifier: "de")
+      )
+    )
+    #expect(deSingle.title == "Español")
+    #expect(deSingle.spokenName == "Sprache: Spanisch")
+
+    let deRegion = try #require(
+      LanguageSwitch(
+        current: british,
+        languages: languages,
+        downloaded: Set(languages.map(\.bcp47)),
+        appLocale: Locale(identifier: "de")
+      )
+    )
+    #expect(deRegion.title == "English (UK)")
+    #expect(deRegion.spokenName == "Sprache: Englisch, Vereinigtes Königreich")
+
+    let frSingle = try #require(
+      LanguageSwitch(
+        current: spanish,
+        languages: [english, spanish],
+        downloaded: ["en-US", "es-ES"],
+        appLocale: Locale(identifier: "fr")
+      )
+    )
+    #expect(frSingle.spokenName == "Langue\u{00a0}: espagnol")
+
+    let esSingle = try #require(
+      LanguageSwitch(
+        current: german,
+        languages: [english, german],
+        downloaded: ["en-US", "de-DE"],
+        appLocale: Locale(identifier: "es")
+      )
+    )
+    #expect(esSingle.spokenName == "Idioma: alemán")
   }
 
   @Test func goesRoundThoseOnTheIPhone() {

@@ -7,6 +7,7 @@ let tester: [SwiftSetting] =
 
 let package = Package(
   name: "EnviousWisprDictation",
+  defaultLocalization: "en",
   platforms: [.iOS(.v26), .macOS(.v26)],
   products: [
     .library(name: "EnviousWisprDictation", targets: ["EnviousWisprDictation"])
@@ -14,7 +15,11 @@ let package = Package(
   dependencies: [.package(path: "../EnviousWisprCore")],
   targets: [
     .target(
-      name: "EnviousWisprDictation", dependencies: ["EnviousWisprCore"], swiftSettings: tester),
+      name: "EnviousWisprDictation",
+      dependencies: ["EnviousWisprCore"],
+      resources: [.process("Resources")],
+      swiftSettings: tester
+    ),
     .testTarget(
       name: "EnviousWisprDictationTests",
       dependencies: ["EnviousWisprDictation", "EnviousWisprCore"], swiftSettings: tester),

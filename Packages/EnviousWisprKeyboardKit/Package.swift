@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
   name: "EnviousWisprKeyboardKit",
+  defaultLocalization: "en",
   platforms: [.iOS("26.0")],
   products: [.library(name: "EnviousWisprKeyboardKit", targets: ["EnviousWisprKeyboardKit"])],
   targets: [

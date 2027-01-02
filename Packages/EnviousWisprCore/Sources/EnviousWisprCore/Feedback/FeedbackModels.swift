@@ -10,9 +10,9 @@ public enum FeedbackCategory: String, Codable, CaseIterable, Identifiable, Senda
 
   public var displayTitle: String {
     switch self {
-    case .bug: "Bug report"
-    case .feature: "Feature request"
-    case .general: "General"
+    case .bug: String(localized: "Bug report", bundle: .module)
+    case .feature: String(localized: "Feature request", bundle: .module)
+    case .general: String(localized: "General", bundle: .module)
     }
   }
 }
@@ -87,18 +87,18 @@ public struct FeedbackSubmissionPayload: Codable, Equatable, Sendable, Identifia
   }
 
   public var mailSubject: String {
-    "EnviousWispr iPhone: \(category.displayTitle)"
+    String(localized: "EnviousWispr iPhone: \(category.displayTitle)", bundle: .module)
   }
 
   public var formattedText: String {
     var sections: [String] = [
-      "Category: \(category.displayTitle)",
+      String(localized: "Category: \(category.displayTitle)", bundle: .module),
       "",
       message,
     ]
     if let replyEmail, !replyEmail.isEmpty {
       sections.append("")
-      sections.append("Reply email: \(replyEmail)")
+      sections.append(String(localized: "Reply email: \(replyEmail)", bundle: .module))
     }
     if let diagnosticsSummary, !diagnosticsSummary.isEmpty {
       sections.append("")

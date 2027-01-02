@@ -15,30 +15,30 @@ public enum VocabularyPackID: String, CaseIterable, Codable, Identifiable, Senda
   public var displayName: String {
     switch self {
     case .tech:
-      String(localized: "Tech")
+      String(localized: "Tech", bundle: .module)
     case .medical:
-      String(localized: "Medical")
+      String(localized: "Medical", bundle: .module)
     case .legal:
-      String(localized: "Legal")
+      String(localized: "Legal", bundle: .module)
     case .brands:
-      String(localized: "Brands")
+      String(localized: "Brands", bundle: .module)
     case .names:
-      String(localized: "Names")
+      String(localized: "Names", bundle: .module)
     }
   }
 
   public var summary: String {
     switch self {
     case .tech:
-      String(localized: "Developer tools, frameworks, and cloud terms.")
+      String(localized: "Developer tools, frameworks, and cloud terms.", bundle: .module)
     case .medical:
-      String(localized: "Clinical terms, procedures, and medications.")
+      String(localized: "Clinical terms, procedures, and medications.", bundle: .module)
     case .legal:
-      String(localized: "Legal terms, filings, and statutes.")
+      String(localized: "Legal terms, filings, and statutes.", bundle: .module)
     case .brands:
-      String(localized: "Companies, apps, and product names.")
+      String(localized: "Companies, apps, and product names.", bundle: .module)
     case .names:
-      String(localized: "First names and surnames.")
+      String(localized: "First names and surnames.", bundle: .module)
     }
   }
 

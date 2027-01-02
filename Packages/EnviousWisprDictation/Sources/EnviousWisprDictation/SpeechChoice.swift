@@ -13,12 +13,23 @@ public struct SpeechChoice {
 
   private let defaults: UserDefaults
   private let preferred: Locale
+  private let hasPerAppLanguageOverride: @Sendable () -> Bool
+  private let globalPreferredLanguage: @Sendable () -> Locale?
 
   /// `preferred` is the iPhone's first language as this process sees it. Never `Locale.current`,
   /// which is the language of the app's own words: English on a Spanish iPhone.
-  public init(defaults: UserDefaults, preferred: Locale = SpeechChoice.firstPreferred) {
+  public init(
+    defaults: UserDefaults,
+    preferred: Locale = SpeechChoice.firstPreferred,
+    hasPerAppLanguageOverride: @escaping @Sendable () -> Bool =
+      SpeechChoice.defaultHasPerAppLanguageOverride,
+    globalPreferredLanguage: @escaping @Sendable () -> Locale? =
+      SpeechChoice.defaultGlobalPreferredLanguage
+  ) {
     self.defaults = defaults
     self.preferred = preferred
+    self.hasPerAppLanguageOverride = hasPerAppLanguageOverride
+    self.globalPreferredLanguage = globalPreferredLanguage
   }
 
   /// The app and the keyboard share it through this App Group.
@@ -30,14 +41,60 @@ public struct SpeechChoice {
     Locale.preferredLocales.first ?? Locale(identifier: "en-US")
   }
 
+  /// Detects a per-app UI language override via argument, app-persistent, or CFPreferences app
+  /// domains without falling back to `NSGlobalDomain`.
+  public static let defaultHasPerAppLanguageOverride: @Sendable () -> Bool = {
+    if UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["AppleLanguages"]
+      != nil
+    {
+      return true
+    }
+    if let bundleID = Bundle.main.bundleIdentifier,
+      UserDefaults.standard.persistentDomain(forName: bundleID)?["AppleLanguages"] != nil
+    {
+      return true
+    }
+    if CFPreferencesCopyValue(
+      "AppleLanguages" as CFString,
+      kCFPreferencesCurrentApplication,
+      kCFPreferencesCurrentUser,
+      kCFPreferencesAnyHost
+    ) != nil {
+      return true
+    }
+    return false
+  }
+
+  public static let defaultGlobalPreferredLanguage: @Sendable () -> Locale? = {
+    guard
+      let globalDomain = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain),
+      let languages = globalDomain["AppleLanguages"] as? [String],
+      let first = languages.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !first.isEmpty
+    else {
+      return nil
+    }
+    return Locale(identifier: first)
+  }
+
   /// The iPhone's language as the app last saw it: a language set in Settings for the app alone
   /// may not reach the keyboard's process.
   public var iPhoneLanguage: Locale {
-    defaults.string(forKey: Self.iPhoneKey).map(Locale.init(identifier:)) ?? preferred
+    defaults.string(forKey: Self.iPhoneKey).flatMap { $0.isEmpty ? nil : Locale(identifier: $0) }
+      ?? preferred
   }
 
   /// Only the app writes this down.
   public func noteIPhoneLanguage() {
+    if hasPerAppLanguageOverride() {
+      if let existing = defaults.string(forKey: Self.iPhoneKey), !existing.isEmpty {
+        return
+      }
+      if let global = globalPreferredLanguage() {
+        defaults.set(global.bcp47, forKey: Self.iPhoneKey)
+      }
+      return
+    }
     defaults.set(preferred.bcp47, forKey: Self.iPhoneKey)
   }
 

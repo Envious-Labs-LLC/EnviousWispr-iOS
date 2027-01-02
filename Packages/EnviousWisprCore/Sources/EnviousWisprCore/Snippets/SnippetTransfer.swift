@@ -18,20 +18,27 @@ public enum SnippetTransferError: Error, LocalizedError, Equatable, Sendable {
   public var errorDescription: String? {
     switch self {
     case .tooLarge:
-      return String(localized: "That is too large to import here.")
+      return String(localized: "That is too large to import here.", bundle: .module)
     case .notAnEnviousWisprSnippetsFile:
-      return String(localized: "That file is not an EnviousWispr snippets file.")
+      return String(
+        localized: "That file is not an EnviousWispr snippets file.",
+        bundle: .module
+      )
     case .unsupportedVersion(let version):
       return String(
         localized:
-          "That file was exported by a newer version of EnviousWispr (format \(version)). Update the app, then try again."
+          "That file was exported by a newer version of EnviousWispr (format \(version)). Update the app, then try again.",
+        bundle: .module
       )
     case .malformed:
-      return String(localized: "That file could not be read.")
+      return String(localized: "That file could not be read.", bundle: .module)
     case .malformedCSV(let line):
-      return String(localized: "That CSV has a quoting problem on line \(line).")
+      return String(localized: "That CSV has a quoting problem on line \(line).", bundle: .module)
     case .emptyInput:
-      return String(localized: "Paste or choose a file with at least one snippet.")
+      return String(
+        localized: "Paste or choose a file with at least one snippet.",
+        bundle: .module
+      )
     }
   }
 }

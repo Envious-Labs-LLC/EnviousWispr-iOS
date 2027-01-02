@@ -4,6 +4,7 @@ import PackageDescription
 
 let package = Package(
   name: "EnviousWisprCore",
+  defaultLocalization: "en",
   platforms: [
     .iOS(.v26),
     .macOS(.v26),

@@ -129,9 +129,12 @@ enum NearbyNames {
     }
 
     for token in tokens {
+      if token.breaksBefore {
+        flushRun()
+      }
       let lower = token.text.lowercased()
       let isStrictNonName = nonNameWords.contains(lower) && !canLeadSpanIfOrdinary(token.text)
-      if token.breaksBefore || !hasProperShape(token.text) || isStrictNonName {
+      if !hasProperShape(token.text) || isStrictNonName {
         flushRun()
         continue
       }
@@ -147,6 +150,7 @@ enum NearbyNames {
 
   private static func tokenize(_ line: Substring) -> [Token] {
     var tokens: [Token] = []
+    var nextBreaksBefore = false
     for chunk in line.split(whereSeparator: \.isWhitespace) {
       // Addresses and links are not names, and break any adjacent multi-word span.
       if chunk.contains("@") || chunk.contains("://") || chunk.lowercased().contains("www.") {
@@ -154,12 +158,24 @@ enum NearbyNames {
           tokens[last] = Token(
             text: tokens[last].text, breaksBefore: tokens[last].breaksBefore, endsPhrase: true)
         }
+        nextBreaksBefore = true
         continue
       }
 
       // Split on characters that cannot appear inside a name token (preserving internal `-`, `'`,
       // `’` when flanked by letters/numbers, e.g. `"Jean-Luc"`, `"O'Brien"`).
       let rawSlices = splitChunk(chunk)
+      if rawSlices.isEmpty {
+        // Standalone punctuation chunks ("/", "-", etc.) end any preceding span.
+        if let last = tokens.indices.last {
+          tokens[last] = Token(
+            text: tokens[last].text, breaksBefore: tokens[last].breaksBefore, endsPhrase: true)
+        }
+        nextBreaksBefore = true
+        continue
+      }
+
+      var appendedInChunk = false
       for (index, slice) in rawSlices.enumerated() {
         var word = String(slice.text)
         for possessive in ["'s", "’s", "'S", "’S"] where word.hasSuffix(possessive) {
@@ -167,9 +183,18 @@ enum NearbyNames {
         }
         word = word.trimmingCharacters(in: CharacterSet(charactersIn: "-'’"))
         guard !word.isEmpty else { continue }
-        let breaksBefore = index > 0 || slice.hadLeadingMark
+        let breaksBefore = nextBreaksBefore || index > 0 || slice.hadLeadingMark
         let endsPhrase = index + 1 < rawSlices.count || slice.hadTrailingMark
         tokens.append(Token(text: word, breaksBefore: breaksBefore, endsPhrase: endsPhrase))
+        nextBreaksBefore = false
+        appendedInChunk = true
+      }
+      if !appendedInChunk {
+        if let last = tokens.indices.last {
+          tokens[last] = Token(
+            text: tokens[last].text, breaksBefore: tokens[last].breaksBefore, endsPhrase: true)
+        }
+        nextBreaksBefore = true
       }
     }
     return tokens
@@ -243,6 +268,7 @@ enum NearbyNames {
   {
     let lower = word.lowercased()
     if ordinaryWords.contains(lower) { return true }
+    if NearbyNameMatcher.isEnglishContraction(lower, ordinaryWords: ordinaryWords) { return true }
     if word.contains("-") {
       let parts = word.split(separator: "-").map(String.init)
       return !parts.isEmpty && parts.allSatisfy { ordinaryWords.contains($0.lowercased()) }

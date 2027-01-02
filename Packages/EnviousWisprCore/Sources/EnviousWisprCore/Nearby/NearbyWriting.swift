@@ -30,34 +30,25 @@ public enum NearbyWriting {
   ) -> String {
     guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return words }
     let language = locale.language.languageCode?.identifier
-    let withFiles = fileNamed(words, around, language: language, savedWords: savedWords)
-    let withNames = named(withFiles, around, language: language, savedWords: savedWords)
-    let laidOutText = laidOut(withNames, around, language: language)
+    let withNearby: String
+    if language == "en", around.takesLetters {
+      let texts = [around.before, around.selected, around.after]
+      let withFiles = NearbyFileNames(texts: texts).applying(to: words, saved: savedWords)
+      withNearby = named(withFiles, texts: texts, savedWords: savedWords)
+    } else {
+      withNearby = words
+    }
+    let laidOutText = laidOut(withNearby, around, language: language)
     return laidOutText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       ? words : laidOutText
   }
 
-  /// English only, and only in a box that takes letters: visible file names stay untouched in
-  /// search, address, or number fields, and user-saved words always win.
-  private static func fileNamed(
-    _ words: String, _ around: Surroundings, language: String?, savedWords: [String]
-  ) -> String {
-    guard language == "en", around.takesLetters else { return words }
-    let fileNames = NearbyFileNames(texts: [around.before, around.selected, around.after])
-    return fileNames.applying(to: words, saved: savedWords)
-  }
-
-  /// English only, and only in a box that takes letters: visible names stay untouched in
-  /// search, address, or number fields, and user-saved words always win over different targets.
+  /// Visible names in the box: user-saved words always win over different targets.
   private static func named(
-    _ words: String, _ around: Surroundings, language: String?, savedWords: [String]
+    _ words: String, texts: [String], savedWords: [String]
   ) -> String {
-    guard language == "en", around.takesLetters else { return words }
     let ordinaryWords = OrdinaryEnglishWords.shared
-    let names = NearbyNames.pick(
-      from: [around.before, around.selected, around.after],
-      ordinaryWords: ordinaryWords
-    ).filter { !NearbyFileNames.conflictsWithSaved($0, savedWords: savedWords) }
+    let names = NearbyNames.pick(from: texts, ordinaryWords: ordinaryWords)
     guard !names.isEmpty else { return words }
     return NearbyNameMatcher(names: names, ordinaryWords: ordinaryWords)
       .applying(to: words, savedWords: savedWords)

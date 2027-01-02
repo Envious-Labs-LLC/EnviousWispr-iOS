@@ -29,26 +29,42 @@ struct NearbyWritingTests {
   @Test func multiWordAndPhoneticNamesRespectTakesLettersAndSavedPrecedence() {
     let box = "Loop in Ananya Rao, Will Chen, Jean-Luc Picard, and Caoimhe."
     #expect(typed("ask ananya row", before: box) == "ask Ananya Rao")
-    #expect(typed("ask will shin", before: box) == "ask Will Chen")
+    #expect(typed("ask Will shin", before: box) == "ask Will Chen")
+    #expect(typed("ask will chen", before: box) == "ask Will Chen")
     #expect(typed("ask jean luc picard", before: box) == "ask Jean-Luc Picard")
     #expect(typed("ask keeva", before: box) == "ask Caoimhe")
 
     // Search, address, or number fields (takesLetters == false) leave names untouched.
     #expect(typed("ask priyanka", before: "Priyanka", takesLetters: false) == "ask priyanka")
     #expect(typed("ask ananya row", before: box, takesLetters: false) == "ask ananya row")
-    #expect(typed("ask will shin", before: box, takesLetters: false) == "ask will shin")
+    #expect(typed("ask Will shin", before: box, takesLetters: false) == "ask Will shin")
+
+    // Counterexamples from Codex R1 and Challenger: exact spans, digits, diacritics,
+    // separators, interior marks, contractions, and all-ordinary lowercase phrases.
+    #expect(
+      typed("Ask Ananya Rao", before: "Ananya Rao and Ananya Row") == "Ask Ananya Rao")
+    #expect(typed("Keep IPv4 enabled", before: "IPv6 is available") == "Keep IPv4 enabled")
+    #expect(typed("ask Renée Chen", before: "Renee Chen") == "ask Renée Chen")
+    #expect(typed("ask José García", before: "Jose Garcia") == "ask José García")
+    #expect(typed("We use Node.js", before: "NodeJS is fast") == "We use Node.js")
+    #expect(typed("ananya / row", before: box) == "Ananya / row")
+    #expect(typed("Will - shin", before: box) == "Will - shin")
+    #expect(typed("i will chin up", before: box) == "i will chin up")
+    #expect(
+      typed("I can't, don't, we'll", before: "Kant, Donte, Welle") == "I can't, don't, we'll")
 
     // macos-5772-saved-name-screen-write precedence.
-    #expect(
-      typed("ask keeva", before: box, savedWords: ["caoimhe"]) == "ask Caoimhe")
-    #expect(
-      typed("ask ananya row", before: box, savedWords: ["Ananya"]) == "ask Ananya Rao")
+    #expect(typed("ask keeva", before: box, savedWords: ["caoimhe"]) == "ask Caoimhe")
+    #expect(typed("ask ananya row", before: box, savedWords: ["Ananya"]) == "ask Ananya Rao")
+    #expect(typed("ask ananya ray", before: box, savedWords: ["Ananya Ray"]) == "ask ananya ray")
     #expect(
       typed("ask Ananya Ray and ananya row", before: box, savedWords: ["Ananya Ray"])
         == "ask Ananya Ray and Ananya Rao")
     #expect(
       typed("open Session Store", before: "See SessionStore", savedWords: ["Session Store"])
         == "open Session Store")
+    #expect(typed("ask o'brian", before: "O'Bryan", savedWords: ["O'Brien"]) == "ask o'brian")
+    #expect(typed("ask Jean Luc", before: "Jean-Luc", savedWords: ["Jean Luc"]) == "ask Jean Luc")
   }
 
   @Test func ordinaryWordsDaysAndOtherNamesStay() {

@@ -57,7 +57,8 @@ struct NearbyNamesTests {
 
     #expect(matcher.applying(to: "ask ananya row about it") == "ask Ananya Rao about it")
     #expect(matcher.applying(to: "ask Ananya Row's team") == "ask Ananya Rao's team")
-    #expect(matcher.applying(to: "ask will shin to join") == "ask Will Chen to join")
+    #expect(matcher.applying(to: "ask Will shin to join") == "ask Will Chen to join")
+    #expect(matcher.applying(to: "ask will chen to join") == "ask Will Chen to join")
     #expect(matcher.applying(to: "page jean luc picard now") == "page Jean-Luc Picard now")
     #expect(matcher.applying(to: "email van rosum today") == "email Van Rossum today")
     #expect(matcher.applying(to: "ping ananyarao later") == "ping Ananya Rao later")
@@ -71,7 +72,7 @@ struct NearbyNamesTests {
   func protectsDistinctFirstNamesAndOrdinaryWords() throws {
     let words = try #require(ordinaryWords)
     let names = NearbyNames.pick(
-      from: ["Christine, Will Chen, Jun, Marc, and Siobhan."],
+      from: ["Christine, Will Chen, Jun, Marc, Kant, Donte, Welle, and Siobhan."],
       ordinaryWords: words)
     let matcher = NearbyNameMatcher(names: names, ordinaryWords: words)
 
@@ -80,6 +81,54 @@ struct NearbyNamesTests {
       matcher.applying(to: "we will mark the date in June") == "we will mark the date in June")
     #expect(matcher.applying(to: "she may come in May") == "she may come in May")
     #expect(matcher.applying(to: "we will check with him") == "we will check with him")
+    #expect(matcher.applying(to: "i will chin up") == "i will chin up")
+    #expect(matcher.applying(to: "I can't, don't, we'll") == "I can't, don't, we'll")
+  }
+
+  @Test("Handles punctuation wrappers, standalone separators, and interior marks safely")
+  func handlesPunctuationAndSeparatorsSafely() throws {
+    let words = try #require(ordinaryWords)
+    let wrapped = NearbyNames.pick(
+      from: [
+        "(Ananya Rao), “Priyanka”, \"Jean-Luc Picard\", [Siobhan], Priyanka/Siobhan, Will Chen / Caoimhe - Niamh"
+      ],
+      ordinaryWords: words)
+    #expect(wrapped.contains("Ananya Rao"))
+    #expect(wrapped.contains("Priyanka"))
+    #expect(wrapped.contains("Jean-Luc Picard"))
+    #expect(wrapped.contains("Siobhan"))
+    #expect(wrapped.contains("Will Chen"))
+    #expect(wrapped.contains("Caoimhe"))
+    #expect(wrapped.contains("Niamh"))
+    #expect(!wrapped.contains("Priyanka Siobhan"))
+    #expect(!wrapped.contains("Chen Caoimhe"))
+    #expect(!wrapped.contains("Caoimhe Niamh"))
+
+    let contractionsBox = NearbyNames.pick(
+      from: ["Can't wait for Priyanka. Don't forget. We'll go."],
+      ordinaryWords: words)
+    #expect(contractionsBox == ["Priyanka"])
+
+    let matcher = NearbyNameMatcher(
+      names: ["Ananya Rao", "Will Chen", "NodeJS"], ordinaryWords: words)
+    #expect(matcher.applying(to: "ananya / row") == "ananya / row")
+    #expect(matcher.applying(to: "Will - shin") == "Will - shin")
+    #expect(matcher.applying(to: "ananya \u{2014} row") == "ananya \u{2014} row")
+    #expect(matcher.applying(to: "We use Node.js") == "We use Node.js")
+  }
+
+  @Test("Preserves exact case-sensitive spans, digits, and per-token diacritics")
+  func preservesExactSpansDigitsAndDiacritics() throws {
+    let words = try #require(ordinaryWords)
+    let matcher = NearbyNameMatcher(
+      names: ["Ananya Rao", "Ananya Row", "IPv6", "Renee Chen", "Jose Garcia"],
+      ordinaryWords: words)
+
+    #expect(matcher.applying(to: "Ask Ananya Rao") == "Ask Ananya Rao")
+    #expect(matcher.applying(to: "Ask ananya rao") == "Ask Ananya Rao")
+    #expect(matcher.applying(to: "Keep IPv4 enabled") == "Keep IPv4 enabled")
+    #expect(matcher.applying(to: "ask Renée Chen") == "ask Renée Chen")
+    #expect(matcher.applying(to: "ask José García") == "ask José García")
   }
 
   @Test("Enforces macos-5772 saved-name precedence in conflictsWithSaved and matcher")
@@ -89,26 +138,44 @@ struct NearbyNamesTests {
     // Same target in different case or lacking accents must NOT block visible spelling fixes.
     #expect(!NearbyFileNames.conflictsWithSaved("Caoimhe", savedWords: ["caoimhe"]))
     #expect(!NearbyFileNames.conflictsWithSaved("Renée", savedWords: ["Renee"]))
+    #expect(!NearbyFileNames.conflictsWithSaved("José Núñez", savedWords: ["Jose Núñez"]))
     #expect(!NearbyFileNames.conflictsWithSaved("Ananya Rao", savedWords: ["Ananya"]))
     #expect(!NearbyFileNames.conflictsWithSaved("Ananya", savedWords: ["Ananya Rao"]))
+    #expect(!NearbyFileNames.conflictsWithSaved("O'Brien", savedWords: ["O'Brien"]))
 
     // User-saved diacritics, boundary choices, and different sound-alikes stay protected.
     #expect(NearbyFileNames.conflictsWithSaved("Renee", savedWords: ["Renée"]))
+    #expect(NearbyFileNames.conflictsWithSaved("Jose Núñez", savedWords: ["José Núñez"]))
     #expect(NearbyFileNames.conflictsWithSaved("SessionStore", savedWords: ["Session Store"]))
+    #expect(NearbyFileNames.conflictsWithSaved("Jean-Luc", savedWords: ["Jean Luc"]))
+    #expect(NearbyFileNames.conflictsWithSaved("O'Bryan", savedWords: ["O'Brien"]))
     #expect(NearbyFileNames.conflictsWithSaved("Keller", savedWords: ["Kellar"]))
     #expect(NearbyFileNames.conflictsWithSaved("Kellar", savedWords: ["Brian Keller"]))
     #expect(!NearbyFileNames.conflictsWithSaved("Keller", savedWords: ["Brian Keller"]))
 
     let matcher = NearbyNameMatcher(
-      names: ["Caoimhe", "Renée", "Ananya Rao", "Ananya", "Rao"],
+      names: [
+        "Caoimhe", "Renée", "Ananya Rao", "Ananya", "Rao", "O'Brien", "O'Bryan", "Jean-Luc",
+        "José Núñez", "Jose Núñez",
+      ],
       ordinaryWords: words)
 
     #expect(matcher.applying(to: "ask keeva", savedWords: ["caoimhe"]) == "ask Caoimhe")
     #expect(matcher.applying(to: "ask renee", savedWords: ["Renee"]) == "ask Renée")
     #expect(matcher.applying(to: "ask ananya row", savedWords: ["Ananya"]) == "ask Ananya Rao")
     #expect(
+      matcher.applying(to: "ask ananya ray", savedWords: ["Ananya Ray"]) == "ask ananya ray")
+    #expect(
       matcher.applying(to: "ask Ananya Ray and ananya row", savedWords: ["Ananya Ray"])
         == "ask Ananya Ray and Ananya Rao")
+    #expect(matcher.applying(to: "ask o'brian", savedWords: ["O'Brien"]) == "ask O'Brien")
+    #expect(matcher.applying(to: "ask Jean Luc", savedWords: ["Jean Luc"]) == "ask Jean Luc")
+    #expect(
+      matcher.applying(to: "ask jose nunez", savedWords: ["José Núñez"]) == "ask José Núñez")
+    let accentedMatcher = NearbyNameMatcher(names: ["Jose Núñez"], ordinaryWords: words)
+    #expect(
+      accentedMatcher.applying(to: "ask josé núñez", savedWords: ["José Núñez"])
+        == "ask josé núñez")
   }
 
   @Test("Leaves close visible ties untouched")

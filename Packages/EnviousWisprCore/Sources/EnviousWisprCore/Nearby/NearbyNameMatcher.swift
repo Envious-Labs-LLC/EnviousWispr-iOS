@@ -2,7 +2,8 @@ import Foundation
 
 /// Matches visible single-word and multi-word names around the cursor against dictated text,
 /// combining `WordCorrector` scoring and phonetic name similarity while preserving ordinary words,
-/// distinct real first names, and user-saved words (`macos-5772-saved-name-screen-write`).
+/// contractions, digits, distinct real first names, user diacritics, and user-saved words
+/// (`macos-5772-saved-name-screen-write`).
 ///
 /// Pure and ephemeral: uses `OrdinaryEnglishWords` (memory-mapped) and invocation-local
 /// `WordCorrector.LevenshteinScratch` with zero retained heap caches and zero persistence.
@@ -29,7 +30,7 @@ package struct NearbyNameMatcher: Sendable {
   package func edits(
     in text: String, savedWords: [String] = []
   ) -> [(range: Range<String.Index>, replacement: String)] {
-    let eligible = names.filter { !NearbyFileNames.conflictsWithSaved($0, savedWords: savedWords) }
+    let eligible = names.filter { !NearbySavedWords.conflictsWithSaved($0, savedWords: savedWords) }
     guard !eligible.isEmpty else { return [] }
 
     let tokens = Self.tokenize(text)
@@ -39,11 +40,10 @@ package struct NearbyNameMatcher: Sendable {
     let multiWord = candidates.filter(\.isMultiWord)
     let singleWord = candidates.filter { !$0.isMultiWord }
     let compoundSingle = singleWord.filter { $0.subParts.count >= 2 || $0.hasInternalCapital }
-    let parsedSaved = savedWords.compactMap(SavedEntry.init)
-    let protectedTokenIndices = Self.protectedTokenIndices(
-      in: tokens, savedEntries: parsedSaved)
 
     var scratch = WordCorrector.LevenshteinScratch()
+    var savedMatcher = NearbySavedWords.Matcher(
+      savedWords: savedWords, tokens: tokens, scratch: &scratch)
     var taken = Array(repeating: false, count: tokens.count)
     var found: [(range: Range<String.Index>, replacement: String)] = []
 
@@ -56,17 +56,19 @@ package struct NearbyNameMatcher: Sendable {
           guard Self.isContiguousSpan(tokens, start: start, count: spanLength) else { continue }
           let slice = tokens[sliceIndices]
           guard
-            let match = bestMultiWordMatch(
-              slice, among: multiWord, parsedSaved: parsedSaved,
-              protectedTokenIndices: protectedTokenIndices, sliceIndices: sliceIndices,
+            let resolution = bestMultiWordMatch(
+              slice, among: multiWord, savedMatcher: &savedMatcher, sliceIndices: sliceIndices,
               scratch: &scratch)
           else { continue }
           for idx in sliceIndices { taken[idx] = true }
-          let replacement = match.shown + tokens[start + spanLength - 1].possessiveSuffix
-          let range =
-            tokens[start].coreRange.lowerBound..<tokens[start + spanLength - 1].coreRange.upperBound
-          if String(text[range]) != replacement {
-            found.append((range, replacement))
+          if case .replace(let match) = resolution {
+            let replacement = match.shown + tokens[start + spanLength - 1].possessiveSuffix
+            let lower = tokens[start].coreRange.lowerBound
+            let upper = tokens[start + spanLength - 1].coreRange.upperBound
+            let range = lower..<upper
+            if String(text[range]) != replacement {
+              found.append((range, replacement))
+            }
           }
         }
       }
@@ -77,8 +79,7 @@ package struct NearbyNameMatcher: Sendable {
         guard token.folded.count >= 6, !isKnownWord(token.stem) else { continue }
         guard
           let match = bestJoinedMultiWordMatch(
-            token, among: multiWord, parsedSaved: parsedSaved,
-            protectedTokenIndices: protectedTokenIndices, tokenIndex: index,
+            token, among: multiWord, savedMatcher: &savedMatcher, tokenIndex: index,
             scratch: &scratch)
         else { continue }
         taken[index] = true
@@ -100,14 +101,14 @@ package struct NearbyNameMatcher: Sendable {
           let slice = tokens[sliceIndices]
           guard
             let match = bestCompoundSingleMatch(
-              slice, among: compoundSingle, parsedSaved: parsedSaved,
-              protectedTokenIndices: protectedTokenIndices, sliceIndices: sliceIndices,
+              slice, among: compoundSingle, savedMatcher: &savedMatcher, sliceIndices: sliceIndices,
               scratch: &scratch)
           else { continue }
           for idx in sliceIndices { taken[idx] = true }
           let replacement = match.shown + tokens[start + spanLength - 1].possessiveSuffix
-          let range =
-            tokens[start].coreRange.lowerBound..<tokens[start + spanLength - 1].coreRange.upperBound
+          let lower = tokens[start].coreRange.lowerBound
+          let upper = tokens[start + spanLength - 1].coreRange.upperBound
+          let range = lower..<upper
           if String(text[range]) != replacement {
             found.append((range, replacement))
           }
@@ -121,15 +122,16 @@ package struct NearbyNameMatcher: Sendable {
         let token = tokens[index]
         guard token.folded.count >= 2 else { continue }
         guard
-          let match = bestSingleWordMatch(
-            token, among: singleWord, parsedSaved: parsedSaved,
-            protectedTokenIndices: protectedTokenIndices, tokenIndex: index,
+          let resolution = bestSingleWordMatch(
+            token, among: singleWord, savedMatcher: &savedMatcher, tokenIndex: index,
             scratch: &scratch)
         else { continue }
         taken[index] = true
-        let replacement = match.shown + token.possessiveSuffix
-        if String(text[token.coreRange]) != replacement {
-          found.append((token.coreRange, replacement))
+        if case .replace(let match) = resolution {
+          let replacement = match.shown + token.possessiveSuffix
+          if String(text[token.coreRange]) != replacement {
+            found.append((token.coreRange, replacement))
+          }
         }
       }
     }
@@ -137,22 +139,31 @@ package struct NearbyNameMatcher: Sendable {
     return found.sorted { $0.range.lowerBound < $1.range.lowerBound }
   }
 
+  private enum SpanResolution {
+    case exactNoOp
+    case replace(Candidate)
+  }
+
   // MARK: - Multi-word matching
 
   private func bestMultiWordMatch(
     _ slice: ArraySlice<Token>,
     among candidates: [Candidate],
-    parsedSaved: [SavedEntry],
-    protectedTokenIndices: [Int: [SavedEntry]],
+    savedMatcher: inout NearbySavedWords.Matcher,
     sliceIndices: Range<Int>,
     scratch: inout WordCorrector.LevenshteinScratch
-  ) -> Candidate? {
+  ) -> SpanResolution? {
     let spoken = Array(slice)
     let spokenJoinedRaw = spoken.map(\.stem).joined(separator: " ")
-    var scored: [(candidate: Candidate, score: Double)] = []
 
+    // Exact, case-sensitive span match takes first priority and reserves the span as a no-op
+    // so homophone alternatives cannot rewrite already-exact visible text.
+    if candidates.contains(where: { $0.shown == spokenJoinedRaw }) {
+      return .exactNoOp
+    }
+
+    var scored: [(candidate: Candidate, score: Double)] = []
     for candidate in candidates {
-      guard spokenJoinedRaw != candidate.shown else { continue }
       let targetParts: [String]
       if candidate.spaceParts.count == spoken.count {
         targetParts = candidate.spaceParts
@@ -170,22 +181,39 @@ package struct NearbyNameMatcher: Sendable {
 
     guard let best = pickUnambiguous(scored) else { return nil }
     guard
-      !isProtectedBySaved(
-        spoken: spoken, sliceIndices: sliceIndices, replacingWith: best,
-        parsedSaved: parsedSaved, protectedTokenIndices: protectedTokenIndices,
-        scratch: &scratch)
+      !savedMatcher.isProtected(
+        spoken: spoken, sliceIndices: sliceIndices, replacingWith: best, scratch: &scratch)
     else { return nil }
-    return best
+    return .replace(best)
   }
 
   private func scoreAlignedMultiWord(
     spoken: [Token], targetParts: [String], scratch: inout WordCorrector.LevenshteinScratch
   ) -> Double? {
+    // Reject when every aligned lowercase dictated token is an ordinary English word, calendar
+    // word, or contraction (e.g. "i will chin up" must never become "i Will Chen up").
+    let allLowercaseOrdinary = spoken.allSatisfy { token in
+      token.stem.first?.isLowercase == true && isOrdinaryWordOrContraction(token.stem)
+    }
+    if allLowercaseOrdinary { return nil }
+
+    // Preserve digits across the entire span before scoring.
+    guard spoken.map(\.digits) == targetParts.map(NameSound.digits) else { return nil }
+
     var scores: [Double] = []
     scores.reserveCapacity(spoken.count)
     var allExact = true
 
     for (token, targetPart) in zip(spoken, targetParts) {
+      // Preserve user-level diacritics per aligned token (e.g. "Renée Chen" vs "Renee Chen").
+      if NearbySavedWords.losesDiacritics(from: token.stem, to: targetPart) {
+        return nil
+      }
+
+      if token.hasInternalApostrophe && !(targetPart.contains("'") || targetPart.contains("’")) {
+        return nil
+      }
+
       let targetFolded = NameSound.plainAlnum(targetPart)
       if token.folded == targetFolded {
         scores.append(1.0)
@@ -210,11 +238,11 @@ package struct NearbyNameMatcher: Sendable {
         WordCorrector.ScoringSurface(targetLower),
         scratch: &scratch)
       let ph = NameSound.similarity(token.stem, targetPart)
-      let compScore = max(wc, ph)
+      let compScore = min(0.94, max(wc, ph))
 
       if TextCleanup.englishCalendarWords.contains(token.lower) {
         guard compScore >= 0.90 else { return nil }
-      } else if ordinaryWords?.contains(token.lower) == true {
+      } else if isOrdinaryWordOrContraction(token.stem) {
         guard ph >= 0.73 || wc >= 0.85 else { return nil }
       }
       scores.append(compScore)
@@ -228,19 +256,24 @@ package struct NearbyNameMatcher: Sendable {
     if maxScore < 0.90 {
       guard minScore >= 0.78, avgScore >= 0.84 else { return nil }
     }
-    return avgScore
+    // Cap non-exact span scores so an exact-letter visible name always clears the ambiguity
+    // margin over a phonetic near-homophone (e.g. "ananya rao" -> "Ananya Rao" over "Ananya Row").
+    return min(0.94, avgScore)
   }
 
   private func bestJoinedMultiWordMatch(
     _ token: Token,
     among candidates: [Candidate],
-    parsedSaved: [SavedEntry],
-    protectedTokenIndices: [Int: [SavedEntry]],
+    savedMatcher: inout NearbySavedWords.Matcher,
     tokenIndex: Int,
     scratch: inout WordCorrector.LevenshteinScratch
   ) -> Candidate? {
     var scored: [(candidate: Candidate, score: Double)] = []
     for candidate in candidates {
+      guard token.digits == candidate.digits else { continue }
+      guard !NearbySavedWords.losesDiacritics(from: token.stem, to: candidate.shown) else {
+        continue
+      }
       let targetJoined = candidate.joinedFolded
       guard targetJoined.count >= 6 else { continue }
       let minLen = min(token.folded.count, targetJoined.count)
@@ -256,16 +289,15 @@ package struct NearbyNameMatcher: Sendable {
         WordCorrector.ScoringSurface(targetJoined),
         scratch: &scratch)
       let ph = NameSound.similarity(token.stem, targetJoined)
-      let best = max(wc, ph)
+      let best = min(0.94, max(wc, ph))
       if best >= 0.86 {
         scored.append((candidate, best))
       }
     }
     guard let best = pickUnambiguous(scored) else { return nil }
     guard
-      !isProtectedBySaved(
+      !savedMatcher.isProtected(
         spoken: [token], sliceIndices: tokenIndex..<(tokenIndex + 1), replacingWith: best,
-        parsedSaved: parsedSaved, protectedTokenIndices: protectedTokenIndices,
         scratch: &scratch)
     else { return nil }
     return best
@@ -276,19 +308,24 @@ package struct NearbyNameMatcher: Sendable {
   private func bestCompoundSingleMatch(
     _ slice: ArraySlice<Token>,
     among candidates: [Candidate],
-    parsedSaved: [SavedEntry],
-    protectedTokenIndices: [Int: [SavedEntry]],
+    savedMatcher: inout NearbySavedWords.Matcher,
     sliceIndices: Range<Int>,
     scratch: inout WordCorrector.LevenshteinScratch
   ) -> Candidate? {
     let spoken = Array(slice)
+    let spokenDigits = spoken.map(\.digits).joined()
     let joined = spoken.map(\.folded).joined()
     guard joined.count >= 3 else { return nil }
     let hasStopword = spoken.contains { WordCorrector.stopwords.contains($0.lower) }
     var scored: [(candidate: Candidate, score: Double)] = []
 
     for candidate in candidates {
-      guard candidate.joinedFolded == joined else { continue }
+      guard spokenDigits == candidate.digits, candidate.joinedFolded == joined else { continue }
+      guard
+        !spoken.contains(where: {
+          NearbySavedWords.losesDiacritics(from: $0.stem, to: candidate.shown)
+        })
+      else { continue }
       if hasStopword {
         let spokenWords = spoken.map(\.lower)
         let targetWords = candidate.subParts.map { $0.lowercased() }
@@ -298,10 +335,8 @@ package struct NearbyNameMatcher: Sendable {
     }
     guard let best = pickUnambiguous(scored) else { return nil }
     guard
-      !isProtectedBySaved(
-        spoken: spoken, sliceIndices: sliceIndices, replacingWith: best,
-        parsedSaved: parsedSaved, protectedTokenIndices: protectedTokenIndices,
-        scratch: &scratch)
+      !savedMatcher.isProtected(
+        spoken: spoken, sliceIndices: sliceIndices, replacingWith: best, scratch: &scratch)
     else { return nil }
     return best
   }
@@ -309,27 +344,35 @@ package struct NearbyNameMatcher: Sendable {
   private func bestSingleWordMatch(
     _ token: Token,
     among candidates: [Candidate],
-    parsedSaved: [SavedEntry],
-    protectedTokenIndices: [Int: [SavedEntry]],
+    savedMatcher: inout NearbySavedWords.Matcher,
     tokenIndex: Int,
     scratch: inout WordCorrector.LevenshteinScratch
-  ) -> Candidate? {
+  ) -> SpanResolution? {
+    // Exact, case-sensitive match takes first priority and reserves the token.
+    if candidates.contains(where: { $0.shown == token.stem }) {
+      return .exactNoOp
+    }
+
     var scored: [(candidate: Candidate, score: Double)] = []
     let tokenIsKnown = isKnownWord(token.stem)
 
     for candidate in candidates {
+      guard token.digits == candidate.digits else { continue }
+      guard !NearbySavedWords.losesDiacritics(from: token.stem, to: candidate.shown) else {
+        continue
+      }
       if token.folded == candidate.joinedFolded {
-        guard token.stem != candidate.shown else { continue }
-        // Preserve user-level diacritics when the visible name has none.
-        if Self.containsDiacritics(token.stem) && !candidate.hasDiacritics { continue }
         scored.append((candidate, 1.0))
         continue
       }
 
-      // Hard protection: never overwrite an ordinary English word, calendar word, or distinct
-      // known real first name (e.g. "Christina" vs "Christine", "will", "may", "june", "mark")
-      // with a single-word fuzzy or phonetic screen match.
+      // Hard protection: never overwrite an ordinary English word, contraction, calendar word,
+      // or distinct known real first name (e.g. "Christina" vs "Christine", "can't" vs "Kant",
+      // "will", "may", "june", "mark") with a single-word fuzzy or phonetic screen match.
       guard ordinaryWords != nil, !tokenIsKnown else { continue }
+      // Reject tokens with internal apostrophes unless the visible candidate also carries one
+      // (protects contractions like "can't"/"don't"/"we'll" while preserving "o'brian" -> "O'Brien").
+      if token.hasInternalApostrophe, !candidate.hasInternalApostrophe { continue }
       guard token.folded.count >= 3, candidate.joinedFolded.count >= 3 else { continue }
       guard !NameSound.differsByS(token.folded, candidate.joinedFolded) else { continue }
       let minLen = min(token.folded.count, candidate.joinedFolded.count)
@@ -344,18 +387,17 @@ package struct NearbyNameMatcher: Sendable {
       let wcThreshold = candidate.joinedFolded.count <= 4 ? 0.90 : 0.82
       let phThreshold = candidate.joinedFolded.count <= 3 ? 0.92 : 0.84
       if wc >= wcThreshold || ph >= phThreshold {
-        scored.append((candidate, max(wc, ph)))
+        scored.append((candidate, min(0.94, max(wc, ph))))
       }
     }
 
     guard let best = pickUnambiguous(scored) else { return nil }
     guard
-      !isProtectedBySaved(
+      !savedMatcher.isProtected(
         spoken: [token], sliceIndices: tokenIndex..<(tokenIndex + 1), replacingWith: best,
-        parsedSaved: parsedSaved, protectedTokenIndices: protectedTokenIndices,
         scratch: &scratch)
     else { return nil }
-    return best
+    return .replace(best)
   }
 
   private func pickUnambiguous(_ scored: [(candidate: Candidate, score: Double)]) -> Candidate? {
@@ -370,110 +412,62 @@ package struct NearbyNameMatcher: Sendable {
     return best.candidate
   }
 
-  // MARK: - Saved-word precedence (macos-5772-saved-name-screen-write)
+  // MARK: - Word & contraction checks
 
-  private func isProtectedBySaved(
-    spoken: [Token],
-    sliceIndices: Range<Int>,
-    replacingWith target: Candidate,
-    parsedSaved: [SavedEntry],
-    protectedTokenIndices: [Int: [SavedEntry]],
-    scratch: inout WordCorrector.LevenshteinScratch
-  ) -> Bool {
-    guard !parsedSaved.isEmpty else { return false }
-
-    // Check if any token in this span belongs to an overlapping saved phrase in the text
-    // that is a different entry from `target`.
-    for idx in sliceIndices {
-      if let entries = protectedTokenIndices[idx] {
-        for entry in entries where !isSameOrSubsetTarget(saved: entry, target: target) {
-          return true
-        }
-      }
-    }
-
-    let spokenTokens = spoken.map(\.folded)
-    let spokenJoined = spokenTokens.joined()
-    for saved in parsedSaved {
-      if isSameOrSubsetTarget(saved: saved, target: target) { continue }
-      if spokenTokens == saved.tokens || spokenJoined == saved.joined { return true }
-      if spokenTokens.count == saved.tokens.count {
-        let allClose = zip(spoken, saved.rawTokens).allSatisfy { token, savedPart in
-          let savedFolded = NameSound.plainAlnum(savedPart)
-          if token.folded == savedFolded { return true }
-          let wc = WordCorrector.score(
-            WordCorrector.ScoringSurface(token.lower),
-            WordCorrector.ScoringSurface(savedPart.lowercased()),
-            scratch: &scratch)
-          let ph = NameSound.similarity(token.stem, savedPart)
-          return max(wc, ph) >= 0.90
-        }
-        if allClose { return true }
-      }
-    }
-    return false
+  private func isOrdinaryWordOrContraction(_ word: String) -> Bool {
+    let lower = word.lowercased()
+    if TextCleanup.englishCalendarWords.contains(lower) { return true }
+    if ordinaryWords?.contains(lower) == true { return true }
+    return Self.isEnglishContraction(lower, ordinaryWords: ordinaryWords)
   }
-
-  private func isSameOrSubsetTarget(saved: SavedEntry, target: Candidate) -> Bool {
-    if saved.tokens == target.foldedSubParts
-      || Self.isContiguousSubset(saved.tokens, of: target.foldedSubParts)
-      || Self.isContiguousSubset(target.foldedSubParts, of: saved.tokens)
-    {
-      return !(saved.hasDiacritics && !target.hasDiacritics)
-    }
-    return false
-  }
-
-  private static func protectedTokenIndices(
-    in tokens: [Token], savedEntries: [SavedEntry]
-  ) -> [Int: [SavedEntry]] {
-    guard !savedEntries.isEmpty else { return [:] }
-    var map: [Int: [SavedEntry]] = [:]
-    var scratch = WordCorrector.LevenshteinScratch()
-    for entry in savedEntries where !entry.tokens.isEmpty {
-      let count = entry.tokens.count
-      guard count <= tokens.count else { continue }
-      for start in 0...(tokens.count - count) {
-        if count > 1, !isContiguousSpan(tokens, start: start, count: count) { continue }
-        let matched = zip(tokens[start..<(start + count)], entry.rawTokens).allSatisfy {
-          token, savedPart in
-          let savedFolded = NameSound.plainAlnum(savedPart)
-          if token.folded == savedFolded { return true }
-          let wc = WordCorrector.score(
-            WordCorrector.ScoringSurface(token.lower),
-            WordCorrector.ScoringSurface(savedPart.lowercased()),
-            scratch: &scratch)
-          let ph = NameSound.similarity(token.stem, savedPart)
-          return max(wc, ph) >= 0.90
-        }
-        if matched {
-          for idx in start..<(start + count) {
-            map[idx, default: []].append(entry)
-          }
-        }
-      }
-    }
-    return map
-  }
-
-  // MARK: - Helpers & tokenization
 
   private func isKnownWord(_ word: String) -> Bool {
     let lower = word.lowercased()
     if InverseTextNormalizer.firstNames.contains(lower) { return true }
-    if TextCleanup.englishCalendarWords.contains(lower) { return true }
-    return ordinaryWords?.contains(lower) ?? false
+    return isOrdinaryWordOrContraction(word)
   }
 
-  private struct Candidate {
+  private static let contractionBases: Set<String> = [
+    "i", "you", "he", "she", "it", "we", "they", "that", "there", "here", "what", "who", "where",
+    "when", "why", "how", "let", "can", "don", "won", "shan", "isn", "aren", "wasn", "weren",
+    "hasn", "haven", "hadn", "doesn", "didn", "couldn", "shouldn", "wouldn", "mustn", "mightn",
+    "needn", "daren", "ain", "y", "ma", "someone", "anyone", "everyone", "something", "anything",
+    "everything", "nothing",
+  ]
+
+  private static let irregularContractions: Set<String> = [
+    "can't", "won't", "shan't", "ain't", "ma'am", "o'clock", "y'all",
+  ]
+
+  private static let contractionSuffixes = ["'t", "'ll", "'ve", "'re", "'d", "'m", "'s"]
+
+  static func isEnglishContraction(_ word: String, ordinaryWords: OrdinaryEnglishWords?) -> Bool {
+    let normalized = word.lowercased().replacingOccurrences(of: "’", with: "'")
+    guard normalized.contains("'") else { return false }
+    if irregularContractions.contains(normalized) { return true }
+    if normalized.hasSuffix("n't") {
+      let stem = String(normalized.dropLast(3))
+      if contractionBases.contains(stem) || ordinaryWords?.contains(stem) == true { return true }
+    }
+    for suffix in contractionSuffixes where normalized.hasSuffix(suffix) {
+      let stem = String(normalized.dropLast(suffix.count))
+      if contractionBases.contains(stem) || ordinaryWords?.contains(stem) == true { return true }
+    }
+    return false
+  }
+
+  // MARK: - Models & tokenization
+
+  struct Candidate {
     let shown: String
     let spaceParts: [String]
     let subParts: [String]
-    let foldedSubParts: [String]
+    let savedEntry: NearbySavedWords.Entry?
     let joinedFolded: String
+    let digits: String
     let isMultiWord: Bool
     let hasInternalCapital: Bool
-    let hasDiacritics: Bool
+    let hasInternalApostrophe: Bool
 
     init(_ shown: String) {
       self.shown = shown
@@ -481,43 +475,29 @@ package struct NearbyNameMatcher: Sendable {
       let subParts = shown.split(whereSeparator: { $0.isWhitespace || $0 == "-" }).map(String.init)
       self.spaceParts = spaceParts
       self.subParts = subParts
-      self.foldedSubParts = subParts.map(NameSound.plainAlnum).filter { !$0.isEmpty }
-      self.joinedFolded = foldedSubParts.joined()
+      self.savedEntry = NearbySavedWords.Entry(shown)
+      self.joinedFolded = subParts.map(NameSound.plainAlnum).joined()
+      self.digits = NameSound.digits(shown)
       self.isMultiWord = spaceParts.count >= 2
       self.hasInternalCapital = !isMultiWord && shown.dropFirst().contains(where: \.isUppercase)
-      self.hasDiacritics = NearbyNameMatcher.containsDiacritics(shown)
+      self.hasInternalApostrophe = shown.contains("'") || shown.contains("’")
     }
   }
 
-  private struct SavedEntry {
-    let rawTokens: [String]
-    let tokens: [String]
-    let joined: String
-    let hasDiacritics: Bool
-
-    init?(_ saved: String) {
-      let rawTokens = saved.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(
-        String.init)
-      let tokens = rawTokens.map(NameSound.plainAlnum).filter { !$0.isEmpty }
-      guard !tokens.isEmpty else { return nil }
-      self.rawTokens = rawTokens
-      self.tokens = tokens
-      self.joined = tokens.joined()
-      self.hasDiacritics = NearbyNameMatcher.containsDiacritics(saved)
-    }
-  }
-
-  private struct Token {
+  struct Token {
     let stem: String
+    let subTokens: [String]
     let possessiveSuffix: String
     let coreRange: Range<String.Index>
     let folded: String
     let lower: String
+    let digits: String
+    let hasInternalApostrophe: Bool
     let breaksBefore: Bool
     let endsPhrase: Bool
   }
 
-  private static func isContiguousSpan(_ tokens: [Token], start: Int, count: Int) -> Bool {
+  static func isContiguousSpan(_ tokens: [Token], start: Int, count: Int) -> Bool {
     guard count >= 2 else { return true }
     for idx in start..<(start + count - 1) {
       if tokens[idx].endsPhrase || !tokens[idx].possessiveSuffix.isEmpty { return false }
@@ -528,17 +508,27 @@ package struct NearbyNameMatcher: Sendable {
 
   private static func tokenize(_ text: String) -> [Token] {
     var tokens: [Token] = []
+    var nextBreaksBefore = false
+
+    func recordBreak() {
+      if let last = tokens.indices.last {
+        let prev = tokens[last]
+        tokens[last] = Token(
+          stem: prev.stem, subTokens: prev.subTokens, possessiveSuffix: prev.possessiveSuffix,
+          coreRange: prev.coreRange, folded: prev.folded, lower: prev.lower, digits: prev.digits,
+          hasInternalApostrophe: prev.hasInternalApostrophe, breaksBefore: prev.breaksBefore,
+          endsPhrase: true)
+      }
+      nextBreaksBefore = true
+    }
+
     var cursor = text.startIndex
     while cursor < text.endIndex {
       let wsEnd = text[cursor...].firstIndex(where: { !$0.isWhitespace }) ?? text.endIndex
       let hasNewlineBreak =
         cursor < wsEnd && text[cursor..<wsEnd].contains(where: \.isNewline)
-      if hasNewlineBreak, let last = tokens.indices.last {
-        let prev = tokens[last]
-        tokens[last] = Token(
-          stem: prev.stem, possessiveSuffix: prev.possessiveSuffix, coreRange: prev.coreRange,
-          folded: prev.folded, lower: prev.lower, breaksBefore: prev.breaksBefore,
-          endsPhrase: true)
+      if hasNewlineBreak {
+        recordBreak()
       }
       cursor = wsEnd
       guard cursor < text.endIndex else { break }
@@ -546,7 +536,7 @@ package struct NearbyNameMatcher: Sendable {
       let pieceEnd = text[cursor...].firstIndex(where: \.isWhitespace) ?? text.endIndex
       var lower = cursor
       var upper = pieceEnd
-      var hadLeadingMark = hasNewlineBreak
+      var hadLeadingMark = nextBreaksBefore
       while lower < upper, !isCoreEdge(text[lower]) {
         hadLeadingMark = true
         lower = text.index(after: lower)
@@ -556,28 +546,49 @@ package struct NearbyNameMatcher: Sendable {
         hadTrailingMark = true
         upper = text.index(before: upper)
       }
-      if lower < upper {
-        let raw = String(text[lower..<upper])
-        var stem = raw
-        var possessiveSuffix = ""
-        for suffix in ["'s", "’s", "'S", "’S"]
-        where raw.hasSuffix(suffix) && raw.count > suffix.count {
-          stem = String(raw.dropLast(suffix.count))
-          possessiveSuffix = suffix
-          break
-        }
-        let folded = NameSound.plainAlnum(stem)
-        if !folded.isEmpty {
-          tokens.append(
-            Token(
-              stem: stem,
-              possessiveSuffix: possessiveSuffix,
-              coreRange: lower..<upper,
-              folded: folded,
-              lower: stem.lowercased(),
-              breaksBefore: hadLeadingMark,
-              endsPhrase: hadTrailingMark))
-        }
+
+      guard lower < upper else {
+        // Standalone punctuation chunk ("/", "-", "—", etc.) ends the preceding phrase.
+        recordBreak()
+        cursor = pieceEnd
+        continue
+      }
+
+      let raw = String(text[lower..<upper])
+      guard hasValidInternalNameCharacters(raw) else {
+        // Reject tokens with interior non-name marks (e.g. "Node.js", "foo_bar", "a/b").
+        recordBreak()
+        cursor = pieceEnd
+        continue
+      }
+
+      var stem = raw
+      var possessiveSuffix = ""
+      for suffix in ["'s", "’s", "'S", "’S"] where raw.hasSuffix(suffix) && raw.count > suffix.count
+      {
+        stem = String(raw.dropLast(suffix.count))
+        possessiveSuffix = suffix
+        break
+      }
+      let folded = NameSound.plainAlnum(stem)
+      if folded.isEmpty {
+        recordBreak()
+      } else {
+        let subTokens = stem.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(
+          String.init)
+        tokens.append(
+          Token(
+            stem: stem,
+            subTokens: subTokens,
+            possessiveSuffix: possessiveSuffix,
+            coreRange: lower..<upper,
+            folded: folded,
+            lower: stem.lowercased(),
+            digits: NameSound.digits(stem),
+            hasInternalApostrophe: stem.contains("'") || stem.contains("’"),
+            breaksBefore: hadLeadingMark,
+            endsPhrase: hadTrailingMark))
+        nextBreaksBefore = false
       }
       cursor = pieceEnd
     }
@@ -588,16 +599,300 @@ package struct NearbyNameMatcher: Sendable {
     character.isLetter || character.isNumber
   }
 
-  private static func containsDiacritics(_ text: String) -> Bool {
+  private static func hasValidInternalNameCharacters(_ raw: String) -> Bool {
+    let chars = Array(raw)
+    for (idx, ch) in chars.enumerated() {
+      if ch.isLetter || ch.isNumber { continue }
+      if ch == "-" || ch == "'" || ch == "’" {
+        guard idx > 0, idx + 1 < chars.count else { return false }
+        let prev = chars[idx - 1]
+        let next = chars[idx + 1]
+        guard (prev.isLetter || prev.isNumber) && (next.isLetter || next.isNumber) else {
+          return false
+        }
+        continue
+      }
+      return false
+    }
+    return true
+  }
+}
+
+// MARK: - Shared Saved-Word Normalization & Precedence
+
+/// Single owner for saved-word normalization, per-token diacritic preservation, and
+/// `macos-5772-saved-name-screen-write` precedence shared by `NearbyFileNames` and
+/// `NearbyNameMatcher`.
+package enum NearbySavedWords {
+  struct Entry: Sendable {
+    let rawWhitespaceTokens: [String]
+    let foldedWhitespaceTokens: [String]
+    let rawSeparatorTokens: [String]
+    let foldedSeparatorTokens: [String]
+    let camelParts: [String]
+    let joined: String
+    let digits: String
+
+    init?(_ text: String) {
+      let rawWS = text.split(whereSeparator: \.isWhitespace).map(String.init)
+      let foldedWS = rawWS.map(NameSound.plainAlnum).filter { !$0.isEmpty }
+      let rawSep = text.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
+      let foldedSep = rawSep.map(NameSound.plainAlnum).filter { !$0.isEmpty }
+      guard !foldedSep.isEmpty else { return nil }
+      self.rawWhitespaceTokens = rawWS
+      self.foldedWhitespaceTokens = foldedWS
+      self.rawSeparatorTokens = rawSep
+      self.foldedSeparatorTokens = foldedSep
+      self.camelParts = NearbyFileNames.parts(text)
+      self.joined = foldedSep.joined()
+      self.digits = NameSound.digits(text)
+    }
+  }
+
+  enum SameOrSubsetRelation {
+    case sameOrSubset
+    case losesDiacritics
+  }
+
+  /// Whether `from` carries a diacritic on a letter that `to` strips (per-token / whole-word).
+  static func losesDiacritics(from source: String, to target: String) -> Bool {
+    guard containsDiacritics(source) else { return false }
+    let sFolded = NameSound.plainAlnum(source)
+    let tFolded = NameSound.plainAlnum(target)
+    if sFolded == tFolded {
+      return source.folding(options: .caseInsensitive, locale: nil)
+        != target.folding(options: .caseInsensitive, locale: nil)
+    }
+    return !containsDiacritics(target)
+  }
+
+  static func containsDiacritics(_ text: String) -> Bool {
     text.folding(options: .diacriticInsensitive, locale: nil) != text
   }
 
-  private static func isContiguousSubset(_ needle: [String], of haystack: [String]) -> Bool {
-    guard !needle.isEmpty, needle.count < haystack.count else { return false }
-    for start in 0...(haystack.count - needle.count) {
-      if Array(haystack[start..<(start + needle.count)]) == needle { return true }
+  static func sameOrSubsetRelation(saved: Entry, target: Entry) -> SameOrSubsetRelation? {
+    // Check aligned whitespace tokens first so formatting/boundary choices ("Session Store" vs
+    // "SessionStore", "Jean Luc" vs "Jean-Luc") are never treated as the same target.
+    if saved.foldedWhitespaceTokens == target.foldedWhitespaceTokens {
+      let loses = zip(saved.rawWhitespaceTokens, target.rawWhitespaceTokens).contains {
+        losesDiacritics(from: $0, to: $1)
+      }
+      return loses ? .losesDiacritics : .sameOrSubset
+    }
+    if let range = contiguousSubrange(
+      saved.foldedWhitespaceTokens, in: target.foldedWhitespaceTokens)
+    {
+      let loses = zip(saved.rawWhitespaceTokens, target.rawWhitespaceTokens[range]).contains {
+        losesDiacritics(from: $0, to: $1)
+      }
+      return loses ? .losesDiacritics : .sameOrSubset
+    }
+    if let range = contiguousSubrange(
+      target.foldedWhitespaceTokens, in: saved.foldedWhitespaceTokens)
+    {
+      let loses = zip(saved.rawWhitespaceTokens[range], target.rawWhitespaceTokens).contains {
+        losesDiacritics(from: $0, to: $1)
+      }
+      return loses ? .losesDiacritics : .sameOrSubset
+    }
+    return nil
+  }
+
+  static func conflictsWithSaved(_ name: String, savedWords: [String]) -> Bool {
+    guard !savedWords.isEmpty, let target = Entry(name) else { return false }
+    var scratch = WordCorrector.LevenshteinScratch()
+    var similarityCache: [String: Double] = [:]
+
+    for savedWord in savedWords {
+      guard let saved = Entry(savedWord) else { continue }
+      if let relation = sameOrSubsetRelation(saved: saved, target: target) {
+        if relation == .losesDiacritics { return true }
+        continue
+      }
+      if saved.joined == target.joined { return true }
+
+      if saved.foldedSeparatorTokens.count == target.foldedSeparatorTokens.count,
+        saved.foldedSeparatorTokens.count > 1
+      {
+        let allClose = zip(saved.rawSeparatorTokens, target.rawSeparatorTokens).allSatisfy {
+          savedPart, targetPart in
+          cachedTokenSimilarity(
+            savedPart, targetPart, cache: &similarityCache, scratch: &scratch) >= 0.85
+        }
+        if allClose { return true }
+      }
+
+      if target.foldedSeparatorTokens.count == 1 {
+        let targetToken = target.rawSeparatorTokens[0]
+        let hitsSavedPart = saved.camelParts.contains { part in
+          guard !NameSound.plainAlnum(part).isEmpty else { return false }
+          return cachedTokenSimilarity(
+            part, targetToken, cache: &similarityCache, scratch: &scratch)
+            >= 0.85
+        }
+        if hitsSavedPart { return true }
+      }
     }
     return false
+  }
+
+  struct Matcher {
+    private let entries: [Entry]
+    private let protectedTokenIndices: [Int: [Entry]]
+    private var similarityCache: [String: Double] = [:]
+
+    init(
+      savedWords: [String],
+      tokens: [NearbyNameMatcher.Token],
+      scratch: inout WordCorrector.LevenshteinScratch
+    ) {
+      let entries = savedWords.compactMap(Entry.init)
+      self.entries = entries
+      var similarityCache: [String: Double] = [:]
+      self.protectedTokenIndices = Self.computeProtectedTokenIndices(
+        in: tokens, entries: entries, similarityCache: &similarityCache, scratch: &scratch)
+      self.similarityCache = similarityCache
+    }
+
+    mutating func isProtected(
+      spoken: [NearbyNameMatcher.Token],
+      sliceIndices: Range<Int>,
+      replacingWith target: NearbyNameMatcher.Candidate,
+      scratch: inout WordCorrector.LevenshteinScratch
+    ) -> Bool {
+      guard !entries.isEmpty, let targetEntry = target.savedEntry else { return false }
+
+      for idx in sliceIndices {
+        if let hits = protectedTokenIndices[idx] {
+          for hit in hits {
+            // Never let a shorter visible name rewrite part of a matched full saved phrase.
+            if targetEntry.foldedSeparatorTokens.count < hit.foldedSeparatorTokens.count {
+              return true
+            }
+            if let relation = NearbySavedWords.sameOrSubsetRelation(saved: hit, target: targetEntry)
+            {
+              if relation == .losesDiacritics { return true }
+              continue
+            }
+            return true
+          }
+        }
+      }
+
+      let spokenWS = spoken.map(\.folded)
+      let spokenSep = spoken.flatMap(\.subTokens).map(NameSound.plainAlnum).filter { !$0.isEmpty }
+      let spokenRawSep = spoken.flatMap(\.subTokens)
+      let spokenJoined = spokenSep.joined()
+
+      for saved in entries {
+        if targetEntry.foldedSeparatorTokens.count >= saved.foldedSeparatorTokens.count,
+          let relation = NearbySavedWords.sameOrSubsetRelation(saved: saved, target: targetEntry)
+        {
+          if relation == .losesDiacritics { return true }
+          continue
+        }
+        if spokenWS == saved.foldedWhitespaceTokens || spokenJoined == saved.joined {
+          return true
+        }
+        if spokenRawSep.count == saved.rawSeparatorTokens.count {
+          let allClose = zip(spokenRawSep, saved.rawSeparatorTokens).allSatisfy {
+            spokenPart, savedPart in
+            NearbySavedWords.cachedTokenSimilarity(
+              spokenPart, savedPart, cache: &similarityCache, scratch: &scratch) >= 0.90
+          }
+          if allClose { return true }
+        }
+      }
+      return false
+    }
+
+    private static func computeProtectedTokenIndices(
+      in tokens: [NearbyNameMatcher.Token],
+      entries: [Entry],
+      similarityCache: inout [String: Double],
+      scratch: inout WordCorrector.LevenshteinScratch
+    ) -> [Int: [Entry]] {
+      guard !entries.isEmpty, !tokens.isEmpty else { return [:] }
+      struct SubTokenRef {
+        let tokenIndex: Int
+        let raw: String
+      }
+      let flatSubs: [SubTokenRef] = tokens.enumerated().flatMap { idx, token in
+        token.subTokens.map { SubTokenRef(tokenIndex: idx, raw: $0) }
+      }
+      guard !flatSubs.isEmpty else { return [:] }
+
+      var map: [Int: [Entry]] = [:]
+      for entry in entries {
+        let count = entry.rawSeparatorTokens.count
+        guard count > 0, count <= flatSubs.count else { continue }
+        for start in 0...(flatSubs.count - count) {
+          let slice = flatSubs[start..<(start + count)]
+          var contiguous = true
+          for idx in start..<(start + count - 1) {
+            let tA = flatSubs[idx].tokenIndex
+            let tB = flatSubs[idx + 1].tokenIndex
+            if tA != tB, !NearbyNameMatcher.isContiguousSpan(tokens, start: tA, count: tB - tA + 1)
+            {
+              contiguous = false
+              break
+            }
+          }
+          guard contiguous else { continue }
+          let matched = zip(slice, entry.rawSeparatorTokens).allSatisfy { sub, savedPart in
+            NearbySavedWords.cachedTokenSimilarity(
+              sub.raw, savedPart, cache: &similarityCache, scratch: &scratch) >= 0.90
+          }
+          if matched {
+            var seenTokens: Set<Int> = []
+            for ref in slice where seenTokens.insert(ref.tokenIndex).inserted {
+              map[ref.tokenIndex, default: []].append(entry)
+            }
+          }
+        }
+      }
+      return map
+    }
+  }
+
+  static func cachedTokenSimilarity(
+    _ a: String, _ b: String,
+    cache: inout [String: Double],
+    scratch: inout WordCorrector.LevenshteinScratch
+  ) -> Double {
+    let aLower = a.lowercased()
+    let bLower = b.lowercased()
+    let key = "\(aLower)\u{0}\(bLower)"
+    if let cached = cache[key] { return cached }
+    let score = tokenSimilarity(a, b, scratch: &scratch)
+    cache[key] = score
+    return score
+  }
+
+  private static func tokenSimilarity(
+    _ a: String, _ b: String, scratch: inout WordCorrector.LevenshteinScratch
+  ) -> Double {
+    let aFolded = NameSound.plainAlnum(a)
+    let bFolded = NameSound.plainAlnum(b)
+    if aFolded == bFolded { return 1.0 }
+    guard NameSound.digits(a) == NameSound.digits(b) else { return 0.0 }
+    let wc = WordCorrector.score(
+      WordCorrector.ScoringSurface(a.lowercased()),
+      WordCorrector.ScoringSurface(b.lowercased()),
+      scratch: &scratch)
+    let ph = NameSound.similarity(a, b)
+    return max(wc, ph)
+  }
+
+  private static func contiguousSubrange(
+    _ needle: [String], in haystack: [String]
+  ) -> Range<Int>? {
+    guard !needle.isEmpty, needle.count < haystack.count else { return nil }
+    for start in 0...(haystack.count - needle.count) {
+      let range = start..<(start + needle.count)
+      if Array(haystack[range]) == needle { return range }
+    }
+    return nil
   }
 }
 
@@ -615,6 +910,10 @@ private enum NameSound {
       self.symbols = scalars.map { (64...122).contains($0.value) ? Int($0.value) - 64 : 0 }
       self.weight = symbols.reduce(0) { $0 + NameSound.gaps[$1] }
     }
+  }
+
+  static func digits(_ text: String) -> String {
+    String(text.filter(\.isNumber))
   }
 
   static func plainAlnum(_ word: String) -> String {
@@ -896,14 +1195,19 @@ private enum NameSound {
         let sounded = (isVowel(next) || next == "y") && (i == 0 || isVowel(at(i - 1)))
         if sounded { put("h", 0) }
         i += 1
-      case "c": put(next == "e" || next == "i" || next == "y" ? "s" : "k", 1)
-      case "q": put("k", 1)
+      case "c":
+        put(next == "e" || next == "i" || next == "y" ? "s" : "k", 1)
+      case "q":
+        put("k", 1)
       case "x":
         put("k", 0)
         put("s", 1)
-      case "g": put(next == "e" || next == "i" || next == "y" ? "J" : "g", 1)
-      case "j": put("J", 1)
-      default: put(ch, 1)
+      case "g":
+        put(next == "e" || next == "i" || next == "y" ? "J" : "g", 1)
+      case "j":
+        put("J", 1)
+      default:
+        put(ch, 1)
       }
     }
     return String(String.UnicodeScalarView(out))

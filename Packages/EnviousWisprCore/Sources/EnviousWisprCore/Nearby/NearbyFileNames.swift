@@ -122,74 +122,7 @@ package struct NearbyFileNames: Sendable {
   /// (or a case/diacritic/token-subset variant like `"caoimhe"` vs `"Caoimhe"` or `"Ananya"` vs
   /// `"Ananya Rao"`) to be corrected to its visible spelling (`macos-5772-saved-name-screen-write`).
   static func conflictsWithSaved(_ name: String, savedWords: [String]) -> Bool {
-    guard !savedWords.isEmpty else { return false }
-    let nameTokens = foldedSeparatorTokens(name)
-    let nameParts = parts(name)
-    let nameJoined = nameParts.joined()
-    let candidate = plainName(name)
-    guard !candidate.isEmpty, !nameTokens.isEmpty else { return false }
-    let nameHasDiacritics = containsDiacritics(name)
-    for saved in savedWords {
-      let savedTokens = foldedSeparatorTokens(saved)
-      guard !savedTokens.isEmpty else { continue }
-      if savedTokens == nameTokens {
-        // Preserve user-saved diacritics against an unaccented screen spelling.
-        if containsDiacritics(saved) && !nameHasDiacritics { return true }
-        continue
-      }
-      if isContiguousTokenSubset(savedTokens, of: nameTokens)
-        || isContiguousTokenSubset(nameTokens, of: savedTokens)
-      {
-        continue
-      }
-      let savedParts = parts(saved)
-      if savedParts.joined() == nameJoined { return true }
-      if nameTokens.count == 1,
-        savedParts.contains(where: {
-          let p = plainName($0)
-          return p == candidate || FileSound.likeness(p, candidate) >= 0.85
-        })
-      {
-        return true
-      }
-    }
-    return false
-  }
-
-  private static func foldedSeparatorTokens(_ text: String) -> [String] {
-    text.split(whereSeparator: { !($0.isLetter || $0.isNumber) })
-      .map { plainToken(String($0)) }
-      .filter { !$0.isEmpty }
-  }
-
-  private static func plainToken(_ word: String) -> String {
-    let folded = word.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-    var out = ""
-    for ch in folded {
-      switch ch {
-      case "ß": out += "ss"
-      case "ø": out += "o"
-      case "ł": out += "l"
-      case "æ": out += "ae"
-      case "œ": out += "oe"
-      case "đ", "ð": out += "d"
-      case "þ": out += "th"
-      default: if ch.isASCII, ch.isLetter || ch.isNumber { out.append(ch) }
-      }
-    }
-    return out
-  }
-
-  private static func containsDiacritics(_ text: String) -> Bool {
-    text.folding(options: .diacriticInsensitive, locale: nil) != text
-  }
-
-  private static func isContiguousTokenSubset(_ needle: [String], of haystack: [String]) -> Bool {
-    guard !needle.isEmpty, needle.count < haystack.count else { return false }
-    for start in 0...(haystack.count - needle.count) {
-      if Array(haystack[start..<(start + needle.count)]) == needle { return true }
-    }
-    return false
+    NearbySavedWords.conflictsWithSaved(name, savedWords: savedWords)
   }
 
   /// Whether `text` begins with a leading-dot filename (such as `.gitignore`, `.env`, or

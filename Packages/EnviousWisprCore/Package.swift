@@ -14,9 +14,15 @@ let package = Package(
       targets: ["EnviousWisprCore"]
     )
   ],
+  dependencies: [
+    .package(url: "https://github.com/PhoneNumberKit/PhoneNumberKit.git", exact: "5.0.11")
+  ],
   targets: [
     .target(
       name: "EnviousWisprCore",
+      dependencies: [
+        .product(name: "PhoneNumberKit", package: "PhoneNumberKit")
+      ],
       resources: [.process("Resources")]
     ),
     .testTarget(

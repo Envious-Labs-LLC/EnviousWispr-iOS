@@ -90,6 +90,8 @@ import Observation
   /// Asked when iOS refuses the microphone. True when the person has allowed it, so that it is only
   /// refused in this process.
   @ObservationIgnored public var isMicrophoneAllowed: () -> Bool = { false }
+  /// Asked at `start` for how many seconds of post-speech silence end the recording automatically.
+  @ObservationIgnored public var silenceStopDelay: @Sendable () -> TimeInterval?
   /// Audio kept after a transcription failed, so the same words can be tried again.
   @ObservationIgnored public private(set) var unfinishedAudio: Data?
 
@@ -127,6 +129,7 @@ import Observation
   @ObservationIgnored private var sawNonSilentSample = false
   @ObservationIgnored private var trailingOddByte: UInt8?
   @ObservationIgnored private var meter = VoiceMeter()
+  @ObservationIgnored private var silenceTracker = SilenceStopTracker()
   /// Listens for `liveWords`. It ends a little after the recording, once Apple's engine is free.
   @ObservationIgnored private var listening: Task<Void, Never>?
   @ObservationIgnored private var toLive: AsyncStream<Data>.Continuation?
@@ -180,7 +183,8 @@ import Observation
     polisher: (any TextPolishing)? = nil,
     onDevice: (any OnDevicePolishing)? = nil, journal: DictationJournal? = nil,
     limits: Limits = Limits(),
-    pause: @escaping Pause = { try await Task.sleep(for: $0) }
+    pause: @escaping Pause = { try await Task.sleep(for: $0) },
+    silenceStopDelay: @escaping @Sendable () -> TimeInterval? = { nil }
   ) {
     self.microphone = microphone
     self.speech = speech
@@ -191,6 +195,7 @@ import Observation
     self.journal = journal
     self.limits = limits
     self.pause = pause
+    self.silenceStopDelay = silenceStopDelay
     microphone.onEvent = { [weak self] in self?.receive($0) }
   }
 
@@ -209,6 +214,7 @@ import Observation
   public func start(locale: Locale, skipPolish: Bool = false) {
     guard !isBusy else { return }
     pendingSkipPolish = skipPolish
+    silenceTracker.reset(delay: nil)
     timeLimit = nil
     endedByLimit = false
     #if TESTER
@@ -246,6 +252,7 @@ import Observation
     polishProblem = nil
     signsSinceAudio = 0
     liveWords = ""
+    silenceTracker.reset(delay: silenceStopDelay())
     phase = .starting
     microphone.start()
     startTimers()
@@ -262,6 +269,7 @@ import Observation
   public func use(_ locale: Locale) {
     guard isRecording else { return }
     self.locale = locale
+    silenceTracker.resetSilence()
     #if TESTER
       attempt?.language = locale.identifier
     #endif
@@ -308,6 +316,7 @@ import Observation
     timeLimit = nil
     endedByLimit = false
     pendingSkipPolish = false
+    silenceTracker.reset(delay: nil)
     microphone.cancel()
     if unfinishedAudio == nil { journal?.discard() } else { journal?.setAside() }
     audio = Data()
@@ -323,6 +332,7 @@ import Observation
     guard case .failed = phase, let kept = unfinishedAudio else { return }
     run += 1
     gaveUpPolish = false
+    silenceTracker.reset(delay: nil)
     if skipPolish {
       pendingSkipPolish = true
       polishChoice = .off
@@ -525,6 +535,7 @@ import Observation
     run += 1
     let current = run
     timeLimit = nil
+    silenceTracker.reset(delay: nil)
     totalAudioBytes = 0
     sawNonSilentSample = false
     trailingOddByte = nil
@@ -582,8 +593,12 @@ import Observation
       journal?.add(piece)
       if isFirst { listenLive() } else { toLive?.yield(piece) }
       if phase == .listening {
-        level = meter.hear(piece)
+        let reading = meter.hearFrames(piece)
+        level = reading.loudest
         watchTheTime()
+        if phase == .listening, !isLeftover, silenceTracker.ingest(reading.frames) {
+          finish(atOnce: false)
+        }
       }
       // Last, so that the first audio is kept before anyone is told.
       if isFirst { startedListening?() }
@@ -924,6 +939,7 @@ import Observation
     stopTimers()
     stopLive()
     ending = nil
+    silenceTracker.reset(delay: nil)
     if timeLimit == .near { timeLimit = nil }
     endedByLimit = false
     audio = Data()

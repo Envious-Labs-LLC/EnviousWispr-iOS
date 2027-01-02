@@ -8,8 +8,17 @@ import Foundation
 ///
 /// Levels here are in decibels below full scale.
 struct VoiceMeter {
+  struct FrameReading: Equatable, Sendable {
+    let level: Float
+    let loudnessDB: Float
+    let roomDB: Float
+    let isHeard: Bool
+  }
+
   /// Samples in a reading: 32 ms of `SpeechAudio`.
   private static let frame = 512
+  static let frameDuration: TimeInterval = Double(frame) / SpeechAudio.sampleRate
+  static let roomWindow = 47
   /// The room before it has been heard, and when nothing is left to hear it by.
   private static let unheardRoom: Float = -50
   /// No room is taken to be quieter than this, so tiny sounds in a silent one stay still.
@@ -26,7 +35,7 @@ struct VoiceMeter {
   private static let spans: ClosedRange<Float> = 18...48
 
   /// The last 1.5 seconds, one place a reading. Infinity marks a reading that said nothing.
-  private var rooms = [Float](repeating: VoiceMeter.unheardRoom, count: 47)
+  private var rooms = [Float](repeating: VoiceMeter.unheardRoom, count: VoiceMeter.roomWindow)
   private var next = 0
   private var voice = VoiceMeter.unheardVoice
   private var level: Float = 0
@@ -41,7 +50,14 @@ struct VoiceMeter {
   /// The loudest reading this audio completes, or the last value when it completes none.
   /// The audio is in the shape `SpeechAudio` describes.
   mutating func hear(_ audio: Data) -> Float {
+    hearFrames(audio).loudest
+  }
+
+  /// Completes every 32 ms frame present in `audio`, returning both the loudest normalized level
+  /// (or the previous `level` when no frame completed) and the completed per-frame metrics.
+  mutating func hearFrames(_ audio: Data) -> (loudest: Float, frames: [FrameReading]) {
     var loudest: Float?
+    var frames: [FrameReading] = []
     audio.withUnsafeBytes { bytes in
       for offset in stride(from: 0, to: bytes.count - 1, by: 2) {
         let value = Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self))
@@ -52,14 +68,18 @@ struct VoiceMeter {
           if count < Self.frame / 2 { soundInFirstHalf = true } else { soundInSecondHalf = true }
         }
         count += 1
-        if count == Self.frame { loudest = max(loudest ?? 0, read()) }
+        if count == Self.frame {
+          let reading = read()
+          frames.append(reading)
+          loudest = max(loudest ?? 0, reading.level)
+        }
       }
     }
     level = loudest ?? level
-    return level
+    return (level, frames)
   }
 
-  private mutating func read() -> Float {
+  private mutating func read() -> FrameReading {
     // Power about the mean, so that a microphone resting off centre is not taken for sound.
     let mean = sum / Float(Self.frame)
     let loudness = 10 * log10(max(squares / Float(Self.frame) - mean * mean, 1e-16))
@@ -76,6 +96,12 @@ struct VoiceMeter {
     let rest = room + Self.margin
     let span = min(
       max(voice - rest + Self.headroom, Self.spans.lowerBound), Self.spans.upperBound)
-    return min(max((loudness - rest) / span, 0), 1)
+    let normalized = min(max((loudness - rest) / span, 0), 1)
+    return FrameReading(
+      level: normalized,
+      loudnessDB: loudness,
+      roomDB: room,
+      isHeard: heard
+    )
   }
 }

@@ -214,7 +214,6 @@ import Observation
   public func start(locale: Locale, skipPolish: Bool = false) {
     guard !isBusy else { return }
     pendingSkipPolish = skipPolish
-    silenceTracker.reset(delay: nil)
     timeLimit = nil
     endedByLimit = false
     #if TESTER
@@ -316,7 +315,6 @@ import Observation
     timeLimit = nil
     endedByLimit = false
     pendingSkipPolish = false
-    silenceTracker.reset(delay: nil)
     microphone.cancel()
     if unfinishedAudio == nil { journal?.discard() } else { journal?.setAside() }
     audio = Data()
@@ -332,7 +330,6 @@ import Observation
     guard case .failed = phase, let kept = unfinishedAudio else { return }
     run += 1
     gaveUpPolish = false
-    silenceTracker.reset(delay: nil)
     if skipPolish {
       pendingSkipPolish = true
       polishChoice = .off
@@ -535,7 +532,6 @@ import Observation
     run += 1
     let current = run
     timeLimit = nil
-    silenceTracker.reset(delay: nil)
     totalAudioBytes = 0
     sawNonSilentSample = false
     trailingOddByte = nil
@@ -596,7 +592,7 @@ import Observation
         let reading = meter.hearFrames(piece)
         level = reading.loudest
         watchTheTime()
-        if phase == .listening, !isLeftover, silenceTracker.ingest(reading.frames) {
+        if phase == .listening, silenceTracker.ingest(reading.frames) {
           finish(atOnce: false)
         }
       }
@@ -939,7 +935,6 @@ import Observation
     stopTimers()
     stopLive()
     ending = nil
-    silenceTracker.reset(delay: nil)
     if timeLimit == .near { timeLimit = nil }
     endedByLimit = false
     audio = Data()

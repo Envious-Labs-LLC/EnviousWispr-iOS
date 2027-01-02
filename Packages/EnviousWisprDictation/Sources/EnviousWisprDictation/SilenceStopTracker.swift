@@ -2,16 +2,15 @@ import Foundation
 
 /// Tracks speech onset and post-speech silence using exact 32 ms `VoiceMeter` frames.
 ///
-/// Uses a P15 + stationarity-gated noise floor across a 1.6 s sliding window so brief quiet dips
-/// (50-100 ms) never tank the floor, modulated speech never drags the floor upward, and sustained
-/// rising background noise (such as an AC turning on) still adapts the floor cleanly.
+/// Uses a P15 + stationarity-gated noise floor across a 1.6 s sliding window so startup ramps,
+/// brief quiet dips (50-100 ms), and rising steady background noise never falsely arm or abort a
+/// recording with `.nothingHeard`, while modulated speech never drags the floor upward.
 struct SilenceStopTracker: Sendable {
   static let rawFloorDB: Float = -45
   static let speechLiftDB: Float = 5.5
   static let stationaritySpreadDB: Float = 8
-  static let maxStationaryFloorDB: Float = -30
-  static let warmupLoudSpeechFloorDB: Float = -28
-  static let fallbackRoomDB: Float = -50
+  static let maxStationaryFloorDB: Float = -25.5
+  static let warmupLoudSpeechFloorDB: Float = -24
   static let windowSize = 50
   static let minPullDownFrames = 30
   static let onsetRequiredFrames = 8
@@ -22,10 +21,17 @@ struct SilenceStopTracker: Sendable {
   private(set) var stableFloorDB: Float?
   private var silentFrames = 0
   private var window: [Float] = []
+  private var onsetPeakDB: Float?
+  private var peakLoudnessSinceArmDB: Float?
   private var triggered = false
 
   var silentDuration: TimeInterval {
     TimeInterval(silentFrames) * VoiceMeter.frameDuration
+  }
+
+  private var speechThresholdDB: Float {
+    guard let stableFloorDB else { return Self.warmupLoudSpeechFloorDB }
+    return max(Self.rawFloorDB, stableFloorDB + Self.speechLiftDB)
   }
 
   mutating func reset(delay: TimeInterval?) {
@@ -34,10 +40,8 @@ struct SilenceStopTracker: Sendable {
     } else {
       self.delay = nil
     }
-    isArmed = false
-    consecutiveOnsetFrames = 0
+    disarm()
     stableFloorDB = nil
-    silentFrames = 0
     window = []
     triggered = false
   }
@@ -45,6 +49,15 @@ struct SilenceStopTracker: Sendable {
   mutating func resetSilence() {
     silentFrames = 0
     consecutiveOnsetFrames = 0
+    onsetPeakDB = nil
+  }
+
+  private mutating func disarm() {
+    isArmed = false
+    consecutiveOnsetFrames = 0
+    silentFrames = 0
+    onsetPeakDB = nil
+    peakLoudnessSinceArmDB = nil
   }
 
   /// Advances the tracker by completed 32 ms frames. Returns `true` once when post-speech
@@ -55,37 +68,27 @@ struct SilenceStopTracker: Sendable {
     for frame in frames {
       updateNoiseFloor(with: frame)
 
+      let isSpeech = frame.isHeard && frame.loudnessDB >= speechThresholdDB
       if !isArmed {
-        let isOnset: Bool
-        if let floorDB = stableFloorDB {
-          let thresholdDB = max(Self.rawFloorDB, floorDB + Self.speechLiftDB)
-          isOnset = frame.isHeard && frame.loudnessDB >= thresholdDB
-        } else {
-          isOnset = frame.isHeard && frame.loudnessDB >= Self.warmupLoudSpeechFloorDB
-        }
-
-        if isOnset {
+        if isSpeech {
           consecutiveOnsetFrames += 1
+          onsetPeakDB = max(onsetPeakDB ?? frame.loudnessDB, frame.loudnessDB)
           if consecutiveOnsetFrames >= Self.onsetRequiredFrames {
             isArmed = true
             silentFrames = 0
+            peakLoudnessSinceArmDB = onsetPeakDB
           }
         } else {
           consecutiveOnsetFrames = 0
+          onsetPeakDB = nil
         }
+      } else if isSpeech {
+        silentFrames = 0
       } else {
-        let floorDB = stableFloorDB ?? Self.fallbackRoomDB
-        let thresholdDB = max(Self.rawFloorDB, floorDB + Self.speechLiftDB)
-        let isActiveSpeech = frame.isHeard && frame.loudnessDB >= thresholdDB
-
-        if isActiveSpeech {
-          silentFrames = 0
-        } else {
-          silentFrames += 1
-          if silentDuration + 1e-9 >= delay {
-            triggered = true
-            return true
-          }
+        silentFrames += 1
+        if silentDuration + 1e-9 >= delay {
+          triggered = true
+          return true
         }
       }
     }
@@ -101,18 +104,20 @@ struct SilenceStopTracker: Sendable {
     }
     window.append(frame.loudnessDB)
 
+    if isArmed {
+      peakLoudnessSinceArmDB = max(peakLoudnessSinceArmDB ?? frame.loudnessDB, frame.loudnessDB)
+    }
+
+    guard window.count >= Self.onsetRequiredFrames else { return }
+
     let sorted = window.sorted()
     let p15 = sorted[sorted.count / 6]
     let windowMax = sorted[sorted.count - 1]
 
     guard let currentFloor = stableFloorDB else {
-      if frame.loudnessDB < Self.warmupLoudSpeechFloorDB {
-        stableFloorDB = frame.loudnessDB
-      } else if window.count >= Self.windowSize,
-        windowMax - p15 < Self.stationaritySpreadDB,
-        p15 <= Self.maxStationaryFloorDB
-      {
-        stableFloorDB = p15
+      let median = sorted[sorted.count / 2]
+      if median <= Self.maxStationaryFloorDB {
+        stableFloorDB = median
       }
       return
     }
@@ -125,6 +130,9 @@ struct SilenceStopTracker: Sendable {
       p15 <= Self.maxStationaryFloorDB
     {
       stableFloorDB = p15
+      if isArmed, let peak = peakLoudnessSinceArmDB, peak < p15 + Self.speechLiftDB {
+        disarm()
+      }
     }
   }
 }

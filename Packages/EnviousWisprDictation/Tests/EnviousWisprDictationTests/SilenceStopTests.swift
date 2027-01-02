@@ -384,6 +384,71 @@ struct SilenceStopTrackerTests {
     }
     #expect(triggeredOnAC)
   }
+
+  @Test(
+    "1 to 3 frame -55 dBFS startup ramp into steady -35 dBFS room never arms or triggers",
+    arguments: [1, 2, 3]
+  )
+  func startupRampIntoSteadyRoomNeverArms(rampFrames: Int) {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    let rampSeconds = Double(rampFrames) * VoiceMeter.frameDuration
+    let audio =
+      SyntheticPCM.noise(seconds: rampSeconds, dBFS: -55, seed: 100)
+      + SyntheticPCM.noise(seconds: 5.0, dBFS: -35, seed: 101)
+
+    var armedEver = false
+    var triggered = false
+    SyntheticPCM.feed(audio, chunkBytes: 1_024) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggered = true }
+      if tracker.isArmed { armedEver = true }
+    }
+    #expect(!armedEver)
+    #expect(!triggered)
+  }
+
+  @Test("rising stationary -35 dBFS AC noise without speech disarms and never triggers")
+  func risingStationaryNoiseWithoutSpeechNeverTriggers() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    let audio =
+      SyntheticPCM.noise(seconds: 1.8, dBFS: -55, seed: 110)
+      + SyntheticPCM.noise(seconds: 6.0, dBFS: -35, seed: 111)
+
+    var triggered = false
+    SyntheticPCM.feed(audio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggered = true }
+    }
+    #expect(!triggered)
+    #expect(!tracker.isArmed)
+  }
+
+  @Test("steady -26 dBFS fan at startup switching off to -55 dBFS never arms or triggers")
+  func startupLoudFanSwitchingOffNeverTriggers() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    let audio =
+      SyntheticPCM.noise(seconds: 2.0, dBFS: -26, seed: 120)
+      + SyntheticPCM.noise(seconds: 4.0, dBFS: -55, seed: 121)
+
+    var armedEver = false
+    var triggered = false
+    SyntheticPCM.feed(audio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggered = true }
+      if tracker.isArmed { armedEver = true }
+    }
+    #expect(!armedEver)
+    #expect(!triggered)
+  }
 }
 
 @MainActor @Suite("DictationSession Silence Auto-Stop")

@@ -75,26 +75,17 @@ public struct SilenceStopSettingsStore: Sendable {
     fileURL.deletingLastPathComponent().appendingPathComponent("\(fileURL.lastPathComponent).lock")
   }
 
-  private func withFileLock<T: Sendable>(
-    _ body: @escaping @Sendable () throws -> T
-  ) throws -> T {
-    try DurableFileIO.prepareDirectory(at: fileURL.deletingLastPathComponent())
-    return try DurableFileIO.withExclusiveLock(lockURL: lockURL, body)
-  }
-
   public func write(_ settings: SilenceStopSettings) throws {
-    try withFileLock {
+    try DurableFileIO.prepareDirectory(at: fileURL.deletingLastPathComponent())
+    try DurableFileIO.withExclusiveLock(lockURL: lockURL) {
       try DurableFileIO.writeJSONAtomically(
         settings, to: fileURL, tempPrefix: "silence-stop-settings")
     }
   }
 
   public func save(_ delay: SilenceStopDelay) throws -> SilenceStopSettings {
-    try withFileLock {
-      let next = SilenceStopSettings(delay: delay)
-      try DurableFileIO.writeJSONAtomically(
-        next, to: fileURL, tempPrefix: "silence-stop-settings")
-      return next
-    }
+    let next = SilenceStopSettings(delay: delay)
+    try write(next)
+    return next
   }
 }

@@ -65,6 +65,18 @@ import XCTest
   }
 
   func testOpenAudioDefersDuringActiveDictation() throws {
+    // Ensure microphone permission is settled on a fresh simulator before the deferred-open run.
+    app.launchArguments = ["-simulatorMutePlayback", "YES"]
+    reopen(app)
+    if app.dictate.appears(within: 10) {
+      app.dictate.tap()
+      let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+      let allow = springboard.alerts.buttons["Allow"].firstMatch
+      if allow.waitForExistence(timeout: 5) { allow.tap() }
+      let cancel = app.buttons["Cancel"]
+      if cancel.appears(within: 5) { cancel.tap() }
+    }
+
     app.launchArguments = [
       "-simulatorSpeech", "Live dictation words.|||Opened audio transcript.",
       "-simulatorOpenAudioFile", "sample",

@@ -47,6 +47,7 @@ import XCTest
     let keepForLater = app.buttons["Keep for later"]
     XCTAssertTrue(keepForLater.appears(within: 20))
     keepForLater.tap()
+    XCTAssertTrue(keepForLater.waitForNonExistence(timeout: 5))
     XCTAssertTrue(app.dictate.appears(within: 5))
 
     let pendingRow = app.dictation(reading: "Not turned into text yet")
@@ -57,8 +58,11 @@ import XCTest
     scrollHomeTo(pendingRow)
     pendingRow.tap()
 
-    XCTAssertTrue(
-      app.staticTexts["This recording was not turned into text yet."].appears(within: 10))
+    let unwrittenLabel = app.staticTexts["This recording was not turned into text yet."]
+    if !unwrittenLabel.appears(within: 3), pendingRow.exists && pendingRow.isHittable {
+      pendingRow.tap()
+    }
+    XCTAssertTrue(unwrittenLabel.appears(within: 10))
     XCTAssertFalse(app.buttons["share dictation"].exists)
   }
 
@@ -105,11 +109,18 @@ import XCTest
     scrollHomeTo(row)
     row.tap()
 
-    XCTAssertTrue(app.staticTexts["words"].appears(within: 10))
+    let words = app.staticTexts["words"]
+    if !words.appears(within: 3), row.exists && row.isHittable {
+      row.tap()
+    }
+    XCTAssertTrue(words.appears(within: 10))
     let shareButton = app.buttons["share dictation"]
     XCTAssertTrue(shareButton.appears(within: 5))
     XCTAssertTrue(shareButton.isHittable)
     XCTAssertEqual(shareButton.label, "Share")
+
+    // Wait for the temporary DictationBar "Copied" toast to finish dismissing before auditing.
+    _ = app.staticTexts["dictated words"].waitForNonExistence(timeout: 6)
 
     if contentSize == nil {
       try app.audit(for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]) {

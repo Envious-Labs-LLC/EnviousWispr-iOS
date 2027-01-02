@@ -53,6 +53,41 @@ struct BackupTests {
     }
   }
 
+  @Test(
+    "retained delivered dictation recordings stay marked out of backups while delivered text stays eligible"
+  )
+  func retainedDeliveredRecordingsAreExcludedFromBackup() throws {
+    try withTemporaryStoreDirectory { shared in
+      let settingsStore = SavedRecordingsSettingsStore(rootURL: shared)
+      try settingsStore.write(
+        SavedRecordingsSettings(
+          isEnabled: true,
+          retention: .sevenDays,
+          storageCap: .mb256
+        )
+      )
+      let dictations = DictationStore(
+        rootURL: shared.appendingPathComponent("Dictations"),
+        savedRecordingsPolicyProvider: { settingsStore.policy }
+      )
+      let app = DictationOwner(kind: .app)
+      let delivered = try dictations.begin(owner: app, language: "en-US")
+      try dictations.appendAudio(makeEvenPCM(byte: 7, byteCount: 640), claim: delivered)
+      try dictations.finishCapture(claim: delivered)
+      try dictations.finishDelivery(claim: delivered, raw: "heard", final: "written")
+
+      let recordings = try dictations.audioPieceURLs(id: delivered.recordID)
+      #expect(!recordings.isEmpty)
+      for recording in recordings {
+        #expect(try !isInBackup(recording, sharing: shared), "\(recording.lastPathComponent)")
+      }
+
+      let deliveredJSON = shared.appendingPathComponent(
+        "Dictations/delivered/\(delivered.recordID.uuidString).json")
+      #expect(try isInBackup(deliveredJSON, sharing: shared))
+    }
+  }
+
   /// No mark on the file or on any folder above it, up to and with the shared folder.
   private func isInBackup(_ file: URL, sharing shared: URL) throws -> Bool {
     var url = URL(fileURLWithPath: file.path)

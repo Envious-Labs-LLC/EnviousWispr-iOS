@@ -69,6 +69,11 @@ import Foundation
     }
   }
 
+  func clearNow() async {
+    clear()
+    await changes?.value
+  }
+
   // An `Activity` may not cross from one thread to another, but its id may.
 
   private nonisolated static func waitUntilRemoved(_ id: String) async {

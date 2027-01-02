@@ -4,6 +4,7 @@ import EnviousWisprDictation
 import Observation
 import UIKit
 import UniformTypeIdentifiers
+import WidgetKit
 
 /// Dictation without the keyboard: from the app, the Action button or Control Center. The words go
 /// to the clipboard, and the keyboard types them or offers to insert them.
@@ -49,6 +50,8 @@ import UniformTypeIdentifiers
   @ObservationIgnored private var backgroundTime: BackgroundTime?
   /// What was last told about the dictation.
   @ObservationIgnored private var shown = Moment(phase: .idle, limit: nil)
+  /// Last phase written to Control Center so redundant updates do not reload controls.
+  @ObservationIgnored private var lastControlPhase: DictationControlState.Phase?
   private(set) var listeningSince = Date.now
   /// Waiting for a keyboard to say that it finishes its own dictation.
   @ObservationIgnored private var isAskingKeyboard = false
@@ -120,14 +123,20 @@ import UniformTypeIdentifiers
       try await self?.toggle(openApp: openApp, from: .outside, skipPolish: skipPolish)
     }
     DictationCommands.finish = { [weak self] in self?.finish() }
+    DictationCommands.cancel = { [weak self] in await self?.closeAndClear() }
     DictationCommands.recordNote = { [weak self] openApp in
       guard let self, !session.isRecording else { return }
       try await toggle(openApp: openApp, from: .widget)
     }
     DictationCommands.finishNote = { [weak self] in await self?.finishNote() }
     board.start(with: .app)
-    // Whatever an app that iOS closed left on the Lock Screen.
+    // Whatever an app that iOS closed left on the Lock Screen or in Control Center.
     indicator.clear()
+    if DictationControlState.read().phase != .idle {
+      publishControlState(.idle)
+    } else {
+      lastControlPhase = .idle
+    }
     indicator.onRemoved = { [weak self] in self?.finishIfUnseen() }
     Task { [weak self] in
       let left = NotificationCenter.default.notifications(
@@ -333,6 +342,16 @@ import UniformTypeIdentifiers
     if session.phase == .idle { session.forgetTimeLimit() } else { session.cancel() }
   }
 
+  /// Cancels active dictation, resets Control Center to idle, and waits until the Live Activity
+  /// is dismissed so background intents do not leave stale UI behind.
+  func closeAndClear() async {
+    let background = BackgroundTime()
+    defer { background.end() }
+    close()
+    publishControlState(.idle)
+    await indicator.clearNow()
+  }
+
   /// Beside "Listening", for someone who speaks more than one language.
   var languageSwitch: LanguageSwitch? {
     guard session.isRecording else { return nil }
@@ -385,6 +404,14 @@ import UniformTypeIdentifiers
     }
     let limit = now.limit == .reached ? LimitWording.reached : nil
     let isAway = UIApplication.shared.applicationState == .background
+    let controlPhase: DictationControlState.Phase =
+      switch now.phase {
+      case .idle, .failed: .idle
+      case .starting: .starting
+      case .listening: .listening
+      case .transcribing, .polishing: .writing
+      }
+    publishControlState(controlPhase)
     switch now.phase {
     case .idle where news != nil:
       // Asked before the words are the keyboard's.
@@ -440,6 +467,17 @@ import UniformTypeIdentifiers
           String(localized: "That did not work. Your recording is kept."), now.limit) : message
       board.show(.failed(.now, short, canRetry: canRetry))
       end(with: .failed(message))
+    }
+  }
+
+  private func publishControlState(_ phase: DictationControlState.Phase) {
+    guard phase != lastControlPhase else { return }
+    do {
+      try DictationControlState(phase: phase, updatedAt: .now).write()
+      lastControlPhase = phase
+      ControlCenter.shared.reloadControls(ofKind: DictationControlState.kind)
+    } catch {
+      // Control Center keeps its previous state if writing fails.
     }
   }
 

@@ -325,4 +325,92 @@ struct SavedRecordingsTests {
       #expect(try store.purgeExpired() == 0)
     }
   }
+
+  @Test(
+    "interrupted delivery while Save recordings is off never counts or exposes leftover audio and purges it cleanly"
+  )
+  func interruptedDeliveryWhileOffDoesNotRetainLeftoverAudio() throws {
+    try withTemporaryStoreDirectory { folder in
+      let settingsStore = SavedRecordingsSettingsStore(rootURL: folder)
+      // Store defaults to isEnabled = false, retention = .sevenDays, storageCap = .mb256 (maxBytes > 0).
+      try settingsStore.write(
+        SavedRecordingsSettings(isEnabled: false, retention: .sevenDays, storageCap: .mb256)
+      )
+      let clock = TestClock()
+      let dictationsRoot = folder.appendingPathComponent("Dictations", isDirectory: true)
+      let store = DictationStore(
+        rootURL: dictationsRoot,
+        staleAfter: 10,
+        now: { clock.now },
+        savedRecordingsPolicyProvider: { settingsStore.policy }
+      )
+      let history = DictationHistory(store: store, owner: DictationOwner(kind: .app))
+      let owner = DictationOwner(kind: .keyboard, instanceID: "kb-crash")
+
+      // 1. Finish delivery while Save recordings is OFF -> persists retainsDeliveredAudio == false.
+      let claim = try store.begin(owner: owner, language: "en-US")
+      let pcm = makeEvenPCM(byte: 0x5A, byteCount: 640)
+      try store.appendAudio(pcm, claim: claim)
+      try store.finishCapture(claim: claim)
+      try store.saveText(raw: "crash raw", final: "Crash final.", claim: claim)
+      try store.finishDelivery(claim: claim)
+
+      let delivered = try #require(try store.record(id: claim.recordID))
+      #expect(delivered.state == .delivered)
+      #expect(delivered.retainsDeliveredAudio == false)
+
+      // Simulate crash right after delivered/<id>.json committed and before audio/<id>/ removal.
+      let leftoverAudioDir =
+        dictationsRoot
+        .appendingPathComponent("audio", isDirectory: true)
+        .appendingPathComponent(claim.recordID.uuidString, isDirectory: true)
+      try FileManager.default.createDirectory(
+        at: leftoverAudioDir, withIntermediateDirectories: true)
+      try pcm.write(to: leftoverAudioDir.appendingPathComponent("00000001.pcm"), options: .atomic)
+
+      // 2. Also verify a legacy delivered JSON missing `retainsDeliveredAudio` (decodes nil).
+      let legacyClaim = try store.begin(owner: owner, language: "en-US")
+      try store.finishCapture(claim: legacyClaim)
+      try store.finishDelivery(claim: legacyClaim, raw: "legacy raw", final: "Legacy final.")
+      let legacyURL =
+        dictationsRoot
+        .appendingPathComponent("delivered", isDirectory: true)
+        .appendingPathComponent("\(legacyClaim.recordID.uuidString).json")
+      let legacyRawData = try Data(contentsOf: legacyURL)
+      var legacyJSON = try #require(
+        try JSONSerialization.jsonObject(with: legacyRawData) as? [String: Any])
+      legacyJSON.removeValue(forKey: "retainsDeliveredAudio")
+      try JSONSerialization.data(withJSONObject: legacyJSON, options: [.sortedKeys]).write(
+        to: legacyURL, options: .atomic)
+      let decodedLegacy = try #require(try store.record(id: legacyClaim.recordID))
+      #expect(decodedLegacy.retainsDeliveredAudio == nil)
+
+      let legacyAudioDir =
+        dictationsRoot
+        .appendingPathComponent("audio", isDirectory: true)
+        .appendingPathComponent(legacyClaim.recordID.uuidString, isDirectory: true)
+      try FileManager.default.createDirectory(
+        at: legacyAudioDir, withIntermediateDirectories: true)
+      try pcm.write(to: legacyAudioDir.appendingPathComponent("00000001.pcm"), options: .atomic)
+
+      // Even before purgeExpired, neither leftover counts as saved audio or exposes hasSavedAudio.
+      #expect(store.savedAudioUsage() == 0)
+      #expect(try history.item(id: claim.recordID, now: clock.now)?.hasSavedAudio == false)
+      #expect(try history.item(id: legacyClaim.recordID, now: clock.now)?.hasSavedAudio == false)
+
+      // purgeExpired cleans both leftover audio folders while preserving transcripts.
+      let purged = try store.purgeExpired(now: clock.now)
+      #expect(purged == 2)
+      #expect(store.savedAudioUsage() == 0)
+      #expect(FileManager.default.fileExists(atPath: leftoverAudioDir.path) == false)
+      #expect(FileManager.default.fileExists(atPath: legacyAudioDir.path) == false)
+
+      let afterItem = try #require(try history.item(id: claim.recordID, now: clock.now))
+      #expect(afterItem.hasSavedAudio == false)
+      #expect(afterItem.displayText == "Crash final.")
+      let afterLegacy = try #require(try history.item(id: legacyClaim.recordID, now: clock.now))
+      #expect(afterLegacy.hasSavedAudio == false)
+      #expect(afterLegacy.displayText == "Legacy final.")
+    }
+  }
 }

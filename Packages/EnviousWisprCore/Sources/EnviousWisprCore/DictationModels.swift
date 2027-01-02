@@ -65,6 +65,8 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
   public var completedAt: Date?
   /// Original actor kind that created this dictation, preserved across later claims.
   public var sourceKind: DictationActorKind?
+  /// Whether delivered audio was opted in to stay on this iPhone when delivery finished.
+  public var retainsDeliveredAudio: Bool?
 
   public init(
     schemaVersion: Int = DictationRecord.currentSchemaVersion,
@@ -83,7 +85,8 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
     isOnClipboard: Bool? = nil,
     snippets: SnippetPresence? = nil,
     completedAt: Date? = nil,
-    sourceKind: DictationActorKind? = nil
+    sourceKind: DictationActorKind? = nil,
+    retainsDeliveredAudio: Bool? = nil
   ) {
     self.schemaVersion = schemaVersion
     self.id = id
@@ -102,6 +105,7 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
     self.snippets = snippets
     self.completedAt = completedAt
     self.sourceKind = sourceKind
+    self.retainsDeliveredAudio = retainsDeliveredAudio
   }
 }
 

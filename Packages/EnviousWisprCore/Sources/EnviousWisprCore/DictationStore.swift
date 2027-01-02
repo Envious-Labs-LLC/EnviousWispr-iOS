@@ -448,16 +448,18 @@ public final class DictationStore: Sendable {
         )
       }
 
+      let retainAudio = savedRecordingsPolicyProvider().isEnabled
       let currentNow = now()
       record.state = .delivered
       record.heartbeatAt = currentNow
       record.updatedAt = currentNow
       if record.completedAt == nil { record.completedAt = currentNow }
+      record.retainsDeliveredAudio = retainAudio
       extraMutation?(&record)
       try writeRecord(record)
 
       let audioDir = audioDirectoryURL(for: claim.recordID)
-      if !savedRecordingsPolicyProvider().isEnabled {
+      if !retainAudio {
         try? FileManager.default.removeItem(at: audioDir)
       }
       requestUnlink()
@@ -898,28 +900,22 @@ public final class DictationStore: Sendable {
     let savedDate: Date
   }
 
-  /// Total bytes currently used by retained delivered dictation audio in `Dictations/audio/`.
-  /// Never enumerates `delivered/` and never deletes or counts pending/failed audio.
-  public func savedAudioUsage() -> Int64 {
-    let fileManager = FileManager.default
-    guard fileManager.fileExists(atPath: audioRootURL.path),
-      let audioEntries = try? fileManager.contentsOfDirectory(
-        at: audioRootURL,
-        includingPropertiesForKeys: [.isDirectoryKey],
-        options: []
-      )
-    else {
-      return 0
-    }
+  private enum AudioDirectoryEntry {
+    case retainedDelivered(DeliveredAudioCandidate)
+    case leftoverDelivered(directoryURL: URL, isDecodedNonRetained: Bool)
+    case orphan(directoryURL: URL, modDate: Date?)
+  }
 
+  /// Total bytes currently used by retained delivered dictation audio in `Dictations/audio/`.
+  /// Requires `retainsDeliveredAudio == true`, never enumerates `delivered/`, and never counts
+  /// pending/failed or leftover audio.
+  public func savedAudioUsage() -> Int64 {
+    let currentNow = now()
     var totalBytes: Int64 = 0
-    for entry in audioEntries {
-      let values = try? entry.resourceValues(forKeys: [.isDirectoryKey])
-      guard values?.isDirectory == true,
-        let uuid = UUID(uuidString: entry.lastPathComponent)
-      else { continue }
-      guard fileManager.fileExists(atPath: deliveredRecordURL(for: uuid).path) else { continue }
-      totalBytes += Self.directoryFileBytes(at: entry)
+    for entry in scanAudioDirectories(fallbackNow: currentNow) {
+      if case .retainedDelivered(let candidate) = entry {
+        totalBytes += candidate.bytes
+      }
     }
     return totalBytes
   }
@@ -968,29 +964,23 @@ public final class DictationStore: Sendable {
     }
   }
 
-  /// Deletes retained audio for all delivered dictations while leaving transcripts and pending/failed
-  /// audio untouched. Never enumerates `delivered/`.
+  /// Deletes delivered audio (both retained and interrupted leftover) while leaving transcripts and
+  /// pending/failed audio untouched. Never enumerates `delivered/`.
   @discardableResult
   public func deleteAllDeliveredAudio() throws -> Int {
-    let fileManager = FileManager.default
-    guard fileManager.fileExists(atPath: audioRootURL.path) else {
-      return 0
-    }
-
-    let audioEntries = try fileManager.contentsOfDirectory(
-      at: audioRootURL,
-      includingPropertiesForKeys: [.isDirectoryKey],
-      options: []
-    )
-
+    let currentNow = now()
     var deletedCount = 0
-    for entry in audioEntries {
-      let values = try? entry.resourceValues(forKeys: [.isDirectoryKey])
-      guard values?.isDirectory == true,
-        let uuid = UUID(uuidString: entry.lastPathComponent)
-      else { continue }
-      guard fileManager.fileExists(atPath: deliveredRecordURL(for: uuid).path) else { continue }
-      if try Self.removeDirectoryIfPresent(at: entry) {
+    for entry in scanAudioDirectories(fallbackNow: currentNow) {
+      let directoryURL: URL
+      switch entry {
+      case .retainedDelivered(let candidate):
+        directoryURL = candidate.directoryURL
+      case .leftoverDelivered(let url, _):
+        directoryURL = url
+      case .orphan:
+        continue
+      }
+      if try Self.removeDirectoryIfPresent(at: directoryURL) {
         deletedCount += 1
       }
     }
@@ -1008,52 +998,8 @@ public final class DictationStore: Sendable {
     let savedPolicy = savedRecordingsPolicyProvider()
     let fileManager = FileManager.default
     var cleanedCount = 0
-    var deliveredAudioCandidates: [DeliveredAudioCandidate] = []
-    var seenCandidateIDs = Set<UUID>()
 
-    // (a) Orphan audio/<uuid>/ directories and retained delivered audio (never walks deliveredDirectoryURL).
-    if fileManager.fileExists(atPath: audioRootURL.path) {
-      let audioEntries = try fileManager.contentsOfDirectory(
-        at: audioRootURL,
-        includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
-        options: []
-      )
-      for entry in audioEntries {
-        let values = try? entry.resourceValues(forKeys: [
-          .isDirectoryKey, .contentModificationDateKey,
-        ])
-        guard values?.isDirectory == true else { continue }
-        let dirName = entry.lastPathComponent
-        guard let uuid = UUID(uuidString: dirName) else { continue }
-        guard !fileManager.fileExists(atPath: recordURL(for: uuid).path) else { continue }
-
-        if fileManager.fileExists(atPath: deliveredRecordURL(for: uuid).path) {
-          let bytes = Self.directoryFileBytes(at: entry)
-          let savedDate = deliveredAudioSavedDate(
-            for: uuid,
-            audioDirModDate: values?.contentModificationDate,
-            fallbackNow: currentNow
-          )
-          deliveredAudioCandidates.append(
-            DeliveredAudioCandidate(
-              id: uuid,
-              directoryURL: entry,
-              bytes: bytes,
-              savedDate: savedDate
-            )
-          )
-          seenCandidateIDs.insert(uuid)
-        } else if let modDate = values?.contentModificationDate,
-          currentNow.timeIntervalSince(modDate) >= staleAfter
-        {
-          if (try? fileManager.removeItem(at: entry)) != nil {
-            cleanedCount += 1
-          }
-        }
-      }
-    }
-
-    // (b) Orphan .tmp files in records/ and audio/**, plus orphan records/<id>.lock files.
+    // (a) Orphan .tmp files in records/ and audio/**, plus orphan records/<id>.lock files.
     if fileManager.fileExists(atPath: recordsDirectoryURL.path) {
       let recordEntries = try fileManager.contentsOfDirectory(
         at: recordsDirectoryURL,
@@ -1121,8 +1067,8 @@ public final class DictationStore: Sendable {
       }
     }
 
-    // (c) Expired .failed and abandoned .recording/.captured records, plus crash-leftover
-    // duplicates in records/ (never walks delivered/).
+    // (b) Reconcile crash-leftover duplicates, expired .failed / abandoned records, and legacy
+    // .delivered records in records/ before classifying audio/ (never walks delivered/).
     if fileManager.fileExists(atPath: recordsDirectoryURL.path) {
       let recordEntries = try fileManager.contentsOfDirectory(
         at: recordsDirectoryURL,
@@ -1168,7 +1114,8 @@ public final class DictationStore: Sendable {
               cleaned = true
             }
             if FileManager.default.fileExists(atPath: audioDir.path),
-              !savedPolicy.isEnabled && savedPolicy.maxBytes <= 0
+              let deliveredRecord = try? decodeRecordFile(at: deliveredURL, id: id),
+              deliveredRecord.retainsDeliveredAudio != true
             {
               try? FileManager.default.removeItem(at: audioDir)
               cleaned = true
@@ -1204,7 +1151,9 @@ public final class DictationStore: Sendable {
             return true
           case .delivered:
             requestUnlink()
-            if FileManager.default.fileExists(atPath: audioDir.path) {
+            if record.retainsDeliveredAudio != true,
+              FileManager.default.fileExists(atPath: audioDir.path)
+            {
               try? FileManager.default.removeItem(at: audioDir)
               return true
             }
@@ -1216,37 +1165,27 @@ public final class DictationStore: Sendable {
         if didPurge {
           cleanedCount += 1
         }
-        if fileManager.fileExists(atPath: deliveredURL.path),
-          fileManager.fileExists(atPath: audioDir.path),
-          !seenCandidateIDs.contains(id)
-        {
-          let modDate =
-            (try? audioDir.resourceValues(forKeys: [.contentModificationDateKey]))?
-            .contentModificationDate
-          deliveredAudioCandidates.append(
-            DeliveredAudioCandidate(
-              id: id,
-              directoryURL: audioDir,
-              bytes: Self.directoryFileBytes(at: audioDir),
-              savedDate: deliveredAudioSavedDate(
-                for: id,
-                audioDirModDate: modDate,
-                fallbackNow: currentNow
-              )
-            )
-          )
-          seenCandidateIDs.insert(id)
-        }
       }
     }
 
-    // (d) Enforce retention and storage cap on retained delivered audio regardless of `isEnabled`
-    // (never deletes delivered/<uuid>.json or pending/failed audio).
-    if !deliveredAudioCandidates.isEmpty {
-      var remaining: [DeliveredAudioCandidate] = []
-      remaining.reserveCapacity(deliveredAudioCandidates.count)
-
-      for candidate in deliveredAudioCandidates {
+    // (c) Single consolidated audio/ scan: prune stale orphans, leftover non-retained delivered
+    // audio, and expired or over-cap retained delivered audio (never walks delivered/).
+    var retainedCandidates: [DeliveredAudioCandidate] = []
+    for entry in scanAudioDirectories(fallbackNow: currentNow) {
+      switch entry {
+      case .orphan(let directoryURL, let modDate):
+        if let modDate, currentNow.timeIntervalSince(modDate) >= staleAfter {
+          if (try? fileManager.removeItem(at: directoryURL)) != nil {
+            cleanedCount += 1
+          }
+        }
+      case .leftoverDelivered(let directoryURL, let isDecodedNonRetained):
+        if isDecodedNonRetained {
+          if (try? fileManager.removeItem(at: directoryURL)) != nil {
+            cleanedCount += 1
+          }
+        }
+      case .retainedDelivered(let candidate):
         if let retention = savedPolicy.retentionInterval,
           currentNow.timeIntervalSince(candidate.savedDate) >= retention
         {
@@ -1254,24 +1193,24 @@ public final class DictationStore: Sendable {
             cleanedCount += 1
           }
         } else {
-          remaining.append(candidate)
+          retainedCandidates.append(candidate)
         }
       }
+    }
 
-      var totalBytes = remaining.reduce(Int64(0)) { $0 + $1.bytes }
-      if totalBytes > savedPolicy.maxBytes {
-        let oldestFirst = remaining.sorted { lhs, rhs in
-          if lhs.savedDate != rhs.savedDate {
-            return lhs.savedDate < rhs.savedDate
-          }
-          return lhs.id.uuidString < rhs.id.uuidString
+    var totalBytes = retainedCandidates.reduce(Int64(0)) { $0 + $1.bytes }
+    if totalBytes > savedPolicy.maxBytes {
+      let oldestFirst = retainedCandidates.sorted { lhs, rhs in
+        if lhs.savedDate != rhs.savedDate {
+          return lhs.savedDate < rhs.savedDate
         }
-        for candidate in oldestFirst {
-          guard totalBytes > savedPolicy.maxBytes else { break }
-          if (try? fileManager.removeItem(at: candidate.directoryURL)) != nil {
-            totalBytes -= candidate.bytes
-            cleanedCount += 1
-          }
+        return lhs.id.uuidString < rhs.id.uuidString
+      }
+      for candidate in oldestFirst {
+        guard totalBytes > savedPolicy.maxBytes else { break }
+        if (try? fileManager.removeItem(at: candidate.directoryURL)) != nil {
+          totalBytes -= candidate.bytes
+          cleanedCount += 1
         }
       }
     }
@@ -1452,15 +1391,71 @@ public final class DictationStore: Sendable {
     }
   }
 
-  private func deliveredAudioSavedDate(
-    for id: UUID,
-    audioDirModDate: Date?,
-    fallbackNow: Date
-  ) -> Date {
-    if let record = try? decodeRecordFile(at: deliveredRecordURL(for: id), id: id) {
-      return record.completedAt ?? record.updatedAt
+  /// Classifies every `audio/<uuid>/` directory without ever enumerating `delivered/`.
+  private func scanAudioDirectories(fallbackNow: Date) -> [AudioDirectoryEntry] {
+    let fileManager = FileManager.default
+    guard fileManager.fileExists(atPath: audioRootURL.path),
+      let audioEntries = try? fileManager.contentsOfDirectory(
+        at: audioRootURL,
+        includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+        options: []
+      )
+    else {
+      return []
     }
-    return audioDirModDate ?? fallbackNow
+
+    var results: [AudioDirectoryEntry] = []
+    results.reserveCapacity(audioEntries.count)
+    for entry in audioEntries {
+      let values = try? entry.resourceValues(forKeys: [
+        .isDirectoryKey, .contentModificationDateKey,
+      ])
+      guard values?.isDirectory == true,
+        let uuid = UUID(uuidString: entry.lastPathComponent)
+      else { continue }
+
+      let deliveredURL = deliveredRecordURL(for: uuid)
+      if fileManager.fileExists(atPath: deliveredURL.path) {
+        if let record = try? decodeRecordFile(at: deliveredURL, id: uuid) {
+          if record.state == .delivered && record.retainsDeliveredAudio == true {
+            let bytes = Self.directoryFileBytes(at: entry)
+            let savedDate = record.completedAt ?? record.updatedAt
+            results.append(
+              .retainedDelivered(
+                DeliveredAudioCandidate(
+                  id: uuid,
+                  directoryURL: entry,
+                  bytes: bytes,
+                  savedDate: savedDate
+                )
+              )
+            )
+          } else {
+            results.append(
+              .leftoverDelivered(
+                directoryURL: entry,
+                isDecodedNonRetained: record.state == .delivered
+              )
+            )
+          }
+        } else {
+          results.append(
+            .leftoverDelivered(
+              directoryURL: entry,
+              isDecodedNonRetained: false
+            )
+          )
+        }
+      } else if !fileManager.fileExists(atPath: recordURL(for: uuid).path) {
+        results.append(
+          .orphan(
+            directoryURL: entry,
+            modDate: values?.contentModificationDate ?? fallbackNow
+          )
+        )
+      }
+    }
+    return results
   }
 
   private static func directoryFileBytes(at directoryURL: URL) -> Int64 {

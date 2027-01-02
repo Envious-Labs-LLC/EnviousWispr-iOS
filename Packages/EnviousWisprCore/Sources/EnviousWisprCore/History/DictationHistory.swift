@@ -186,11 +186,9 @@ public final class DictationHistory: Sendable {
     }
 
     if record.state == .delivered {
-      let policy = store.savedRecordingsPolicy
-      let allowsSavedAudio = policy.isEnabled || policy.maxBytes > 0
-      let hasSavedAudio = allowsSavedAudio && !pieces.isEmpty
+      let hasSavedAudio = record.retainsDeliveredAudio == true && !pieces.isEmpty
       let audioExpiresAt: Date? =
-        if hasSavedAudio, let interval = policy.retentionInterval {
+        if hasSavedAudio, let interval = store.savedRecordingsPolicy.retentionInterval {
           (record.completedAt ?? record.updatedAt).addingTimeInterval(interval)
         } else {
           nil

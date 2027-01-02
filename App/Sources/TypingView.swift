@@ -31,8 +31,7 @@ struct TypingView: View {
       Section {
         choice(
           "Autocorrect", \.autocorrect,
-          note:
-            "Fixes mistakes as you type. When off, suggestions still show and your text replacements still work."
+          note: "Fixes typos as you type. Suggestions and text replacements stay on."
         )
         choice(
           "Automatic capitals", \.automaticCapitals,
@@ -48,15 +47,15 @@ struct TypingView: View {
           note: "Turns straight quotes and double hyphens into smart ones.")
         choice(
           "Key vibration", \.keyVibration,
-          note:
-            "iOS does not tell us your iPhone's setting, so choose it here. Vibration needs Allow Full Access."
+          note: "Haptic tap on each key. Needs Allow Full Access."
         )
       } footer: {
-        Text("The keyboard follows these the next time it opens.").quiet()
+        Text("Changes apply next time the keyboard opens.").quiet()
       }
       .listRowBackground(Color(Palette.surface))
     }
     .scrollContentBackground(.hidden)
+    .contentMargins(.bottom, 16, for: .scrollContent)
     .background(Wall())
     .navigationTitle("Typing")
     .navigationBarTitleDisplayMode(.inline)

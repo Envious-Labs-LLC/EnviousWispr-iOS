@@ -37,7 +37,7 @@ struct PolishSetupBanner: View {
       Text(isUnreadable ? "Open AI polish" : "Finish")
         .foregroundStyle(Color(Palette.accent))
         .multilineTextAlignment(.leading)
-        .frame(minHeight: 44)
+        .frame(minWidth: 44, minHeight: 44)
         .contentShape(.rect)
     }
     .buttonStyle(.borderless)
@@ -49,7 +49,7 @@ struct PolishSetupBanner: View {
       Text("Dismiss")
         .foregroundStyle(Color(Palette.secondaryText))
         .multilineTextAlignment(.leading)
-        .frame(minHeight: 44)
+        .frame(minWidth: 44, minHeight: 44)
         .contentShape(.rect)
     }
     .buttonStyle(.borderless)

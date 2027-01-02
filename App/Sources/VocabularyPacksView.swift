@@ -27,13 +27,12 @@ struct VocabularyPacksView: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 12) {
-        Text(
-          "Turn on packs for words you dictate often. Your own dictionary words always take priority."
-        )
-        .font(.subheadline)
-        .foregroundStyle(Color(Palette.secondaryText))
-        .padding(.horizontal, 6)
+      VStack(alignment: .leading, spacing: 16) {
+        Text("Boost words for specific topics. Your own words always take priority.")
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+          .padding(.horizontal, 6)
+          .padding(.vertical, 2)
 
         if let problem {
           Card {
@@ -47,16 +46,8 @@ struct VocabularyPacksView: View {
         ForEach(availablePacks) { pack in
           packCard(for: pack)
         }
-
-        Text(
-          "All packs start off. Turned-on packs fix words on this iPhone without adding them to your personal word list."
-        )
-        .font(.footnote)
-        .foregroundStyle(Color(Palette.secondaryText))
-        .padding(.horizontal, 6)
-        .padding(.top, 2)
       }
-      .padding(16)
+      .screenScrollPadding()
     }
     .background(Wall())
     .foregroundStyle(Color(Palette.text))
@@ -115,14 +106,24 @@ struct VocabularyPacksView: View {
         .foregroundStyle(Color(Palette.secondaryText))
         .fixedSize(horizontal: false, vertical: true)
 
+      Divider().overlay(Color(Palette.line))
+
       Button {
         browsingPack = pack
       } label: {
-        Text("Browse words")
-          .font(.subheadline.weight(.semibold))
-          .foregroundStyle(Color(Palette.accent))
-          .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-          .contentShape(.rect)
+        HStack {
+          Text("Browse words")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(Palette.accent))
+            .multilineTextAlignment(.leading)
+          Spacer(minLength: 8)
+          Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color(Palette.secondaryText))
+            .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(.rect)
       }
       .buttonStyle(.borderless)
       .accessibilityLabel("Browse \(pack.displayName) words")
@@ -132,14 +133,14 @@ struct VocabularyPacksView: View {
 
   private func packHeader(pack: VocabularyPackID, countText: String) -> some View {
     VStack(alignment: .leading, spacing: 3) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Text(pack.displayName)
-          .font(.headline)
-          .foregroundStyle(Color(Palette.text))
-          .accessibilityAddTraits(.isHeader)
-        Text(countText)
-          .font(.footnote.weight(.medium))
-          .foregroundStyle(Color(Palette.secondaryText))
+      ViewThatFits(in: .horizontal) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          packTitleAndCount(pack: pack, countText: countText)
+        }
+        .lineLimit(1)
+        VStack(alignment: .leading, spacing: 2) {
+          packTitleAndCount(pack: pack, countText: countText)
+        }
       }
       Text(pack.summary)
         .font(.subheadline)
@@ -147,6 +148,18 @@ struct VocabularyPacksView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder private func packTitleAndCount(
+    pack: VocabularyPackID, countText: String
+  ) -> some View {
+    Text(pack.displayName)
+      .font(.headline)
+      .foregroundStyle(Color(Palette.text))
+      .accessibilityAddTraits(.isHeader)
+    Text(countText)
+      .font(.footnote.weight(.medium))
+      .foregroundStyle(Color(Palette.secondaryText))
   }
 
   private func refresh() {
@@ -186,13 +199,6 @@ private struct VocabularyPackBrowseSheet: View {
 
   var body: some View {
     List {
-      Text(
-        "Turn on \(pack.displayName) to fix these words when you dictate. Your own dictionary words always take priority."
-      )
-      .font(.subheadline)
-      .foregroundStyle(Color(Palette.secondaryText))
-      .bareListRow()
-
       if filteredEntries.isEmpty {
         Text("No matching words.")
           .foregroundStyle(Color(Palette.secondaryText))

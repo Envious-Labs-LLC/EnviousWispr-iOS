@@ -60,14 +60,19 @@ struct WhatsNewView: View {
                 Text("All releases on GitHub")
                   .font(.body.weight(.semibold))
                   .foregroundStyle(Color(Palette.accent))
+                  .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right")
+                  .font(.footnote.weight(.semibold))
+                  .foregroundStyle(Color(Palette.secondaryText))
+                  .accessibilityHidden(true)
               }
             }
           }
           .accessibilityIdentifier("All releases on GitHub")
         }
       }
-      .padding(16)
+      .screenScrollPadding()
     }
     .background(Wall())
     .foregroundStyle(Color(Palette.text))

@@ -39,10 +39,8 @@ struct SelfLearningView: View {
       Section {
         learningToggle
       } footer: {
-        Text(
-          "Needs Allow Full Access on the keyboard. Words it saves appear in Dictionary, and you can delete them there at any time."
-        )
-        .quiet()
+        Text("Needs Allow Full Access. Saved words appear in Dictionary.")
+          .quiet()
       }
       .listRowBackground(Color(Palette.surface))
 
@@ -63,6 +61,7 @@ struct SelfLearningView: View {
       .listRowBackground(Color(Palette.surface))
     }
     .scrollContentBackground(.hidden)
+    .contentMargins(.bottom, 16, for: .scrollContent)
     .background(Wall())
     .navigationTitle("Words it learns")
     .navigationBarTitleDisplayMode(.inline)
@@ -74,14 +73,16 @@ struct SelfLearningView: View {
       .accessibilityIdentifier("Confirm reset learned blocks")
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text(
-        "Fixes you undid before can be learned again. Your dictionary words will not be deleted."
-      )
+      resetExplanation
     }
     .onAppear { refresh() }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { refresh() }
     }
+  }
+
+  private var resetExplanation: Text {
+    Text("Clears remembered corrections and Undo history. Your dictionary words stay.")
   }
 
   @ViewBuilder private var learningToggle: some View {
@@ -111,12 +112,10 @@ struct SelfLearningView: View {
       return Text("Learned blocks reset. Your dictionary words were kept.")
     }
     if summary.hasStoredMemory {
-      return Text(
-        "After two Undos of the same fix, the keyboard stops learning it. Resetting clears saved correction and Undo notes so fixes can be learned again. Your dictionary words are kept."
-      )
+      return resetExplanation
     }
     return Text(
-      "No learned blocks or Undo notes are saved right now. Your saved dictionary words are always kept."
+      "No correction or Undo history is saved."
     )
   }
 

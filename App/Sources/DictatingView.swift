@@ -259,6 +259,7 @@ struct DictationBar: View {
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(Color(Palette.accent))
           .frame(maxWidth: .infinity, minHeight: 44)
+          .contentShape(.rect)
         }
       }
       .multilineTextAlignment(.center)

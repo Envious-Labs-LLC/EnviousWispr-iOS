@@ -160,6 +160,7 @@ struct HomeView: View {
     .listStyle(.plain)
     .environment(\.defaultMinListRowHeight, 1)
     .scrollContentBackground(.hidden)
+    .contentMargins(.bottom, 20, for: .scrollContent)
     .overlay {
       if past.all != nil, !search.isEmpty, found.isEmpty {
         ContentUnavailableView.search(text: search)

@@ -26,7 +26,7 @@ struct CleanupSection: View {
         choice(
           "Say punctuation",
           to: \.spokenPunctuation,
-          note: "Turns spoken punctuation like comma into marks."
+          note: "Turns spoken words like comma into punctuation."
         )
         choice(
           "Casual mode",
@@ -36,7 +36,7 @@ struct CleanupSection: View {
         choice(
           "Spoken emoji",
           to: \.spokenEmoji,
-          note: "Turns spoken phrases like thumbs up emoji into emoji."
+          note: "Turns phrases like thumbs up emoji into emoji."
         )
       }
       if let problem {

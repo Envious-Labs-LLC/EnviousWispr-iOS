@@ -215,13 +215,13 @@ struct NextStep: View {
       case .nothing:
         EmptyView()
       case .unsupported:
-        Text("Speech to text is not available for \(name) yet. Choose the language you speak.")
+        Text("Speech to text is not available for \(name) yet.")
           .stepNote()
         NavigationLink(value: HomePlace.languages) { Text("Choose a language").stepAction() }
           .buttonStyle(.borderless)
           .fontWeight(.semibold)
       case .download:
-        Text("Apple's speech files for \(name) need to download once. Best on Wi-Fi.").stepNote()
+        Text("Needs a one-time speech download from Apple. Best on Wi-Fi.").stepNote()
         action("Download")
       case .downloading(let progress):
         ProgressView(value: progress) { Text("Downloading from Apple").stepNote() }
@@ -270,6 +270,7 @@ extension Text {
   fileprivate func stepAction() -> some View {
     foregroundStyle(Color(Palette.accent))
       .multilineTextAlignment(.leading)
+      .frame(minWidth: 44, maxWidth: .infinity, alignment: .leading)
       .padding(.vertical, 12).contentShape(.rect).padding(.vertical, -12)
   }
 }

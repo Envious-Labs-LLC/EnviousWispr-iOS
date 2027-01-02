@@ -37,7 +37,7 @@ struct LanguageView: View {
             place($0)
           }
         }
-        if !languages.failedLanguages.isEmpty || languages.isRetryingFailed {
+        if !languages.failed.isEmpty || languages.isRetryingFailed {
           Card(spacing: 12) {
             ForEach(troubles, id: \.self) { trouble in
               Text(trouble)
@@ -107,7 +107,7 @@ struct LanguageView: View {
       if isEditing { remove(locale) } else { Task { await languages.use(locale) } }
     } label: {
       VStack(spacing: 8) {
-        mark(need, isCurrent: isCurrent).frame(minHeight: 30)
+        mark(languages.hasRead ? need : .nothing, isCurrent: isCurrent).frame(minHeight: 30)
         name.font(.headline).lineLimit(1).minimumScaleFactor(0.6)
         region.font(.footnote).lineLimit(1).minimumScaleFactor(0.7)
           .foregroundStyle(Color(isCurrent ? Palette.onButton : Palette.secondaryText))
@@ -167,7 +167,7 @@ struct LanguageView: View {
     let fillColor: Color
     if isCurrent {
       textColor = Color(Palette.onButton)
-      fillColor = Color.white.opacity(0.22)
+      fillColor = Color.black.opacity(0.26)
     } else if case .failed = need {
       textColor = Color(Palette.problem)
       fillColor = Color(Palette.problem).opacity(0.14)
@@ -230,9 +230,8 @@ struct LanguageView: View {
 
   private var troubles: [String] {
     var seen = Set<String>()
-    return languages.yours.compactMap { locale in
-      guard case .failed(let problem) = languages.need(of: locale) else { return nil }
-      let explanation = problem.explanation
+    return languages.failed.compactMap { item in
+      let explanation = item.problem.explanation
       return seen.insert(explanation).inserted ? explanation : nil
     }
   }

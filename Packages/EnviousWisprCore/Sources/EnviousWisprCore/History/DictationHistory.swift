@@ -178,20 +178,27 @@ public final class DictationHistory: Sendable {
     now currentNow: Date
   ) throws -> DictationHistoryItem? {
     let status = status(for: record, now: currentNow)
-    if record.state == .delivered {
-      return DictationHistoryItem(
-        record: record,
-        status: status,
-        hasSavedAudio: false,
-        audioExpiresAt: nil
-      )
-    }
-
     let pieces: [URL]
     do {
       pieces = try store.audioPieceURLs(id: record.id)
     } catch DictationStoreError.recordNotFound {
       return nil
+    }
+
+    if record.state == .delivered {
+      let hasSavedAudio = record.retainsDeliveredAudio == true && !pieces.isEmpty
+      let audioExpiresAt: Date? =
+        if hasSavedAudio, let interval = store.savedRecordingsPolicy.retentionInterval {
+          (record.completedAt ?? record.updatedAt).addingTimeInterval(interval)
+        } else {
+          nil
+        }
+      return DictationHistoryItem(
+        record: record,
+        status: status,
+        hasSavedAudio: hasSavedAudio,
+        audioExpiresAt: audioExpiresAt
+      )
     }
 
     let hasSavedAudio = !pieces.isEmpty

@@ -12,12 +12,18 @@ public final class DictationStore: Sendable {
   public let lockTimeout: TimeInterval
 
   private let retentionIntervalProvider: @Sendable () -> TimeInterval
+  private let savedRecordingsPolicyProvider: @Sendable () -> SavedRecordingsPolicy
   private let expiringActivityRunner: ExpiringActivityRunner
   private let now: @Sendable () -> Date
 
   /// How long failed recordings are kept before `purgeExpired` removes them.
   public var retentionInterval: TimeInterval {
     retentionIntervalProvider()
+  }
+
+  /// How delivered dictation recordings are kept or pruned on this iPhone.
+  public var savedRecordingsPolicy: SavedRecordingsPolicy {
+    savedRecordingsPolicyProvider()
   }
 
   /// The clock the records are dated by.
@@ -82,13 +88,15 @@ public final class DictationStore: Sendable {
       return nil
     }
     let retentionStore = AudioRetentionSettingsStore(rootURL: containerURL)
+    let savedRecordingsStore = SavedRecordingsSettingsStore(rootURL: containerURL)
     let rootURL = containerURL.appendingPathComponent("Dictations", isDirectory: true)
     self.init(
       rootURL: rootURL,
       staleAfter: staleAfter,
       retentionIntervalProvider: { retentionStore.retentionInterval },
       lockTimeout: lockTimeout,
-      now: now
+      now: now,
+      savedRecordingsPolicyProvider: { savedRecordingsStore.policy }
     )
   }
 
@@ -97,11 +105,13 @@ public final class DictationStore: Sendable {
     staleAfter: TimeInterval = 10,
     retentionInterval: TimeInterval = 7 * 86_400,
     lockTimeout: TimeInterval = 1.0,
-    now: @escaping @Sendable () -> Date = Date.init
+    now: @escaping @Sendable () -> Date = Date.init,
+    savedRecordingsPolicyProvider: @escaping @Sendable () -> SavedRecordingsPolicy = { .off }
   ) {
     self.rootURL = rootURL
     self.staleAfter = staleAfter
     self.retentionIntervalProvider = { retentionInterval }
+    self.savedRecordingsPolicyProvider = savedRecordingsPolicyProvider
     self.lockTimeout = lockTimeout
     self.expiringActivityRunner = DurableFileIO.defaultExpiringActivityRunner
     self.now = now
@@ -114,11 +124,13 @@ public final class DictationStore: Sendable {
     staleAfter: TimeInterval = 10,
     retentionIntervalProvider: @escaping @Sendable () -> TimeInterval,
     lockTimeout: TimeInterval = 1.0,
-    now: @escaping @Sendable () -> Date = Date.init
+    now: @escaping @Sendable () -> Date = Date.init,
+    savedRecordingsPolicyProvider: @escaping @Sendable () -> SavedRecordingsPolicy = { .off }
   ) {
     self.rootURL = rootURL
     self.staleAfter = staleAfter
     self.retentionIntervalProvider = retentionIntervalProvider
+    self.savedRecordingsPolicyProvider = savedRecordingsPolicyProvider
     self.lockTimeout = lockTimeout
     self.expiringActivityRunner = DurableFileIO.defaultExpiringActivityRunner
     self.now = now
@@ -132,11 +144,13 @@ public final class DictationStore: Sendable {
     retentionInterval: TimeInterval = 7 * 86_400,
     lockTimeout: TimeInterval = 1.0,
     expiringActivityRunner: @escaping ExpiringActivityRunner,
-    now: @escaping @Sendable () -> Date = Date.init
+    now: @escaping @Sendable () -> Date = Date.init,
+    savedRecordingsPolicyProvider: @escaping @Sendable () -> SavedRecordingsPolicy = { .off }
   ) {
     self.rootURL = rootURL
     self.staleAfter = staleAfter
     self.retentionIntervalProvider = { retentionInterval }
+    self.savedRecordingsPolicyProvider = savedRecordingsPolicyProvider
     self.lockTimeout = lockTimeout
     self.expiringActivityRunner = expiringActivityRunner
     self.now = now
@@ -434,16 +448,20 @@ public final class DictationStore: Sendable {
         )
       }
 
+      let retainAudio = savedRecordingsPolicyProvider().isEnabled
       let currentNow = now()
       record.state = .delivered
       record.heartbeatAt = currentNow
       record.updatedAt = currentNow
       if record.completedAt == nil { record.completedAt = currentNow }
+      record.retainsDeliveredAudio = retainAudio
       extraMutation?(&record)
       try writeRecord(record)
 
       let audioDir = audioDirectoryURL(for: claim.recordID)
-      try? FileManager.default.removeItem(at: audioDir)
+      if !retainAudio {
+        try? FileManager.default.removeItem(at: audioDir)
+      }
       requestUnlink()
     }
     Self.postHistoryChanged()
@@ -875,44 +893,113 @@ public final class DictationStore: Sendable {
 
   // MARK: - Maintenance
 
+  private struct DeliveredAudioCandidate {
+    let id: UUID
+    let directoryURL: URL
+    let bytes: Int64
+    let savedDate: Date
+  }
+
+  private enum AudioDirectoryEntry {
+    case retainedDelivered(DeliveredAudioCandidate)
+    case leftoverDelivered(directoryURL: URL, isDecodedNonRetained: Bool)
+    case orphan(directoryURL: URL, modDate: Date?)
+  }
+
+  /// Total bytes currently used by retained delivered dictation audio in `Dictations/audio/`.
+  /// Requires `retainsDeliveredAudio == true`, never enumerates `delivered/`, and never counts
+  /// pending/failed or leftover audio.
+  public func savedAudioUsage() -> Int64 {
+    let currentNow = now()
+    var totalBytes: Int64 = 0
+    for entry in scanAudioDirectories(fallbackNow: currentNow) {
+      if case .retainedDelivered(let candidate) = entry {
+        totalBytes += candidate.bytes
+      }
+    }
+    return totalBytes
+  }
+
+  /// Deletes retained audio for a single delivered dictation while preserving its transcript.
+  public func deleteDeliveredAudio(id: UUID) throws {
+    let fileManager = FileManager.default
+    let deliveredURL = deliveredRecordURL(for: id)
+    let pendingURL = recordURL(for: id)
+
+    if fileManager.fileExists(atPath: deliveredURL.path) {
+      let removed = try Self.removeDirectoryIfPresent(at: audioDirectoryURL(for: id))
+      if removed {
+        Self.postHistoryChanged()
+      }
+      return
+    }
+
+    guard fileManager.fileExists(atPath: pendingURL.path) else {
+      throw DictationStoreError.recordNotFound(id)
+    }
+
+    let removed = try withRecordLock(id: id) { [self] requestUnlink in
+      if FileManager.default.fileExists(atPath: deliveredURL.path) {
+        let deleted = try Self.removeDirectoryIfPresent(at: audioDirectoryURL(for: id))
+        requestUnlink()
+        return deleted
+      }
+      let record = try loadExistingRecordCleaningOrphanLock(
+        id: id,
+        requestUnlink: requestUnlink
+      )
+      guard record.state == .delivered else {
+        throw DictationStoreError.invalidStateTransition(
+          recordID: record.id,
+          from: record.state,
+          operation: "deleteDeliveredAudio"
+        )
+      }
+      let deleted = try Self.removeDirectoryIfPresent(at: audioDirectoryURL(for: id))
+      requestUnlink()
+      return deleted
+    }
+    if removed {
+      Self.postHistoryChanged()
+    }
+  }
+
+  /// Deletes delivered audio (both retained and interrupted leftover) while leaving transcripts and
+  /// pending/failed audio untouched. Never enumerates `delivered/`.
+  @discardableResult
+  public func deleteAllDeliveredAudio() throws -> Int {
+    let currentNow = now()
+    var deletedCount = 0
+    for entry in scanAudioDirectories(fallbackNow: currentNow) {
+      let directoryURL: URL
+      switch entry {
+      case .retainedDelivered(let candidate):
+        directoryURL = candidate.directoryURL
+      case .leftoverDelivered(let url, _):
+        directoryURL = url
+      case .orphan:
+        continue
+      }
+      if try Self.removeDirectoryIfPresent(at: directoryURL) {
+        deletedCount += 1
+      }
+    }
+
+    if deletedCount > 0 {
+      Self.postHistoryChanged()
+    }
+    return deletedCount
+  }
+
   @discardableResult
   public func purgeExpired(now: Date? = nil) throws -> Int {
     let currentNow = now ?? self.now()
     let activeRetentionInterval = retentionIntervalProvider()
+    let savedPolicy = savedRecordingsPolicyProvider()
     let fileManager = FileManager.default
     var cleanedCount = 0
 
-    // (a) Orphan audio/<uuid>/ directories (never walks deliveredDirectoryURL).
-    if fileManager.fileExists(atPath: audioRootURL.path) {
-      let audioEntries = try fileManager.contentsOfDirectory(
-        at: audioRootURL,
-        includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
-        options: []
-      )
-      for entry in audioEntries {
-        let values = try? entry.resourceValues(forKeys: [
-          .isDirectoryKey, .contentModificationDateKey,
-        ])
-        guard values?.isDirectory == true else { continue }
-        let dirName = entry.lastPathComponent
-        guard let uuid = UUID(uuidString: dirName) else { continue }
-        guard !fileManager.fileExists(atPath: recordURL(for: uuid).path) else { continue }
-
-        if fileManager.fileExists(atPath: deliveredRecordURL(for: uuid).path) {
-          if (try? fileManager.removeItem(at: entry)) != nil {
-            cleanedCount += 1
-          }
-        } else if let modDate = values?.contentModificationDate,
-          currentNow.timeIntervalSince(modDate) >= staleAfter
-        {
-          if (try? fileManager.removeItem(at: entry)) != nil {
-            cleanedCount += 1
-          }
-        }
-      }
-    }
-
-    // (b) Orphan .tmp files in records/ and audio/**, plus orphan records/<id>.lock files.
+    // (a) Orphan .tmp files in records/ and audio/**, plus orphan records/<id>.lock files.
     if fileManager.fileExists(atPath: recordsDirectoryURL.path) {
       let recordEntries = try fileManager.contentsOfDirectory(
         at: recordsDirectoryURL,
@@ -980,8 +1067,8 @@ public final class DictationStore: Sendable {
       }
     }
 
-    // (c) Expired .failed and abandoned .recording/.captured records, plus crash-leftover
-    // duplicates in records/ (never walks delivered/).
+    // (b) Reconcile crash-leftover duplicates, expired .failed / abandoned records, and legacy
+    // .delivered records in records/ before classifying audio/ (never walks delivered/).
     if fileManager.fileExists(atPath: recordsDirectoryURL.path) {
       let recordEntries = try fileManager.contentsOfDirectory(
         at: recordsDirectoryURL,
@@ -1026,7 +1113,10 @@ public final class DictationStore: Sendable {
             if (try? Self.removeFileIfPresent(at: pendingURL)) == true {
               cleaned = true
             }
-            if FileManager.default.fileExists(atPath: audioDir.path) {
+            if FileManager.default.fileExists(atPath: audioDir.path),
+              let deliveredRecord = try? decodeRecordFile(at: deliveredURL, id: id),
+              deliveredRecord.retainsDeliveredAudio != true
+            {
               try? FileManager.default.removeItem(at: audioDir)
               cleaned = true
             }
@@ -1061,7 +1151,9 @@ public final class DictationStore: Sendable {
             return true
           case .delivered:
             requestUnlink()
-            if FileManager.default.fileExists(atPath: audioDir.path) {
+            if record.retainsDeliveredAudio != true,
+              FileManager.default.fileExists(atPath: audioDir.path)
+            {
               try? FileManager.default.removeItem(at: audioDir)
               return true
             }
@@ -1071,6 +1163,53 @@ public final class DictationStore: Sendable {
           }
         }
         if didPurge {
+          cleanedCount += 1
+        }
+      }
+    }
+
+    // (c) Single consolidated audio/ scan: prune stale orphans, leftover non-retained delivered
+    // audio, and expired or over-cap retained delivered audio (never walks delivered/).
+    var retainedCandidates: [DeliveredAudioCandidate] = []
+    for entry in scanAudioDirectories(fallbackNow: currentNow) {
+      switch entry {
+      case .orphan(let directoryURL, let modDate):
+        if let modDate, currentNow.timeIntervalSince(modDate) >= staleAfter {
+          if (try? fileManager.removeItem(at: directoryURL)) != nil {
+            cleanedCount += 1
+          }
+        }
+      case .leftoverDelivered(let directoryURL, let isDecodedNonRetained):
+        if isDecodedNonRetained {
+          if (try? fileManager.removeItem(at: directoryURL)) != nil {
+            cleanedCount += 1
+          }
+        }
+      case .retainedDelivered(let candidate):
+        if let retention = savedPolicy.retentionInterval,
+          currentNow.timeIntervalSince(candidate.savedDate) >= retention
+        {
+          if (try? fileManager.removeItem(at: candidate.directoryURL)) != nil {
+            cleanedCount += 1
+          }
+        } else {
+          retainedCandidates.append(candidate)
+        }
+      }
+    }
+
+    var totalBytes = retainedCandidates.reduce(Int64(0)) { $0 + $1.bytes }
+    if totalBytes > savedPolicy.maxBytes {
+      let oldestFirst = retainedCandidates.sorted { lhs, rhs in
+        if lhs.savedDate != rhs.savedDate {
+          return lhs.savedDate < rhs.savedDate
+        }
+        return lhs.id.uuidString < rhs.id.uuidString
+      }
+      for candidate in oldestFirst {
+        guard totalBytes > savedPolicy.maxBytes else { break }
+        if (try? fileManager.removeItem(at: candidate.directoryURL)) != nil {
+          totalBytes -= candidate.bytes
           cleanedCount += 1
         }
       }
@@ -1249,6 +1388,116 @@ public final class DictationStore: Sendable {
         to: recordURL(for: record.id),
         tempPrefix: ".\(record.id.uuidString)"
       )
+    }
+  }
+
+  /// Classifies every `audio/<uuid>/` directory without ever enumerating `delivered/`.
+  private func scanAudioDirectories(fallbackNow: Date) -> [AudioDirectoryEntry] {
+    let fileManager = FileManager.default
+    guard fileManager.fileExists(atPath: audioRootURL.path),
+      let audioEntries = try? fileManager.contentsOfDirectory(
+        at: audioRootURL,
+        includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+        options: []
+      )
+    else {
+      return []
+    }
+
+    var results: [AudioDirectoryEntry] = []
+    results.reserveCapacity(audioEntries.count)
+    for entry in audioEntries {
+      let values = try? entry.resourceValues(forKeys: [
+        .isDirectoryKey, .contentModificationDateKey,
+      ])
+      guard values?.isDirectory == true,
+        let uuid = UUID(uuidString: entry.lastPathComponent)
+      else { continue }
+
+      let deliveredURL = deliveredRecordURL(for: uuid)
+      if fileManager.fileExists(atPath: deliveredURL.path) {
+        if let record = try? decodeRecordFile(at: deliveredURL, id: uuid) {
+          if record.state == .delivered && record.retainsDeliveredAudio == true {
+            let bytes = Self.directoryFileBytes(at: entry)
+            let savedDate = record.completedAt ?? record.updatedAt
+            results.append(
+              .retainedDelivered(
+                DeliveredAudioCandidate(
+                  id: uuid,
+                  directoryURL: entry,
+                  bytes: bytes,
+                  savedDate: savedDate
+                )
+              )
+            )
+          } else {
+            results.append(
+              .leftoverDelivered(
+                directoryURL: entry,
+                isDecodedNonRetained: record.state == .delivered
+              )
+            )
+          }
+        } else {
+          results.append(
+            .leftoverDelivered(
+              directoryURL: entry,
+              isDecodedNonRetained: false
+            )
+          )
+        }
+      } else if !fileManager.fileExists(atPath: recordURL(for: uuid).path) {
+        results.append(
+          .orphan(
+            directoryURL: entry,
+            modDate: values?.contentModificationDate ?? fallbackNow
+          )
+        )
+      }
+    }
+    return results
+  }
+
+  private static func directoryFileBytes(at directoryURL: URL) -> Int64 {
+    let fileManager = FileManager.default
+    guard
+      let urls = try? fileManager.contentsOfDirectory(
+        at: directoryURL,
+        includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .totalFileAllocatedSizeKey],
+        options: [.skipsHiddenFiles]
+      )
+    else {
+      return 0
+    }
+    var total: Int64 = 0
+    for url in urls {
+      guard
+        let values = try? url.resourceValues(forKeys: [
+          .isRegularFileKey, .fileSizeKey, .totalFileAllocatedSizeKey,
+        ]),
+        values.isRegularFile == true
+      else { continue }
+      if let size = values.fileSize {
+        total += Int64(size)
+      } else if let allocated = values.totalFileAllocatedSize {
+        total += Int64(allocated)
+      }
+    }
+    return total
+  }
+
+  @discardableResult
+  private static func removeDirectoryIfPresent(at url: URL) throws -> Bool {
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      return false
+    }
+    do {
+      try FileManager.default.removeItem(at: url)
+      return true
+    } catch let error as CocoaError where error.code == .fileNoSuchFile {
+      return false
+    } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == ENOENT {
+      return false
     }
   }
 

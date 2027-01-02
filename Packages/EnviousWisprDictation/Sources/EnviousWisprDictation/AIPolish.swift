@@ -38,16 +38,29 @@ public struct AIPolish: TextPolishing {
   public func polish(
     _ text: String, with model: CloudPolishModel, locale: Locale
   ) async -> CloudPolishResult {
+    let settings = PolishSettings(appGroup: appGroup)
     // Every way of sending ends here, so the yes is looked at here too.
-    guard PolishSettings(appGroup: appGroup)?.isAllowed(model.provider) == true else {
+    guard settings?.isAllowed(model.provider) == true else {
       return CloudPolishResult(text: text, didPolish: false, fallbackReason: .cancelled)
     }
+    let selfHostedConfig = model.provider == .selfHosted ? settings?.selfHostedConfig : nil
+    let selfHostedSupportsThinking: Bool =
+      if model.provider == .selfHosted {
+        model.supportsThinking
+          ?? settings?.discoveredModels(for: .selfHosted)
+          .first(where: { $0.id == model.id })?.supportsThinking
+          ?? false
+      } else {
+        false
+      }
     // Made for each dictation, so that nothing of it stays in the keyboard's memory.
     return await CloudPolishClient(keyStore: KeychainAPIKeyStore(accessGroup: appGroup)).polish(
       text,
       configuration: CloudPolishConfiguration(
         model: model, language: locale.language.languageCode?.identifier,
-        customWords: CustomDictionaryStore.words(in: appGroup)))
+        customWords: CustomDictionaryStore.words(in: appGroup),
+        selfHostedConfig: selfHostedConfig,
+        selfHostedSupportsThinking: selfHostedSupportsThinking))
   }
 
   /// A model given only "Yeah" makes things up. The same limits as the Mac app.

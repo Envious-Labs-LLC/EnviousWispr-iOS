@@ -93,7 +93,7 @@ private final class FakeKeys: PolishKeyKeeping {
   isolated deinit { UserDefaults.standard.removePersistentDomain(forName: name) }
 
   func setup(
-    discoverModels: @escaping PolishSetup.ModelDiscoverer = { _, _ in
+    discoverModels: @escaping PolishSetup.ModelDiscoverer = { _, _, _ in
       DiscoveryResult(verdict: .valid, models: [])
     }
   ) -> PolishSetup {
@@ -409,7 +409,7 @@ private final class FakeKeys: PolishKeyKeeping {
   @Test func savedKeyDiscoveryPersistsModelsWithoutAutoConsentAndClearsOnRemove() async throws {
     let page = try Page()
     let discovered = [CloudPolishModel(provider: .openAI, id: "gpt-4o")]
-    let setup = page.setup { _, _ in
+    let setup = page.setup { _, _, _ in
       DiscoveryResult(verdict: .valid, models: discovered)
     }
 
@@ -435,7 +435,7 @@ private final class FakeKeys: PolishKeyKeeping {
   @Test func unsavedDraftKeyDiscoveryStaysTransientUntilSavedAndClearsOnDiscard() async throws {
     let page = try Page()
     let discovered = [CloudPolishModel(provider: .openAI, id: "gpt-4o")]
-    let setup = page.setup { _, _ in
+    let setup = page.setup { _, _, _ in
       DiscoveryResult(verdict: .valid, models: discovered)
     }
 
@@ -469,7 +469,7 @@ private final class FakeKeys: PolishKeyKeeping {
     let started = AsyncStream.makeStream(of: Void.self)
     let release = AsyncStream.makeStream(of: Void.self)
 
-    let setup = page.setup { provider, _ in
+    let setup = page.setup { provider, _, _ in
       started.continuation.yield()
       for await _ in release.stream {}
       return DiscoveryResult(
@@ -503,7 +503,7 @@ private final class FakeKeys: PolishKeyKeeping {
     page.settings.provider = .claude
 
     let called = Mutex(false)
-    let setup = page.setup { _, _ in
+    let setup = page.setup { _, _, _ in
       called.withLock { $0 = true }
       return DiscoveryResult(verdict: .valid, models: [])
     }
@@ -519,7 +519,7 @@ private final class FakeKeys: PolishKeyKeeping {
     let verdict = Mutex<DiscoveryResult>(
       DiscoveryResult(verdict: .rejected, models: [])
     )
-    let setup = page.setup { _, _ in
+    let setup = page.setup { _, _, _ in
       verdict.withLock { $0 }
     }
 
@@ -552,6 +552,91 @@ private final class FakeKeys: PolishKeyKeeping {
     await setup.checkKeyAndDiscoverModels()
     #expect(setup.discoveryState == .accessDenied)
     #expect(!setup.models.contains(where: { $0.id == "gpt-4o" }))
+  }
+
+  @Test func selfHostedWorksWithoutAPIKeyAndResetsConsentOnHostOrStyleChange() async throws {
+    let page = try Page()
+    let discovered = [
+      CloudPolishModel(provider: .selfHosted, id: "qwen3:8b", supportsThinking: true)
+    ]
+    let receivedArgs = Mutex<[(CloudPolishProvider, String?, SelfHostedConfig?)]>([])
+    let setup = page.setup { provider, apiKey, config in
+      receivedArgs.withLock { $0.append((provider, apiKey, config)) }
+      return DiscoveryResult(verdict: .valid, models: discovered)
+    }
+
+    setup.pick(.selfHosted)
+    #expect(await eventually { setup.keyPresence == .absent })
+    #expect(setup.hasKey == false)
+    #expect(!setup.isOn)
+    #expect(setup.incompleteReason == nil)
+
+    // Invalid endpoint does not mutate settings.
+    setup.selfHostedEndpointInput = "http://mac.tailnet.ts.net:11434"
+    #expect(!setup.saveSelfHostedEndpoint())
+    #expect(setup.selfHostedEndpointError == .httpNotAllowedForRemoteHost)
+    #expect(page.settings.selfHostedEndpoint == nil)
+
+    // Valid local endpoint + Ollama style persists before provider activation.
+    setup.selectSelfHostedAPIStyle(.ollama)
+    setup.selfHostedEndpointInput = "http://192.168.1.20:11434/"
+    #expect(setup.saveSelfHostedEndpoint())
+    #expect(page.settings.selfHostedEndpoint?.absoluteString == "http://192.168.1.20:11434")
+    #expect(page.settings.selfHostedAPIStyle == .ollama)
+    #expect(page.settings.provider == nil)
+    #expect(setup.incompleteReason == .missingModel(.selfHosted))
+
+    // Discovery succeeds without an API key.
+    await setup.checkKeyAndDiscoverModels()
+    #expect(setup.discoveryState == .ready(count: 1))
+    let firstArg = try #require(receivedArgs.withLock { $0.first })
+    #expect(firstArg.0 == .selfHosted)
+    #expect(firstArg.1 == nil)
+    #expect(firstArg.2?.apiStyle == .ollama)
+
+    let model = try #require(setup.models.first { $0.id == "qwen3:8b" })
+    setup.choose(model)
+    #expect(setup.isAsking)
+    #expect(page.taken.isEmpty)
+    #expect(setup.incompleteReason == .missingModel(.selfHosted))
+
+    setup.allowSending(with: model)
+    #expect(page.taken == [.selfHosted])
+    #expect(setup.isOn)
+    #expect(setup.incompleteReason == nil)
+    #expect(page.settings.chosenModel == model)
+
+    // Changing host resets consent and clears chosenModel until re-consented.
+    setup.selfHostedEndpointInput = "http://192.168.1.99:11434"
+    #expect(setup.saveSelfHostedEndpoint())
+    #expect(!setup.isAllowed)
+    #expect(!setup.isOn)
+    #expect(page.settings.chosenModel == nil)
+    #expect(setup.incompleteReason == .missingConsent(.selfHosted))
+
+    setup.allowSending(with: model)
+    #expect(setup.isOn)
+    #expect(page.settings.chosenModel == model)
+
+    // Changing API style also resets consent.
+    setup.selectSelfHostedAPIStyle(.openAICompatible)
+    #expect(!setup.isAllowed)
+    #expect(!setup.isOn)
+    #expect(page.settings.chosenModel == nil)
+  }
+
+  @Test func selfHostedActiveProviderWithoutEndpointReportsMissingEndpointNotMissingKey()
+    async throws
+  {
+    let page = try Page()
+    page.settings.provider = .selfHosted
+    let setup = page.setup()
+    #expect(await eventually { setup.keyPresence == .absent })
+    #expect(setup.incompleteReason == .missingEndpoint(.selfHosted))
+    let status = await PolishSetup.currentStatus(
+      settings: page.settings, keys: page.keys, defaults: page.defaults)
+    #expect(status.incomplete == .missingEndpoint(.selfHosted))
+    #expect(status.unreadable == nil)
   }
 }
 

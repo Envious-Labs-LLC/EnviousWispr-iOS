@@ -351,6 +351,10 @@ struct CloudPolishProviderTests {
         let body =
           #"{"stop_reason":"end_turn","content":[{"type":"text","text":"Please send the report today."}]}"#
         return .http(statusCode: 200, data: Data(body.utf8))
+      case .selfHosted:
+        let body =
+          #"{"message":{"role":"assistant","content":"Please send the report today."},"done":true}"#
+        return .http(statusCode: 200, data: Data(body.utf8))
       }
     }
     defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
@@ -360,10 +364,16 @@ struct CloudPolishProviderTests {
       case .openAI: "gpt-4o-mini"
       case .gemini: "gemini-2.5-flash"
       case .claude: "claude-haiku-4-5"
+      case .selfHosted: "llama3.2"
       }
+    let selfHostedConfig =
+      provider == .selfHosted
+      ? SelfHostedConfig(endpointURL: URL(string: "http://localhost:11434")!, apiStyle: .ollama)
+      : nil
     let result = await client.polish(
       "please send the report today",
-      configuration: CloudPolishConfiguration(provider: provider, model: model)
+      configuration: CloudPolishConfiguration(
+        provider: provider, model: model, selfHostedConfig: selfHostedConfig)
     )
 
     #expect(result.didPolish)
@@ -375,20 +385,25 @@ struct CloudPolishProviderTests {
   }
 
   @Test(
-    "CloudPolishModel.choices(for:) exposes 3 unique models per provider with exact recommended flag and valid wire payloads"
+    "CloudPolishModel.choices(for:) exposes 3 unique models per cloud provider with exact recommended flag and valid wire payloads"
   )
   func modelChoicesAndWirePayloads() throws {
     let expected: [CloudPolishProvider: [String]] = [
       .openAI: ["gpt-6-luna", "gpt-5.6-luna", "gpt-6.1-terra"],
       .gemini: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"],
       .claude: ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5"],
+      .selfHosted: [],
     ]
 
     for provider in CloudPolishProvider.allCases {
       let choices = CloudPolishModel.choices(for: provider)
       #expect(choices.map(\.id) == expected[provider])
       #expect(choices.allSatisfy { $0.provider == provider })
-      #expect(choices.filter(\.isRecommended).map(\.id) == expected[provider].map { [$0[0]] })
+      if let firstExpected = expected[provider]?.first {
+        #expect(choices.filter(\.isRecommended).map(\.id) == [firstExpected])
+      } else {
+        #expect(choices.isEmpty)
+      }
     }
 
     // OpenAI choices
@@ -514,11 +529,16 @@ struct CloudPolishProviderTests {
     defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
 
     let input = "please ship the release notes today"
+    let selfHostedConfig =
+      provider == .selfHosted
+      ? SelfHostedConfig(endpointURL: URL(string: "http://localhost:11434")!, apiStyle: .ollama)
+      : nil
     let result = await client.polish(
       input,
       configuration: CloudPolishConfiguration(
         provider: provider,
-        model: "retired-custom-model-2025"
+        model: "retired-custom-model-2025",
+        selfHostedConfig: selfHostedConfig
       )
     )
 

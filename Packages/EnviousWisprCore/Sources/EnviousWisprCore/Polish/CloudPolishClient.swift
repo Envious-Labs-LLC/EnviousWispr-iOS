@@ -78,6 +78,17 @@ public final class CloudPolishClient: Sendable {
         fallbackReason: .invalidConfiguration
       )
     }
+    if configuration.provider == .selfHosted {
+      guard let selfHosted = configuration.selfHostedConfig,
+        case .success = SelfHostedEndpointValidator.validate(selfHosted.endpointURL)
+      else {
+        return CloudPolishResult(
+          text: cleanedText,
+          didPolish: false,
+          fallbackReason: .invalidConfiguration
+        )
+      }
+    }
 
     if configuration.timeout <= 0 {
       return CloudPolishResult(
@@ -109,11 +120,14 @@ public final class CloudPolishClient: Sendable {
     case .success(let storedKey?):
       apiKey = storedKey
     case .success(nil):
-      return CloudPolishResult(
-        text: cleanedText,
-        didPolish: false,
-        fallbackReason: .apiKeyMissing
-      )
+      guard !configuration.provider.requiresAPIKey else {
+        return CloudPolishResult(
+          text: cleanedText,
+          didPolish: false,
+          fallbackReason: .apiKeyMissing
+        )
+      }
+      apiKey = ""
     case .failure:
       return CloudPolishResult(
         text: cleanedText,
@@ -122,7 +136,7 @@ public final class CloudPolishClient: Sendable {
       )
     }
 
-    let connector = Self.connector(for: configuration.provider)
+    let connector = Self.connector(for: configuration)
     let prompt = CloudFixedPromptBuilder.build(
       transcript: cleanedText,
       configuration: configuration
@@ -186,14 +200,20 @@ public final class CloudPolishClient: Sendable {
     )
   }
 
-  private static func connector(for provider: CloudPolishProvider) -> any CloudPolishConnector {
-    switch provider {
+  private static func connector(
+    for configuration: CloudPolishConfiguration
+  ) -> any CloudPolishConnector {
+    switch configuration.provider {
     case .openAI:
       return OpenAIConnector()
     case .gemini:
       return GeminiConnector()
     case .claude:
       return ClaudeConnector()
+    case .selfHosted:
+      return SelfHostedConnector(
+        style: configuration.selfHostedConfig?.apiStyle ?? .openAICompatible
+      )
     }
   }
 

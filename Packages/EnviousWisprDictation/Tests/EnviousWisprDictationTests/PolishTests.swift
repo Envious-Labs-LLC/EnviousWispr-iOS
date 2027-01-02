@@ -509,6 +509,52 @@ struct PolishSettingsTests {
     #expect(names.prefix(3) == ["GPT-6 Luna", "GPT-5.6 Luna", "GPT-6.1 Terra"])
     #expect(names.contains("Gemini 3.5 Flash Lite"))
     #expect(names.suffix(3) == ["Claude Haiku 5.5", "Claude Sonnet 5.6", "Claude Sonnet 5.5"])
+    #expect(
+      CloudPolishModel(provider: .selfHosted, id: "qwen3:8b").displayName == "qwen3:8b"
+    )
+    #expect(
+      CloudPolishModel(provider: .selfHosted, id: "meta-llama/Llama-3.3-70B-Instruct").displayName
+        == "meta-llama/Llama-3.3-70B-Instruct"
+    )
+  }
+
+  @Test func selfHostedRequiresValidEndpointAndResetsConsentOnOriginOrStyleChange() throws {
+    let name = "polish-sh-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let settings = PolishSettings(defaults: defaults)
+    let model = CloudPolishModel(
+      provider: .selfHosted, id: "qwen3:8b", supportsThinking: true)
+
+    settings.choose(model, for: .selfHosted)
+    settings.allow(true, for: .selfHosted)
+    settings.provider = .selfHosted
+    #expect(settings.chosenModel == nil, "cannot polish without a valid endpoint")
+
+    settings.selfHostedAPIStyle = .ollama
+    settings.selfHostedEndpoint = URL(string: "https://llm.example.com/ollama/")
+    #expect(!settings.isAllowed(.selfHosted), "setting an endpoint resets prior consent")
+    #expect(settings.selfHostedEndpoint?.absoluteString == "https://llm.example.com/ollama")
+
+    settings.allow(true, for: .selfHosted)
+    #expect(settings.chosenModel == model)
+
+    // Same origin (port 443 explicit vs implicit) keeps consent.
+    settings.selfHostedEndpoint = URL(string: "https://llm.example.com:443/ollama")
+    #expect(settings.isAllowed(.selfHosted))
+
+    // Changing port resets consent.
+    settings.selfHostedEndpoint = URL(string: "https://llm.example.com:8443/ollama")
+    #expect(!settings.isAllowed(.selfHosted))
+    #expect(settings.chosenModel == nil)
+
+    settings.allow(true, for: .selfHosted)
+    #expect(settings.chosenModel == model)
+
+    // Changing API style resets consent.
+    settings.selfHostedAPIStyle = .openAICompatible
+    #expect(!settings.isAllowed(.selfHosted))
+    #expect(settings.chosenModel == nil)
   }
 }
 

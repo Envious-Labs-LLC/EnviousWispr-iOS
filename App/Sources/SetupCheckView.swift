@@ -400,6 +400,8 @@ struct SetupCheckView: View {
       switch reason {
       case .missingKey:
         (.problem, String(localized: "Needs API key"))
+      case .missingEndpoint:
+        (.problem, String(localized: "Needs server address"))
       case .missingModel:
         (.attention, String(localized: "Choose a model"))
       case .missingConsent:

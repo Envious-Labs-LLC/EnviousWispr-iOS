@@ -15,8 +15,11 @@ private enum PendingProviderAction {
 struct PolishView: View {
   @State private var setup = PolishSetup.ofTheApp()
   @State private var pendingAction: PendingProviderAction?
+  @State private var manualModelID = ""
+  @State private var showOptionalKey = false
   @Environment(\.accessibilityReduceMotion) private var reducesMotion
   @FocusState private var isTypingKey: Bool
+  @FocusState private var isEditingSelfHosted: Bool
   private static let saveKeyRow = "save key"
   private let eg1 = OnDevicePolish.choice
 
@@ -69,21 +72,25 @@ struct PolishView: View {
       )
       .announcing(isEG1Picked && eg1.choice == .on ? EG1Words.isOn : nil)
       .alert(
-        "Send your words to \(setup.provider?.name ?? "")?", isPresented: $setup.isAsking,
+        "Send your words to \(consentTargetName)?", isPresented: $setup.isAsking,
         presenting: setup.asking
       ) { model in
         Button("Turn on") { setup.allowSending(with: model) }
         Button("Cancel", role: .cancel) {}
       } message: { model in
-        Text("If you turn this on, \(Self.whatGoes(to: model.provider.recipient))")
+        Text("If you turn this on, \(Self.whatGoes(to: consentRecipient(for: model.provider)))")
       }
       .closesForDictation($setup.isAsking)
       // Removing EG-1 can change what is saved.
       .onChange(of: eg1.choice) { setup.reload() }
-      .onAppear { setup.resumeIncompleteIfNeeded() }
+      .onAppear {
+        setup.resumeIncompleteIfNeeded()
+        syncSelfHostedFields()
+      }
       // A tap whose answer from the Keychain has not come goes with the page, so that it never
       // undoes a choice made later.
       .onDisappear { setup.close() }
+      .onChange(of: setup.provider) { _, _ in syncSelfHostedFields() }
       // A company's key field and words open under its name, which can be at the foot of the screen,
       // and its mark does not move yet: bring them up, or the tap seems to have done nothing.
       .onChange(of: setup.tapped) { _, company in
@@ -237,6 +244,40 @@ struct PolishView: View {
     }
   }
 
+  private var consentTargetName: String {
+    guard let provider = setup.provider else { return "" }
+    if provider == .selfHosted {
+      return setup.selfHostedConsentHost ?? provider.name
+    }
+    return provider.name
+  }
+
+  private func consentRecipient(for provider: CloudPolishProvider) -> String {
+    if provider == .selfHosted {
+      return setup.selfHostedConsentHost ?? provider.name
+    }
+    return provider.recipient
+  }
+
+  private func syncSelfHostedFields() {
+    if setup.provider == .selfHosted {
+      manualModelID = ""
+      showOptionalKey = setup.hasUnsavedTypedKey || setup.keyProblem != nil
+    } else {
+      manualModelID = ""
+      showOptionalKey = false
+    }
+  }
+
+  private func applyManualSelfHostedModel() {
+    let trimmed = manualModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    let existing = setup.models.first { $0.id == trimmed }
+    let picked = existing ?? CloudPolishModel(provider: .selfHosted, id: trimmed)
+    manualModelID = ""
+    setup.choose(picked)
+  }
+
   /// What AI polish does now, under the choice it is about.
   private var note: some View {
     Text(status)
@@ -249,6 +290,41 @@ struct PolishView: View {
   private var status: String {
     guard let provider = setup.provider else {
       return String(localized: "AI polish is off. No AI company gets your words.")
+    }
+    if provider == .selfHosted {
+      let hostLabel = setup.selfHostedConsentHost ?? provider.name
+      if setup.isOn {
+        return String(
+          localized:
+            "AI polish is on: \(Self.whatGoes(to: hostLabel)) Nothing goes to Envious Labs."
+        )
+      }
+      switch setup.keyPresence {
+      case nil:
+        return String(localized: "Checking Self-hosted settings.")
+      case .unreadable:
+        return String(
+          localized:
+            "Your Self-hosted key could not be read from this iPhone's Keychain right now.")
+      case .absent, .present:
+        if !setup.hasValidSelfHostedEndpoint {
+          return String(
+            localized:
+              "Add your server address to go on. Nothing changes until you turn it on. Then \(Self.whatGoes(to: String(localized: "your server")))"
+          )
+        }
+        let goes = Self.whatGoes(to: hostLabel)
+        if let model = setup.model, !setup.isAllowed {
+          return String(
+            localized:
+              "Turn on \(hostLabel) to use \(model.displayName). Nothing changes until you turn it on. Then \(goes)"
+          )
+        }
+        return String(
+          localized:
+            "Choose or enter a model to use \(hostLabel). Nothing changes until you turn it on. Then \(goes)"
+        )
+      }
     }
     if setup.isOn {
       return String(
@@ -287,72 +363,255 @@ struct PolishView: View {
 
   /// The key and the model of the company chosen, under its name.
   @ViewBuilder private func details(of provider: CloudPolishProvider) -> some View {
-    Group {
-      switch setup.keyPresence {
-      case .present:
-        note
-        if !setup.isOn {
-          if let chosenModel = setup.model, !setup.isAllowed {
-            Text("Next: turn on \(provider.name) to polish your dictations.")
-              .font(.subheadline.weight(.semibold))
-              .foregroundStyle(Color(Palette.accent))
-            Button("Turn on \(provider.name)") { setup.choose(chosenModel) }
-              .buttonStyle(.main)
-            model(of: provider)
+    if provider == .selfHosted {
+      selfHostedDetails
+        .listRowSeparator(.hidden, edges: .top)
+    } else {
+      Group {
+        switch setup.keyPresence {
+        case .present:
+          note
+          if !setup.isOn {
+            if let chosenModel = setup.model, !setup.isAllowed {
+              Text("Next: turn on \(provider.name) to polish your dictations.")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color(Palette.accent))
+              Button("Turn on \(provider.name)") { setup.choose(chosenModel) }
+                .buttonStyle(.main)
+              model(of: provider)
+            } else {
+              Text("Next: choose a model to finish \(provider.name) setup.")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color(Palette.accent))
+              model(of: provider)
+            }
           } else {
-            Text("Next: choose a model to finish \(provider.name) setup.")
-              .font(.subheadline.weight(.semibold))
-              .foregroundStyle(Color(Palette.accent))
             model(of: provider)
           }
-        } else {
-          model(of: provider)
+          CloudModelDiscoveryView(provider: provider, setup: setup, isDraftKey: false)
+          savedKey
+        case .absent:
+          let hint: LocalizedStringKey = "Paste your \(provider.name) API key"
+          SecureField(
+            hint, text: $setup.typedKey,
+            prompt: Text(hint).foregroundStyle(Color(Palette.secondaryText))
+          )
+          .focused($isTypingKey)
+          .textContentType(.password)
+          .autocorrectionDisabled()
+          .textInputAutocapitalization(.never)
+          .onSubmit { Task { await setup.saveKey() } }
+          .padding(12)
+          .background(Color(Palette.field), in: .rect(cornerRadius: 14))
+          Button("Save key") { Task { await setup.saveKey() } }
+            .buttonStyle(.main)
+            .disabled(setup.isChangingKey || !setup.hasUnsavedTypedKey)
+            .id(Self.saveKeyRow)
+          if setup.hasUnsavedTypedKey {
+            CloudModelDiscoveryView(provider: provider, setup: setup, isDraftKey: true)
+          }
+          if let keyPage = provider.keyPage {
+            Link(destination: keyPage) {
+              Text("Get a key from \(provider.name)")
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(.rect)
+            }
+            .font(.subheadline.weight(.semibold))
+          }
+          note
+          if let problem = setup.keyProblem {
+            Text(problem).foregroundStyle(Color(Palette.problem))
+          }
+        case .unreadable:
+          note
+          Button("Try again") { setup.retryKeyRead() }
+            .buttonStyle(.second)
+        case nil:
+          note
         }
-        CloudModelDiscoveryView(provider: provider, setup: setup, isDraftKey: false)
-        savedKey
-      case .absent:
-        let hint: LocalizedStringKey = "Paste your \(provider.name) API key"
-        SecureField(
-          hint, text: $setup.typedKey,
-          prompt: Text(hint).foregroundStyle(Color(Palette.secondaryText))
-        )
-        .focused($isTypingKey)
-        .textContentType(.password)
-        .autocorrectionDisabled()
-        .textInputAutocapitalization(.never)
-        .onSubmit { Task { await setup.saveKey() } }
-        .padding(12)
-        .background(Color(Palette.field), in: .rect(cornerRadius: 14))
-        Button("Save key") { Task { await setup.saveKey() } }
-          .buttonStyle(.main)
-          .disabled(setup.isChangingKey || !setup.hasUnsavedTypedKey)
-          .id(Self.saveKeyRow)
-        if setup.hasUnsavedTypedKey {
-          CloudModelDiscoveryView(provider: provider, setup: setup, isDraftKey: true)
-        }
-        Link(destination: provider.keyPage) {
-          Text("Get a key from \(provider.name)")
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(.rect)
-        }
-        .font(.subheadline.weight(.semibold))
-        note
-        if let problem = setup.keyProblem {
+        if setup.keyPresence == .present, let problem = setup.keyProblem {
           Text(problem).foregroundStyle(Color(Palette.problem))
         }
-      case .unreadable:
-        note
-        Button("Try again") { setup.retryKeyRead() }
-          .buttonStyle(.second)
-      case nil:
-        note
       }
+      // Above each row only: the line under the last one parts it from the next choice.
+      .listRowSeparator(.hidden, edges: .top)
+    }
+  }
+
+  @ViewBuilder private var selfHostedDetails: some View {
+    if case .unreadable = setup.keyPresence {
+      note
+      Button("Try again") { setup.retryKeyRead() }
+        .buttonStyle(.second)
+    } else {
+      note
+      if !setup.isOn, setup.hasValidSelfHostedEndpoint {
+        if let chosenModel = setup.model, !setup.isAllowed {
+          let hostLabel = setup.selfHostedConsentHost ?? CloudPolishProvider.selfHosted.name
+          Text("Next: turn on \(hostLabel) to polish your dictations.")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(Palette.accent))
+          Button("Turn on") { setup.choose(chosenModel) }
+            .buttonStyle(.main)
+        } else if setup.model == nil {
+          Text("Next: fetch or enter a model to finish Self-hosted setup.")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(Palette.accent))
+        }
+      }
+
+      TextField(
+        "http://192.168.1.10:11434",
+        text: $setup.selfHostedEndpointInput,
+        prompt: Text("http://192.168.1.10:11434").foregroundStyle(Color(Palette.secondaryText))
+      )
+      .focused($isEditingSelfHosted)
+      .keyboardType(.URL)
+      .textContentType(.URL)
+      .autocorrectionDisabled()
+      .textInputAutocapitalization(.never)
+      .onSubmit { setup.saveSelfHostedEndpoint() }
+      .accessibilityIdentifier("self hosted endpoint")
+      .padding(12)
+      .background(Color(Palette.field), in: .rect(cornerRadius: 14))
+
+      if let endpointError = setup.selfHostedEndpointError {
+        Text(endpointError.explanation)
+          .font(.footnote)
+          .foregroundStyle(Color(Palette.problem))
+          .fixedSize(horizontal: false, vertical: true)
+      }
+
+      if !setup.hasValidSelfHostedEndpoint || setup.hasUnsavedSelfHostedEndpoint {
+        let endpointEmpty =
+          setup.selfHostedEndpointInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if setup.hasValidSelfHostedEndpoint {
+          Button("Save address") {
+            isEditingSelfHosted = false
+            setup.saveSelfHostedEndpoint()
+          }
+          .buttonStyle(.second)
+          .disabled(endpointEmpty)
+          .accessibilityIdentifier("save self hosted endpoint")
+        } else {
+          Button("Save address") {
+            isEditingSelfHosted = false
+            setup.saveSelfHostedEndpoint()
+          }
+          .buttonStyle(.main)
+          .disabled(endpointEmpty)
+          .accessibilityIdentifier("save self hosted endpoint")
+        }
+      }
+
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          Text("API style").foregroundStyle(Color(Palette.text))
+          Spacer()
+          selfHostedStylePicker
+        }
+        .lineLimit(1)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("API style").foregroundStyle(Color(Palette.text))
+          selfHostedStylePicker.padding(.leading, -12)
+        }
+      }
+
+      if !setup.selfHostedEndpointInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        CloudModelDiscoveryView(provider: .selfHosted, setup: setup, isDraftKey: false)
+      }
+
+      if !setup.models.isEmpty {
+        model(of: .selfHosted)
+      }
+
+      HStack(spacing: 8) {
+        let modelPrompt =
+          setup.models.isEmpty ? "Model name (e.g. qwen3:8b)" : "Or enter model name"
+        TextField(
+          modelPrompt,
+          text: $manualModelID,
+          prompt: Text(modelPrompt)
+            .foregroundStyle(Color(Palette.secondaryText))
+        )
+        .focused($isEditingSelfHosted)
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .onSubmit { applyManualSelfHostedModel() }
+        .accessibilityIdentifier("self hosted model input")
+        .padding(12)
+        .background(Color(Palette.field), in: .rect(cornerRadius: 14))
+
+        Button("Use") {
+          isEditingSelfHosted = false
+          applyManualSelfHostedModel()
+        }
+        .buttonStyle(.borderless)
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Color(Palette.accent))
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(.rect)
+        .disabled(manualModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .accessibilityIdentifier("use self hosted model")
+      }
+
+      if setup.keyPresence == .present {
+        savedKey
+      } else if setup.keyPresence == .absent {
+        DisclosureGroup("Optional API key", isExpanded: $showOptionalKey) {
+          VStack(alignment: .leading, spacing: 10) {
+            SecureField(
+              "Paste optional API key",
+              text: $setup.typedKey,
+              prompt: Text("Paste optional API key")
+                .foregroundStyle(Color(Palette.secondaryText))
+            )
+            .focused($isTypingKey)
+            .textContentType(.password)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .onSubmit { Task { await setup.saveKey() } }
+            .padding(12)
+            .background(Color(Palette.field), in: .rect(cornerRadius: 14))
+
+            Button("Save key") { Task { await setup.saveKey() } }
+              .buttonStyle(.second)
+              .disabled(setup.isChangingKey || !setup.hasUnsavedTypedKey)
+              .id(Self.saveKeyRow)
+
+            if let problem = setup.keyProblem {
+              Text(problem).foregroundStyle(Color(Palette.problem))
+            }
+          }
+          .padding(.top, 8)
+        }
+        .tint(Color(Palette.accent))
+      }
+
       if setup.keyPresence == .present, let problem = setup.keyProblem {
         Text(problem).foregroundStyle(Color(Palette.problem))
       }
     }
-    // Above each row only: the line under the last one parts it from the next choice.
-    .listRowSeparator(.hidden, edges: .top)
+  }
+
+  private var selfHostedStylePicker: some View {
+    Picker(
+      "API style",
+      selection: Binding(
+        get: { setup.selfHostedAPIStyle },
+        set: { setup.selectSelfHostedAPIStyle($0) }
+      )
+    ) {
+      ForEach(SelfHostedAPIStyle.allCases, id: \.self) { style in
+        Text(style.displayName).tag(style)
+      }
+    }
+    .pickerStyle(.menu)
+    .labelsHidden()
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    .tint(Color(Palette.accent))
+    .frame(minHeight: 44)
+    .accessibilityIdentifier("self hosted api style")
   }
 
   private func model(of provider: CloudPolishProvider) -> some View {
@@ -700,14 +959,16 @@ extension CloudPolishProvider {
     case .openAI: "OpenAI"
     case .gemini: "Google (Gemini)"
     case .claude: "Anthropic (Claude)"
+    case .selfHosted: "your server"
     }
   }
 
-  fileprivate var keyPage: URL {
+  fileprivate var keyPage: URL? {
     switch self {
-    case .openAI: URL(string: "https://platform.openai.com/api-keys")!
-    case .gemini: URL(string: "https://aistudio.google.com/apikey")!
-    case .claude: URL(string: "https://platform.claude.com/settings/keys")!
+    case .openAI: URL(string: "https://platform.openai.com/api-keys")
+    case .gemini: URL(string: "https://aistudio.google.com/apikey")
+    case .claude: URL(string: "https://platform.claude.com/settings/keys")
+    case .selfHosted: nil
     }
   }
 }
@@ -723,19 +984,21 @@ extension PolishSetup {
         guard let mode = UserDefaults.standard.string(forKey: "simulatorModelDiscovery"),
           !mode.isEmpty
         else {
-          return { provider, apiKey in
-            await CloudModelDiscovery().discover(provider: provider, apiKey: apiKey)
+          return { provider, apiKey, selfHosted in
+            await CloudModelDiscovery().discover(
+              provider: provider, apiKey: apiKey, selfHosted: selfHosted)
           }
         }
         let discovery = CloudModelDiscovery(
           transport: SimulatorModelDiscovery.transport(mode: mode))
-        return { provider, apiKey in
-          await discovery.discover(provider: provider, apiKey: apiKey)
+        return { provider, apiKey, selfHosted in
+          await discovery.discover(provider: provider, apiKey: apiKey, selfHosted: selfHosted)
         }
       }()
     #else
-      let discoverModels: PolishSetup.ModelDiscoverer = { provider, apiKey in
-        await CloudModelDiscovery().discover(provider: provider, apiKey: apiKey)
+      let discoverModels: PolishSetup.ModelDiscoverer = { provider, apiKey, selfHosted in
+        await CloudModelDiscovery().discover(
+          provider: provider, apiKey: apiKey, selfHosted: selfHosted)
       }
     #endif
 
@@ -802,6 +1065,9 @@ extension PolishSetup {
 
         let payload: String
         let host = url.host ?? ""
+        if host.contains("unreachable") {
+          throw URLError(.cannotConnectToHost)
+        }
         if host.contains("openai.com") {
           payload = """
             {
@@ -823,7 +1089,7 @@ extension PolishSetup {
               "has_more": false
             }
             """
-        } else {
+        } else if host.contains("googleapis.com") {
           payload = """
             {
               "models": [
@@ -835,6 +1101,30 @@ extension PolishSetup {
                   "name": "models/gemini-2.5-flash",
                   "supportedGenerationMethods": ["generateContent"]
                 }
+              ]
+            }
+            """
+        } else if url.path.hasSuffix("/api/tags") {
+          payload = """
+            {
+              "models": [
+                {
+                  "name": "qwen3:8b",
+                  "capabilities": ["completion", "thinking"]
+                },
+                {
+                  "name": "llama3.2:latest",
+                  "capabilities": ["completion"]
+                }
+              ]
+            }
+            """
+        } else {
+          payload = """
+            {
+              "data": [
+                {"id": "llama-3.3-70b-instruct"},
+                {"id": "qwen2.5-7b-instruct"}
               ]
             }
             """

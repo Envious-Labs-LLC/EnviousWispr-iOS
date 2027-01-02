@@ -81,8 +81,16 @@ public final class CloudModelDiscovery: Sendable {
   }
 
   public func discover(provider: CloudPolishProvider, apiKey: String) async -> DiscoveryResult {
-    let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedKey.isEmpty else {
+    await discover(provider: provider, apiKey: apiKey, selfHosted: nil)
+  }
+
+  public func discover(
+    provider: CloudPolishProvider,
+    apiKey: String?,
+    selfHosted: SelfHostedConfig?
+  ) async -> DiscoveryResult {
+    let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if provider.requiresAPIKey, trimmedKey.isEmpty {
       return DiscoveryResult(verdict: .unreachable("Missing API key."), models: [])
     }
 
@@ -93,6 +101,18 @@ public final class CloudModelDiscovery: Sendable {
       return await fetchClaudeModels(apiKey: trimmedKey)
     case .gemini:
       return await fetchGeminiModels(apiKey: trimmedKey)
+    case .selfHosted:
+      guard let selfHosted,
+        case .success(let normalizedBase) = SelfHostedEndpointValidator.validate(
+          selfHosted.endpointURL)
+      else {
+        return DiscoveryResult(verdict: .unreachable("Invalid server address."), models: [])
+      }
+      return await fetchSelfHostedModels(
+        baseURL: normalizedBase,
+        style: selfHosted.apiStyle,
+        apiKey: trimmedKey.isEmpty ? nil : trimmedKey
+      )
     }
   }
 
@@ -303,6 +323,94 @@ public final class CloudModelDiscovery: Sendable {
     return request
   }
 
+  // MARK: - Self-Hosted
+
+  private func fetchSelfHostedModels(
+    baseURL: URL,
+    style: SelfHostedAPIStyle,
+    apiKey: String?
+  ) async -> DiscoveryResult {
+    let pathSuffix =
+      switch style {
+      case .ollama: "/api/tags"
+      case .openAICompatible: "/v1/models"
+      }
+    guard
+      let url = SelfHostedEndpointValidator.endpointURL(
+        base: baseURL, appendingPath: pathSuffix)
+    else {
+      return DiscoveryResult(verdict: .unreachable("Invalid server address."), models: [])
+    }
+
+    var request = URLRequest(url: url)
+    request.httpMethod = "GET"
+    request.timeoutInterval = Self.requestTimeout
+    if let apiKey, !apiKey.isEmpty {
+      request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+    }
+
+    switch await performJSONRequest(request, provider: .selfHosted) {
+    case .failure(let verdict):
+      return DiscoveryResult(verdict: verdict, models: [])
+    case .success(let json):
+      switch style {
+      case .ollama:
+        return parseOllamaTagsResponse(json)
+      case .openAICompatible:
+        return parseOpenAICompatibleModelsResponse(json)
+      }
+    }
+  }
+
+  private func parseOllamaTagsResponse(_ json: [String: Any]) -> DiscoveryResult {
+    guard let rows = json["models"] as? [[String: Any]] else {
+      return DiscoveryResult(verdict: .unreachable("Invalid response."), models: [])
+    }
+    var seen: Set<String> = []
+    var models: [CloudPolishModel] = []
+    for row in rows {
+      let rawName = (row["name"] as? String) ?? (row["model"] as? String)
+      guard let id = rawName?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !id.isEmpty,
+        seen.insert(id).inserted
+      else { continue }
+
+      let capabilities = row["capabilities"] as? [String]
+      if let capabilities,
+        !capabilities.isEmpty,
+        !capabilities.contains("completion"),
+        !capabilities.contains("thinking"),
+        !capabilities.contains("chat")
+      {
+        continue
+      }
+      let supportsThinking = capabilities.map { $0.contains("thinking") }
+      models.append(
+        CloudPolishModel(
+          provider: .selfHosted,
+          id: id,
+          supportsThinking: supportsThinking
+        )
+      )
+    }
+    return DiscoveryResult(verdict: .valid, models: models)
+  }
+
+  private func parseOpenAICompatibleModelsResponse(_ json: [String: Any]) -> DiscoveryResult {
+    guard let rows = json["data"] as? [[String: Any]] else {
+      return DiscoveryResult(verdict: .unreachable("Invalid response."), models: [])
+    }
+    var seen: Set<String> = []
+    var models: [CloudPolishModel] = []
+    for row in rows {
+      guard let rawID = row["id"] as? String else { continue }
+      let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !id.isEmpty, seen.insert(id).inserted else { continue }
+      models.append(CloudPolishModel(provider: .selfHosted, id: id))
+    }
+    return DiscoveryResult(verdict: .valid, models: models)
+  }
+
   // MARK: - Shared Helpers
 
   private enum JSONFetchOutcome {
@@ -364,6 +472,8 @@ public final class CloudModelDiscovery: Sendable {
       reason = ClaudeConnector.classify(statusCode: statusCode, bodyString: bodyString)
     case .gemini:
       reason = GeminiConnector.classify(statusCode: statusCode, bodyString: bodyString)
+    case .selfHosted:
+      reason = SelfHostedConnector.classify(statusCode: statusCode, bodyString: bodyString)
     }
 
     switch reason {
@@ -371,6 +481,8 @@ public final class CloudModelDiscovery: Sendable {
       return .rejected
     case .accessDenied:
       return .accessDenied
+    case .modelUnavailable:
+      return .unreachable("Endpoint not found (HTTP \(statusCode)).")
     case .rateLimited:
       return .unreachable("Rate limited (HTTP \(statusCode)).")
     case .outOfCredits:

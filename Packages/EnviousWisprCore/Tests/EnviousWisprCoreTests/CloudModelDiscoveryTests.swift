@@ -284,7 +284,12 @@ struct CloudModelDiscoveryTests {
         let url = try #require(request.url)
         return (Data("denied".utf8), self.makeHTTPResponse(url: url, statusCode: 403))
       }
-      let result = await deniedDiscovery.discover(provider: provider, apiKey: "sk-restricted")
+      let selfHosted =
+        provider == .selfHosted
+        ? SelfHostedConfig(endpointURL: URL(string: "http://localhost:11434")!, apiStyle: .ollama)
+        : nil
+      let result = await deniedDiscovery.discover(
+        provider: provider, apiKey: "sk-restricted", selfHosted: selfHosted)
       #expect(result.verdict == .accessDenied)
       #expect(result.models.isEmpty)
     }

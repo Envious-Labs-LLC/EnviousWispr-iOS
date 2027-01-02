@@ -49,6 +49,11 @@ struct AliasSuggesterTests {
         "stop_reason": "end_turn",
         "content": [["type": "text", "text": content]],
       ]
+    case .selfHosted:
+      payload = [
+        "message": ["role": "assistant", "content": content],
+        "done": true,
+      ]
     }
     return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
   }
@@ -197,7 +202,13 @@ struct AliasSuggesterTests {
     for provider in CloudPolishProvider.allCases {
       let apiKey = "alias-test-\(provider.rawValue)-\(UUID().uuidString)"
       let keyStore = Self.makeKeyStore(key: apiKey, provider: provider)
-      let model = try #require(CloudPolishModel.choices(for: provider).first)
+      let model =
+        CloudPolishModel.choices(for: provider).first
+        ?? CloudPolishModel(provider: provider, id: "qwen3:8b")
+      let selfHostedConfig =
+        provider == .selfHosted
+        ? SelfHostedConfig(endpointURL: URL(string: "http://localhost:11434")!, apiStyle: .ollama)
+        : nil
       let responseText = """
         ```json
         ["sequel", "ai", "s cue el", "ess queue ell", "SQL", "s q l"]
@@ -212,7 +223,12 @@ struct AliasSuggesterTests {
       let result = await AliasSuggester.suggestWithAI(
         for: "SQL",
         excluding: ["s q l"],
-        configuration: CloudPolishConfiguration(model: model, timeout: 3.0, maxOutputTokens: 160),
+        configuration: CloudPolishConfiguration(
+          model: model,
+          timeout: 3.0,
+          maxOutputTokens: 160,
+          selfHostedConfig: selfHostedConfig
+        ),
         keyStore: keyStore,
         session: StubURLProtocol.makeIsolatedSession()
       )

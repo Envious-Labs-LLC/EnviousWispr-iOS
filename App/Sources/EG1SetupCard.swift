@@ -114,7 +114,12 @@ enum EG1Words {
   /// The company that still gets the words while EG-1 is not on, by name. It is what the keyboard
   /// goes by, so that no page says the words stay here while a key is polishing them.
   static var keyInUse: String? {
-    PolishSettings(appGroup: appGroup)?.chosenModel?.provider.name
+    let settings = PolishSettings(appGroup: appGroup)
+    guard let provider = settings?.chosenModel?.provider else { return nil }
+    if provider == .selfHosted, let endpoint = settings?.selfHostedEndpoint {
+      return SelfHostedEndpointValidator.displayHost(for: endpoint)
+    }
+    return provider.name
   }
 
   static func keeps(_ company: String) -> String {

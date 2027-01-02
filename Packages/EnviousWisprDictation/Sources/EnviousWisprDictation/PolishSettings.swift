@@ -14,6 +14,8 @@ public enum OnDeviceChoice: String, Sendable {
 public struct PolishSettings {
   private static let providerKey = "polish.provider"
   private static let onDeviceKey = "polish.eg1"
+  private static let selfHostedEndpointKey = "polish.selfHosted.endpoint"
+  private static let selfHostedAPIStyleKey = "polish.selfHosted.apiStyle"
 
   private let defaults: UserDefaults
 
@@ -85,12 +87,63 @@ public struct PolishSettings {
     defaults.set(allowed, forKey: Self.allowedKey(provider))
   }
 
+  public var selfHostedEndpoint: URL? {
+    get {
+      guard let raw = defaults.string(forKey: Self.selfHostedEndpointKey),
+        case .success(let normalized) = SelfHostedEndpointValidator.validate(raw)
+      else {
+        return nil
+      }
+      return normalized
+    }
+    nonmutating set {
+      let current = selfHostedEndpoint
+      let next: URL?
+      if let newValue,
+        case .success(let normalized) = SelfHostedEndpointValidator.validate(newValue)
+      {
+        next = normalized
+      } else {
+        next = nil
+      }
+      if let next {
+        defaults.set(next.absoluteString, forKey: Self.selfHostedEndpointKey)
+      } else {
+        defaults.removeObject(forKey: Self.selfHostedEndpointKey)
+      }
+      if !SelfHostedEndpointValidator.hasSameOrigin(current, next) {
+        allow(false, for: .selfHosted)
+      }
+    }
+  }
+
+  public var selfHostedAPIStyle: SelfHostedAPIStyle {
+    get {
+      defaults.string(forKey: Self.selfHostedAPIStyleKey).flatMap(SelfHostedAPIStyle.init)
+        ?? .openAICompatible
+    }
+    nonmutating set {
+      guard newValue != selfHostedAPIStyle else { return }
+      defaults.set(newValue.rawValue, forKey: Self.selfHostedAPIStyleKey)
+      allow(false, for: .selfHosted)
+    }
+  }
+
+  public var selfHostedConfig: SelfHostedConfig? {
+    guard let endpoint = selfHostedEndpoint else { return nil }
+    return SelfHostedConfig(endpointURL: endpoint, apiStyle: selfHostedAPIStyle)
+  }
+
   /// The company model that polishes, or nil. There is no default model, and nothing goes to a
   /// company without a yes: until both are there, words are typed without AI polish.
   public var chosenModel: CloudPolishModel? {
     // Read in this order: see `save`.
     guard onDevice != .on else { return nil }
-    return provider.flatMap { isAllowed($0) ? model(for: $0) : nil }
+    return provider.flatMap { provider in
+      guard isAllowed(provider) else { return nil }
+      if provider == .selfHosted, selfHostedConfig == nil { return nil }
+      return model(for: provider)
+    }
   }
 
   private static func allowedKey(_ provider: CloudPolishProvider) -> String {
@@ -108,7 +161,9 @@ public struct PolishSettings {
 
 extension CloudPolishModel {
   /// "claude-haiku-5-5" reads "Claude Haiku 5.5", and "gpt-5.6-luna" reads "GPT-5.6 Luna".
+  /// Self-hosted servers use exact model IDs and tags such as "qwen3:8b".
   public var displayName: String {
+    if provider == .selfHosted { return id }
     var name = ""
     var isAfterNumber = false
     for word in id.split(separator: "-") {

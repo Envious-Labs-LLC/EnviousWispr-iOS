@@ -23,12 +23,16 @@ extension PolishKeys: PolishKeyKeeping {}
 @MainActor @Observable public final class PolishSetup {
   public enum IncompleteReason: Equatable, Sendable {
     case missingKey(CloudPolishProvider)
+    case missingEndpoint(CloudPolishProvider)
     case missingModel(CloudPolishProvider)
     case missingConsent(CloudPolishProvider)
 
     public var provider: CloudPolishProvider {
       switch self {
-      case .missingKey(let provider), .missingModel(let provider), .missingConsent(let provider):
+      case .missingKey(let provider),
+        .missingEndpoint(let provider),
+        .missingModel(let provider),
+        .missingConsent(let provider):
         provider
       }
     }
@@ -36,6 +40,7 @@ extension PolishKeys: PolishKeyKeeping {}
     public var episodeKey: String {
       switch self {
       case .missingKey(let provider): "missingKey:\(provider.rawValue)"
+      case .missingEndpoint(let provider): "missingEndpoint:\(provider.rawValue)"
       case .missingModel(let provider): "missingModel:\(provider.rawValue)"
       case .missingConsent(let provider): "missingConsent:\(provider.rawValue)"
       }
@@ -82,7 +87,7 @@ extension PolishKeys: PolishKeyKeeping {}
   }
 
   public typealias ModelDiscoverer =
-    @Sendable (CloudPolishProvider, String) async -> DiscoveryResult
+    @Sendable (CloudPolishProvider, String?, SelfHostedConfig?) async -> DiscoveryResult
 
   public static let didChangeNotification = Notification.Name("PolishSetupDidChange")
   private static let lastEditedProviderKey = "polish.lastEditedProvider"
@@ -103,6 +108,8 @@ extension PolishKeys: PolishKeyKeeping {}
   private var persistedDiscoveredModels: [CloudPolishProvider: [CloudPolishModel]] = [:]
   private var verifiedDraftKey:
     (provider: CloudPolishProvider, key: String, models: [CloudPolishModel])?
+  private var verifiedDraftSelfHosted:
+    (config: SelfHostedConfig, key: String?, models: [CloudPolishModel])?
   private var discoveryEpoch: UInt64 = 0
   private var discoveryTask: Task<Void, Never>?
 
@@ -127,6 +134,32 @@ extension PolishKeys: PolishKeyKeeping {}
     set { if !newValue { asking = nil } }
   }
   public private(set) var isAllowed = false
+  public var selfHostedEndpointInput = "" {
+    didSet {
+      guard provider == .selfHosted,
+        selfHostedEndpointInput.trimmingCharacters(in: .whitespacesAndNewlines)
+          != oldValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      else { return }
+      selfHostedEndpointError = nil
+      cancelDiscovery()
+    }
+  }
+  public private(set) var selfHostedAPIStyle: SelfHostedAPIStyle = .openAICompatible
+  public private(set) var savedSelfHostedConfig: SelfHostedConfig?
+  public private(set) var selfHostedEndpointError: SelfHostedEndpointValidationError?
+  public var hasValidSelfHostedEndpoint: Bool { savedSelfHostedConfig != nil }
+  public var hasUnsavedSelfHostedEndpoint: Bool {
+    let trimmed = selfHostedEndpointInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    guard let saved = savedSelfHostedConfig else { return true }
+    if case .success(let normalized) = SelfHostedEndpointValidator.validate(trimmed) {
+      return normalized != saved.endpointURL
+    }
+    return true
+  }
+  public var selfHostedConsentHost: String? {
+    savedSelfHostedConfig.map { SelfHostedEndpointValidator.displayHost(for: $0.endpointURL) }
+  }
   public var typedKey = "" {
     didSet {
       guard keyPresence == .absent,
@@ -169,8 +202,9 @@ extension PolishKeys: PolishKeyKeeping {}
     settings: PolishSettings?, keys: any PolishKeyKeeping,
     defaults: UserDefaults? = nil,
     couldNotSave: String, couldNotRemove: String,
-    discoverModels: @escaping ModelDiscoverer = { provider, apiKey in
-      await CloudModelDiscovery().discover(provider: provider, apiKey: apiKey)
+    discoverModels: @escaping ModelDiscoverer = { provider, apiKey, selfHosted in
+      await CloudModelDiscovery().discover(
+        provider: provider, apiKey: apiKey, selfHosted: selfHosted)
     },
     takeUp: @escaping @MainActor (CloudPolishProvider?) -> Void,
     announce: @escaping @MainActor (String) -> Void = { _ in }
@@ -183,11 +217,20 @@ extension PolishKeys: PolishKeyKeeping {}
     self.takeUp = takeUp
     self.announce = announce
     saved = settings?.provider
+    loadSelfHostedSettings()
     loadPersistedDiscoveredModels()
     refresh()
   }
 
-  public var isOn: Bool { keyPresence == .present && model != nil && isAllowed }
+  public var isOn: Bool {
+    guard let provider else { return false }
+    if provider.requiresAPIKey {
+      return keyPresence == .present && model != nil && isAllowed
+    }
+    guard let keyPresence else { return false }
+    if case .unreadable = keyPresence { return false }
+    return savedSelfHostedConfig != nil && model != nil && isAllowed
+  }
 
   public var incompleteReason: IncompleteReason? {
     guard settings?.onDevice == nil else { return nil }
@@ -196,6 +239,7 @@ extension PolishKeys: PolishKeyKeeping {}
       guard let keyPresence else { return nil }
       return Self.evaluate(
         provider: provider, presence: keyPresence, hasSavedProvider: settings?.provider == provider,
+        hasEndpoint: savedSelfHostedConfig != nil,
         model: model, isAllowed: isAllowed
       ).incomplete
     }
@@ -203,6 +247,7 @@ extension PolishKeys: PolishKeyKeeping {}
     if let candidate = storedLastEditedProvider, let presence = lastEditedKeyPresence {
       return Self.evaluate(
         provider: candidate, presence: presence, hasSavedProvider: false,
+        hasEndpoint: settings?.selfHostedConfig != nil,
         model: settings?.model(for: candidate), isAllowed: settings?.isAllowed(candidate) == true
       ).incomplete
     }
@@ -237,6 +282,7 @@ extension PolishKeys: PolishKeyKeeping {}
       let presence = await keys.presence(for: active)
       return evaluate(
         provider: active, presence: presence, hasSavedProvider: true,
+        hasEndpoint: settings.selfHostedConfig != nil,
         model: settings.model(for: active), isAllowed: settings.isAllowed(active))
     }
     guard settings.chosenModel == nil, let candidate = lastEditedProvider(in: defaults) else {
@@ -245,6 +291,7 @@ extension PolishKeys: PolishKeyKeeping {}
     let presence = await keys.presence(for: candidate)
     return evaluate(
       provider: candidate, presence: presence, hasSavedProvider: false,
+      hasEndpoint: settings.selfHostedConfig != nil,
       model: settings.model(for: candidate), isAllowed: settings.isAllowed(candidate))
   }
 
@@ -266,6 +313,7 @@ extension PolishKeys: PolishKeyKeeping {}
     provider: CloudPolishProvider,
     presence: KeyPresence,
     hasSavedProvider: Bool,
+    hasEndpoint: Bool,
     model: CloudPolishModel?,
     isAllowed: Bool
   ) -> SetupStatus {
@@ -273,10 +321,28 @@ extension PolishKeys: PolishKeyKeeping {}
     case .unreadable(let error):
       return SetupStatus(incomplete: nil, unreadable: .unreadable(provider, error))
     case .absent:
-      return SetupStatus(
-        incomplete: hasSavedProvider ? .missingKey(provider) : nil,
-        unreadable: nil)
+      if provider.requiresAPIKey {
+        return SetupStatus(
+          incomplete: hasSavedProvider ? .missingKey(provider) : nil,
+          unreadable: nil)
+      }
+      guard hasSavedProvider || hasEndpoint else {
+        return SetupStatus(incomplete: nil, unreadable: nil)
+      }
+      if !hasEndpoint {
+        return SetupStatus(incomplete: .missingEndpoint(provider), unreadable: nil)
+      }
+      if model == nil {
+        return SetupStatus(incomplete: .missingModel(provider), unreadable: nil)
+      }
+      if !isAllowed {
+        return SetupStatus(incomplete: .missingConsent(provider), unreadable: nil)
+      }
+      return SetupStatus(incomplete: nil, unreadable: nil)
     case .present:
+      if !provider.requiresAPIKey && !hasEndpoint {
+        return SetupStatus(incomplete: .missingEndpoint(provider), unreadable: nil)
+      }
       if model == nil {
         return SetupStatus(incomplete: .missingModel(provider), unreadable: nil)
       }
@@ -336,12 +402,18 @@ extension PolishKeys: PolishKeyKeeping {}
   public func reload() {
     let before = provider
     saved = settings?.provider
+    loadSelfHostedSettings()
     loadPersistedDiscoveredModels()
     if settings?.onDevice != nil {
       storedLastEditedProvider = nil
       lastEditedKeyPresence = nil
     }
-    if provider != before { refresh() }
+    if provider != before {
+      refresh()
+    } else if let provider {
+      isAllowed = settings?.isAllowed(provider) == true
+      model = settings?.model(for: provider)
+    }
   }
 
   public func clearIncompleteProvider() {
@@ -360,8 +432,58 @@ extension PolishKeys: PolishKeyKeeping {}
 
   public func retryKeyRead() { refresh() }
 
+  @discardableResult
+  public func saveSelfHostedEndpoint() -> Bool {
+    switch SelfHostedEndpointValidator.validate(selfHostedEndpointInput) {
+    case .failure(let error):
+      selfHostedEndpointError = error
+      return false
+    case .success(let normalized):
+      selfHostedEndpointError = nil
+      settings?.selfHostedAPIStyle = selfHostedAPIStyle
+      settings?.selfHostedEndpoint = normalized
+      let newConfig = SelfHostedConfig(endpointURL: normalized, apiStyle: selfHostedAPIStyle)
+      savedSelfHostedConfig = settings?.selfHostedConfig ?? newConfig
+      selfHostedEndpointInput = normalized.absoluteString
+      if let draft = verifiedDraftSelfHosted, draft.config == newConfig {
+        settings?.saveDiscoveredModels(draft.models, for: .selfHosted)
+        persistedDiscoveredModels[.selfHosted] = draft.models
+        verifiedDraftSelfHosted = nil
+      }
+      isAllowed = settings?.isAllowed(.selfHosted) == true
+      storedDismissedEpisode = nil
+      if !isOn, settings?.onDevice == nil {
+        storedLastEditedProvider = .selfHosted
+        lastEditedKeyPresence = keyPresence ?? .absent
+      }
+      takeIfAble()
+      notifyDidChange()
+      return true
+    }
+  }
+
+  public func selectSelfHostedAPIStyle(_ style: SelfHostedAPIStyle) {
+    guard style != selfHostedAPIStyle else { return }
+    selfHostedAPIStyle = style
+    cancelDiscovery()
+    if settings?.selfHostedEndpoint != nil {
+      settings?.selfHostedAPIStyle = style
+      savedSelfHostedConfig = settings?.selfHostedConfig
+      isAllowed = settings?.isAllowed(.selfHosted) == true
+      settings?.saveDiscoveredModels([], for: .selfHosted)
+      persistedDiscoveredModels[.selfHosted] = []
+      answer = nil
+      notifyDidChange()
+    }
+  }
+
   /// Before the first words can go to a company, the person is asked.
   public func choose(_ picked: CloudPolishModel) {
+    if picked.provider == .selfHosted,
+      savedSelfHostedConfig == nil || hasUnsavedSelfHostedEndpoint
+    {
+      guard saveSelfHostedEndpoint() else { return }
+    }
     guard isAllowed else {
       asking = picked
       return
@@ -373,6 +495,12 @@ extension PolishKeys: PolishKeyKeeping {}
   }
 
   public func allowSending(with picked: CloudPolishModel) {
+    if picked.provider == .selfHosted {
+      if savedSelfHostedConfig == nil || hasUnsavedSelfHostedEndpoint {
+        guard saveSelfHostedEndpoint() else { return }
+      }
+      settings?.selfHostedAPIStyle = selfHostedAPIStyle
+    }
     settings?.allow(true, for: picked.provider)
     isAllowed = true
     model = picked
@@ -408,7 +536,14 @@ extension PolishKeys: PolishKeyKeeping {}
   }
 
   public func availableModels(for provider: CloudPolishProvider) -> [CloudPolishModel] {
-    let draftModels = verifiedDraftKey?.provider == provider ? verifiedDraftKey?.models : nil
+    let draftModels: [CloudPolishModel]? =
+      if provider == .selfHosted, let draft = verifiedDraftSelfHosted {
+        draft.models
+      } else if verifiedDraftKey?.provider == provider {
+        verifiedDraftKey?.models
+      } else {
+        nil
+      }
     let discovered =
       draftModels
       ?? persistedDiscoveredModels[provider]
@@ -431,8 +566,40 @@ extension PolishKeys: PolishKeyKeeping {}
     guard let targetProvider = provider else { return }
     let trimmedDraft = typedKey.trimmingCharacters(in: .whitespacesAndNewlines)
     let isDraftKey = !trimmedDraft.isEmpty
-    if !isDraftKey, keyPresence != .present {
+    if targetProvider.requiresAPIKey, !isDraftKey, keyPresence != .present {
       return
+    }
+    if case .unreadable = keyPresence, !isDraftKey {
+      return
+    }
+
+    let resolvedSelfHosted: SelfHostedConfig?
+    let isDraftEndpoint: Bool
+    if targetProvider == .selfHosted {
+      let trimmedEndpoint = selfHostedEndpointInput.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmedEndpoint.isEmpty && (savedSelfHostedConfig == nil || hasUnsavedSelfHostedEndpoint)
+      {
+        switch SelfHostedEndpointValidator.validate(trimmedEndpoint) {
+        case .failure(let error):
+          selfHostedEndpointError = error
+          return
+        case .success(let normalized):
+          selfHostedEndpointError = nil
+          resolvedSelfHosted = SelfHostedConfig(
+            endpointURL: normalized, apiStyle: selfHostedAPIStyle)
+          isDraftEndpoint = true
+        }
+      } else if let savedSelfHostedConfig {
+        selfHostedEndpointError = nil
+        resolvedSelfHosted = savedSelfHostedConfig
+        isDraftEndpoint = false
+      } else {
+        selfHostedEndpointError = .empty
+        return
+      }
+    } else {
+      resolvedSelfHosted = nil
+      isDraftEndpoint = false
     }
 
     cancelDiscovery(resetState: false)
@@ -447,10 +614,10 @@ extension PolishKeys: PolishKeyKeeping {}
         }
       }
 
-      let apiKey: String
+      let apiKey: String?
       if isDraftKey {
         apiKey = trimmedDraft
-      } else {
+      } else if keyPresence == .present {
         let readResult = await self.keys.readKey(for: targetProvider)
         guard !Task.isCancelled, self.discoveryEpoch == epoch, self.provider == targetProvider
         else { return }
@@ -459,23 +626,30 @@ extension PolishKeys: PolishKeyKeeping {}
           apiKey = key
         case .absent:
           self.keyPresence = .absent
-          self.discoveryState = .idle
-          return
+          if targetProvider.requiresAPIKey {
+            self.discoveryState = .idle
+            return
+          }
+          apiKey = nil
         case .unreadable(let error):
           self.keyPresence = .unreadable(error)
           self.discoveryState = .idle
           return
         }
+      } else {
+        apiKey = nil
       }
 
-      let result = await self.discoverModels(targetProvider, apiKey)
+      let result = await self.discoverModels(targetProvider, apiKey, resolvedSelfHosted)
       guard !Task.isCancelled, self.discoveryEpoch == epoch, self.provider == targetProvider
       else { return }
 
       switch result.verdict {
       case .valid:
-        if isDraftKey {
-          self.verifiedDraftKey = (targetProvider, apiKey, result.models)
+        if targetProvider == .selfHosted, let resolvedSelfHosted, isDraftEndpoint || isDraftKey {
+          self.verifiedDraftSelfHosted = (resolvedSelfHosted, apiKey, result.models)
+        } else if isDraftKey {
+          self.verifiedDraftKey = (targetProvider, apiKey ?? "", result.models)
         } else {
           self.settings?.saveDiscoveredModels(result.models, for: targetProvider)
           self.persistedDiscoveredModels[targetProvider] = result.models
@@ -497,9 +671,18 @@ extension PolishKeys: PolishKeyKeeping {}
     guard let provider, hasUnsavedTypedKey else { return }
     let key = typedKey
     let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
-    let verifiedModels =
-      (verifiedDraftKey?.provider == provider && verifiedDraftKey?.key == trimmedKey)
-      ? verifiedDraftKey?.models : nil
+    let verifiedModels: [CloudPolishModel]? =
+      if provider == .selfHosted,
+        let draft = verifiedDraftSelfHosted,
+        draft.key == trimmedKey,
+        draft.config == savedSelfHostedConfig
+      {
+        draft.models
+      } else if verifiedDraftKey?.provider == provider && verifiedDraftKey?.key == trimmedKey {
+        verifiedDraftKey?.models
+      } else {
+        nil
+      }
     cancelDiscovery()
     let didChange = await changeKey(of: provider, to: .present, orSay: couldNot.save) {
       try await keys.save(key, for: provider)
@@ -517,25 +700,35 @@ extension PolishKeys: PolishKeyKeeping {}
       storedLastEditedProvider = provider
       lastEditedKeyPresence = .present
     }
+    takeIfAble()
     notifyDidChange()
   }
 
-  /// Polish without a key would only fail, so its model goes as well.
+  /// Polish without a key would only fail for key-required providers, so their model goes as well.
   public func removeKey() async {
     guard let provider else { return }
     cancelDiscovery()
     let didChange = await changeKey(of: provider, to: .absent, orSay: couldNot.remove) {
       try await keys.remove(for: provider)
-      settings?.choose(nil, for: provider)
-      settings?.saveDiscoveredModels([], for: provider)
+      if provider.requiresAPIKey {
+        settings?.choose(nil, for: provider)
+        settings?.saveDiscoveredModels([], for: provider)
+      }
     }
     guard didChange else { return }
-    persistedDiscoveredModels[provider] = []
+    if provider.requiresAPIKey {
+      persistedDiscoveredModels[provider] = []
+    }
     if verifiedDraftKey?.provider == provider { verifiedDraftKey = nil }
+    if provider == .selfHosted { verifiedDraftSelfHosted = nil }
     storedDismissedEpisode = nil
     if settings?.provider == nil, storedLastEditedProvider == provider {
-      storedLastEditedProvider = nil
-      lastEditedKeyPresence = nil
+      if provider.requiresAPIKey || savedSelfHostedConfig == nil {
+        storedLastEditedProvider = nil
+        lastEditedKeyPresence = nil
+      } else {
+        lastEditedKeyPresence = .absent
+      }
     }
     notifyDidChange()
   }
@@ -588,7 +781,10 @@ extension PolishKeys: PolishKeyKeeping {}
       let presence = await keys.presence(for: provider)
       if provider == self.provider, keyPresence == nil {
         keyPresence = presence
-        if presence == .present, !isOn, settings?.onDevice == nil {
+        let shouldTrackIncomplete =
+          (presence == .present || (!provider.requiresAPIKey && savedSelfHostedConfig != nil))
+          && !isOn && settings?.onDevice == nil
+        if shouldTrackIncomplete {
           storedLastEditedProvider = provider
           lastEditedKeyPresence = presence
         }
@@ -602,9 +798,17 @@ extension PolishKeys: PolishKeyKeeping {}
     discoveryTask?.cancel()
     discoveryTask = nil
     verifiedDraftKey = nil
+    verifiedDraftSelfHosted = nil
     if resetState {
       discoveryState = .idle
     }
+  }
+
+  private func loadSelfHostedSettings() {
+    savedSelfHostedConfig = settings?.selfHostedConfig
+    selfHostedAPIStyle = settings?.selfHostedAPIStyle ?? .openAICompatible
+    selfHostedEndpointInput = settings?.selfHostedEndpoint?.absoluteString ?? ""
+    selfHostedEndpointError = nil
   }
 
   private func loadPersistedDiscoveredModels() {
@@ -616,6 +820,7 @@ extension PolishKeys: PolishKeyKeeping {}
 
   private func show(keyPresence: KeyPresence?) {
     cancelDiscovery()
+    loadSelfHostedSettings()
     loadPersistedDiscoveredModels()
     typedKey = ""
     keyProblem = nil

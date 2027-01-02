@@ -701,13 +701,31 @@ final class AutocorrectEngine {
       let normalizedGuess = rawGuess.replacingOccurrences(of: "'", with: "").lowercased()
       guard let editCost = Self.singleEditKeyboardCost(from: strippedLower, to: normalizedGuess)
       else { continue }
-      let totalScore = editCost + Double(rank) * 0.08
+      let editScore = editCost + Double(rank) * 0.08
+      guard editScore <= 1.35 else { continue }
+      let lmTieBreak =
+        (contextModel ?? decoder?.model).map { model in
+          let splitParts = normalizedGuess.split(separator: " ").map(String.init)
+          if splitParts.count == 2 {
+            let phraseCost =
+              model.hasPair(splitParts[0], splitParts[1])
+              ? min(
+                16.0,
+                model.calibratedPairCost(
+                  of: splitParts[1], after: splitParts[0], unknownCost: 16.0))
+              : 24.0
+            return phraseCost * 0.03
+          }
+          return (model.index(of: normalizedGuess).map { min(16.0, model.unigramCost($0)) } ?? 16.0)
+            * 0.03
+        } ?? 0
+      let totalScore = editScore + lmTieBreak
       if totalScore < bestScore {
         bestScore = totalScore
         bestGuess = rawGuess
       }
     }
-    guard let bestGuess, bestScore <= 1.35 else { return nil }
+    guard let bestGuess else { return nil }
     return cased(bestGuess, typed: token)
   }
 

@@ -123,7 +123,7 @@ import WidgetKit
       try await self?.toggle(openApp: openApp, from: .outside, skipPolish: skipPolish)
     }
     DictationCommands.finish = { [weak self] in self?.finish() }
-    DictationCommands.cancel = { [weak self] in self?.close() }
+    DictationCommands.cancel = { [weak self] in await self?.closeAndClear() }
     DictationCommands.recordNote = { [weak self] openApp in
       guard let self, !session.isRecording else { return }
       try await toggle(openApp: openApp, from: .widget)
@@ -342,6 +342,16 @@ import WidgetKit
     if session.phase == .idle { session.forgetTimeLimit() } else { session.cancel() }
   }
 
+  /// Cancels active dictation, resets Control Center to idle, and waits until the Live Activity
+  /// is dismissed so background intents do not leave stale UI behind.
+  func closeAndClear() async {
+    let background = BackgroundTime()
+    defer { background.end() }
+    close()
+    publishControlState(.idle)
+    await indicator.clearNow()
+  }
+
   /// Beside "Listening", for someone who speaks more than one language.
   var languageSwitch: LanguageSwitch? {
     guard session.isRecording else { return nil }
@@ -394,6 +404,14 @@ import WidgetKit
     }
     let limit = now.limit == .reached ? LimitWording.reached : nil
     let isAway = UIApplication.shared.applicationState == .background
+    let controlPhase: DictationControlState.Phase =
+      switch now.phase {
+      case .idle, .failed: .idle
+      case .starting: .starting
+      case .listening: .listening
+      case .transcribing, .polishing: .writing
+      }
+    publishControlState(controlPhase)
     switch now.phase {
     case .idle where news != nil:
       // Asked before the words are the keyboard's.
@@ -406,24 +424,20 @@ import WidgetKit
       page = isAway ? .closed : .words(news ?? "")
       news = nil
       Announcement.wordsWaiting.post()
-      publishControlState(.idle)
       end(with: .ready(isCopied: isCopied, note: note, limit: limit))
     case .idle:
       page = .closed
       board.show(.ready)
       indicator.clear()
-      publishControlState(.idle)
       stopRunning()
     case .starting:
       page = .running
       board.show(.starting(.now))
-      publishControlState(.starting)
     case .listening:
       page = .running
       if before.phase != .listening { listeningSince = .now }
       let warning = now.limit == .near ? LimitWording.near : nil
       indicator.show(.listening(since: listeningSince, warning: warning), alert: alert)
-      publishControlState(.listening)
       board.follow(since: listeningSince, isEnding: warning != nil) { [weak self] in
         guard let self else { return ("", 0) }
         #if targetEnvironment(simulator)
@@ -438,7 +452,6 @@ import WidgetKit
       page = .running
       keepRunning()
       indicator.show(.writing(limit: limit), alert: alert)
-      publishControlState(.writing)
       if !before.phase.isWriting {
         board.show(.writing(.now, words: session.liveWords))
       }
@@ -453,16 +466,15 @@ import WidgetKit
         ? LimitWording.before(
           String(localized: "That did not work. Your recording is kept."), now.limit) : message
       board.show(.failed(.now, short, canRetry: canRetry))
-      publishControlState(.idle)
       end(with: .failed(message))
     }
   }
 
   private func publishControlState(_ phase: DictationControlState.Phase) {
     guard phase != lastControlPhase else { return }
-    lastControlPhase = phase
     do {
       try DictationControlState(phase: phase, updatedAt: .now).write()
+      lastControlPhase = phase
       ControlCenter.shared.reloadControls(ofKind: DictationControlState.kind)
     } catch {
       // Control Center keeps its previous state if writing fails.

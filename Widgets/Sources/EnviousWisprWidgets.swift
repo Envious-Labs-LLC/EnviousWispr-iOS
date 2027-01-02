@@ -25,7 +25,7 @@ struct DictateControl: ControlWidget {
     StaticControlConfiguration(
       kind: DictationControlState.kind, provider: DictateControlProvider()
     ) { value in
-      ControlWidgetButton(action: DictateIntent()) {
+      ControlWidgetButton(action: DictateIntent(finishOnly: value.isActive)) {
         Label(value.title, systemImage: value.symbol)
       }
       .tint(value.isActive ? Color(Palette.accent) : nil)

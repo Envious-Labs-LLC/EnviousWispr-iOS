@@ -8,7 +8,20 @@ struct DictateIntent: AudioRecordingIntent, LiveActivityIntent {
   )
   static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
+  @Parameter(title: "Finish only", default: false)
+  var finishOnly: Bool
+
+  init() {}
+
+  init(finishOnly: Bool) {
+    self.finishOnly = finishOnly
+  }
+
   @MainActor func perform() async throws -> some IntentResult {
+    if finishOnly {
+      DictationCommands.finish?()
+      return .result()
+    }
     try await DictationCommands.toggle?(
       { try await continueInForeground(alwaysConfirm: false) }, false)
     return .result()
@@ -49,7 +62,7 @@ struct CancelDictationIntent: LiveActivityIntent {
   static let supportedModes: IntentModes = [.background]
 
   @MainActor func perform() async throws -> some IntentResult {
-    DictationCommands.cancel?()
+    await DictationCommands.cancel?()
     return .result()
   }
 }
@@ -76,7 +89,7 @@ struct CopyLastDictationIntent: AppIntent {
   typealias OpenApp = @MainActor () async throws -> Void
   static var toggle: (@MainActor (_ openApp: OpenApp, _ skipPolish: Bool) async throws -> Void)?
   static var finish: (@MainActor () -> Void)?
-  static var cancel: (@MainActor () -> Void)?
+  static var cancel: (@MainActor () async -> Void)?
   /// The two buttons of the voice note widget.
   static var recordNote: (@MainActor (_ openApp: OpenApp) async throws -> Void)?
   static var finishNote: (@MainActor () async -> Void)?

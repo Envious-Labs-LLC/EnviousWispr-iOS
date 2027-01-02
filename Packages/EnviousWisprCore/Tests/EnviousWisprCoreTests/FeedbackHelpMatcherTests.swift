@@ -96,7 +96,7 @@ struct FeedbackHelpMatcherTests {
     }
   }
 
-  @Test("Avoids false substring matches and generic single-word noise")
+  @Test("Avoids false substring matches and generic secondary-only noise")
   func avoidsFalseSubstringsAndNoise() {
     for unrelated in [
       "I wrote a comic strip about my morning walk",
@@ -104,12 +104,39 @@ struct FeedbackHelpMatcherTests {
       "Nothing changes when I tap clear on dark mode",
       "A timestamp is missing in my exported transcript",
       "Please allow custom theme colors in settings",
+      "Dark mode won't allow me to switch back to light mode.",
+      "Please allow switching themes in settings",
+      "Nothing happens after I deny Contacts permission.",
     ] {
       #expect(
         FeedbackHelpMatcher.match(message: unrelated, category: .bug).isEmpty,
         "Did not expect match for: \(unrelated)"
       )
     }
+  }
+
+  @Test("Requires language signal for download matches so EG-1 downloads do not cross-match")
+  func separatesEG1DownloadsFromSpeechLanguageDownloads() {
+    #expect(
+      FeedbackHelpMatcher.match(
+        message: "EG-1 download is stuck while offline.",
+        category: .bug
+      ).map(\.id) == ["polish-and-keys"]
+    )
+
+    #expect(
+      FeedbackHelpMatcher.match(
+        message: "Spanish offline speech download is stuck",
+        category: .bug
+      ).map(\.id) == ["language-download"]
+    )
+
+    #expect(
+      FeedbackHelpMatcher.match(
+        message: "Speech download is stuck offline",
+        category: .bug
+      ).map(\.id) == ["language-download"]
+    )
   }
 
   @Test("Prevents duplicate-word gaming and caps output at 2 ranked suggestions")

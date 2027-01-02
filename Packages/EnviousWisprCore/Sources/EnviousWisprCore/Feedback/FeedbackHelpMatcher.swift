@@ -69,7 +69,7 @@ public enum FeedbackHelpMatcher: Sendable {
           }
         }
       }
-      guard distinctScore > 0, matchedPrimary || distinctScore >= 2 else { continue }
+      guard matchedPrimary, distinctScore > 0 else { continue }
       scored.append((priority: priority, score: distinctScore, suggestion: topic.suggestion))
     }
 
@@ -77,10 +77,7 @@ public enum FeedbackHelpMatcher: Sendable {
       if lhs.score != rhs.score {
         return lhs.score > rhs.score
       }
-      if lhs.priority != rhs.priority {
-        return lhs.priority < rhs.priority
-      }
-      return lhs.suggestion.id < rhs.suggestion.id
+      return lhs.priority < rhs.priority
     }
 
     return Array(scored.prefix(maxSuggestions).map(\.suggestion))
@@ -219,8 +216,7 @@ public enum FeedbackHelpMatcher: Sendable {
       ),
       signals: [
         Signal(.exact(["language", "languages", "locale", "locales"])),
-        Signal(.prefix("download")),
-        Signal(.exact(["offline"])),
+        Signal(.phrase(["speech", "download"])),
         Signal(
           .exact([
             "spanish", "german", "french", "italian", "portuguese", "japanese", "korean",
@@ -229,6 +225,8 @@ public enum FeedbackHelpMatcher: Sendable {
             "finnish", "czech", "greek", "hebrew", "thai", "indonesian", "malay",
           ])
         ),
+        Signal(primary: false, .prefix("download")),
+        Signal(primary: false, .exact(["offline"])),
         Signal(
           primary: false, .exact(["stall", "stalls", "stalled", "stalling", "stuck", "waiting"])),
       ]

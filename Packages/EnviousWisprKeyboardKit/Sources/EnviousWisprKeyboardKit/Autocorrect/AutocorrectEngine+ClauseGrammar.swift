@@ -108,8 +108,27 @@ extension AutocorrectEngine {
       return ["to", "you", "you're", "we", "that"].contains(third) ? "we're" : nil
     case "were" where middle == "interested":
       return third == "in" ? "we're" : nil
+    case "were" where middle == "available":
+      return [
+        "to", "for", "now", "today", "tomorrow", "anytime", "after", "before", "until", "on",
+        "at", "this",
+      ].contains(third) ? "we're" : nil
+    case "were" where middle == "concerned":
+      return ["about", "that", "for", "with", "by"].contains(third) ? "we're" : nil
+    case "were" where middle == "prepared":
+      return ["to", "for"].contains(third) ? "we're" : nil
+    case "were" where middle == "satisfied":
+      return ["with", "by", "that"].contains(third) ? "we're" : nil
+    case "were" where middle == "eligible" || middle == "qualified":
+      return ["for", "to"].contains(third) ? "we're" : nil
+    case "were" where middle == "involved":
+      return ["in", "with"].contains(third) ? "we're" : nil
+    case "were" where middle == "affected":
+      return third == "by" ? "we're" : nil
     case "were" where middle == "tired":
       return third == "of" ? "we're" : nil
+    case "were" where middle == "worried":
+      return ["about", "that", "for"].contains(third) ? "we're" : nil
     case "well" where middle == "figure":
       return ["it", "something", "out"].contains(third) ? "we'll" : nil
     default:

@@ -39,11 +39,16 @@ extension AutocorrectEngine {
   /// never a contraction whose subject is already bound ("*we're you", "*we'll we").
   private static let invertedSubjects: Set<String> = ["i", "you", "he", "she", "we", "they"]
 
-  /// Determiners and subjects that start past-tense "Were …?" questions ("Were the doors…",
-  /// "Were there any…", "Were your…") rather than "We're …".
+  /// Determiners, subjects, and prenominal adjectives that start past-tense "Were …?"
+  /// questions ("Were the doors…", "Were there any…", "Were interested buyers…",
+  /// "Were available spots…") rather than "We're …". Predicate uses with complements
+  /// ("were interested in", "were available to") are promoted on the third word in
+  /// `clauseContraction(for:middle:third:)`.
   private static let wereQuestionFollowers: Set<String> = [
     "you", "they", "we", "there", "these", "those", "the", "your", "their",
     "his", "her", "my", "our", "any", "both", "some", "many", "two", "three", "people", "things",
+    "affected", "available", "concerned", "eligible", "interested", "involved", "prepared",
+    "present", "qualified", "satisfied", "supposed", "tired", "worried",
   ]
 
   /// Sentence-initial discourse continuations after "Well …" ("Well then", "Well no",
@@ -159,6 +164,7 @@ extension AutocorrectEngine {
     previous: String?,
     next: String,
     startsSentence: Bool,
+    startsQuestionLead: Bool = false,
     model: TypingDecoderModel
   ) -> Double? {
     let cl = candidate.lowercased()
@@ -191,7 +197,7 @@ extension AutocorrectEngine {
         return nil
       }
       if literalLower == "were", cl == "we're",
-        startsSentence || previous.map(Self.questionWords.contains) == true,
+        startsSentence || startsQuestionLead || previous.map(Self.questionWords.contains) == true,
         Self.wereQuestionFollowers.contains(next)
       {
         return nil
@@ -255,7 +261,8 @@ extension AutocorrectEngine {
   /// The word of `word`'s group (`contextGroups`) that the words around it make clearly
   /// likelier, cased as `word` is, or nil to keep it. Never a word you kept or one of yours.
   func contextChoice(
-    for word: String, previous: String?, next: String?, startsSentence: Bool = false
+    for word: String, previous: String?, next: String?, startsSentence: Bool = false,
+    startsQuestionLead: Bool = false
   ) -> String? {
     guard let model = contextModel ?? decoder?.model,
       let group = Self.contextGroupOf[word.lowercased()]
@@ -272,11 +279,13 @@ extension AutocorrectEngine {
         guard
           let own = retroactiveContextCost(
             candidate: word, literalLower: lower, isLiteral: true, sameLetters: sameLetters,
-            previous: previous, next: next, startsSentence: startsSentence, model: model
+            previous: previous, next: next, startsSentence: startsSentence,
+            startsQuestionLead: startsQuestionLead, model: model
           ),
           let cand = retroactiveContextCost(
             candidate: other, literalLower: lower, isLiteral: false, sameLetters: sameLetters,
-            previous: previous, next: next, startsSentence: startsSentence, model: model
+            previous: previous, next: next, startsSentence: startsSentence,
+            startsQuestionLead: startsQuestionLead, model: model
           )
         else { continue }
         let gain = own - cand
@@ -438,10 +447,13 @@ extension AutocorrectEngine {
     if let byGrammar, let revised = mayRevise(word, to: byGrammar, after: around.previous) {
       return revised
     }
+    let startsQuestionLead =
+      around.lead != nil && around.lead == around.previous
+      && ["so", "and", "but"].contains(around.previous ?? "")
     guard
       let choice = contextChoice(
         for: word, previous: around.previous, next: nextWord,
-        startsSentence: around.startsSentence),
+        startsSentence: around.startsSentence, startsQuestionLead: startsQuestionLead),
       mayOffer(choice, after: around.previous)
     else { return nil }
     return choice

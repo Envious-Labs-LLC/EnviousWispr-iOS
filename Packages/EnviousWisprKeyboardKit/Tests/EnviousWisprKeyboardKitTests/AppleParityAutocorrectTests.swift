@@ -560,8 +560,22 @@ final class AppleParityAutocorrectTests: XCTestCase {
       ("were glad to ", "we're glad to "),
       ("were thrilled to ", "we're thrilled to "),
       ("were interested in ", "we're interested in "),
-      ("were available ", "we're available "),
+      ("were available to ", "we're available to "),
+      ("were available for ", "we're available for "),
+      ("were available now ", "we're available now "),
+      ("were concerned about ", "we're concerned about "),
+      ("were prepared to ", "we're prepared to "),
+      ("were satisfied with ", "we're satisfied with "),
+      ("were eligible for ", "we're eligible for "),
+      ("were qualified to ", "we're qualified to "),
+      ("were involved in ", "we're involved in "),
+      ("were affected by ", "we're affected by "),
+      ("were worried about ", "we're worried about "),
       ("were tired of ", "we're tired of "),
+      ("Were going to the store", "We're going to the store"),
+      ("Were ready to leave", "We're ready to leave"),
+      ("Were always here ", "We're always here "),
+      ("Were sure ", "We're sure "),
     ] {
       let (engine, target, _) = try makeHarness(before: "")
       try typeCentered(phrase, on: engine)
@@ -574,6 +588,12 @@ final class AppleParityAutocorrectTests: XCTestCase {
       "they were going ", "were you there ", "were all the doors ",
       "Were tired drivers pulled over?", "So were worried parents notified?",
       "Were supposed experts consulted?",
+      "Were interested buyers waiting?", "Were available spots taken?",
+      "So were interested buyers waiting?", "And were available spots taken?",
+      "Were concerned parents notified?", "Were prepared meals delivered?",
+      "Were satisfied customers surveyed?", "Were eligible voters registered?",
+      "Were qualified candidates interviewed?", "Were present members counted?",
+      "Were involved parties notified?", "Were affected users notified?",
     ] {
       let (engine, target, _) = try makeHarness(before: "")
       try typeCentered(untouched, on: engine)

@@ -16,27 +16,28 @@ struct DeviceCapabilityCard: View {
   @State private var didApplyRecommendation = false
   @State private var saveProblem: String?
 
+  private struct Snapshot {
+    let assessment: DeviceCapabilityAssessment
+    let policy: ModelUnloadPolicy
+  }
+
   init() {
-    let initialRAM = Self.resolveRAMBytes()
-    let initialDisk = Self.resolveSimulatorDiskOverride()
-    let keyboardMemory = Self.readRecordedKeyboardMemory()
-    let initialAssessment = DeviceCapabilityAdvisor.evaluate(
-      ramBytes: initialRAM,
-      freeDiskBytes: initialDisk,
-      recordedKeyboardLimitMB: keyboardMemory.limitMB,
-      recordedKeyboardPeakMB: keyboardMemory.peakMB
-    )
-    let savedPolicy = ModelUnloadPolicyStore(appGroup: appGroup)?.read().policy ?? .oneMinute
-    _assessment = State(initialValue: initialAssessment)
-    _currentPolicy = State(initialValue: savedPolicy)
+    let initial = Self.makeSnapshot(freeDiskBytes: nil)
+    _assessment = State(initialValue: initial.assessment)
+    _currentPolicy = State(initialValue: initial.policy)
   }
 
   private var showsMemoryRecommendation: Bool {
     assessment.isConstrainedMemory && currentPolicy != assessment.recommendedUnloadPolicy
   }
 
+  private var showsAppliedConfirmation: Bool {
+    didApplyRecommendation && assessment.isConstrainedMemory
+      && currentPolicy == assessment.recommendedUnloadPolicy
+  }
+
   private var showsActionableCard: Bool {
-    showsMemoryRecommendation || assessment.hasTightStorage
+    showsMemoryRecommendation || showsAppliedConfirmation || assessment.hasTightStorage
   }
 
   var body: some View {
@@ -48,7 +49,7 @@ struct DeviceCapabilityCard: View {
       }
     }
     .announcing(saveProblem)
-    .task { await refresh() }
+    .onAppear { Task { await refresh() } }
     .onChange(of: scenePhase) { _, phase in
       guard phase == .active else { return }
       Task { await refresh() }
@@ -61,7 +62,7 @@ struct DeviceCapabilityCard: View {
         Image(systemName: "checkmark.circle.fill")
           .foregroundStyle(Color(Palette.on))
           .accessibilityHidden(true)
-        Text("Memory policy matches this iPhone")
+        Text("No memory policy change needed")
           .font(.subheadline)
           .foregroundStyle(Color(Palette.secondaryText))
           .fixedSize(horizontal: false, vertical: true)
@@ -97,7 +98,7 @@ struct DeviceCapabilityCard: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("setup.capability.memoryAdvice")
             }
-          } else if didApplyRecommendation, assessment.isConstrainedMemory {
+          } else if showsAppliedConfirmation {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
               Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(Color(Palette.on))
@@ -176,55 +177,74 @@ struct DeviceCapabilityCard: View {
   }
 
   private func refresh() async {
-    let ramBytes = Self.resolveRAMBytes()
-    let keyboardMemory = Self.readRecordedKeyboardMemory()
-    let simulatorDisk = Self.resolveSimulatorDiskOverride()
-    let freeDiskBytes: Int64?
-    if let simulatorDisk {
-      freeDiskBytes = simulatorDisk
+    let deviceDisk: Int64?
+    if Self.resolveSimulatorDiskOverride() != nil {
+      deviceDisk = nil
     } else {
-      freeDiskBytes = await Task.detached(priority: .utility) {
+      deviceDisk = await Task.detached(priority: .utility) {
         Self.readDeviceFreeDiskBytes()
       }.value
     }
 
-    let nextAssessment = DeviceCapabilityAdvisor.evaluate(
-      ramBytes: ramBytes,
-      freeDiskBytes: freeDiskBytes,
-      recordedKeyboardLimitMB: keyboardMemory.limitMB,
-      recordedKeyboardPeakMB: keyboardMemory.peakMB
-    )
-    let savedPolicy = ModelUnloadPolicyStore(appGroup: appGroup)?.read().policy ?? .oneMinute
+    let next = Self.makeSnapshot(freeDiskBytes: deviceDisk)
     guard !Task.isCancelled else { return }
     withAnimation(reducesMotion ? nil : .snappy) {
-      assessment = nextAssessment
-      currentPolicy = savedPolicy
-      if !nextAssessment.isConstrainedMemory {
+      assessment = next.assessment
+      currentPolicy = next.policy
+      if !next.assessment.isConstrainedMemory
+        || next.policy != next.assessment.recommendedUnloadPolicy
+      {
         didApplyRecommendation = false
       }
     }
   }
 
+  private static func makeSnapshot(freeDiskBytes: Int64?) -> Snapshot {
+    let ramBytes = resolveRAMBytes()
+    let resolvedDisk = resolveSimulatorDiskOverride() ?? freeDiskBytes
+    let keyboardMemory = readRecordedKeyboardMemory()
+    let assessment = DeviceCapabilityAdvisor.evaluate(
+      ramBytes: ramBytes,
+      freeDiskBytes: resolvedDisk,
+      recordedKeyboardLimitMB: keyboardMemory.limitMB,
+      recordedKeyboardPeakMB: keyboardMemory.peakMB
+    )
+    let policy = ModelUnloadPolicyStore(appGroup: appGroup)?.read().policy ?? .oneMinute
+    return Snapshot(assessment: assessment, policy: policy)
+  }
+
   private static func resolveRAMBytes() -> Int64 {
-    #if targetEnvironment(simulator)
-      if UserDefaults.standard.object(forKey: "simulatorRAMGB") != nil {
-        let gb = UserDefaults.standard.double(forKey: "simulatorRAMGB")
-        if gb > 0 {
-          return Int64((gb * Double(1 << 30)).rounded())
-        }
-      }
-    #endif
+    if let override = parseSimulatorByteOverride(
+      key: "simulatorRAMGB", multiplier: Double(1 << 30))
+    {
+      return override
+    }
     return Int64(clamping: ProcessInfo.processInfo.physicalMemory)
   }
 
   private static func resolveSimulatorDiskOverride() -> Int64? {
+    parseSimulatorByteOverride(key: "simulatorDiskFreeMB", multiplier: 1_000_000)
+  }
+
+  private static func parseSimulatorByteOverride(key: String, multiplier: Double) -> Int64? {
     #if targetEnvironment(simulator)
-      if UserDefaults.standard.object(forKey: "simulatorDiskFreeMB") != nil {
-        let mb = UserDefaults.standard.double(forKey: "simulatorDiskFreeMB")
-        return max(0, Int64((mb * 1_000_000).rounded()))
+      guard let raw = UserDefaults.standard.object(forKey: key) else { return nil }
+      let value: Double?
+      if let number = raw as? NSNumber {
+        value = number.doubleValue
+      } else if let text = raw as? String {
+        value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+      } else {
+        value = nil
       }
+      guard let value, value.isFinite else { return nil }
+      if value <= 0 { return 0 }
+      let scaled = (value * multiplier).rounded()
+      if scaled >= Double(Int64.max) { return Int64.max }
+      return Int64(scaled)
+    #else
+      return nil
     #endif
-    return nil
   }
 
   private static func readRecordedKeyboardMemory() -> (limitMB: Int?, peakMB: Int?) {

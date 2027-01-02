@@ -118,28 +118,11 @@ package struct NearbyFileNames: Sendable {
 
   /// Whether a `NearbyNames` candidate conflicts with a user-saved word or phrase so `NearbyNames`
   /// does not rewrite part of a saved entry (e.g. `"Session Store"` vs `"SessionStore"` or
-  /// `"Kellar"` from `Kellar.swift` overwriting `"Brian Keller"`).
+  /// `"Kellar"` from `Kellar.swift` overwriting `"Brian Keller"`), while allowing a saved target
+  /// (or a case/diacritic/token-subset variant like `"caoimhe"` vs `"Caoimhe"` or `"Ananya"` vs
+  /// `"Ananya Rao"`) to be corrected to its visible spelling (`macos-5772-saved-name-screen-write`).
   static func conflictsWithSaved(_ name: String, savedWords: [String]) -> Bool {
-    guard !savedWords.isEmpty else { return false }
-    let nameParts = parts(name)
-    let nameJoined = nameParts.joined()
-    let candidate = plainName(name)
-    guard !candidate.isEmpty else { return false }
-    for saved in savedWords {
-      if saved == name { continue }
-      let savedParts = parts(saved)
-      if savedParts.joined() == nameJoined { return true }
-      let rawTokens = saved.split(whereSeparator: { !($0.isLetter || $0.isNumber) })
-        .map(String.init)
-      if rawTokens.contains(name) { continue }
-      if savedParts.contains(where: {
-        let p = plainName($0)
-        return p == candidate || FileSound.likeness(p, candidate) >= 0.85
-      }) {
-        return true
-      }
-    }
-    return false
+    NearbySavedWords.conflictsWithSaved(name, savedWords: savedWords)
   }
 
   /// Whether `text` begins with a leading-dot filename (such as `.gitignore`, `.env`, or

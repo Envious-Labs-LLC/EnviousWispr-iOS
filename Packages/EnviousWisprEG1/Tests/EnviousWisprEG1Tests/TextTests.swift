@@ -122,6 +122,32 @@ struct ChecksTests {
   func anAnswerThatChangesWhatWasSaidIsRefused(text: String, answer: String) {
     #expect(EG1Checks.checked(answer, of: text) == nil)
   }
+
+  @Test(arguments: [
+    (
+      "um shopping list milk eggs bread butter apples bananas coffee tea sugar and flour",
+      "- Milk\n- Eggs\n- Bread\n- Butter\n- Apples\n- Bananas\n- Coffee\n- Tea\n- Sugar\n- Flour"
+    ),
+    (
+      "number one buy milk number two call mom number three send the report number four book flights",
+      "1. Buy milk\n2. Call mom\n3. Send the report\n4. Book flights"
+    ),
+    (
+      "what we need first milk second eggs third whole wheat bread",
+      "What we need:\n1. Milk\n2. Eggs\n3. Whole wheat bread"
+    ),
+    (
+      "how we handle onboarding first welcome message second mic permission third keyboard setup",
+      "How we handle onboarding:\n- Welcome message\n- Mic permission\n- Keyboard setup"
+    ),
+    (
+      "can you pick up milk eggs and bread on the way home?",
+      "Can you pick up:\n- Milk\n- Eggs\n- Bread\non the way home?"
+    ),
+  ])
+  func bulletedAndNumberedListsArePreservedWithoutFalseRefusals(text: String, answer: String) {
+    #expect(EG1Checks.result(answer, of: text) == .success(answer))
+  }
 }
 
 struct PartsTests {
@@ -175,7 +201,12 @@ struct PartsTests {
     #expect(
       EG1Parts.join(parts, answers: ["One:", "- a\n- b", "Three."])
         == "One:\n\n- a\n- b\n\nThree.")
+    #expect(
+      EG1Parts.join(parts, answers: ["One:", "1. a\n2. b", "Three."])
+        == "One:\n\n1. a\n2. b\n\nThree.")
     #expect(EG1Parts.addsLoneListItem("First, call them.", "- Call them."))
+    #expect(EG1Parts.addsLoneListItem("First, call them.", "1. Call them."))
     #expect(!EG1Parts.addsLoneListItem("- call them", "- Call them."))
+    #expect(!EG1Parts.addsLoneListItem("1. call them", "1. Call them."))
   }
 }

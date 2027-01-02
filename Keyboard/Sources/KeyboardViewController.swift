@@ -43,6 +43,8 @@ final class KeyboardViewController: UIInputViewController {
     }
     strip.onClose = nil
     strip.onInsert = nil
+    strip.onLanguage = nil
+    strip.onTogglePolish = nil
     strip.onUndo = nil
     dictation.left(self)
   }
@@ -104,6 +106,12 @@ final class KeyboardViewController: UIInputViewController {
       guard let self else { return }
       dictation.touched(self)
       dictation.switchLanguage()
+      setNeedsUpdateProperties()
+    }
+    strip.onTogglePolish = { [weak self] in
+      guard let self else { return }
+      dictation.touched(self)
+      dictation.toggleSkipPolish()
       setNeedsUpdateProperties()
     }
     strip.onInsert = { [weak self] in
@@ -229,6 +237,7 @@ final class KeyboardViewController: UIInputViewController {
         polishProblem: dictation.session?.polishProblem, timeLimit: dictation.session?.timeLimit,
         outside: dictation.note)
     state?.language = dictation.languageSwitch
+    state?.polish = dictation.polishToggle
     // Dictation comes first. The pill about a learned word waits for it.
     showsPill = state == nil && learning.pill != nil
     if state == nil, let pill = learning.pill {

@@ -15,6 +15,9 @@ final class DictationStrip: UIView {
     /// Takes the Insert button's place, after a word was learned.
     var offersUndo = false
     var language: LanguageSwitch?
+    /// Nil while AI polish cannot be toggled for this recording; `true` when active, `false` when
+    /// skipped for this take.
+    var polish: Bool?
     /// False for what VoiceOver has been told already.
     var isSpoken = true
     /// The lips beside the message: only for this keyboard's own recording and its words.
@@ -24,6 +27,7 @@ final class DictationStrip: UIView {
   var onClose: (() -> Void)?
   var onInsert: (() -> Void)?
   var onLanguage: (() -> Void)?
+  var onTogglePolish: (() -> Void)?
   var onUndo: (() -> Void)?
   /// What the lips move with while it listens.
   var level: @MainActor () -> Float {
@@ -33,6 +37,7 @@ final class DictationStrip: UIView {
 
   private let middle = Middle()
   private var status: UILabel { middle.words }
+  private let polishToggle = UIButton(configuration: .gray())
   private let language = UIButton(configuration: .gray())
   private let close = CloseButton(configuration: .plain())
   private let insert = UIButton(configuration: .filled())
@@ -52,6 +57,8 @@ final class DictationStrip: UIView {
     close.configuration?.image = UIImage(
       systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15))
     close.configuration?.baseForegroundColor = .label
+    close.setContentCompressionResistancePriority(.required, for: .horizontal)
+    close.setContentHuggingPriority(.required, for: .horizontal)
     close.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
 
     insert.configuration?.title = String(localized: "Insert")
@@ -66,6 +73,18 @@ final class DictationStrip: UIView {
         if self?.offersUndo == true { self?.onUndo?() } else { self?.onInsert?() }
       }, for: .touchUpInside)
 
+    polishToggle.configuration?.cornerStyle = .capsule
+    polishToggle.configuration?.buttonSize = .small
+    polishToggle.configuration?.background.backgroundInsets = NSDirectionalEdgeInsets(
+      top: 6, leading: 0, bottom: 6, trailing: 0)
+    polishToggle.setContentCompressionResistancePriority(.required, for: .horizontal)
+    polishToggle.setContentHuggingPriority(.required, for: .horizontal)
+    polishToggle.accessibilityIdentifier = "polishToggle"
+    polishToggle.accessibilityLabel = String(localized: "AI polish")
+    polishToggle.isHidden = true
+    polishToggle.addAction(
+      UIAction { [weak self] _ in self?.onTogglePolish?() }, for: .touchUpInside)
+
     language.configuration?.cornerStyle = .capsule
     language.configuration?.buttonSize = .small
     language.configuration?.baseForegroundColor = .label
@@ -73,24 +92,34 @@ final class DictationStrip: UIView {
     language.configuration?.background.backgroundInsets = NSDirectionalEdgeInsets(
       top: 6, leading: 0, bottom: 6, trailing: 0)
     language.configuration?.titleLineBreakMode = .byTruncatingTail
-    language.setContentCompressionResistancePriority(.required - 1, for: .horizontal)
+    language.setContentCompressionResistancePriority(.required - 2, for: .horizontal)
     language.setContentHuggingPriority(.required, for: .horizontal)
     language.accessibilityIdentifier = "language"
     language.isHidden = true
     language.addAction(UIAction { [weak self] _ in self?.onLanguage?() }, for: .touchUpInside)
 
-    let row = UIStackView(arrangedSubviews: [close, middle, language, insert])
+    let row = UIStackView(arrangedSubviews: [close, middle, polishToggle, language, insert])
     row.alignment = .center
     row.spacing = 4
     row.frame = bounds
     row.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(row)
     // The strip has no width until the keyboard is laid out.
-    for size in [
+    let middleMinWidth = middle.widthAnchor.constraint(greaterThanOrEqualToConstant: 104)
+    middleMinWidth.priority = .required - 1
+    middleMinWidth.isActive = true
+    for requiredSize in [
       close.width,
+      polishToggle.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+      language.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+    ] {
+      requiredSize.priority = .required
+      requiredSize.isActive = true
+    }
+    for size in [
       close.heightAnchor.constraint(equalTo: row.heightAnchor),
       middle.heightAnchor.constraint(equalTo: row.heightAnchor),
-      language.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+      polishToggle.heightAnchor.constraint(equalTo: row.heightAnchor),
       language.heightAnchor.constraint(equalTo: row.heightAnchor),
     ] {
       size.priority = .required - 1
@@ -113,6 +142,7 @@ final class DictationStrip: UIView {
     middle.lips.show(state?.lips ?? .still, reducingMotion: reducingMotion)
     guard let state else {
       said = nil
+      polishToggle.isHidden = true
       middle.say(nil, or: nil)
       return
     }
@@ -121,6 +151,26 @@ final class DictationStrip: UIView {
     offersUndo = state.offersUndo
     let button = state.offersUndo ? String(localized: "Undo") : String(localized: "Insert")
     if insert.configuration?.title != button { insert.configuration?.title = button }
+    polishToggle.isHidden = state.polish == nil
+    if let isPolishOn = state.polish {
+      let value = isPolishOn ? String(localized: "On") : String(localized: "Off")
+      if polishToggle.accessibilityValue != value || polishToggle.configuration?.image == nil {
+        polishToggle.configuration?.image =
+          isPolishOn
+          ? UIImage(
+            systemName: "sparkles",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+          : Self.polishOffImage()
+        polishToggle.configuration?.baseForegroundColor =
+          isPolishOn ? Palette.accent : Palette.secondaryText
+        polishToggle.configuration?.baseBackgroundColor = isPolishOn ? Palette.tint : nil
+        polishToggle.accessibilityValue = value
+        polishToggle.accessibilityHint =
+          isPolishOn
+          ? String(localized: "Tap to dictate without AI polish")
+          : String(localized: "Tap to turn AI polish back on")
+      }
+    }
     language.isHidden = state.language == nil
     if said?.message != state.message || said?.waiting != state.waiting {
       said = state
@@ -143,6 +193,41 @@ final class DictationStrip: UIView {
       language.configuration?.title = choice.title
       language.accessibilityLabel = choice.spokenName
     }
+  }
+
+  /// SF Symbols has no `sparkles.slash`, so render `sparkles` with a knocked-out diagonal slash
+  /// matching native slashed symbols.
+  private static func polishOffImage() -> UIImage? {
+    let config = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+    guard let sparkles = UIImage(systemName: "sparkles", withConfiguration: config) else {
+      return nil
+    }
+    let size = sparkles.size
+    let renderer = UIGraphicsImageRenderer(size: size)
+    let rendered = renderer.image { context in
+      sparkles.withTintColor(.black, renderingMode: .alwaysOriginal)
+        .draw(in: CGRect(origin: .zero, size: size))
+      let cg = context.cgContext
+      let inset: CGFloat = 1.5
+      let start = CGPoint(x: inset, y: inset)
+      let end = CGPoint(x: size.width - inset, y: size.height - inset)
+      cg.saveGState()
+      cg.setBlendMode(.clear)
+      cg.setLineWidth(3.6)
+      cg.setLineCap(.round)
+      cg.move(to: start)
+      cg.addLine(to: end)
+      cg.strokePath()
+      cg.restoreGState()
+
+      cg.setStrokeColor(UIColor.black.cgColor)
+      cg.setLineWidth(1.6)
+      cg.setLineCap(.round)
+      cg.move(to: start)
+      cg.addLine(to: end)
+      cg.strokePath()
+    }
+    return rendered.withRenderingMode(.alwaysTemplate)
   }
 }
 

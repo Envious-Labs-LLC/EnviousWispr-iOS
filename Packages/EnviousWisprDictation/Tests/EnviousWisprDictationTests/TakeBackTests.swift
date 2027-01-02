@@ -172,4 +172,50 @@ struct TakeBackTests {
     // With text after the cursor the step always moves.
     #expect(TakeBack.moved(from: Self.reading("Hello", after: " world"), to: nil))
   }
+
+  @Test func multilineBulletedListGoesPieceByPieceAcrossLineBreaks() throws {
+    let words = "\n- Milk\n- Eggs\n- Bread"
+    var job = try #require(Self.typed(words, on: "Shopping list:"))
+    #expect(job.isShown(in: Self.reading("Shopping list:\n- Milk\n- Eggs\n- Bread")))
+    #expect(job.fits(Self.reading("- Bread")))
+
+    #expect(job.take(Self.reading("- Bread")) == "- Bread".count)
+    #expect(!job.isDone)
+    #expect(job.take(Self.reading("- Eggs\n")) == "- Eggs\n".count)
+    #expect(!job.isDone)
+    #expect(job.take(Self.reading("Shopping list:\n- Milk\n")) == "\n- Milk\n".count)
+    #expect(job.isDone)
+    #expect(job.take(Self.reading("Shopping list:")) == nil)
+  }
+
+  @Test func multilineNumberedListWithTrailingTextTakesBackCleanly() throws {
+    let words = "1. First item\n2. Second item\n3. Third item"
+    var job = try #require(Self.typed(words, on: "Plan:\n", after: "\nLater"))
+    let asked = Self.reading(
+      "Plan:\n1. First item\n2. Second item\n3. Third item", after: "\nLater")
+    #expect(job.isShown(in: asked))
+    #expect(TakeBack.moved(from: asked, to: Self.reading("3. Third item\n", after: "Later")))
+    #expect(
+      TakeBack.moved(
+        from: Self.reading("Plan:\n1. First item\n2. Second item"),
+        to: Self.reading("Plan:\n1. First item\n2. Second item\n")))
+
+    #expect(job.take(Self.reading("3. Third item", after: "\nLater")) == "3. Third item".count)
+    #expect(
+      job.take(Self.reading("2. Second item\n", after: "\nLater")) == "2. Second item\n".count)
+    #expect(
+      job.take(Self.reading("Plan:\n1. First item\n", after: "\nLater"))
+        == "1. First item\n".count)
+    #expect(job.isDone)
+  }
+
+  @Test func multilineListNeverRemovesPreExistingMatchingItem() throws {
+    #expect(Self.typed("- Bread", on: "Notes:\n- Bread") == nil)
+    var job = try #require(Self.typed("- Milk\n- Bread", on: "Notes:\n- Bread\n"))
+    // When iOS only reports "- Bread", it could have stood in `before` already if `before` ended
+    // with "- Bread" without the trailing newline.
+    #expect(job.take(Self.reading("- Bread")) == "- Bread".count)
+    #expect(job.take(Self.reading("Notes:\n- Bread\n- Milk\n")) == "- Milk\n".count)
+    #expect(job.isDone)
+  }
 }

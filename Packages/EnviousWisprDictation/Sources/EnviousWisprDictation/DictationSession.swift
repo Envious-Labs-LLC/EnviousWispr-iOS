@@ -116,9 +116,9 @@ import Observation
   @ObservationIgnored private var run = 0
   @ObservationIgnored private var polishing: Task<CloudPolishResult, Never>?
   /// What was to polish when this dictation began. Nothing else may get its words.
-  @ObservationIgnored private var polishChoice = PolishChoice.off
+  private var polishChoice = PolishChoice.off
   /// Keeps a raw take unpolished across retries until cancelled or a fresh dictation starts.
-  @ObservationIgnored public private(set) var pendingSkipPolish = false
+  public private(set) var pendingSkipPolish = false
   /// The words of this dictation may no longer wait for any polish.
   @ObservationIgnored private var gaveUpPolish = false
   /// Signs of life given since the last audio.
@@ -267,6 +267,27 @@ import Observation
     #endif
     journal?.changeLanguage(locale.identifier)
     if toLive != nil { listenLive() }
+  }
+
+  /// Nil while AI polish is off or not recording; `true` when active for this recording, `false`
+  /// when skipped for this take.
+  @MainActor public var polishToggle: Bool? {
+    guard isRecording else { return nil }
+    if case .off = polishChoice { return nil }
+    return !pendingSkipPolish
+  }
+
+  /// Changes whether AI polish runs for the recording currently in progress. Ignored when AI
+  /// polish was off at start or once transcription begins.
+  @MainActor public func setSkipPolishForCurrentTake(_ skip: Bool) {
+    guard isRecording, pendingSkipPolish != skip else { return }
+    if case .off = polishChoice { return }
+    pendingSkipPolish = skip
+    #if TESTER
+      if case .onDevice = polishChoice {
+        attempt?.eg1AtStart = skip ? nil : onDevice?.lastLook
+      }
+    #endif
   }
 
   /// Ends the recording and turns what was said into text. People tap while they still say their
@@ -490,6 +511,7 @@ import Observation
       let current = run
       if await journal.letGoOfWrittenRecording(), current == run {
         unfinishedAudio = nil
+        pendingSkipPolish = false
         phase = .idle
       }
     }
@@ -728,6 +750,7 @@ import Observation
           journal?.delivered(words)
           makeWay(for: startedAt, nowhereElseToo: false)
           polishProblem = problem
+          pendingSkipPolish = false
           phase = .idle
           #if TESTER
             conclude(.typed, with: words)
@@ -775,7 +798,8 @@ import Observation
     let text = words.textForPolish
     let work: @Sendable () async -> CloudPolishResult
     let source: PolishProblem.Source
-    switch polishChoice {
+    let activeChoice: PolishChoice = pendingSkipPolish ? .off : polishChoice
+    switch activeChoice {
     case .onDevice(let onDevice):
       work = { [locale, pause, limits] in
         await onDevice.polish(text, locale: locale) { try await pause(limits.polish) }
@@ -789,7 +813,7 @@ import Observation
       source = .company(model.provider)
     case .cloud, .off:
       #if TESTER
-        if case .cloud = polishChoice { skipped(.choiceChanged) } else { skipped(nil) }
+        if case .cloud = activeChoice { skipped(.choiceChanged) } else { skipped(nil) }
       #endif
       return (words, nil)
     }
@@ -802,7 +826,7 @@ import Observation
     // A keyboard closed from here on leaves these words, not a recording to begin again with.
     journal?.saveDraft(words)
     phase = .polishing
-    if case .onDevice = polishChoice {
+    if case .onDevice = activeChoice {
       // On disk before a model is loaded here: iOS may close a keyboard that polishes, without a
       // word, and these must be there when it next opens.
       let current = run
@@ -874,6 +898,7 @@ import Observation
       let place = waiting.firstIndex { ($0.startedAt ?? began) > began } ?? waiting.endIndex
       waiting.insert(kept, at: place)
     }
+    pendingSkipPolish = false
     phase = .idle
     #if TESTER
       conclude(.waiting, with: words) { $0.isOnClipboard = onClipboard }

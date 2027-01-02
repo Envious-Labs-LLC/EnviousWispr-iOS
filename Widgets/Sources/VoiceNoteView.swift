@@ -667,7 +667,7 @@ extension View {
   fileprivate func quiet(_ strength: Double) -> some View { modifier(Quiet(strength: strength)) }
 }
 
-// MARK: - Lock Screen & StandBy
+// MARK: - Lock Screen
 
 private struct LockScreenCircularView: View {
   let entry: VoiceNoteEntry
@@ -692,18 +692,14 @@ private struct LockScreenCircularView: View {
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.6)
-            .privacySensitive()
+            .privacySensitive(presentation.isSensitive)
           } else {
-            let word = Text(LocalizedStringKey(presentation.circularWord))
+            Text(LocalizedStringKey(presentation.circularWord))
               .font(.system(size: 10, weight: .semibold))
               .lineLimit(1)
               .minimumScaleFactor(0.6)
               .invalidatableContent()
-            if presentation.action == .stay || presentation.showsSavedBadge {
-              word.privacySensitive()
-            } else {
-              word
-            }
+              .privacySensitive(presentation.isSensitive)
           }
         }
         .padding(5)
@@ -742,7 +738,7 @@ private struct LockScreenRectangularView: View {
           .font(.caption.weight(.semibold))
           .lineLimit(1)
           .minimumScaleFactor(0.75)
-          .privacySensitive()
+          .privacySensitive(presentation.isSensitive)
         Spacer(minLength: 4)
         Text(
           timerInterval: since...since.addingTimeInterval(DictationActivity.longest),
@@ -752,31 +748,28 @@ private struct LockScreenRectangularView: View {
         .monospacedDigit()
         .lineLimit(1)
         .minimumScaleFactor(0.65)
-        .privacySensitive()
+        .privacySensitive(presentation.isSensitive)
       } else if let note = presentation.savedNote {
         Text(presentation.showsSavedBadge ? "Saved" : "Voice note")
           .font(.caption.weight(.semibold))
           .foregroundStyle(.secondary)
           .lineLimit(1)
           .minimumScaleFactor(0.75)
+          .privacySensitive(presentation.isSensitive)
         Spacer(minLength: 4)
         Text(NoteAge.text(of: note.madeAt, at: entry.date))
           .font(.caption)
           .foregroundStyle(.secondary)
           .lineLimit(1)
           .layoutPriority(1)
-          .privacySensitive()
+          .privacySensitive(presentation.isSensitive)
       } else {
-        let title = Text(LocalizedStringKey(presentation.rectangularTitle))
+        Text(LocalizedStringKey(presentation.rectangularTitle))
           .font(.headline)
           .lineLimit(1)
           .minimumScaleFactor(0.75)
           .invalidatableContent()
-        if presentation.isSensitive {
-          title.privacySensitive()
-        } else {
-          title
-        }
+          .privacySensitive(presentation.isSensitive)
       }
     }
   }
@@ -787,22 +780,20 @@ private struct LockScreenRectangularView: View {
         .font(.subheadline.weight(.semibold))
         .lineLimit(2)
         .minimumScaleFactor(0.75)
-        .privacySensitive()
+        .privacySensitive(presentation.isSensitive)
     } else if let detail = presentation.rectangularDetail {
-      if presentation.isSensitive {
-        Text(detail)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(2)
-          .minimumScaleFactor(0.75)
-          .privacySensitive()
-      } else {
-        Text(LocalizedStringKey(detail))
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(2)
-          .minimumScaleFactor(0.75)
+      Group {
+        if presentation.isSensitive {
+          Text(detail)
+        } else {
+          Text(LocalizedStringKey(detail))
+        }
       }
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .lineLimit(2)
+      .minimumScaleFactor(0.75)
+      .privacySensitive(presentation.isSensitive)
     }
   }
 }

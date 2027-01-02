@@ -186,4 +186,66 @@ import XCTest
     let hardCut = VoiceNoteLockScreen.summarizedTitle(unbroken, maxLength: 20)
     XCTAssertEqual(hardCut, String(repeating: "a", count: 17) + "...")
   }
+
+  func testSummarizedTitlePreservesAbbreviationsNumberedListsAndExactWordBoundaries() {
+    XCTAssertEqual(VoiceNoteLockScreen.summarizedTitle("Dr. Smith called."), "Dr. Smith called.")
+    XCTAssertEqual(
+      VoiceNoteLockScreen.summarizedTitle("Dr. Smith called. Meet at noon."),
+      "Dr. Smith called."
+    )
+    XCTAssertEqual(
+      VoiceNoteLockScreen.summarizedTitle("1. Buy milk and eggs."),
+      "1. Buy milk and eggs."
+    )
+    XCTAssertEqual(
+      VoiceNoteLockScreen.summarizedTitle("1. Buy milk and eggs. 2. Call Sam."),
+      "1. Buy milk and eggs."
+    )
+    XCTAssertEqual(
+      VoiceNoteLockScreen.summarizedTitle("Mr. and Mrs. Lee arrived. See you soon."),
+      "Mr. and Mrs. Lee arrived."
+    )
+    XCTAssertEqual(
+      VoiceNoteLockScreen.summarizedTitle("Use e.g. oat milk. Stir well."),
+      "Use e.g. oat milk."
+    )
+    XCTAssertEqual(
+      VoiceNoteLockScreen.summarizedTitle("J. K. Smith called. Waiting."),
+      "J. K. Smith called."
+    )
+    XCTAssertEqual(
+      VoiceNoteLockScreen.summarizedTitle("Call me at 5. I need the keys."),
+      "Call me at 5."
+    )
+
+    // Word-boundary truncation must not count the trailing space against the 3 ellipsis dots.
+    XCTAssertEqual(
+      VoiceNoteLockScreen.summarizedTitle("Meet the team tomorrow", maxLength: 16),
+      "Meet the team..."
+    )
+
+    // Short prefix before an unbroken token falls back to character truncation rather than "A...".
+    let shortPrefix = "A " + String(repeating: "b", count: 70)
+    let summarized = VoiceNoteLockScreen.summarizedTitle(shortPrefix)
+    XCTAssertEqual(summarized, "A " + String(repeating: "b", count: 55) + "...")
+    XCTAssertEqual(summarized?.count, 60)
+  }
+
+  func testPrivacySensitivityCoversSavedFailedAndUnsavedStates() {
+    XCTAssertFalse(VoiceNoteLockScreen.presentation(for: .ready, notes: []).isSensitive)
+
+    let note = VoiceNote.Note(id: UUID(), text: "Private reminder.", madeAt: .now)
+    XCTAssertTrue(VoiceNoteLockScreen.presentation(for: .ready, notes: [note]).isSensitive)
+    XCTAssertTrue(VoiceNoteLockScreen.presentation(for: .saved(.now), notes: [note]).isSensitive)
+    XCTAssertTrue(VoiceNoteLockScreen.presentation(for: .saved(.now), notes: []).isSensitive)
+    XCTAssertTrue(
+      VoiceNoteLockScreen.presentation(for: .failed(.now, "Timed out", canRetry: true), notes: [])
+        .isSensitive
+    )
+    XCTAssertTrue(
+      VoiceNoteLockScreen.presentation(for: .failed(.now, "", canRetry: false), notes: [])
+        .isSensitive
+    )
+    XCTAssertTrue(VoiceNoteLockScreen.presentation(for: .unsaved(.now), notes: []).isSensitive)
+  }
 }

@@ -1,14 +1,14 @@
 import Foundation
 
-/// What a tap on a Lock Screen or StandBy voice note widget does.
+/// What a tap on a Lock Screen voice note widget does.
 enum VoiceNoteLockScreenAction: Equatable, Sendable {
   case record
   case finish
   case stay
 }
 
-/// Pure presentation state for `.accessoryCircular` and `.accessoryRectangular` voice note
-/// widgets, shared with tests so every stage and fallback can be verified directly.
+/// Pure presentation state for `.accessoryCircular` and `.accessoryRectangular` Lock Screen
+/// voice note widgets, shared with tests so every stage and fallback can be verified directly.
 struct VoiceNoteLockScreen: Equatable, Sendable {
   let action: VoiceNoteLockScreenAction
   let circularSymbol: String
@@ -171,7 +171,8 @@ struct VoiceNoteLockScreen: Equatable, Sendable {
   }
 
   /// Extracts a compact single-line title from the first sentence, collapsing whitespace and
-  /// truncating cleanly if a single sentence exceeds `maxLength`.
+  /// skipping common abbreviations, initials, and numbered-list prefixes before truncating cleanly
+  /// if the sentence exceeds `maxLength`.
   static func summarizedTitle(_ text: String, maxLength: Int = defaultTitleLimit) -> String? {
     let normalized = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     guard !normalized.isEmpty else { return nil }
@@ -180,11 +181,40 @@ struct VoiceNoteLockScreen: Equatable, Sendable {
       in: normalized.startIndex..., options: [.bySentences, .substringNotRequired]
     ) { _, range, _, stop in
       sentenceEnd = range.upperBound
-      stop = true
+      let prefix = String(normalized[..<sentenceEnd]).trimmingCharacters(in: .whitespaces)
+      if !continuesSentence(prefix) {
+        stop = true
+      }
     }
     let firstSentence = String(normalized[..<sentenceEnd]).trimmingCharacters(in: .whitespaces)
     let base = firstSentence.isEmpty ? normalized : firstSentence
     return truncate(base, maxLength: maxLength)
+  }
+
+  private static let abbreviations: Set<String> = [
+    "dr.", "mr.", "mrs.", "ms.", "prof.", "sr.", "jr.", "st.", "vs.", "etc.", "e.g.", "i.e.",
+    "a.m.", "p.m.", "fig.", "no.",
+  ]
+
+  private static func continuesSentence(_ prefix: String) -> Bool {
+    guard let lastToken = prefix.split(whereSeparator: \.isWhitespace).last else { return false }
+    let lower = lastToken.lowercased()
+    if abbreviations.contains(lower) { return true }
+    // Numbered list item prefix at the start of the text, e.g. "1. Buy milk".
+    if prefix == lastToken, lower.hasSuffix("."), lower.count > 1,
+      lower.dropLast().allSatisfy(\.isNumber)
+    {
+      return true
+    }
+    // Single-letter initials (e.g. "J.") or multi-dot initials (e.g. "U.S.").
+    if lower.count == 2, lower.hasSuffix("."), lower.first?.isLetter == true { return true }
+    if lower.hasSuffix("."), lower.contains(".") {
+      let parts = lower.dropLast().split(separator: ".", omittingEmptySubsequences: false)
+      if parts.count >= 2, parts.allSatisfy({ $0.count == 1 && $0.first?.isLetter == true }) {
+        return true
+      }
+    }
+    return false
   }
 
   private static func collapsed(_ text: String, maxLength: Int) -> String? {
@@ -198,10 +228,15 @@ struct VoiceNoteLockScreen: Equatable, Sendable {
       return String(text.prefix(max(0, maxLength)))
     }
     let budget = maxLength - 3
-    let prefix = text[..<text.index(text.startIndex, offsetBy: budget)]
+    let sliceLimit = min(text.count, budget + 1)
+    let prefix = text[..<text.index(text.startIndex, offsetBy: sliceLimit)]
+    let minimumStub = min(budget, max(8, maxLength / 3))
     if let lastSpace = prefix.lastIndex(where: \.isWhitespace), lastSpace > prefix.startIndex {
-      return String(prefix[..<lastSpace]) + "..."
+      let candidate = String(prefix[..<lastSpace]).trimmingCharacters(in: .whitespaces)
+      if candidate.count >= minimumStub, candidate.count <= budget {
+        return candidate + "..."
+      }
     }
-    return String(prefix) + "..."
+    return String(text.prefix(budget)).trimmingCharacters(in: .whitespaces) + "..."
   }
 }

@@ -19,8 +19,9 @@ struct VoiceNoteWidget: Widget {
   }
 }
 
-/// Keeps the dark Home Screen background strictly on `.systemSmall` and `.systemMedium` so Lock
-/// Screen `.vibrant`, tinted, and StandBy styles render over a clear container.
+/// Keeps the dark background strictly on `.systemSmall` and `.systemMedium` (Home Screen and
+/// StandBy), while `.accessoryCircular` and `.accessoryRectangular` (Lock Screen) use a clear
+/// container so `.vibrant` and tinted styles render naturally.
 private struct VoiceNoteWidgetContent: View {
   let entry: VoiceNoteEntry
 

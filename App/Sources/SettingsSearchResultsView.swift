@@ -48,13 +48,15 @@ struct SettingsSearchResultsView: View {
   }
 
   private func chevronSymbol(for destination: SettingsSearchDestination) -> String {
+    if destination.inlineScrollID != nil {
+      return "arrow.down.circle"
+    }
     switch destination {
     case .tabHome, .tabDictionary, .tabAIPolish:
-      "arrow.up.right"
-    case .appearance, .otherAudio:
-      "arrow.down.circle"
-    case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements:
-      "chevron.right"
+      return "arrow.up.right"
+    case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements,
+      .appearance, .otherAudio, .silenceStop:
+      return "chevron.right"
     }
   }
 }

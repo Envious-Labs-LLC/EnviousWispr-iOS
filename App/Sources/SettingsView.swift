@@ -15,8 +15,12 @@ struct SettingsView: View {
   @State private var otherAudio =
     OtherAudioSettingsStore(appGroup: appGroup)?.read().mode ?? .pause
   @State private var otherAudioProblem: String?
+  @State private var silenceStop =
+    SilenceStopSettingsStore(appGroup: appGroup)?.read().delay ?? .off
+  @State private var silenceStopProblem: String?
   private let languages = LanguageList.app
   private let otherAudioStore = OtherAudioSettingsStore(appGroup: appGroup)
+  private let silenceStopStore = SilenceStopSettingsStore(appGroup: appGroup)
 
   private var trimmedSearch: String {
     search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -53,15 +57,21 @@ struct SettingsView: View {
         .foregroundStyle(Color(Palette.text))
         .navigationTitle("Settings")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .announcing(appearanceControl.problem ?? otherAudioProblem)
+        .announcing(appearanceControl.problem ?? otherAudioProblem ?? silenceStopProblem)
         .navigationDestination(for: SettingsSearchDestination.self) { destination in
           destinationView(for: destination)
         }
       }
     }
-    .onAppear { refreshOtherAudio() }
+    .onAppear {
+      refreshOtherAudio()
+      refreshSilenceStop()
+    }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { refreshOtherAudio() }
+      if phase == .active {
+        refreshOtherAudio()
+        refreshSilenceStop()
+      }
     }
     .task { await languages.refresh() }
   }
@@ -86,9 +96,11 @@ struct SettingsView: View {
       }
       .fixedSize(horizontal: false, vertical: true)
       appearanceCard
-        .id("appearance")
+        .settingsScrollID(for: .appearance)
       otherAudioCard
-        .id("otherAudio")
+        .settingsScrollID(for: .otherAudio)
+      silenceStopCard
+        .settingsScrollID(for: .silenceStop)
       pair {
         panel(
           "Words it learns", symbol: "character.book.closed",
@@ -125,6 +137,10 @@ struct SettingsView: View {
 
   private func handleSearchSelection(_ entry: SettingsSearchEntry) {
     search = ""
+    if let scrollID = entry.destination.inlineScrollID {
+      pendingScrollTarget = scrollID
+      return
+    }
     switch entry.destination {
     case .tabHome:
       openPlace(.home)
@@ -132,10 +148,8 @@ struct SettingsView: View {
       openPlace(.dictionary)
     case .tabAIPolish:
       openPlace(.polish)
-    case .appearance:
-      pendingScrollTarget = "appearance"
-    case .otherAudio:
-      pendingScrollTarget = "otherAudio"
+    case .appearance, .otherAudio, .silenceStop:
+      break
     case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements:
       path.append(entry.destination)
     }
@@ -144,21 +158,25 @@ struct SettingsView: View {
   @ViewBuilder private func destinationView(
     for destination: SettingsSearchDestination
   ) -> some View {
-    switch destination {
-    case .anywhere:
-      WhenOpened { AnywhereView() }
-    case .language:
-      WhenOpened { LanguageView() }
-    case .typing:
-      WhenOpened { TypingView() }
-    case .selfLearning:
-      WhenOpened { SelfLearningView() }
-    case .help:
-      WhenOpened { HelpView() }
-    case .acknowledgements:
-      WhenOpened { AcknowledgementsView() }
-    case .appearance, .otherAudio, .tabHome, .tabDictionary, .tabAIPolish:
+    if destination.inlineScrollID != nil {
       EmptyView()
+    } else {
+      switch destination {
+      case .anywhere:
+        WhenOpened { AnywhereView() }
+      case .language:
+        WhenOpened { LanguageView() }
+      case .typing:
+        WhenOpened { TypingView() }
+      case .selfLearning:
+        WhenOpened { SelfLearningView() }
+      case .help:
+        WhenOpened { HelpView() }
+      case .acknowledgements:
+        WhenOpened { AcknowledgementsView() }
+      case .appearance, .otherAudio, .silenceStop, .tabHome, .tabDictionary, .tabAIPolish:
+        EmptyView()
+      }
     }
   }
 
@@ -312,9 +330,71 @@ struct SettingsView: View {
     }
   }
 
+  private var silenceStopCard: some View {
+    Card(spacing: 10) {
+      HStack(spacing: CardSymbol.gap) {
+        if !textSize.isAccessibilitySize { CardSymbol(name: "timer") }
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Auto-stop on silence").font(.headline)
+          Group {
+            if UIDevice.hasActionButton {
+              Text("In app, Action button, or widgets")
+            } else {
+              Text("In app, Control Center, or widgets")
+            }
+          }
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+          .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      Menu {
+        ForEach(SilenceStopDelay.allCases) { option in
+          Button {
+            selectSilenceStop(option)
+          } label: {
+            Text(option.title)
+            if silenceStop == option { Image(systemName: "checkmark") }
+          }
+        }
+      } label: {
+        HStack {
+          Text(silenceStop.title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(Palette.text))
+            .multilineTextAlignment(.leading)
+          Spacer(minLength: 8)
+          Image(systemName: "chevron.up.chevron.down")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color(Palette.accent))
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(Color(Palette.field), in: .rect(cornerRadius: 14, style: .continuous))
+        .contentShape(.rect)
+      }
+      .accessibilityLabel("Auto-stop on silence")
+      .accessibilityValue(silenceStop.title)
+      .accessibilityIdentifier("Auto-stop on silence")
+      if let silenceStopProblem {
+        Text(silenceStopProblem)
+          .font(.footnote)
+          .foregroundStyle(Color(Palette.problem))
+      }
+    }
+  }
+
   private func refreshOtherAudio() {
     if let otherAudioStore {
       otherAudio = otherAudioStore.read().mode
+    }
+  }
+
+  private func refreshSilenceStop() {
+    if let silenceStopStore {
+      silenceStop = silenceStopStore.read().delay
     }
   }
 
@@ -326,6 +406,17 @@ struct SettingsView: View {
       otherAudioProblem = nil
     } catch {
       otherAudioProblem = String(localized: "Could not save. Try again.")
+    }
+  }
+
+  private func selectSilenceStop(_ next: SilenceStopDelay) {
+    guard next != silenceStop else { return }
+    do {
+      guard let silenceStopStore else { throw CocoaError(.fileNoSuchFile) }
+      silenceStop = try silenceStopStore.save(next).delay
+      silenceStopProblem = nil
+    } catch {
+      silenceStopProblem = String(localized: "Could not save. Try again.")
     }
   }
 }
@@ -340,6 +431,17 @@ extension OtherAudioMode {
   }
 }
 
+extension SilenceStopDelay {
+  fileprivate var title: String {
+    switch self {
+    case .off: String(localized: "Off")
+    case .twoSeconds: String(localized: "2 seconds")
+    case .threeSeconds: String(localized: "3 seconds")
+    case .fiveSeconds: String(localized: "5 seconds")
+    }
+  }
+}
+
 /// Keep it: a page made along with its link can show choices that were saved before a change.
 private struct WhenOpened<Page: View>: View {
   let page: () -> Page
@@ -348,6 +450,15 @@ private struct WhenOpened<Page: View>: View {
 }
 
 extension View {
+  @ViewBuilder
+  fileprivate func settingsScrollID(for destination: SettingsSearchDestination) -> some View {
+    if let scrollID = destination.inlineScrollID {
+      id(scrollID)
+    } else {
+      self
+    }
+  }
+
   /// Standard outer scroll content padding with bottom clearance above the floating tab bar.
   func screenScrollPadding() -> some View {
     padding(.horizontal, 16)

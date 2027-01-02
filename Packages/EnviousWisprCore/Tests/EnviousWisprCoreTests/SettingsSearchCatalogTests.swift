@@ -13,6 +13,7 @@ struct SettingsSearchCatalogTests {
       .typing,
       .appearance,
       .otherAudio,
+      .silenceStop,
       .selfLearning,
       .help,
       .acknowledgements,
@@ -22,6 +23,16 @@ struct SettingsSearchCatalogTests {
     ]
     let covered = Set(SettingsSearchCatalog.all.map(\.destination))
     #expect(covered == allDestinations)
+
+    let inlineDestinations: Set<SettingsSearchDestination> = [
+      .appearance, .otherAudio, .silenceStop,
+    ]
+    let inlineIDs = inlineDestinations.compactMap(\.inlineScrollID)
+    #expect(inlineIDs.count == inlineDestinations.count)
+    #expect(Set(inlineIDs).count == inlineDestinations.count)
+    for destination in allDestinations.subtracting(inlineDestinations) {
+      #expect(destination.inlineScrollID == nil)
+    }
 
     let ids = SettingsSearchCatalog.all.map(\.id)
     #expect(Set(ids).count == ids.count)
@@ -63,6 +74,10 @@ struct SettingsSearchCatalogTests {
       ("music", .otherAudio),
       ("keep playing", .otherAudio),
       ("other audio", .otherAudio),
+      ("silence", .silenceStop),
+      ("auto stop", .silenceStop),
+      ("stop dictation", .silenceStop),
+      ("Auto-stop on silence", .silenceStop),
       ("vibration", .typing),
       ("swipe typing", .typing),
       ("glide", .typing),

@@ -90,6 +90,8 @@ import Observation
   /// Asked when iOS refuses the microphone. True when the person has allowed it, so that it is only
   /// refused in this process.
   @ObservationIgnored public var isMicrophoneAllowed: () -> Bool = { false }
+  /// Asked at `start` for how many seconds of post-speech silence end the recording automatically.
+  @ObservationIgnored public var silenceStopDelay: @Sendable () -> TimeInterval?
   /// Audio kept after a transcription failed, so the same words can be tried again.
   @ObservationIgnored public private(set) var unfinishedAudio: Data?
 
@@ -127,6 +129,7 @@ import Observation
   @ObservationIgnored private var sawNonSilentSample = false
   @ObservationIgnored private var trailingOddByte: UInt8?
   @ObservationIgnored private var meter = VoiceMeter()
+  @ObservationIgnored private var silenceTracker = SilenceStopTracker()
   /// Listens for `liveWords`. It ends a little after the recording, once Apple's engine is free.
   @ObservationIgnored private var listening: Task<Void, Never>?
   @ObservationIgnored private var toLive: AsyncStream<Data>.Continuation?
@@ -180,7 +183,8 @@ import Observation
     polisher: (any TextPolishing)? = nil,
     onDevice: (any OnDevicePolishing)? = nil, journal: DictationJournal? = nil,
     limits: Limits = Limits(),
-    pause: @escaping Pause = { try await Task.sleep(for: $0) }
+    pause: @escaping Pause = { try await Task.sleep(for: $0) },
+    silenceStopDelay: @escaping @Sendable () -> TimeInterval? = { nil }
   ) {
     self.microphone = microphone
     self.speech = speech
@@ -191,6 +195,7 @@ import Observation
     self.journal = journal
     self.limits = limits
     self.pause = pause
+    self.silenceStopDelay = silenceStopDelay
     microphone.onEvent = { [weak self] in self?.receive($0) }
   }
 
@@ -246,6 +251,7 @@ import Observation
     polishProblem = nil
     signsSinceAudio = 0
     liveWords = ""
+    silenceTracker.reset(delay: silenceStopDelay())
     phase = .starting
     microphone.start()
     startTimers()
@@ -262,6 +268,7 @@ import Observation
   public func use(_ locale: Locale) {
     guard isRecording else { return }
     self.locale = locale
+    silenceTracker.resetSilence()
     #if TESTER
       attempt?.language = locale.identifier
     #endif
@@ -604,8 +611,12 @@ import Observation
       journal?.add(piece)
       if isFirst { listenLive() } else { toLive?.yield(piece) }
       if phase == .listening {
-        level = meter.hear(piece)
+        let reading = meter.hearFrames(piece)
+        level = reading.loudest
         watchTheTime()
+        if phase == .listening, silenceTracker.ingest(reading.frames) {
+          finish(atOnce: false)
+        }
       }
       // Last, so that the first audio is kept before anyone is told.
       if isFirst { startedListening?() }

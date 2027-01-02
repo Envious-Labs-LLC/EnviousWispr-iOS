@@ -18,6 +18,7 @@ struct Transcript: Sendable, Equatable {
   var casualMode = false
   var spokenFinalFullStop = false
   var languageCode: String?
+  var userProtectedWords: [CustomWordEntry] = []
 
   var textForPolish: String { snippetRecords.isEmpty ? text : maskedText }
 
@@ -33,17 +34,36 @@ struct Transcript: Sendable, Equatable {
         tidied, locale: locale, excludingSentinels: snippetRecords.map(\.sentinel))
   }
 
-  func resolvingPolish(_ result: CloudPolishResult) -> (
+  func resolvingPolish(
+    _ result: CloudPolishResult,
+    locale: String? = nil,
+    userProtectedWords: [CustomWordEntry] = []
+  ) -> (
     text: String, snippets: SnippetPresence, didPolish: Bool,
     fallbackReason: CloudPolishFallbackReason?
   ) {
+    let activeLocale = locale ?? languageCode
+    let effectiveProtectedWords =
+      userProtectedWords.isEmpty ? self.userProtectedWords : userProtectedWords
+    let polishedText: String
+    if result.didPolish, BritishSpellingConverter.isUKLocale(activeLocale) {
+      polishedText = BritishSpellingConverter.convertIfUK(
+        result.text,
+        locale: activeLocale,
+        userProtectedWords: effectiveProtectedWords,
+        protectedSpans: snippetRecords.map(\.sentinel)
+      )
+    } else {
+      polishedText = result.text
+    }
+
     guard !snippetRecords.isEmpty else {
       let restored =
         result.didPolish
         ? Self.restoreEmoji(
           prePolish: textForPolish,
-          originalPolished: result.text,
-          strippedPolished: result.text
+          originalPolished: polishedText,
+          strippedPolished: polishedText
         )
         : result.text
       return (
@@ -53,13 +73,13 @@ struct Transcript: Sendable, Equatable {
     }
     let finalized = SnippetFinalizer.resolve(
       deterministicText: maskedText,
-      polishedText: result.didPolish ? result.text : nil,
+      polishedText: result.didPolish ? polishedText : nil,
       records: snippetRecords,
       preservedFollowingMarksBySentinel: preservedFollowingMarksBySentinel
     ) { strippedMaskedPolish in
       Self.restoreEmoji(
         prePolish: maskedText,
-        originalPolished: result.text,
+        originalPolished: polishedText,
         strippedPolished: strippedMaskedPolish
       )
     }
@@ -139,6 +159,20 @@ public struct SpeechCleanup: Sendable {
   /// Lets go of what cleanup keeps for the next words, over 1 MB.
   func rest() { TextCleanup.rest() }
 
+  /// Applies British spelling conversion to polished text when `locale` is `en-GB` / `en_GB`,
+  /// protecting the user's own Custom Words while leaving non-UK locales untouched.
+  public static func applyingUKSpellingIfNeeded(
+    _ text: String,
+    locale: Locale,
+    customWords: [CustomWordEntry] = []
+  ) -> String {
+    BritishSpellingConverter.convertIfUK(
+      text,
+      locale: locale.identifier,
+      userProtectedWords: customWords
+    )
+  }
+
   private func activeSettings() -> CleanupSettings {
     cleanupSettings?() ?? CleanupSettings(isOn: isOn())
   }
@@ -198,6 +232,7 @@ public struct SpeechCleanup: Sendable {
       maskedText = makeCleanup(asHeard).clean(input)
       spokenFinalFullStop = false
     }
+    let ukProtectedWords = BritishSpellingConverter.isUKLocale(locale) ? words : []
     guard expansion.didFire else {
       var transcript = Transcript(
         heard: heard,
@@ -205,7 +240,8 @@ public struct SpeechCleanup: Sendable {
         tidied: tidied,
         casualMode: useCasualMode,
         spokenFinalFullStop: spokenFinalFullStop,
-        languageCode: locale.identifier
+        languageCode: locale.identifier,
+        userProtectedWords: ukProtectedWords
       )
       transcript.text = transcript.finalizedText(maskedText, snippets: .none)
       return transcript
@@ -247,7 +283,8 @@ public struct SpeechCleanup: Sendable {
       snippets: deterministic.snippets,
       casualMode: useCasualMode,
       spokenFinalFullStop: spokenFinalFullStop,
-      languageCode: locale.identifier
+      languageCode: locale.identifier,
+      userProtectedWords: ukProtectedWords
     )
     transcript.text = transcript.finalizedText(
       deterministic.finalText, snippets: deterministic.snippets)

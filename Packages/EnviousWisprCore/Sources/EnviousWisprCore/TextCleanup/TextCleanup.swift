@@ -53,6 +53,8 @@ public struct TextCleanup: Sendable {
 
   private let options: TextCleanupOptions
   private let baseLanguage: String?
+  private let isUKLocale: Bool
+  private let userProtectedWords: Set<String>
   private let lookups: WordCorrector.Lookups?
   private let loadOrdinaryEnglishWords: @Sendable () -> OrdinaryEnglishWords?
 
@@ -77,6 +79,10 @@ public struct TextCleanup: Sendable {
   ) {
     self.options = options
     self.baseLanguage = LanguageNormalizer.baseCode(options.language)
+    let isUK = BritishSpellingConverter.isUKLocale(options.language)
+    self.isUKLocale = isUK
+    self.userProtectedWords =
+      isUK ? BritishSpellingConverter.protectedWords(from: dictionary) : []
     self.loadOrdinaryEnglishWords = loadOrdinaryEnglishWords
 
     let customWords =
@@ -112,6 +118,7 @@ public struct TextCleanup: Sendable {
     forgetPatterns()
     VocabularyPackStore.clearCache()
     SpokenEmojiFormatter.forgetCache()
+    BritishSpellingConverter.forgetCache()
   }
 
   public func clean(_ raw: String) -> String {
@@ -203,52 +210,61 @@ public struct TextCleanup: Sendable {
     let normalizer = InverseTextNormalizer(
       loadOrdinaryEnglishWords: loadOrdinaryEnglishWords
     )
-    var spokenFinalFullStop = false
-    if isEnglishRoute {
-      if options.normalizeText {
-        return normalizer.normalizeReportingFinalFullStop(
-          text,
-          spokenPunctuation: InverseTextNormalizer.bareEnglishSettings(
-            enabled: options.spokenPunctuation),
-          restoreSentinels: finalize
-        )
-      } else if options.spokenPunctuation {
-        return normalizer.normalizeSpokenPunctuationOnlyReportingFinalFullStop(
-          text,
-          restoreSentinels: finalize
-        )
-      }
+    var result: (text: String, spokenFinalFullStop: Bool)
+    if isEnglishRoute, options.normalizeText {
+      result = normalizer.normalizeReportingFinalFullStop(
+        text,
+        spokenPunctuation: InverseTextNormalizer.bareEnglishSettings(
+          enabled: options.spokenPunctuation),
+        restoreSentinels: finalize
+      )
+    } else if isEnglishRoute, options.spokenPunctuation {
+      result = normalizer.normalizeSpokenPunctuationOnlyReportingFinalFullStop(
+        text,
+        restoreSentinels: finalize
+      )
     } else {
-      if options.normalizeText {
-        text = normalizer.neutralSubset(
-          text,
-          savedAddresses: [],
-          german: baseLanguage == "de"
-        )
+      var spokenFinalFullStop = false
+      if !isEnglishRoute {
+        if options.normalizeText {
+          text = normalizer.neutralSubset(
+            text,
+            savedAddresses: [],
+            german: baseLanguage == "de"
+          )
+        }
+        if options.spokenPunctuation,
+          let baseLanguage,
+          SpokenPunctuationRules.rules(for: baseLanguage) != nil,
+          let startWord = SpokenPunctuationRules.defaultStartWord(for: baseLanguage),
+          !startWord.isEmpty
+        {
+          let sentinels =
+            protectedValues.indices.map { "\(sentinelPrefix)\($0)\(sentinelSuffix)" }
+            + options.protectedSentinels
+          let punctuated = normalizer.applyStartWordPunctuation(
+            text,
+            language: baseLanguage,
+            startWord: startWord,
+            englishPeriodWord: true,
+            protectedSentinels: sentinels
+          )
+          spokenFinalFullStop = punctuated.spokenFinalFullStop
+          text = punctuated.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
       }
-      if options.spokenPunctuation,
-        let baseLanguage,
-        SpokenPunctuationRules.rules(for: baseLanguage) != nil,
-        let startWord = SpokenPunctuationRules.defaultStartWord(for: baseLanguage),
-        !startWord.isEmpty
-      {
-        let sentinels =
-          protectedValues.indices.map { "\(sentinelPrefix)\($0)\(sentinelSuffix)" }
-          + options.protectedSentinels
-        let result = normalizer.applyStartWordPunctuation(
-          text,
-          language: baseLanguage,
-          startWord: startWord,
-          englishPeriodWord: true,
-          protectedSentinels: sentinels
-        )
-        text = result.text
-        spokenFinalFullStop = result.spokenFinalFullStop
-        text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-      }
+      result = (finalize(text), spokenFinalFullStop)
     }
 
-    return (finalize(text), spokenFinalFullStop)
+    if isUKLocale {
+      result.text = BritishSpellingConverter.convertIfUK(
+        result.text,
+        locale: options.language,
+        protectedWords: userProtectedWords,
+        protectedSpans: options.protectedSentinels
+      )
+    }
+    return result
   }
 
   private static func restoreLeadingCapital(in text: String, like heard: String) -> String {

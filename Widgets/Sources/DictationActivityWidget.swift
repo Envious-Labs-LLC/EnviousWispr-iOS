@@ -43,11 +43,18 @@ private struct StatusRow: View {
   let status: Status
 
   var body: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: 10) {
       Mouth(status: status, height: 34)
       StatusText(status: status)
-      if status.canFinish { FinishButton().fixedSize() }
+      if status.canFinish {
+        HStack(spacing: 8) {
+          CancelButton()
+          FinishButton()
+        }
+        .fixedSize()
+      }
     }
+    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
   }
 }
 
@@ -124,6 +131,8 @@ private struct StatusText: View {
     VStack(alignment: .leading, spacing: 2) {
       HStack(spacing: 6) {
         Text(status.title)
+          .lineLimit(2)
+          .minimumScaleFactor(0.85)
         if status.outcome == .words {
           Image(systemName: "checkmark.circle.fill")
             .foregroundStyle(.green)
@@ -132,7 +141,10 @@ private struct StatusText: View {
       }
       .font(.headline)
       if let since = status.listeningSince {
-        Clock(since: since, isEnding: status.isEnding).font(.subheadline)
+        Clock(since: since, isEnding: status.isEnding)
+          .font(.subheadline)
+          .lineLimit(1)
+          .minimumScaleFactor(0.75)
       } else if let detail = status.detail {
         Text(detail).font(.subheadline).lineLimit(3)
       }
@@ -156,12 +168,31 @@ private struct Clock: View {
   }
 }
 
+private struct CancelButton: View {
+  var body: some View {
+    Button(intent: CancelDictationIntent()) {
+      Image(systemName: "xmark")
+        .font(.system(size: 16, weight: .semibold))
+        .foregroundStyle(.primary)
+        .frame(width: 48, height: 48)
+        .background(.primary.opacity(0.14), in: Circle())
+    }
+    .buttonStyle(.plain)
+    .contentShape(Circle())
+    .accessibilityLabel("Cancel dictation")
+  }
+}
+
 private struct FinishButton: View {
   var body: some View {
-    Button(intent: FinishDictationIntent()) { Label("Stop", systemImage: "stop.fill") }
-      .buttonStyle(.borderedProminent)
-      .controlSize(.large)
-      .tint(Color(Palette.button))
-      .foregroundStyle(Color(Palette.onButton))
+    Button(intent: FinishDictationIntent()) {
+      Label("Stop", systemImage: "stop.fill")
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+    }
+    .buttonStyle(.borderedProminent)
+    .controlSize(.large)
+    .tint(Color(Palette.button))
+    .foregroundStyle(Color(Palette.onButton))
   }
 }

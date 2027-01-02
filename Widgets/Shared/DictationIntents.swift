@@ -34,9 +34,22 @@ struct DictateWithoutPolishIntent: AudioRecordingIntent, LiveActivityIntent {
 struct FinishDictationIntent: LiveActivityIntent {
   static let title: LocalizedStringResource = "Finish dictation"
   static let isDiscoverable = false
+  static let supportedModes: IntentModes = [.background]
 
   @MainActor func perform() async throws -> some IntentResult {
     DictationCommands.finish?()
+    return .result()
+  }
+}
+
+/// Cancels the active dictation from the Lock Screen or Dynamic Island without saving words.
+struct CancelDictationIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Cancel dictation"
+  static let isDiscoverable = false
+  static let supportedModes: IntentModes = [.background]
+
+  @MainActor func perform() async throws -> some IntentResult {
+    DictationCommands.cancel?()
     return .result()
   }
 }
@@ -63,6 +76,7 @@ struct CopyLastDictationIntent: AppIntent {
   typealias OpenApp = @MainActor () async throws -> Void
   static var toggle: (@MainActor (_ openApp: OpenApp, _ skipPolish: Bool) async throws -> Void)?
   static var finish: (@MainActor () -> Void)?
+  static var cancel: (@MainActor () -> Void)?
   /// The two buttons of the voice note widget.
   static var recordNote: (@MainActor (_ openApp: OpenApp) async throws -> Void)?
   static var finishNote: (@MainActor () async -> Void)?

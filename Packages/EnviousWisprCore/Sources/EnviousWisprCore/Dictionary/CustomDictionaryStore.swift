@@ -55,6 +55,19 @@ public enum QuickAddOutcome: Equatable, Sendable {
   case alreadyPresent(CustomWordRecord)
 }
 
+public struct CustomWordsImportOutcome: Equatable, Sendable {
+  public let result: CustomWordsImportResult
+  public let createdWordIDs: [UUID]
+
+  public init(result: CustomWordsImportResult, createdWordIDs: [UUID]) {
+    self.result = result
+    self.createdWordIDs = createdWordIDs
+  }
+
+  public var added: Int { result.added }
+  public var skippedExisting: Int { result.skippedExisting }
+}
+
 private struct CustomDictionaryFile: Codable, Sendable {
   static let currentSchemaVersion = 1
 
@@ -351,8 +364,17 @@ public final class CustomDictionaryStore: Sendable {
 
   public func importRecords(_ entries: [CustomWordsTransferEntry]) throws -> CustomWordsImportResult
   {
+    try importRecordsReturningIDs(entries).result
+  }
+
+  public func importRecordsReturningIDs(
+    _ entries: [CustomWordsTransferEntry]
+  ) throws -> CustomWordsImportOutcome {
     guard !entries.isEmpty else {
-      return CustomWordsImportResult(added: 0, skippedExisting: 0)
+      return CustomWordsImportOutcome(
+        result: CustomWordsImportResult(added: 0, skippedExisting: 0),
+        createdWordIDs: []
+      )
     }
 
     return try withFileLock { [self] in
@@ -360,6 +382,7 @@ public final class CustomDictionaryStore: Sendable {
       var existingKeys = Set(file.words.map { $0.word.lowercased() })
       var added = 0
       var skippedExisting = 0
+      var createdWordIDs: [UUID] = []
       let timestamp = now()
 
       for entry in entries {
@@ -381,13 +404,17 @@ public final class CustomDictionaryStore: Sendable {
           learned: false
         )
         file.words.append(record)
+        createdWordIDs.append(record.id)
         added += 1
       }
 
       if added > 0 {
         try saveFile(file)
       }
-      return CustomWordsImportResult(added: added, skippedExisting: skippedExisting)
+      return CustomWordsImportOutcome(
+        result: CustomWordsImportResult(added: added, skippedExisting: skippedExisting),
+        createdWordIDs: createdWordIDs
+      )
     }
   }
 

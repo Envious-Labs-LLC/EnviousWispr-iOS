@@ -120,11 +120,16 @@ package enum EnviousOutputFilter {
     package let guardTripped: String?
   }
 
-  package static func filter(input: String, output: String) -> FilterResult {
+  package static func filter(
+    input: String,
+    output: String,
+    translationTarget: TranslationTarget? = nil
+  ) -> FilterResult {
     let rawInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
     let rawOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
 
-    let stripped = rawOutput.strippingLLMPreamble(dictation: rawInput)
+    let isTranslating = translationTarget != nil
+    let stripped = isTranslating ? rawOutput : rawOutput.strippingLLMPreamble(dictation: rawInput)
     if stripped.isEmpty {
       return FilterResult(
         text: rawInput,
@@ -152,7 +157,15 @@ package enum EnviousOutputFilter {
       )
     }
 
-    if droppedRiskyImperative(input: rawInput, output: stripped) {
+    let skipEnglishImperativeCheck =
+      if let translationTarget {
+        translationTarget.baseLanguageCode != "en"
+      } else {
+        false
+      }
+    if !skipEnglishImperativeCheck,
+      droppedRiskyImperative(input: rawInput, output: stripped)
+    {
       return FilterResult(
         text: rawInput,
         accepted: false,
@@ -161,7 +174,10 @@ package enum EnviousOutputFilter {
       )
     }
 
-    let lengthCeiling = Int(Double(rawInput.count) * 1.5) + 50
+    let lengthCeiling =
+      isTranslating
+      ? max(rawInput.count * 4 + 80, 240)
+      : Int(Double(rawInput.count) * 1.5) + 50
     if stripped.count > lengthCeiling {
       return FilterResult(
         text: rawInput,
@@ -171,8 +187,8 @@ package enum EnviousOutputFilter {
       )
     }
 
-    if isAggressivelyShortened(input: rawInput, output: stripped),
-      !SpokenTakeBack.explains(stripped, of: rawInput)
+    if isAggressivelyShortened(input: rawInput, output: stripped, isTranslating: isTranslating),
+      isTranslating || !SpokenTakeBack.explains(stripped, of: rawInput)
     {
       return FilterResult(
         text: rawInput,
@@ -190,7 +206,19 @@ package enum EnviousOutputFilter {
     )
   }
 
-  private static func isAggressivelyShortened(input: String, output: String) -> Bool {
+  private static func isAggressivelyShortened(
+    input: String,
+    output: String,
+    isTranslating: Bool
+  ) -> Bool {
+    if isTranslating {
+      if !UnsegmentedScriptGuard.isPrimarilyUnsegmentedScript(input),
+        UnsegmentedScriptGuard.isPrimarilyUnsegmentedScript(output)
+      {
+        return false
+      }
+      return input.count >= 60 && Double(output.count) < Double(input.count) * 0.2
+    }
     if UnsegmentedScriptGuard.isPrimarilyUnsegmentedScript(input),
       UnsegmentedScriptGuard.isShortened(input: input, output: output)
     {

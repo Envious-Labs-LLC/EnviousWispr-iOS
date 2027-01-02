@@ -288,9 +288,7 @@ public struct BritishSpellingConverter: Sendable {
     let isLower = token.allSatisfy { !$0.isUppercase }
     let isTitle =
       token.first?.isUppercase == true && token.dropFirst().allSatisfy { !$0.isUppercase }
-    if isTitle, end < chars.count, chars[end].isWhitespace, !chars[end].isNewline,
-      chars[end...].drop(while: { $0.isWhitespace && !$0.isNewline }).first?.isUppercase == true
-    {
+    if isTitle, Self.nextTokenIsTitleCase(after: end, chars: chars) {
       return nil
     }
     guard isLower || (isTitle && Self.isSentenceStart(start, chars: chars)) else { return nil }
@@ -303,6 +301,15 @@ public struct BritishSpellingConverter: Sendable {
       result = result.prefix(1).uppercased() + result.dropFirst()
     }
     return result
+  }
+
+  private static func nextTokenIsTitleCase(after end: Int, chars: [Character]) -> Bool {
+    guard end < chars.count, chars[end].isWhitespace, !chars[end].isNewline else { return false }
+    let nextTail = chars[end...].drop(while: { $0.isWhitespace && !$0.isNewline })
+    guard let first = nextTail.first, first.isUppercase else { return false }
+    guard let second = nextTail.dropFirst().first else { return false }
+    if second.isLowercase { return true }
+    return isApostrophe(second) && nextTail.dropFirst(2).first?.isUppercase == true
   }
 
   /// True when the token is part of an identifier, a path, an address, or a number.

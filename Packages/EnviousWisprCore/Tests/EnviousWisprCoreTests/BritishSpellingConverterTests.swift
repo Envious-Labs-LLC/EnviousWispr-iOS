@@ -358,7 +358,29 @@ extension TextCleanupSharedCacheTests {
           == "Color Factory makes displays."
       )
       #expect(converter.convert("Gray Anderson called.").text == "Gray Anderson called.")
+      #expect(converter.convert("Gray O'Brien called.").text == "Gray O'Brien called.")
+      #expect(converter.convert("Mom I'm running late.").text == "Mum I'm running late.")
       #expect(converter.convert("Color matters here.").text == "Colour matters here.")
+    }
+
+    @Test(
+      "sentence-start compound rule handles boundaries and converts before acronyms or pronoun I"
+    )
+    func sentenceStartCompoundBoundariesAndAcronyms() throws {
+      let converter = try BritishSpellingConverter.load()
+      // Boundaries that should already preserve or convert properly:
+      #expect(converter.convert("Honor Roll students.").text == "Honor Roll students.")
+      #expect(converter.convert("Color. Something").text == "Colour. Something")
+      #expect(converter.convert("Color\nDay").text == "Colour\nDay")
+      #expect(converter.convert("Color's role matters.").text == "Colour's role matters.")
+      #expect(converter.convert("Gray's Anatomy aired.").text == "Gray's Anatomy aired.")
+
+      // Sentence-start words followed by ALL-CAPS acronyms or pronoun "I" should convert:
+      #expect(converter.convert("Color TV is broken.").text == "Colour TV is broken.")
+      #expect(converter.convert("Favorite TV show aired.").text == "Favourite TV show aired.")
+      #expect(converter.convert("Mom I am running late.").text == "Mum I am running late.")
+      #expect(converter.convert("Analyze SQL queries first.").text == "Analyse SQL queries first.")
+      #expect(converter.convert("Organize PDFs by date.").text == "Organise PDFs by date.")
     }
   }
 }

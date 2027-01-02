@@ -247,6 +247,7 @@ extension TextCleanupSharedCacheTests {
         ("it", "Pranziamo all'1 e mezza.", "Pranziamo all'1:30."),
         ("it", "Arrivo dall’1 e un quarto.", "Arrivo dall’1:15."),
         ("it", "All’1 e mezza.", "All’1:30."),
+        ("it", "Ci vediamo alle 13 e mezza.", "Ci vediamo alle 13:30."),
         ("pt", "Ligue para mais 351 912 345 678.", "Ligue para +351 912 345 678."),
         ("pt", "A reunião começa às sete e meia.", "A reunião começa às 7h30."),
         ("pt", "O autocarro passa às 20 para as 4.", "O autocarro passa às 3h40."),

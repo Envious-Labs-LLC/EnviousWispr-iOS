@@ -250,7 +250,7 @@ struct LanguageHourFirstClockPass: Sendable {
       }
       let rest = String(word.folded.dropFirst(glued.count))
       if let value = rules.hours[rest] ?? Self.digitValue(rest, allowH: false).map(\.value),
-        (1...23).contains(value), !markerRequired
+        value == 1, !markerRequired
       {
         if word.hasDigit {
           let gluedPrefix = String(

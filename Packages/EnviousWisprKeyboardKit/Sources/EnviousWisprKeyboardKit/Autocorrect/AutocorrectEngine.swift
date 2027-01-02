@@ -361,7 +361,10 @@ final class AutocorrectEngine {
       && !Self.shorthandAllowlist.contains(lower)
       && !isDismantledRetype(beforeInput: beforeInput)
 
-    let autoFix = replaced?.replacement ?? (allowAuto ? cautiousReplacement(for: token) : nil)
+    let pronoun = allowAuto ? pronounCapital(before: beforeInput) : nil
+    let autoFix =
+      replaced?.replacement ?? pronoun?.replacement
+      ?? (allowAuto ? cautiousReplacement(for: token) : nil)
     var pool: [String] = autoFix.map { [$0] } ?? []
     pool += candidates(for: token, autoFix: autoFix, limit: 2 - pool.count, model: predictionModel)
 

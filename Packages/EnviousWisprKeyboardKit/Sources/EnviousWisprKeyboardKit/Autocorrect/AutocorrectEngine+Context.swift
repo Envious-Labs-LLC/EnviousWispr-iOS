@@ -71,15 +71,33 @@ extension AutocorrectEngine {
     "their", "them", "us", "users", "you", "your",
   ]
 
-  /// "I'd" comes before a verb or an adverb, and "id" is only taken for it before one of these.
+  /// Words "I'd" comes before (verbs and adverbs that cannot follow the noun "id").
   private static let wouldOrHadFollowers: Set<String> = [
-    "actually", "agree", "already", "also", "appreciate", "ask", "be", "been", "bet", "better",
-    "bring", "call", "come", "definitely", "do", "done", "drive", "forgotten", "get", "give",
-    "gladly", "go", "gone", "gotten", "grab", "guess", "happily", "hate", "have", "help", "hope",
-    "just", "keep", "leave", "like", "love", "make", "need", "never", "not", "offer", "order",
-    "pay", "personally", "prefer", "probably", "put", "rather", "really", "recommend", "run",
-    "said", "say", "see", "seen", "send", "start", "stay", "suggest", "take", "tell", "think",
-    "thought", "totally", "try", "wait", "walk", "want",
+    "actually", "agree", "already", "also", "appreciate", "ask", "assume", "be", "been", "bet",
+    "better", "bring", "call", "come", "definitely", "do", "done", "drive", "eat", "enjoy",
+    "expect", "feel", "figure", "find", "finish", "fix", "forgotten", "get", "give", "gladly",
+    "go", "gone", "gotten", "grab", "guess", "happily", "hate", "have", "hear", "help", "hold",
+    "hope", "imagine", "join", "just", "keep", "know", "learn", "leave", "let", "like", "listen",
+    "live", "look", "lose", "love", "make", "mean", "meet", "miss", "move", "need", "never",
+    "not", "offer", "open", "order", "pass", "pay", "personally", "pick", "plan", "play",
+    "prefer", "probably", "put", "rather", "read", "really", "recommend", "remember", "reply",
+    "run", "said", "save", "say", "see", "seen", "sell", "send", "share", "show", "sit", "skip",
+    "sleep", "speak", "spend", "stand", "start", "stay", "stop", "study", "suggest", "take",
+    "talk", "tell", "text", "thank", "think", "thought", "totally", "trust", "try", "turn",
+    "understand", "use", "visit", "wait", "walk", "want", "watch", "wear", "win", "wonder",
+    "work", "write",
+  ]
+
+  /// Conversational openers after which "I" or "we" begins a new clause even when the book
+  /// bigram model lacks the pair ("ok ill call", "hey ill text", "btw ill bring").
+  private static let chatClauseOpeners: Set<String> = [
+    "ok", "okay", "hey", "yeah", "yes", "no", "oh", "wait", "sorry", "sure", "btw",
+    "actually", "honestly", "maybe",
+  ]
+
+  /// Everyday modern verbs that follow "I'll" even when absent from book bigrams after "will".
+  private static let iWillModernFollowers: Set<String> = [
+    "text", "email", "dm", "ping", "slack", "message", "facetime", "zoom",
   ]
 
   /// What follows "id" when it is the word itself (an identifier or a card).
@@ -192,9 +210,17 @@ extension AutocorrectEngine {
       if !isLiteral {
         if literalLower == "wed", cl == "we'd", u2 == "had", next == "to" { continue }
         if u2 != "is", u2 != "has", Self.invertedSubjects.contains(next) { continue }
-        let leftOK = startsSentence || (previous.map { model.hasPair($0, u1) } ?? false)
+        let leftOK =
+          startsSentence
+          || (previous.map {
+            model.hasPair($0, u1)
+              || ((u1 == "i" || u1 == "we") && Self.chatClauseOpeners.contains($0))
+          } ?? false)
+        let isModernIWill =
+          cl == "i'll" && u2 == "will" && Self.iWillModernFollowers.contains(next)
+          && !model.hasPair(literalLower, next)
         let rightOK =
-          model.hasPair(u2, next)
+          model.hasPair(u2, next) || isModernIWill
           || (!Self.contextRichFollowers.contains(u2)
             && Self.calibratedPairCost(of: next, after: u2, model: model)
               < Self.calibratedPairCost(of: next, after: literalLower, model: model))
@@ -212,7 +238,9 @@ extension AutocorrectEngine {
       if isLiteral || !sameLetters {
         cost += Self.calibratedPairCost(of: u2, after: u1, model: model)
       }
-      if Self.contextRichFollowers.contains(u2), !model.hasPair(u2, next) {
+      if Self.contextRichFollowers.contains(u2), !model.hasPair(u2, next),
+        !(cl == "i'll" && Self.iWillModernFollowers.contains(next))
+      {
         cost += Self.contextMissingFollower
       }
       if startsSentence {

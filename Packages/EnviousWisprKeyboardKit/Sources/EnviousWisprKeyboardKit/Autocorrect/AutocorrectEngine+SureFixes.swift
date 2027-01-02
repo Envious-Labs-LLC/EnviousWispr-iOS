@@ -50,7 +50,7 @@ extension AutocorrectEngine {
     }
     guard token.count >= 8, let first = guesses.first,
       let raw = usableGuess(first, typed: token, among: guesses), !raw.contains(" "),
-      raw.count == lower.count, cost(raw) <= Self.spellingFixCost,
+      !raw.lowercased().hasPrefix(lower), cost(raw) <= Self.spellingFixCost,
       Self.singleEditKeyboardCost(from: lower, to: raw.lowercased()) != nil
     else { return nil }
     return cased(raw, typed: token)
@@ -69,9 +69,9 @@ extension AutocorrectEngine {
       Self.consonants(of: word.lowercased()) == consonants
     }
     guard typed.count >= 7 else {
-      let one = near.filter { $0.edits == 1 }
+      let one = near.filter { $0.edits == 1 && isSpelledAlike($0.text) }
       guard one.count == 1, let word = one.first, word.cost <= shortSpellingFixCost,
-        word.text.lowercased().last == typed.last, isSpelledAlike(word.text)
+        word.text.lowercased().last == typed.last
       else { return nil }
       return word.text
     }

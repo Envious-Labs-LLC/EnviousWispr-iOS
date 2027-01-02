@@ -39,11 +39,12 @@ extension AutocorrectEngine {
   /// What follows "we're" at the start of a sentence, where "Were" would ask about someone
   /// ("Were you", "Were the kids"). Not "a" or "all": "Were all the doors locked".
   private static let weAreFollowers: Set<String> = [
-    "about", "almost", "already", "also", "always", "at", "away", "back",
-    "closed", "done", "down", "excited", "finally", "fine", "gonna", "good", "great", "happy",
-    "here", "home", "in", "just", "late", "lost", "never", "not", "off", "on", "only", "open",
-    "out", "over", "probably", "proud", "ready", "really", "so", "sorry", "still", "stuck",
-    "super", "sure", "too", "up", "very",
+    "able", "about", "almost", "already", "also", "always", "at", "away", "back",
+    "closed", "done", "down", "excited", "finally", "fine", "glad", "gonna", "good", "great",
+    "happy", "headed", "here", "home", "hungry", "in", "interested", "just", "late", "lost",
+    "never", "not", "off", "ok", "okay", "on", "only", "open", "out", "over", "probably",
+    "proud", "ready", "really", "so", "sorry", "still", "stuck", "super", "supposed", "sure",
+    "thrilled", "tired", "too", "up", "very", "worried",
   ]
 
   /// Words that may come before "we're" at a sentence's start ("yeah, we're coming"), and the

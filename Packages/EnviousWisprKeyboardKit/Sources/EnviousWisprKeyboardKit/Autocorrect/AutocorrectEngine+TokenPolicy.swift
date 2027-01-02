@@ -96,11 +96,12 @@ extension AutocorrectEngine {
     return prefix + " " + suffix
   }
 
-  /// Only unknown title-case forms qualify: valid plurals and names ending in s win
-  /// before stripping anything. Ambiguous -ians (nationality plurals) stay literal.
+  /// Only unknown forms qualify: valid plurals and names ending in s win before stripping
+  /// anything. Ambiguous -ians (nationality plurals) stay literal. Lowercase tokens convert only
+  /// when the stem matches a capitalized custom/contact proper name.
   func properNamePossessive(_ token: String) -> String? {
     guard token.count >= 4, token.last == "s",
-      !token.hasSuffix("ss"), !token.hasSuffix("ians"), token.first?.isUppercase == true,
+      !token.hasSuffix("ss"), !token.hasSuffix("ians"),
       token.dropFirst().allSatisfy(\.isLowercase), !checker.isWordValid(token.lowercased()),
       !lexiconTerms.contains(where: { $0.caseInsensitiveCompare(token) == .orderedSame }),
       // UIKit accepts invented capitalized plurals (Marys, Melanies). An attested
@@ -109,6 +110,16 @@ extension AutocorrectEngine {
       SortedWordList.names?.contains(token.lowercased()) != true
     else { return nil }
     let stem = String(token.dropLast())
+    if token.first?.isUppercase != true {
+      guard
+        let custom = (vocabulary + lexiconTerms).first(where: {
+          $0.first?.isUppercase == true && $0.caseInsensitiveCompare(stem) == .orderedSame
+        }),
+        !checker.isWordValid(stem.lowercased()),
+        mayOffer(custom + "'s")
+      else { return nil }
+      return custom + "'s"
+    }
     guard isProperName(stem), mayOffer(stem + "'s"),
       // The lowercase spelling's guesses expose attested names (Lukas), unlike
       // UIKit's title-case validity check, which also accepts generated plurals.

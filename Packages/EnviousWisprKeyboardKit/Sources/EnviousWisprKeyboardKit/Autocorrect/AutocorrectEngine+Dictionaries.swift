@@ -38,11 +38,16 @@ extension AutocorrectEngine {
 
   /// Entries in `unambiguousFixes` that stay untouched when typed in ALL-CAPS (may be acronyms
   /// or identifiers).
-  static let allCapsProtectedKeys: Set<String> = ["tihs", "kepp", "whod", "howd"]
+  static let allCapsProtectedKeys: Set<String> = [
+    "tihs", "kepp", "whod", "howd", "hed", "itd", "alot",
+  ]
 
   /// Entries in `unambiguousFixes` that also exist as real-world surnames or institutions in
-  /// Title Case (`Wellcome Trust`, `Batchelor`) and therefore apply only when typed lowercase.
-  static let lowercaseOnlyFixes: Set<String> = ["batchelor", "wellcome"]
+  /// Title Case (`Wellcome Trust`, `Batchelor`, `Incase`, `Noone`, `Nevermind`) and therefore
+  /// apply only when typed lowercase.
+  static let lowercaseOnlyFixes: Set<String> = [
+    "batchelor", "wellcome", "incase", "noone", "nevermind",
+  ]
 
   /// Unambiguous missing-apostrophe contractions, high-frequency QWERTY transpositions, and
   /// everyday verified misspellings.
@@ -102,6 +107,39 @@ extension AutocorrectEngine {
     "whatll": "what'll",
     "whered": "where'd",
     "wherell": "where'll",
+    "hed": "he'd",
+    "itd": "it'd",
+    "thereve": "there've",
+    "thatve": "that've",
+    "whatve": "what've",
+    "whereve": "where've",
+    "howve": "how've",
+    "whatre": "what're",
+    "therere": "there're",
+    "wherere": "where're",
+    "didint": "didn't",
+    "dindt": "didn't",
+    "doesent": "doesn't",
+    "couldent": "couldn't",
+    "shouldent": "shouldn't",
+    "wouldent": "wouldn't",
+    "wasent": "wasn't",
+    "isent": "isn't",
+    "havnt": "haven't",
+    "hasent": "hasn't",
+    "hadent": "hadn't",
+    "woudlnt": "wouldn't",
+    "coudlnt": "couldn't",
+    "shoudlnt": "shouldn't",
+    "theyr": "they're",
+    "everybodys": "everybody's",
+    "nobodys": "nobody's",
+    "somebodys": "somebody's",
+    "anybodys": "anybody's",
+    "everythings": "everything's",
+    "everyones": "everyone's",
+    "someones": "someone's",
+    "anyones": "anyone's",
     "aint": "ain't",
     "yall": "y'all",
     "oclock": "o'clock",
@@ -294,6 +332,22 @@ extension AutocorrectEngine {
     "eigth": "eighth",
     "develope": "develop",
     "carefull": "careful",
+    "definatly": "definitely",
+    "originaly": "originally",
+    "generaly": "generally",
+    "personaly": "personally",
+    "promiss": "promise",
+    "soory": "sorry",
+    // High-frequency merged / missing-space pairs
+    "alot": "a lot",
+    "thankyou": "thank you",
+    "incase": "in case",
+    "aswell": "as well",
+    "infact": "in fact",
+    "atleast": "at least",
+    "noone": "no one",
+    "eachother": "each other",
+    "nevermind": "never mind",
   ]
 }
 

@@ -515,4 +515,197 @@ final class AppleParityAutocorrectTests: XCTestCase {
       XCTAssertEqual(SmartPunctuation.plain(target.text), "we occassion ")
     }
   }
+
+  // MARK: - 5. Wave 2 Everyday Contractions, Possessives, Splits, Spelling & Strip UX
+
+  func testWave2EverydayContractionsAndIndefinitePossessives() throws {
+    for (typed, expected) in [
+      ("hed", "he'd"), ("itd", "it'd"), ("thereve", "there've"), ("thatve", "that've"),
+      ("whatve", "what've"), ("whereve", "where've"), ("howve", "how've"),
+      ("whatre", "what're"), ("therere", "there're"), ("wherere", "where're"),
+      ("didint", "didn't"), ("dindt", "didn't"), ("doesent", "doesn't"),
+      ("couldent", "couldn't"), ("shouldent", "shouldn't"), ("wouldent", "wouldn't"),
+      ("wasent", "wasn't"), ("isent", "isn't"), ("havnt", "haven't"), ("hasent", "hasn't"),
+      ("hadent", "hadn't"), ("woudlnt", "wouldn't"), ("coudlnt", "couldn't"),
+      ("shoudlnt", "shouldn't"), ("theyr", "they're"),
+      ("everybodys", "everybody's"), ("nobodys", "nobody's"),
+      ("somebodys", "somebody's"), ("anybodys", "anybody's"), ("everythings", "everything's"),
+      ("everyones", "everyone's"), ("someones", "someone's"), ("anyones", "anyone's"),
+    ] {
+      XCTAssertEqual(try typedOutcome(typed, ending: " ", before: "so "), expected + " ", typed)
+    }
+
+    // ALL-CAPS acronyms stay untouched for protected contraction keys.
+    for acronym in ["HED", "ITD", "ALOT"] {
+      XCTAssertEqual(try typedOutcome(acronym, ending: " ", before: "use "), acronym + " ", acronym)
+    }
+
+    // Context-sensitive contractions with conversational openers and modern verbs.
+    for (phrase, expected) in [
+      ("ok ill call ", "ok I'll call "),
+      ("hey ill text ", "hey I'll text "),
+      ("sorry ill be ", "sorry I'll be "),
+      ("yeah ill check ", "yeah I'll check "),
+      ("btw ill bring ", "btw I'll bring "),
+      ("ok well see ", "ok we'll see "),
+      ("id look ", "I'd look "),
+      ("id text ", "I'd text "),
+      ("id figure ", "I'd figure "),
+      ("id pick ", "I'd pick "),
+      ("id watch ", "I'd watch "),
+      ("were supposed ", "we're supposed "),
+      ("were headed ", "we're headed "),
+      ("were able ", "we're able "),
+      ("were glad ", "we're glad "),
+      ("were thrilled ", "we're thrilled "),
+      ("were available ", "we're available "),
+      ("were tired ", "we're tired "),
+    ] {
+      let (engine, target, _) = try makeHarness(before: "")
+      try typeCentered(phrase, on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), expected, phrase)
+    }
+
+    // Negative controls for context-sensitive contractions must never flip.
+    for untouched in [
+      "the id check ", "an id card ", "feel ill today ", "ok ill health ", "ok well done ",
+      "they were going ", "were you there ", "were all the doors ",
+    ] {
+      let (engine, target, _) = try makeHarness(before: "")
+      try typeCentered(untouched, on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), untouched, untouched)
+    }
+  }
+
+  func testWave2LowercaseCustomPossessivesAndPronounStripParity() throws {
+    // Candidate bar highlights `I'm` / `I'll` / `I've` / `I'd` as auto-replace while typing,
+    // and tapping keepLiteral suppresses it for the session.
+    for (typed, expected) in [("i'm", "I'm"), ("i'll", "I'll"), ("i've", "I've"), ("i'd", "I'd")] {
+      let (engine, target, _) = try makeHarness(before: "so ")
+      try typeCentered(typed, on: engine)
+      let primary = try XCTUnwrap(
+        engine.suggestions.first { $0.willAutoReplace && $0.replacement == expected },
+        "expected highlighted \(expected) in \(engine.suggestions)"
+      )
+      XCTAssertEqual(primary.kind, .primary(autoReplace: true))
+      let literal = try XCTUnwrap(engine.suggestions.first { $0.kind == .keepLiteral })
+      engine.acceptSuggestion(literal)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), "so \(typed) ")
+      try typeCentered("\(typed) ", on: engine)
+      XCTAssertEqual(SmartPunctuation.plain(target.text), "so \(typed) \(typed) ")
+    }
+
+    // Lowercase possessive of a capitalized custom word or contact name converts cleanly,
+    // while normal plural dictionary words (`bells`) stay untouched.
+    let (engine, target, ac) = try makeHarness(before: "ask ")
+    ac.setVocabulary(["Saurabh", "Bell"])
+    try typeCentered("saurabhs ", on: engine)
+    XCTAssertEqual(SmartPunctuation.plain(target.text), "ask Saurabh's ")
+    try typeCentered("bells ", on: engine)
+    XCTAssertEqual(SmartPunctuation.plain(target.text), "ask Saurabh's bells ")
+  }
+
+  func testWave2SplitWordsClassSpellingFixesAndNoTapFallback() throws {
+    for (typed, expected) in [
+      ("alot", "a lot"), ("upto", "up to"), ("thankyou", "thank you"), ("incase", "in case"),
+      ("aswell", "as well"), ("infact", "in fact"), ("atleast", "at least"), ("abit", "a bit"),
+      ("noone", "no one"), ("eachother", "each other"), ("nevermind", "never mind"),
+      ("afterall", "after all"), ("eventhough", "even though"), ("inspite", "in spite"),
+      ("sothat", "so that"), ("ofcourse", "of course"), ("rightnow", "right now"),
+      ("allright", "all right"), ("goodmorning", "good morning"), ("bytheway", "by the way"),
+      ("forsure", "for sure"), ("holdon", "hold on"), ("comeon", "come on"), ("letme", "let me"),
+      ("highschool", "high school"), ("icecream", "ice cream"),
+    ] {
+      XCTAssertEqual(try typedOutcome(typed, ending: " ", before: "just "), expected + " ", typed)
+    }
+
+    // Title-Case / ALL-CAPS brand & surname guards for split entries.
+    for literal in ["Incase", "INCASE", "Noone", "NOONE", "Nevermind", "NEVERMIND"] {
+      XCTAssertEqual(try typedOutcome(literal, ending: " ", before: "see "), literal + " ", literal)
+    }
+
+    // Everyday 4-12 char typos including `-ally` adverbs, `definatly`, `soory`, `promiss`, and
+    // class-level 8+ char 1-omission/1-insertion `spellingFix` cases.
+    for (typed, expected) in [
+      ("becasue", "because"), ("pepole", "people"), ("freind", "friend"), ("beleive", "believe"),
+      ("adress", "address"), ("agian", "again"), ("statoin", "station"), ("realy", "really"),
+      ("arguement", "argument"), ("begining", "beginning"),
+      ("suprised", "surprised"), ("equiptment", "equipment"), ("particuarly", "particularly"),
+      ("imediately", "immediately"), ("unfortunatly", "unfortunately"),
+      ("unecessary", "unnecessary"),
+      ("disapear", "disappear"), ("disapoint", "disappoint"), ("embarassing", "embarrassing"),
+      ("occassionally", "occasionally"), ("mispelled", "misspelled"), ("usefull", "useful"),
+      ("usualy", "usually"), ("somtimes", "sometimes"), ("strenght", "strength"),
+      ("definatly", "definitely"), ("originaly", "originally"), ("generaly", "generally"),
+      ("personaly", "personally"), ("promiss", "promise"), ("soory", "sorry"),
+      ("definitly", "definitely"), ("basicaly", "basically"), ("actualy", "actually"),
+      ("literaly", "literally"), ("finaly", "finally"), ("normaly", "normally"),
+      ("probabaly", "probably"), ("probaly", "probably"), ("somthing", "something"),
+      ("wnat", "want"), ("plese", "please"), ("runing", "running"),
+    ] {
+      XCTAssertEqual(try typedOutcome(typed, ending: " ", before: "the "), expected + " ", typed)
+    }
+
+    // 8+ letter half-typed prefix stays untouched in `spellingFix` via `!hasPrefix`
+    // (`recommen` -> `recommend`).
+    let (_, _, prefixAc) = try makeHarness(before: "would ")
+    prefixAc.beforeInput = "would recommen"
+    XCTAssertNil(prefixAc.spellingFix(for: "recommen"))
+
+    // Without `decoderTaps` (e.g., after cursor tap), unambiguous split/typo fixes still resolve
+    // instead of falling back to `alot -> alto`, `aswell -> swell`, `infact -> intact`.
+    let (_, _, ac) = try makeHarness()
+    for (typed, expected) in [
+      ("alot", "a lot"), ("thankyou", "thank you"), ("incase", "in case"),
+      ("aswell", "as well"), ("infact", "in fact"), ("atleast", "at least"),
+      ("becasue", "because"), ("pepole", "people"), ("freind", "friend"),
+      ("suprised", "surprised"), ("equiptment", "equipment"), ("particuarly", "particularly"),
+      ("soory", "sorry"),
+    ] {
+      XCTAssertEqual(
+        ac.replacementOnSpace(
+          beforeInput: "just " + typed, field: .text, autocorrectionType: .default)?.replacement,
+        expected,
+        "no-taps fallback for \(typed)"
+      )
+    }
+  }
+
+  func testWave2SwipeContractionsAndSplitRevertSuppression() throws {
+    let model = try XCTUnwrap(TypingDecoderModel.bundled)
+    let keys = try XCTUnwrap(TypingDecoder.Keys(layout: KeyboardLayout(width: 402)))
+    var swipe = SwipeDecoder(model: model)
+    var extra = SwipeDecoder.ExtraWords()
+    extra.add(
+      AutocorrectEngine.englishContractions, cost: { SwipeDecoder.costOfContraction($0) },
+      model: model, contractions: true
+    )
+    swipe.extraWords = extra
+
+    for (pathWord, expected) in [
+      ("hed", "he'd"), ("theyre", "they're"), ("weve", "we've"), ("couldnt", "couldn't"),
+      ("shouldnt", "shouldn't"), ("wouldnt", "wouldn't"),
+    ] {
+      let pts = SwipePath.through(pathWord, keys: keys)
+      let got = swipe.decode(pts, keys: keys).first?.text
+      XCTAssertEqual(got, expected, "swipe '\(pathWord)'")
+    }
+
+    // Backspace revert on split fix (`alot` -> `a lot`) and retroactive `ok ill call`.
+    let (engine, target, _) = try makeHarness(before: "thanks ")
+    try typeCentered("alot ", on: engine)
+    XCTAssertEqual(SmartPunctuation.plain(target.text), "thanks a lot ")
+    try tap(.delete, on: engine)
+    let revert = try XCTUnwrap(engine.suggestions.first { $0.kind == .revert })
+    engine.acceptSuggestion(revert)
+    XCTAssertEqual(SmartPunctuation.plain(target.text), "thanks alot")
+    try typeCentered(" alot ", on: engine)
+    XCTAssertEqual(SmartPunctuation.plain(target.text), "thanks alot alot ")
+
+    let (ctxEngine, ctxTarget, _) = try makeHarness(before: "")
+    try typeCentered("ok ill call ", on: ctxEngine)
+    XCTAssertEqual(SmartPunctuation.plain(ctxTarget.text), "ok I'll call ")
+    try tap(.delete, on: ctxEngine)
+    XCTAssertEqual(SmartPunctuation.plain(ctxTarget.text), "ok ill call ")
+  }
 }

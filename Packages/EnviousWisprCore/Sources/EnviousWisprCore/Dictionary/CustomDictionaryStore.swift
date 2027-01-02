@@ -49,6 +49,12 @@ public enum CustomDictionaryError: Error, Equatable, Sendable {
   case busy
 }
 
+public enum QuickAddOutcome: Equatable, Sendable {
+  case added(CustomWordRecord)
+  case mergedAliases(CustomWordRecord)
+  case alreadyPresent(CustomWordRecord)
+}
+
 private struct CustomDictionaryFile: Codable, Sendable {
   static let currentSchemaVersion = 1
 
@@ -219,12 +225,79 @@ public final class CustomDictionaryStore: Sendable {
     }
   }
 
+  public func quickAdd(
+    word: String,
+    heardAs: [String] = [],
+    caseSensitive: Bool = false
+  ) throws -> QuickAddOutcome {
+    let singleLineAliases = heardAs.map { alias in
+      guard alias.contains(where: \.isNewline) else { return alias }
+      return alias.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    let normalized = try Self.normalize(word: word, aliases: singleLineAliases)
+
+    return try withFileLock { [self] in
+      var file = try loadFileForMutation()
+      let timestamp = now()
+
+      if let index = file.words.firstIndex(where: {
+        $0.word.lowercased() == normalized.canonicalLower
+      }) {
+        let existing = file.words[index]
+        var seenAliases = Set(existing.aliases.map { $0.lowercased() })
+        seenAliases.insert(existing.word.lowercased())
+
+        var mergedAliases = existing.aliases
+        for alias in normalized.aliases {
+          if seenAliases.insert(alias.lowercased()).inserted {
+            mergedAliases.append(alias)
+          }
+        }
+
+        let nextCaseSensitive = existing.caseSensitive || caseSensitive
+        guard mergedAliases != existing.aliases || nextCaseSensitive != existing.caseSensitive
+        else {
+          return .alreadyPresent(existing)
+        }
+
+        let updated = CustomWordRecord(
+          id: existing.id,
+          word: existing.word,
+          aliases: mergedAliases,
+          caseSensitive: nextCaseSensitive,
+          strictness: existing.strictness,
+          createdAt: existing.createdAt,
+          updatedAt: timestamp,
+          learned: existing.learned
+        )
+        file.words[index] = updated
+        try saveFile(file)
+        return .mergedAliases(updated)
+      }
+
+      let created = CustomWordRecord(
+        id: UUID(),
+        word: normalized.word,
+        aliases: normalized.aliases,
+        caseSensitive: caseSensitive,
+        strictness: nil,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        learned: nil
+      )
+      file.words.append(created)
+      try saveFile(file)
+      return .added(created)
+    }
+  }
+
   public func update(
     id: UUID,
     word: String,
     aliases: [String] = [],
     caseSensitive: Bool = false,
-    strictness: CustomWordMatchStrictness?? = nil
+    strictness: CustomWordMatchStrictness?? = nil,
+    preservingExternalAliasesSince baseAliases: [String]? = nil
   ) throws -> CustomWordRecord {
     let normalized = try Self.normalize(word: word, aliases: aliases)
 
@@ -240,12 +313,31 @@ public final class CustomDictionaryStore: Sendable {
       }
 
       let existing = file.words[index]
+      let resolvedAliases: [String]
+      let resolvedCaseSensitive: Bool
+      if let baseAliases {
+        let baseLower = Set(baseAliases.map { $0.lowercased() })
+        var seen = Set([normalized.canonicalLower])
+        seen.formUnion(normalized.aliases.map { $0.lowercased() })
+        var merged = normalized.aliases
+        for existingAlias in existing.aliases {
+          let key = existingAlias.lowercased()
+          if !baseLower.contains(key), seen.insert(key).inserted {
+            merged.append(existingAlias)
+          }
+        }
+        resolvedAliases = merged
+        resolvedCaseSensitive = caseSensitive || existing.caseSensitive
+      } else {
+        resolvedAliases = normalized.aliases
+        resolvedCaseSensitive = caseSensitive
+      }
       let resolvedStrictness = strictness ?? existing.strictness
       let updated = CustomWordRecord(
         id: existing.id,
         word: normalized.word,
-        aliases: normalized.aliases,
-        caseSensitive: caseSensitive,
+        aliases: resolvedAliases,
+        caseSensitive: resolvedCaseSensitive,
         strictness: resolvedStrictness,
         createdAt: existing.createdAt,
         updatedAt: now(),

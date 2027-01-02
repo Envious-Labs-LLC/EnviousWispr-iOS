@@ -16,6 +16,8 @@ extension UIDevice {
     #endif
   }()
 
+  static var modelIdentifier: String { model }
+
   /// The Action button came with the iPhone 15 Pro, which calls itself "iPhone16,1", and every
   /// iPhone since has it but the iPhone Duo, "iPhone19,4". A newer unknown one counts as having it.
   static let hasActionButton: Bool = {

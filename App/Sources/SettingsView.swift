@@ -21,6 +21,8 @@ struct SettingsView: View {
   private let languages = LanguageList.app
   private let otherAudioStore = OtherAudioSettingsStore(appGroup: appGroup)
   private let silenceStopStore = SilenceStopSettingsStore(appGroup: appGroup)
+  private static let shortVersion: String =
+    Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
 
   private var trimmedSearch: String {
     search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -137,31 +139,28 @@ struct SettingsView: View {
 
   private func handleSearchSelection(_ entry: SettingsSearchEntry) {
     search = ""
-    if let scrollID = entry.destination.inlineScrollID {
+    switch entry.destination.route {
+    case .scrollInline(let scrollID):
       pendingScrollTarget = scrollID
-      return
-    }
-    switch entry.destination {
-    case .tabHome:
+    case .switchTab(.home):
       openPlace(.home)
-    case .tabDictionary:
+    case .switchTab(.dictionary):
       openPlace(.dictionary)
-    case .tabAIPolish:
+    case .switchTab(.aiPolish):
       openPlace(.polish)
-    case .appearance, .otherAudio, .silenceStop:
-      break
-    case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements:
-      path.append(entry.destination)
+    case .push(let destination):
+      path.append(destination)
     }
   }
 
   @ViewBuilder private func destinationView(
     for destination: SettingsSearchDestination
   ) -> some View {
-    if destination.inlineScrollID != nil {
+    switch destination.route {
+    case .scrollInline, .switchTab:
       EmptyView()
-    } else {
-      switch destination {
+    case .push(let pushed):
+      switch pushed {
       case .anywhere:
         WhenOpened { AnywhereView() }
       case .language:
@@ -170,6 +169,16 @@ struct SettingsView: View {
         WhenOpened { TypingView() }
       case .selfLearning:
         WhenOpened { SelfLearningView() }
+      case .setupCheck:
+        WhenOpened { SetupCheckView() }
+      case .bluetoothGuide:
+        WhenOpened { BluetoothGuideView() }
+      case .whatsNew:
+        WhenOpened { WhatsNewView(version: Self.shortVersion, store: WhatsNewStore()) }
+      case .transcribeFile:
+        WhenOpened { TranscribeFileView() }
+      case .vocabularyPacks:
+        WhenOpened { VocabularyPacksView() }
       case .help:
         WhenOpened { HelpView() }
       case .acknowledgements:

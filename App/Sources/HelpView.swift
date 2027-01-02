@@ -10,6 +10,8 @@ struct HelpView: View {
   @Environment(\.openURL) private var openURL
   @AppStorage(WhatsNewStore.lastSeenVersionKey) private var lastSeenVersion = ""
   @State private var isCopied = false
+  @State private var didCopyDiagnostics = false
+  @State private var isPreparingSupportInfo = false
   private let whatsNewStore = WhatsNewStore()
 
   private var hasUnreadWhatsNew: Bool {
@@ -55,7 +57,16 @@ struct HelpView: View {
     .background(Wall())
     .navigationTitle("Help and privacy")
     .navigationBarTitleDisplayMode(.inline)
-    .announcing(isCopied ? String(localized: "Copied") : nil)
+    .announcing(
+      isCopied
+        ? String(localized: "Copied")
+        : (didCopyDiagnostics ? String(localized: "Setup info copied") : nil)
+    )
+    .task(id: didCopyDiagnostics) {
+      guard didCopyDiagnostics else { return }
+      try? await Task.sleep(for: .seconds(2))
+      if !Task.isCancelled { didCopyDiagnostics = false }
+    }
   }
 
   private var troubles: some View {
@@ -101,6 +112,7 @@ struct HelpView: View {
   private var writing: some View {
     Section {
       mail
+      copyDiagnosticsButton
       // For someone whose iPhone has no mail app set up.
       // One line, shrunk to fit: at the largest text iOS would split it with hyphens of its own.
       Text(verbatim: Self.address)
@@ -110,20 +122,69 @@ struct HelpView: View {
     } header: {
       Text("Write to us").quiet()
     } footer: {
-      Text("The app attaches nothing. It only puts its name and version in the subject.").quiet()
+      Text(
+        "Includes only app version, iPhone model, iOS version, and setup status. Never your words or keys."
+      ).quiet()
     }
     .listRowBackground(Color(Palette.surface))
   }
 
-  /// A new message with nothing in it but where it goes and which app it is about.
+  /// A new message pre-filled with strictly non-PII setup status collected on tap.
   private var mail: some View {
-    var message = URLComponents()
-    message.scheme = "mailto"
-    message.path = Self.address
-    message.queryItems = [
-      URLQueryItem(name: "subject", value: "EnviousWispr iPhone \(Self.version)")
-    ]
-    return message.url.map { Link("Email us", destination: $0) }
+    Button {
+      runSupportAction { info in
+        if let url = info.mailtoURL(to: Self.address) {
+          openURL(url)
+        }
+      }
+    } label: {
+      HStack {
+        Text("Email us")
+          .foregroundStyle(Color(Palette.accent))
+        Spacer(minLength: 8)
+        Image(systemName: "arrow.up.right")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Color(Palette.secondaryText))
+          .accessibilityHidden(true)
+      }
+      .frame(minHeight: 44)
+      .contentShape(.rect)
+    }
+    .disabled(isPreparingSupportInfo)
+    .accessibilityIdentifier("Email us")
+  }
+
+  private var copyDiagnosticsButton: some View {
+    Button {
+      runSupportAction { info in
+        UIPasteboard.general.string = info.formattedSummary
+        didCopyDiagnostics = true
+      }
+    } label: {
+      HStack {
+        Text(didCopyDiagnostics ? "Setup info copied" : "Copy setup info")
+          .foregroundStyle(Color(Palette.accent))
+        Spacer(minLength: 8)
+        Image(systemName: didCopyDiagnostics ? "checkmark" : "doc.on.doc")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Color(Palette.accent))
+          .accessibilityHidden(true)
+      }
+      .frame(minHeight: 44)
+      .contentShape(.rect)
+    }
+    .disabled(isPreparingSupportInfo)
+    .accessibilityIdentifier("Copy setup info")
+  }
+
+  private func runSupportAction(_ action: @escaping @MainActor (SupportDiagnostics) -> Void) {
+    guard !isPreparingSupportInfo else { return }
+    isPreparingSupportInfo = true
+    Task { @MainActor in
+      defer { isPreparingSupportInfo = false }
+      let info = await SupportDiagnosticsCollector.collect()
+      action(info)
+    }
   }
 
   private static let moreAboutYourKey = String(

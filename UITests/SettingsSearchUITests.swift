@@ -4,7 +4,9 @@ import XCTest
   private let app = XCUIApplication()
 
   private var shotsDirectory: String? {
-    let raw = ProcessInfo.processInfo.environment["ENVIOUSWISPR_WAVED3_SHOTS_DIR"]
+    let raw =
+      ProcessInfo.processInfo.environment["ENVIOUSWISPR_WAVEH5_SHOTS_DIR"]
+      ?? ProcessInfo.processInfo.environment["ENVIOUSWISPR_WAVED3_SHOTS_DIR"]
     return raw?.isEmpty == false ? raw : nil
   }
 
@@ -83,7 +85,68 @@ import XCTest
     clearSearch(searchField)
     XCTAssertTrue(app.buttons["Dictate from anywhere"].appears(within: 5))
 
-    // 5. Switch to Dark mode and verify search results rendering.
+    // 5. Open Wave E-H destinations directly from Settings search.
+    let waveDestinations: [(query: String, title: String, navTitle: String)] = [
+      ("check setup", "Check setup", "Check setup"),
+      ("bluetooth", "Using Bluetooth earbuds", "Using Bluetooth earbuds"),
+      ("what's new", "What's new", "What's new"),
+      ("transcribe", "Transcribe a file", "Transcribe a file"),
+      ("vocabulary packs", "Vocabulary packs", "Vocabulary packs"),
+    ]
+    for item in waveDestinations {
+      searchField.tap()
+      searchField.typeText(item.query)
+      dismissSearchKeyboardIfPresent()
+
+      let resultButton = resultsScroll.buttons[item.title]
+      XCTAssertTrue(resultButton.appears(within: 5), "Missing search result \(item.title)")
+      resultButton.tap()
+      XCTAssertTrue(
+        app.navigationBars[item.navTitle].appears(within: 10),
+        "Failed to navigate to \(item.navTitle)")
+      app.navigationBars[item.navTitle].buttons.element(boundBy: 0).tap()
+      XCTAssertTrue(app.navigationBars["Settings"].appears(within: 10))
+      XCTAssertTrue(app.buttons["Dictate from anywhere"].appears(within: 5))
+    }
+
+    // 6. Search "setup info" -> open Help and privacy -> verify Email us and Copy setup info.
+    searchField.tap()
+    searchField.typeText("setup info")
+    dismissSearchKeyboardIfPresent()
+    let helpResult = resultsScroll.buttons["Help and privacy"]
+    XCTAssertTrue(helpResult.appears(within: 5))
+    capture("\(shotPrefix)settings-search-setup-info-light")
+    helpResult.tap()
+    XCTAssertTrue(app.navigationBars["Help and privacy"].appears(within: 10))
+
+    let emailButton = app.buttons["Email us"]
+    XCTAssertTrue(scrollUntilExists(emailButton), "Email us button not found in HelpView")
+    app.bringOnScreen(emailButton, named: "Email us")
+    XCTAssertTrue(emailButton.appears(within: 5))
+    let copyInfoButton = app.buttons["Copy setup info"]
+    XCTAssertTrue(scrollUntilExists(copyInfoButton), "Copy setup info button not found in HelpView")
+    app.bringOnScreen(copyInfoButton, named: "Copy setup info")
+    XCTAssertTrue(copyInfoButton.appears(within: 5))
+    let footerNote = app.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS %@", "Never your words or keys.")
+    ).firstMatch
+    XCTAssertTrue(scrollUntilExists(footerNote), "Diagnostics footer not found in HelpView")
+    app.bringOnScreen(footerNote, named: "Diagnostics footer")
+    XCTAssertTrue(footerNote.appears(within: 5))
+    capture("\(shotPrefix)help-diagnostics-light")
+    try app.audit(
+      for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
+    ) { issue in
+      issue.element?.label == "hello@enviouswispr.com"
+    }
+
+    copyInfoButton.tap()
+    XCTAssertTrue(app.staticTexts["Setup info copied"].appears(within: 5))
+
+    app.navigationBars["Help and privacy"].buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(app.navigationBars["Settings"].appears(within: 10))
+
+    // 7. Switch to Dark mode and verify search results + Help diagnostics rendering.
     app.bringOnScreen(appearancePicker, named: "Appearance")
     appearancePicker.buttons["Dark"].tap()
     eventually("Dark segment selected") { appearancePicker.buttons["Dark"].isSelected }
@@ -97,6 +160,15 @@ import XCTest
       for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
 
     clearSearch(searchField)
+    app.openPage("Help and privacy")
+    XCTAssertTrue(app.navigationBars["Help and privacy"].appears(within: 10))
+    XCTAssertTrue(
+      scrollUntilExists(copyInfoButton), "Copy setup info button not found in Dark HelpView")
+    app.bringOnScreen(copyInfoButton, named: "Copy setup info")
+    XCTAssertTrue(copyInfoButton.appears(within: 5))
+    capture("\(shotPrefix)help-diagnostics-dark")
+    app.navigationBars["Help and privacy"].buttons.element(boundBy: 0).tap()
+
     app.bringOnScreen(appearancePicker, named: "Appearance")
     appearancePicker.buttons["System"].tap()
     eventually("System segment selected") { appearancePicker.buttons["System"].isSelected }
@@ -122,6 +194,21 @@ import XCTest
       for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
 
     clearSearch(searchField)
+    app.openPage("Help and privacy")
+    XCTAssertTrue(app.navigationBars["Help and privacy"].appears(within: 10))
+    let copyInfoButton = app.buttons["Copy setup info"]
+    XCTAssertTrue(
+      scrollUntilExists(copyInfoButton, maxSwipes: 20),
+      "Copy setup info button not found in AX5 HelpView")
+    app.bringOnScreen(copyInfoButton, named: "Copy setup info")
+    XCTAssertTrue(copyInfoButton.appears(within: 5))
+    capture("\(shotPrefix)help-diagnostics-ax5")
+    try app.audit(
+      for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
+    ) { issue in
+      issue.element?.label == "hello@enviouswispr.com"
+    }
+    app.navigationBars["Help and privacy"].buttons.element(boundBy: 0).tap()
     XCTAssertTrue(app.buttons["Dictate from anywhere"].appears(within: 5))
   }
 
@@ -155,6 +242,15 @@ import XCTest
       }
     }
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+  }
+
+  private func scrollUntilExists(_ element: XCUIElement, maxSwipes: Int = 14) -> Bool {
+    if element.appears(within: 2) { return true }
+    for _ in 0..<maxSwipes {
+      app.swipeUp()
+      if element.appears(within: 1) { return true }
+    }
+    return false
   }
 
   private func capture(_ name: String) {

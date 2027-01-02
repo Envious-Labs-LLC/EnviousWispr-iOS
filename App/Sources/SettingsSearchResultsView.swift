@@ -30,7 +30,7 @@ struct SettingsSearchResultsView: View {
                   .foregroundStyle(Color(Palette.secondaryText))
               }
               .frame(maxWidth: .infinity, alignment: .leading)
-              Image(systemName: chevronSymbol(for: entry.destination))
+              Image(systemName: entry.destination.route.accessorySymbol)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Color(Palette.secondaryText))
                 .accessibilityHidden(true)
@@ -44,19 +44,6 @@ struct SettingsSearchResultsView: View {
         .accessibilityIdentifier(entry.title)
       }
     }
-    .padding(16)
-  }
-
-  private func chevronSymbol(for destination: SettingsSearchDestination) -> String {
-    if destination.inlineScrollID != nil {
-      return "arrow.down.circle"
-    }
-    switch destination {
-    case .tabHome, .tabDictionary, .tabAIPolish:
-      return "arrow.up.right"
-    case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements,
-      .appearance, .otherAudio, .silenceStop:
-      return "chevron.right"
-    }
+    .screenScrollPadding()
   }
 }

@@ -23,6 +23,9 @@ struct PendingImport: Equatable, Sendable {
   @ObservationIgnored private var activeStagingDirectories: Set<String> = []
   @ObservationIgnored private var activeInboxSourcePaths: [UUID: String] = [:]
   @ObservationIgnored private var hasSweptOnLaunch = false
+  #if targetEnvironment(simulator)
+    @ObservationIgnored private var hasTriggeredSimulatorOpen = false
+  #endif
   @ObservationIgnored private let launchDate: Date
   @ObservationIgnored private let tempBaseURL: URL
   @ObservationIgnored private let inboxDirectory: URL?
@@ -148,4 +151,58 @@ struct PendingImport: Equatable, Sendable {
     }
     return excluded
   }
+
+  #if targetEnvironment(simulator)
+    func triggerSimulatorOpenAudioIfRequested(requireActiveRecording: Bool = false) {
+      guard !hasTriggeredSimulatorOpen else { return }
+      let defaults = UserDefaults.standard
+      let deferUntilRecording = defaults.bool(forKey: "simulatorDeferOpenAudioUntilRecording")
+      guard deferUntilRecording == requireActiveRecording else { return }
+      guard
+        let mode = defaults.string(forKey: "simulatorOpenAudioFile")?
+          .trimmingCharacters(in: .whitespacesAndNewlines),
+        !mode.isEmpty
+      else { return }
+      hasTriggeredSimulatorOpen = true
+
+      switch mode {
+      case "invalid-url":
+        if let url = URL(string: "https://example.com/not-a-file.m4a") {
+          handle(url)
+        }
+      case "corrupt":
+        guard let inbox = inboxDirectory ?? IncomingAudioStaging.defaultInboxDirectory() else {
+          return
+        }
+        try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let corruptURL = inbox.appending(path: "corrupt.m4a")
+        try? Data("not an audio file".utf8).write(to: corruptURL)
+        handle(corruptURL)
+      case "sample":
+        guard let inbox = inboxDirectory ?? IncomingAudioStaging.defaultInboxDirectory() else {
+          return
+        }
+        try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let sampleURL = inbox.appending(path: "sample-recording.wav")
+        if let wav = Self.makeSimulatorSampleWAV(durationSeconds: 2.0) {
+          try? wav.write(to: sampleURL)
+          handle(sampleURL)
+        }
+      default:
+        handle(URL(fileURLWithPath: mode))
+      }
+    }
+
+    private static func makeSimulatorSampleWAV(durationSeconds: Double) -> Data? {
+      let sampleRate = 16_000.0
+      let frameCount = max(1, Int((sampleRate * durationSeconds).rounded()))
+      var pcm = Data(capacity: frameCount * MemoryLayout<Int16>.size)
+      for frame in 0..<frameCount {
+        let wave = sin(2.0 * Double.pi * 220.0 * Double(frame) / sampleRate) * 0.25
+        var sample = Int16(max(-32_767, min(32_767, Int((wave * 32_767.0).rounded())))).littleEndian
+        withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0) }
+      }
+      return SavedAudioWAV.wavData(from: pcm)
+    }
+  #endif
 }

@@ -117,10 +117,20 @@ private struct AppRootView: View {
       }
       .onAppear {
         applyWindowStyle(appearance)
+        #if targetEnvironment(simulator)
+          incoming.triggerSimulatorOpenAudioIfRequested(requireActiveRecording: false)
+        #endif
       }
       .onChange(of: scenePhase) { _, phase in
         if phase == .active { applyWindowStyle(appearance) }
       }
+      #if targetEnvironment(simulator)
+        .onChange(of: AppDictation.shared.session.isRecording) { _, isRecording in
+          if isRecording {
+            incoming.triggerSimulatorOpenAudioIfRequested(requireActiveRecording: true)
+          }
+        }
+      #endif
       .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) {
         _ in
         applyWindowStyle(appearance)

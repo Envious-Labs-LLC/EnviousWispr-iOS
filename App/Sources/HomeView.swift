@@ -82,6 +82,10 @@ struct HomeView: View {
         }
       }
     }
+    .onChange(of: IncomingAudioFile.shared.deliverableID, initial: true) { _, id in
+      guard id != nil, path.last != .transcribeFile else { return }
+      path.append(.transcribeFile)
+    }
     .dictationBar(isOn: !path.isEmpty)
     .closesForDictation($isDeletingAll)
     .closesForDictation($couldNotDelete)

@@ -3,22 +3,32 @@ import XCTest
 @MainActor final class PastDictationShareUITests: XCTestCase {
   private let app = XCUIApplication()
 
+  private var shotsDirectory: String? {
+    let raw = ProcessInfo.processInfo.environment["ENVIOUSWISPR_WAVEH3_SHOTS_DIR"]
+    return raw?.isEmpty == false ? raw : nil
+  }
+
+  private var shotPrefix: String {
+    ProcessInfo.processInfo.environment["ENVIOUSWISPR_SHOT_PREFIX"] ?? ""
+  }
+
   override func setUp() async throws {
     continueAfterFailure = false
   }
 
   func testShareLinkOnPastDictationLight() throws {
-    try runWrittenShareFlow(darkMode: false, contentSize: nil)
+    try runWrittenShareFlow(darkMode: false, contentSize: nil, modePrefix: "light-")
   }
 
   func testShareLinkOnPastDictationDark() throws {
-    try runWrittenShareFlow(darkMode: true, contentSize: nil)
+    try runWrittenShareFlow(darkMode: true, contentSize: nil, modePrefix: "dark-")
   }
 
   func testShareLinkOnPastDictationAccessibility5() throws {
     try runWrittenShareFlow(
       darkMode: false,
-      contentSize: "UICTContentSizeCategoryAccessibilityXXXL"
+      contentSize: "UICTContentSizeCategoryAccessibilityXXXL",
+      modePrefix: "ax5-"
     )
   }
 
@@ -44,7 +54,7 @@ import XCTest
       XCUIDevice.shared.press(.home)
       app.activate()
     }
-    XCTAssertTrue(pendingRow.appears(within: 10))
+    scrollHomeTo(pendingRow)
     pendingRow.tap()
 
     XCTAssertTrue(
@@ -52,7 +62,11 @@ import XCTest
     XCTAssertFalse(app.buttons["share dictation"].exists)
   }
 
-  private func runWrittenShareFlow(darkMode: Bool, contentSize: String?) throws {
+  private func runWrittenShareFlow(
+    darkMode: Bool,
+    contentSize: String?,
+    modePrefix: String
+  ) throws {
     let spoken = "Share this dictation with Notes."
     var args = [
       "-simulatorKeyboardReady", "YES",
@@ -84,10 +98,11 @@ import XCTest
     }
 
     app.startDictating()
-    app.finishDictating(reading: spoken)
+    app.buttons["Finish"].tap()
+    XCTAssertTrue(app.dictate.appears(within: 30))
 
     let row = app.dictation(reading: spoken)
-    XCTAssertTrue(row.appears(within: 10))
+    scrollHomeTo(row)
     row.tap()
 
     XCTAssertTrue(app.staticTexts["words"].appears(within: 10))
@@ -103,6 +118,8 @@ import XCTest
         issue.element == nil && issue.detailedDescription.contains("_UIButtonBarButton")
       }
     }
+
+    capture("\(modePrefix)past-dictation-share")
 
     shareButton.tap()
     let activityList = app.otherElements["ActivityListView"]
@@ -120,5 +137,21 @@ import XCTest
       XCTFail("Could not find a dismiss control for the system share sheet")
     }
     XCTAssertTrue(activityList.waitForNonExistence(timeout: 5))
+  }
+
+  private func scrollHomeTo(_ element: XCUIElement) {
+    for _ in 0..<15 {
+      if element.exists && element.isHittable { return }
+      app.swipeUp()
+    }
+    XCTAssertTrue(element.appears(within: 5), "Could not reach \(element) on Home")
+  }
+
+  private func capture(_ name: String) {
+    guard let dir = shotsDirectory else { return }
+    let folder = URL(fileURLWithPath: dir, isDirectory: true)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let file = folder.appendingPathComponent("\(shotPrefix)\(name).png")
+    try? XCUIScreen.main.screenshot().pngRepresentation.write(to: file)
   }
 }

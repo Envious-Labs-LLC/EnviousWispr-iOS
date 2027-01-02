@@ -85,6 +85,10 @@ struct TranscribeFileView: View {
     .foregroundStyle(Color(Palette.text))
     .navigationTitle("Transcribe a file")
     .navigationBarTitleDisplayMode(.inline)
+    .onChange(of: IncomingAudioFile.shared.deliverableID, initial: true) { _, id in
+      guard let id, let file = IncomingAudioFile.shared.consumePending(id: id) else { return }
+      startTranscribing(url: file.url, cleanupURL: file.cleanupURL)
+    }
     .task { await languages.refresh() }
     .task(id: didCopy) {
       guard didCopy else { return }
@@ -253,13 +257,20 @@ struct TranscribeFileView: View {
         .padding(.horizontal, 6)
     }
 
-    Button(didCopy ? "Copied" : "Copy", systemImage: didCopy ? "checkmark" : "doc.on.doc") {
-      UIPasteboard.general.string = displayed
-      didCopy = true
-      UIAccessibility.announce(String(localized: "Copied"))
+    ButtonPair {
+      ShareLink(item: displayed)
+        .buttonStyle(.second)
+        .accessibilityLabel("Share")
+        .accessibilityIdentifier("share file transcript")
+    } main: {
+      Button(didCopy ? "Copied" : "Copy", systemImage: didCopy ? "checkmark" : "doc.on.doc") {
+        UIPasteboard.general.string = displayed
+        didCopy = true
+        UIAccessibility.announce(String(localized: "Copied"))
+      }
+      .buttonStyle(.main)
+      .accessibilityIdentifier("copy file transcript")
     }
-    .buttonStyle(.main)
-    .accessibilityIdentifier("copy file transcript")
 
     if !result.subtitleSegments.isEmpty {
       Card(spacing: 12) {

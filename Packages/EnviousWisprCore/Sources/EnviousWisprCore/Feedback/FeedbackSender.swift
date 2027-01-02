@@ -93,7 +93,8 @@ public final class FeedbackSender: Sendable {
   public func send(
     _ payload: FeedbackSubmissionPayload,
     to destination: FeedbackDestination,
-    timeout: TimeInterval = 15.0
+    timeout: TimeInterval = 15.0,
+    now: Date = Date()
   ) async -> FeedbackSendOutcome {
     guard timeout.isFinite else {
       return .retryableFailure(reason: .invalidDestination, retryAfterSeconds: nil)
@@ -112,7 +113,7 @@ public final class FeedbackSender: Sendable {
       return .retryableFailure(reason: .invalidDestination, retryAfterSeconds: nil)
     }
 
-    return await performRequest(request: request, timeout: timeout)
+    return await performRequest(request: request, timeout: timeout, now: now)
   }
 
   @discardableResult
@@ -129,7 +130,7 @@ public final class FeedbackSender: Sendable {
 
     for record in due {
       if Task.isCancelled { break }
-      let outcome = await send(record.payload, to: destination, timeout: timeout)
+      let outcome = await send(record.payload, to: destination, timeout: timeout, now: now)
       switch outcome {
       case .delivered:
         try outbox.settle(id: record.id, decision: .delivered, now: now)
@@ -157,24 +158,39 @@ public final class FeedbackSender: Sendable {
     from response: HTTPURLResponse,
     now: Date = Date()
   ) -> TimeInterval? {
-    guard
-      let raw = response.value(forHTTPHeaderField: "Retry-After")?
-        .trimmingCharacters(in: .whitespacesAndNewlines),
+    var candidates: [TimeInterval] = []
+    if let raw = response.value(forHTTPHeaderField: "Retry-After")?
+      .trimmingCharacters(in: .whitespacesAndNewlines),
       !raw.isEmpty
-    else {
-      return nil
+    {
+      if let seconds = TimeInterval(raw), seconds.isFinite {
+        candidates.append(max(1, seconds))
+      } else {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let date = formatter.date(from: raw) {
+          candidates.append(max(1, date.timeIntervalSince(now)))
+        }
+      }
     }
-    if let seconds = TimeInterval(raw), seconds.isFinite {
-      return max(1, seconds)
+
+    if let rawRateLimits = response.value(forHTTPHeaderField: "x-sentry-rate-limits")?
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+      !rawRateLimits.isEmpty
+    {
+      for entry in rawRateLimits.split(separator: ",") {
+        let firstField =
+          entry.split(separator: ":", maxSplits: 1).first?
+          .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let seconds = TimeInterval(firstField), seconds.isFinite, seconds > 0 {
+          candidates.append(max(1, seconds))
+        }
+      }
     }
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone(secondsFromGMT: 0)
-    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-    if let date = formatter.date(from: raw) {
-      return max(1, date.timeIntervalSince(now))
-    }
-    return nil
+
+    return candidates.max()
   }
 
   private enum FeedbackSenderError: Error {
@@ -201,7 +217,8 @@ public final class FeedbackSender: Sendable {
 
   private func performRequest(
     request: URLRequest,
-    timeout: TimeInterval
+    timeout: TimeInterval,
+    now: Date
   ) async -> FeedbackSendOutcome {
     let clampedSeconds = min(timeout, 86_400)
     return await withTaskGroup(of: RaceOutcome.self) { group in
@@ -227,7 +244,7 @@ public final class FeedbackSender: Sendable {
             return .outcome(
               .retryableFailure(
                 reason: .rateLimited,
-                retryAfterSeconds: Self.parseRetryAfter(from: httpResponse)
+                retryAfterSeconds: Self.parseRetryAfter(from: httpResponse, now: now)
               )
             )
           }
@@ -235,7 +252,7 @@ public final class FeedbackSender: Sendable {
             return .outcome(
               .retryableFailure(
                 reason: .serverError(statusCode: statusCode),
-                retryAfterSeconds: Self.parseRetryAfter(from: httpResponse)
+                retryAfterSeconds: Self.parseRetryAfter(from: httpResponse, now: now)
               )
             )
           }

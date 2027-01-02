@@ -69,7 +69,10 @@ public final class FeedbackOutbox: Sendable {
   }
 
   public func loadDraft() throws -> FeedbackDraft? {
-    try DurableFileIO.withExclusiveLock(
+    guard FileManager.default.fileExists(atPath: draftURL.path) else {
+      return nil
+    }
+    return try DurableFileIO.withExclusiveLock(
       lockURL: lockURL, activityReason: "FeedbackOutbox.loadDraft"
     ) {
       [draftURL] in
@@ -77,11 +80,25 @@ public final class FeedbackOutbox: Sendable {
         return nil
       }
       let data = try Data(contentsOf: draftURL)
-      return try Self.makeDecoder().decode(FeedbackDraft.self, from: data)
+      if data.isEmpty {
+        try? FileManager.default.removeItem(at: draftURL)
+        return nil
+      }
+      do {
+        return try Self.makeDecoder().decode(FeedbackDraft.self, from: data)
+      } catch is DecodingError {
+        try? FileManager.default.removeItem(at: draftURL)
+        return nil
+      }
     }
   }
 
   public func saveDraft(_ draft: FeedbackDraft) throws {
+    if let keyPrefix = FeedbackValidation.detectBlockedAPIKeyPrefix(in: draft.message)
+      ?? FeedbackValidation.detectBlockedAPIKeyPrefix(in: draft.replyEmail)
+    {
+      throw FeedbackValidationError.containsPossibleAPIKey(prefix: keyPrefix)
+    }
     try prepareRootDirectory()
     try DurableFileIO.withExclusiveLock(
       lockURL: lockURL, activityReason: "FeedbackOutbox.saveDraft"
@@ -165,7 +182,9 @@ public final class FeedbackOutbox: Sendable {
     ) { [rootURL, queueURL] in
       var queue = Self.pruneExpired(try Self.readQueue(at: queueURL), now: now)
       guard let index = queue.firstIndex(where: { $0.id == id }) else {
-        try Self.writeQueue(queue, to: queueURL, rootURL: rootURL)
+        if !queue.isEmpty || FileManager.default.fileExists(atPath: queueURL.path) {
+          try Self.writeQueue(queue, to: queueURL, rootURL: rootURL)
+        }
         return
       }
 
@@ -220,8 +239,16 @@ public final class FeedbackOutbox: Sendable {
       return []
     }
     let data = try Data(contentsOf: queueURL)
-    if data.isEmpty { return [] }
-    return try makeDecoder().decode([FeedbackOutboxRecord].self, from: data)
+    if data.isEmpty {
+      try? FileManager.default.removeItem(at: queueURL)
+      return []
+    }
+    do {
+      return try makeDecoder().decode([FeedbackOutboxRecord].self, from: data)
+    } catch is DecodingError {
+      try? FileManager.default.removeItem(at: queueURL)
+      return []
+    }
   }
 
   private static func writeQueue(

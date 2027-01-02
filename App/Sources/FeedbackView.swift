@@ -22,7 +22,7 @@ struct FeedbackView: View {
   @State private var deliveryStatus: String?
   @State private var didCopy = false
   @State private var isSending = false
-  @State private var draftSaveTask: Task<Void, Never>?
+  @State private var draftCoordinator: DraftCoordinator
 
   @FocusState private var focusedField: Field?
 
@@ -48,6 +48,7 @@ struct FeedbackView: View {
     #endif
     self.destination = destination
     self.outbox = outbox
+    _draftCoordinator = State(initialValue: DraftCoordinator(outbox: outbox))
   }
 
   private var graphemeCount: Int {
@@ -160,7 +161,6 @@ struct FeedbackView: View {
       }
     }
     .onDisappear {
-      draftSaveTask?.cancel()
       persistDraftNow()
     }
   }
@@ -213,6 +213,7 @@ struct FeedbackView: View {
       .contentShape(.rect)
     }
     .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
     .accessibilityIdentifier("feedback.category.\(item.rawValue)")
   }
 
@@ -355,15 +356,6 @@ struct FeedbackView: View {
         .buttonStyle(.main)
         .disabled(!canSubmit)
         .accessibilityIdentifier("feedback.send")
-
-        Button {
-          copyFormattedMessage()
-        } label: {
-          Text(didCopy ? "Copied" : "Copy message")
-        }
-        .buttonStyle(.second)
-        .disabled(!canSubmit)
-        .accessibilityIdentifier("feedback.copy")
       } else {
         Button {
           emailFeedback()
@@ -373,16 +365,18 @@ struct FeedbackView: View {
         .buttonStyle(.main)
         .disabled(!canSubmit)
         .accessibilityIdentifier("feedback.emailButton")
+      }
 
-        Button {
-          copyFormattedMessage()
-        } label: {
-          Text(didCopy ? "Copied" : "Copy message")
-        }
-        .buttonStyle(.second)
-        .disabled(!canSubmit)
-        .accessibilityIdentifier("feedback.copy")
+      Button {
+        copyFormattedMessage()
+      } label: {
+        Text(didCopy ? "Copied" : "Copy message")
+      }
+      .buttonStyle(.second)
+      .disabled(!canSubmit)
+      .accessibilityIdentifier("feedback.copy")
 
+      if destination == nil {
         Text(
           "Opens Mail addressed to \(FeedbackDestination.defaultSupportEmail), or copy your message to send another way."
         )
@@ -431,7 +425,12 @@ struct FeedbackView: View {
       validationProblem = String(localized: "Could not open Mail. Copy your message instead.")
       return
     }
-    openURL(url)
+    openURL(url) { accepted in
+      guard !accepted else { return }
+      Task { @MainActor in
+        validationProblem = String(localized: "Could not open Mail. Copy your message instead.")
+      }
+    }
   }
 
   private func copyFormattedMessage() {
@@ -482,10 +481,7 @@ struct FeedbackView: View {
     message = ""
     replyEmail = ""
     validationProblem = nil
-    let clearOutbox = outbox
-    Task.detached(priority: .utility) {
-      try? clearOutbox?.clearDraft()
-    }
+    draftCoordinator.clearNow()
   }
 
   private func clearComposer() {
@@ -496,18 +492,12 @@ struct FeedbackView: View {
     validationProblem = nil
     deliveryStatus = nil
     didCopy = false
-    let clearOutbox = outbox
-    Task.detached(priority: .utility) {
-      try? clearOutbox?.clearDraft()
-    }
+    draftCoordinator.clearNow()
   }
 
   private func loadDraftIfNeeded() async {
     guard !hasLoadedDraft else { return }
-    let targetOutbox = outbox
-    let loaded = await Task.detached(priority: .userInitiated) {
-      try? targetOutbox?.loadDraft()
-    }.value
+    let loaded = await draftCoordinator.load()
     if !hasLoadedDraft, message.isEmpty, replyEmail.isEmpty, let loaded {
       category = loaded.category
       message = loaded.message
@@ -525,44 +515,85 @@ struct FeedbackView: View {
     diagnosticsSummary = info.formattedSummary
   }
 
-  private func scheduleDraftSave() {
-    guard hasLoadedDraft else { return }
-    draftSaveTask?.cancel()
-    let snapshot = FeedbackDraft(
+  private func currentDraftSnapshot() -> FeedbackDraft {
+    FeedbackDraft(
       category: category,
       message: message,
       replyEmail: replyEmail,
       includeDiagnostics: includeDiagnostics
     )
-    let targetOutbox = outbox
-    draftSaveTask = Task {
-      try? await Task.sleep(for: .milliseconds(250))
-      guard !Task.isCancelled else { return }
-      await Task.detached(priority: .utility) {
-        if snapshot.isEmpty && snapshot.category == .bug && snapshot.includeDiagnostics {
-          try? targetOutbox?.clearDraft()
-        } else {
-          try? targetOutbox?.saveDraft(snapshot)
-        }
-      }.value
-    }
+  }
+
+  private func scheduleDraftSave() {
+    guard hasLoadedDraft else { return }
+    draftCoordinator.schedule(currentDraftSnapshot())
   }
 
   private func persistDraftNow() {
     guard hasLoadedDraft else { return }
-    let snapshot = FeedbackDraft(
-      category: category,
-      message: message,
-      replyEmail: replyEmail,
-      includeDiagnostics: includeDiagnostics
-    )
-    let targetOutbox = outbox
-    Task.detached(priority: .utility) {
-      if snapshot.isEmpty && snapshot.category == .bug && snapshot.includeDiagnostics {
-        try? targetOutbox?.clearDraft()
-      } else {
-        try? targetOutbox?.saveDraft(snapshot)
+    draftCoordinator.persistNow(currentDraftSnapshot())
+  }
+}
+
+@MainActor
+private final class DraftCoordinator {
+  private let outbox: FeedbackOutbox?
+  private var debounceTask: Task<Void, Never>?
+  private var tailTask: Task<Void, Never>?
+
+  init(outbox: FeedbackOutbox?) {
+    self.outbox = outbox
+  }
+
+  func load() async -> FeedbackDraft? {
+    let outbox = self.outbox
+    return await Task.detached(priority: .userInitiated) {
+      try? outbox?.loadDraft()
+    }.value
+  }
+
+  func schedule(_ draft: FeedbackDraft) {
+    debounceTask?.cancel()
+    debounceTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(250))
+      guard !Task.isCancelled, let self else { return }
+      self.enqueue { outbox in
+        Self.persist(draft, in: outbox)
       }
+    }
+  }
+
+  func persistNow(_ draft: FeedbackDraft) {
+    debounceTask?.cancel()
+    debounceTask = nil
+    enqueue { outbox in
+      Self.persist(draft, in: outbox)
+    }
+  }
+
+  func clearNow() {
+    debounceTask?.cancel()
+    debounceTask = nil
+    enqueue { outbox in
+      try? outbox?.clearDraft()
+    }
+  }
+
+  private func enqueue(_ operation: @escaping @Sendable (FeedbackOutbox?) -> Void) {
+    let previous = tailTask
+    let outbox = self.outbox
+    tailTask = Task.detached(priority: .utility) {
+      await previous?.value
+      operation(outbox)
+    }
+  }
+
+  private nonisolated static func persist(_ draft: FeedbackDraft, in outbox: FeedbackOutbox?) {
+    guard let outbox else { return }
+    if draft.isEmpty && draft.category == .bug && draft.includeDiagnostics {
+      try? outbox.clearDraft()
+    } else {
+      try? outbox.saveDraft(draft)
     }
   }
 }

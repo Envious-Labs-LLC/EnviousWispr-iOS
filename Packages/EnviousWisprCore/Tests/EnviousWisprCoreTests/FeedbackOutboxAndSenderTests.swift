@@ -75,11 +75,14 @@ struct FeedbackOutboxAndSenderTests {
       Issue.record("Expected normal hyphenated words to pass, got \(err)")
     }
 
-    // Blocked API key prefixes in message or email.
+    // Blocked API key prefixes in message or email (case-insensitive, longest prefix first).
     for (sample, expectedPrefix) in [
       ("Please check sk-proj-1234567890abcdef", "sk-"),
+      ("Please check SK-proj-1234567890abcdef", "sk-"),
       ("Key is sk-ant-api03-abcdef123456", "sk-ant-"),
+      ("Key is sk-ANT-api03-abcdef123456", "sk-ant-"),
       ("Using AIzaSyDummyKey123456789", "AIza"),
+      ("Using aizaSyDummyKey123456789", "AIza"),
     ] {
       let result = FeedbackValidation.validate(
         category: .bug,
@@ -90,13 +93,15 @@ struct FeedbackOutboxAndSenderTests {
       #expect(result == .failure(.containsPossibleAPIKey(prefix: expectedPrefix)))
     }
 
-    let badEmail = FeedbackValidation.validate(
-      category: .bug,
-      message: "Valid feedback body",
-      replyEmail: "not-an-email",
-      diagnosticsSummary: nil
-    )
-    #expect(badEmail == .failure(.invalidEmail))
+    for invalidEmail in ["not-an-email", "a\u{0000}b@x.com", "a@exámple.com"] {
+      let badEmail = FeedbackValidation.validate(
+        category: .bug,
+        message: "Valid feedback body",
+        replyEmail: invalidEmail,
+        diagnosticsSummary: nil
+      )
+      #expect(badEmail == .failure(.invalidEmail))
+    }
   }
 
   @Test("appPrivate resolves Application Support/FeedbackOutbox outside App Group")
@@ -107,16 +112,46 @@ struct FeedbackOutboxAndSenderTests {
     #expect(!outbox.rootURL.path.contains("group.com.enviouswispr.ios"))
   }
 
-  @Test("Draft persists across instances and files are excluded from backup")
-  func draftPersistenceAndBackupExclusion() async throws {
+  @Test(
+    "Draft persists across instances with whole-second updatedAt, recovers from corrupt files, and rejects API keys"
+  )
+  func draftPersistenceRecoveryAndKeyRejection() async throws {
     try await withTempOutbox { outbox, _ in
+      // Fresh outbox with missing directory returns nil cleanly without error.
+      #expect(try outbox.loadDraft() == nil)
+
+      // saveDraft refuses API keys before touching disk.
+      let leakyDraft = FeedbackDraft(
+        category: .bug,
+        message: "Here is my sk-ANT-api03-secret",
+        replyEmail: "",
+        includeDiagnostics: true
+      )
+      #expect(throws: FeedbackValidationError.containsPossibleAPIKey(prefix: "sk-ant-")) {
+        try outbox.saveDraft(leakyDraft)
+      }
+      #expect(try outbox.loadDraft() == nil)
+
+      let leakyEmailDraft = FeedbackDraft(
+        category: .bug,
+        message: "Normal message",
+        replyEmail: "aizaSecret@example.com",
+        includeDiagnostics: true
+      )
+      #expect(throws: FeedbackValidationError.containsPossibleAPIKey(prefix: "AIza")) {
+        try outbox.saveDraft(leakyEmailDraft)
+      }
+      #expect(try outbox.loadDraft() == nil)
+
+      // Fractional-second updatedAt normalizes to whole seconds for exact ISO-8601 round-trip.
       let draft = FeedbackDraft(
         category: .feature,
         message: "Add a shortcut for switching languages",
         replyEmail: "tester@example.com",
         includeDiagnostics: false,
-        updatedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        updatedAt: Date(timeIntervalSince1970: 1_800_000_000.789)
       )
+      #expect(draft.updatedAt == Date(timeIntervalSince1970: 1_800_000_000))
       try outbox.saveDraft(draft)
 
       let reloaded = try FeedbackOutbox(rootURL: outbox.rootURL).loadDraft()
@@ -126,8 +161,40 @@ struct FeedbackOutboxAndSenderTests {
       #expect(try isExcludedFromBackup(outbox.rootURL))
       #expect(try isExcludedFromBackup(draftFile))
 
+      // 0-byte and corrupt JSON draft files recover cleanly to nil.
+      try Data().write(to: draftFile)
+      #expect(try outbox.loadDraft() == nil)
+
+      try Data("{not-valid-json".utf8).write(to: draftFile)
+      #expect(try outbox.loadDraft() == nil)
+
+      try outbox.saveDraft(draft)
       try outbox.clearDraft()
       #expect(try outbox.loadDraft() == nil)
+    }
+  }
+
+  @Test("Corrupt and 0-byte queue.json files recover cleanly across records, settle, and enqueue")
+  func corruptAndZeroByteQueueRecovery() async throws {
+    try await withTempOutbox { outbox, _ in
+      try FileManager.default.createDirectory(at: outbox.rootURL, withIntermediateDirectories: true)
+      let queueFile = outbox.rootURL.appendingPathComponent("queue.json")
+
+      for badData in [Data(), Data("{broken-queue".utf8)] {
+        try badData.write(to: queueFile)
+        #expect(try outbox.records().isEmpty)
+        #expect(try outbox.dueRecords().isEmpty)
+        try badData.write(to: queueFile)
+        try outbox.settle(id: UUID(), decision: .delivered)
+        #expect(try outbox.records().isEmpty)
+      }
+
+      try Data("{broken-queue".utf8).write(to: queueFile)
+      let payload = FeedbackSubmissionPayload(category: .general, message: "Recovered enqueue")
+      try outbox.enqueue(payload)
+      let recovered = try outbox.records()
+      #expect(recovered.count == 1)
+      #expect(recovered.first?.payload.message == "Recovered enqueue")
     }
   }
 
@@ -317,6 +384,64 @@ struct FeedbackOutboxAndSenderTests {
       // At +30s, 503 is due while 429 still waits until +120s.
       let dueAt30 = try outbox.dueRecords(now: now.addingTimeInterval(30))
       #expect(dueAt30.map(\.id) == [payload503.id])
+    }
+  }
+
+  @Test("flush honors x-sentry-rate-limits and HTTP-date Retry-After relative to injected now")
+  func rateLimitHeadersAndHTTPDateRelativeToNow() async throws {
+    try await withTempOutbox { outbox, _ in
+      // 2027-01-14 12:00:00 GMT
+      let now = Date(timeIntervalSince1970: 1_799_928_000)
+      let httpDateTarget = "Thu, 14 Jan 2027 12:01:30 GMT"  // +90s relative to `now`
+
+      let payloadRateLimitHeader = FeedbackSubmissionPayload(
+        category: .feature,
+        message: "Rate limit header item"
+      )
+      let payloadHTTPDate = FeedbackSubmissionPayload(
+        category: .bug,
+        message: "HTTP date item"
+      )
+      try outbox.enqueue(payloadRateLimitHeader, now: now)
+      try outbox.enqueue(payloadHTTPDate, now: now)
+
+      let testID = "rate-limit-\(UUID().uuidString)"
+      let endpoint = try #require(URL(string: "https://feedback.example.invalid/v1/feedback"))
+      let destination = FeedbackDestination(
+        endpointURL: endpoint,
+        headers: ["X-Feedback-Test-ID": testID]
+      )
+
+      FeedbackStubURLProtocol.register(testID: testID) { req in
+        let body = req.bodyData.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        if body.contains("Rate limit header item") {
+          return .http(
+            statusCode: 429,
+            data: Data(),
+            headers: [
+              "Retry-After": "45",
+              "x-sentry-rate-limits": "60:error:org:quota, 180:feedback:key:reason",
+            ]
+          )
+        }
+        return .http(
+          statusCode: 503,
+          data: Data(),
+          headers: ["Retry-After": httpDateTarget]
+        )
+      }
+      defer { FeedbackStubURLProtocol.unregister(testID: testID) }
+
+      let sender = FeedbackSender(session: FeedbackStubURLProtocol.makeIsolatedSession())
+      let report = try await sender.flush(outbox: outbox, to: destination, now: now)
+      #expect(report == FeedbackFlushReport(deliveredCount: 0, droppedCount: 0, retriedCount: 2))
+
+      let remaining = try outbox.records(now: now)
+      let rateLimited = try #require(remaining.first { $0.id == payloadRateLimitHeader.id })
+      #expect(rateLimited.nextAttemptAt == now.addingTimeInterval(180))
+
+      let httpDated = try #require(remaining.first { $0.id == payloadHTTPDate.id })
+      #expect(httpDated.nextAttemptAt == now.addingTimeInterval(90))
     }
   }
 

@@ -51,7 +51,7 @@ public struct FeedbackDraft: Codable, Equatable, Sendable {
     self.message = message
     self.replyEmail = replyEmail
     self.includeDiagnostics = includeDiagnostics
-    self.updatedAt = updatedAt
+    self.updatedAt = Date(timeIntervalSince1970: floor(updatedAt.timeIntervalSince1970))
   }
 
   public var isEmpty: Bool {
@@ -203,7 +203,9 @@ public enum FeedbackValidation {
   public static func isValidEmail(_ email: String) -> Bool {
     let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, trimmed.count <= 254 else { return false }
-    let badChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "<>"))
+    let badChars = CharacterSet.whitespacesAndNewlines
+      .union(.controlCharacters)
+      .union(CharacterSet(charactersIn: "<>"))
     guard trimmed.rangeOfCharacter(from: badChars) == nil else { return false }
 
     let parts = trimmed.split(separator: "@", omittingEmptySubsequences: false)
@@ -227,8 +229,8 @@ public enum FeedbackValidation {
         return false
       }
       guard
-        label.unicodeScalars.allSatisfy({ scalar in
-          CharacterSet.alphanumerics.contains(scalar) || scalar == "-"
+        label.allSatisfy({ ch in
+          ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-")
         })
       else {
         return false
@@ -241,7 +243,11 @@ public enum FeedbackValidation {
   private static func matchesTokenPrefix(_ prefix: String, in text: String) -> Bool {
     var searchStart = text.startIndex
     while searchStart < text.endIndex,
-      let range = text.range(of: prefix, range: searchStart..<text.endIndex)
+      let range = text.range(
+        of: prefix,
+        options: [.caseInsensitive],
+        range: searchStart..<text.endIndex
+      )
     {
       let isTokenStart: Bool
       if range.lowerBound == text.startIndex {

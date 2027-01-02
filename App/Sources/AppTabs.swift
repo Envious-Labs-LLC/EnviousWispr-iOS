@@ -5,6 +5,7 @@ struct AppTabs: View {
   enum Place: Hashable { case home, dictionary, polish, settings }
 
   @State private var place = Place.home
+  private let incoming = IncomingAudioFile.shared
 
   var body: some View {
     TabView(selection: $place) {
@@ -22,6 +23,16 @@ struct AppTabs: View {
       }
     }
     .tint(Color(Palette.accent))
+    .onAppear {
+      if incoming.deliverIfReady(firstRun: .finished) != nil {
+        place = .home
+      }
+    }
+    .onChange(of: incoming.deliverableID) { _, deliverableID in
+      if deliverableID != nil {
+        place = .home
+      }
+    }
   }
 
   /// The pages' large titles in our own letters. They grow with the text size, up to what still

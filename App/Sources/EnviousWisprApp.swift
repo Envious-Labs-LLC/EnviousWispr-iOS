@@ -40,6 +40,7 @@ import UniformTypeIdentifiers
     }
     OnDevicePolish.start()
     AppTabs.setTitleLetters()
+    IncomingAudioFile.shared.sweepOrphansOnLaunch()
     Task.detached(priority: .utility) {
       _ = try? SnippetStore(appGroup: appGroup)?.loadOrSeedStarters()
     }
@@ -89,7 +90,9 @@ extension EnvironmentValues {
 
 private struct AppRootView: View {
   @Environment(\.scenePhase) private var scenePhase
+  @AppStorage(FirstRun.key) private var firstRun = FirstRun.decided()
   private let store = AppearanceSettingsStore(appGroup: appGroup)
+  private let incoming = IncomingAudioFile.shared
   @State private var appearance =
     AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
   @State private var appearanceProblem: String?
@@ -104,9 +107,27 @@ private struct AppRootView: View {
           preference: appearance, problem: appearanceProblem, select: selectAppearance)
       )
       .preferredColorScheme(appearance.colorScheme)
-      .onAppear { applyWindowStyle(appearance) }
+      .onOpenURL { url in
+        incoming.handle(url)
+      }
+      .onAppear {
+        applyWindowStyle(appearance)
+        incoming.deliverIfReady(firstRun: firstRun)
+      }
       .onChange(of: scenePhase) { _, phase in
-        if phase == .active { applyWindowStyle(appearance) }
+        if phase == .active {
+          applyWindowStyle(appearance)
+          incoming.deliverIfReady(firstRun: firstRun)
+        }
+      }
+      .onChange(of: firstRun) { _, next in
+        incoming.deliverIfReady(firstRun: next)
+      }
+      .onChange(of: AppDictation.shared.session.isRecording) { _, _ in
+        incoming.deliverIfReady(firstRun: firstRun)
+      }
+      .onChange(of: AppDictation.shared.session.isWriting) { _, _ in
+        incoming.deliverIfReady(firstRun: firstRun)
       }
       .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) {
         _ in

@@ -5,7 +5,6 @@ struct AppTabs: View {
   enum Place: Hashable { case home, dictionary, polish, settings }
 
   @State private var place = Place.home
-  private let incoming = IncomingAudioFile.shared
 
   var body: some View {
     TabView(selection: $place) {
@@ -23,13 +22,7 @@ struct AppTabs: View {
       }
     }
     .tint(Color(Palette.accent))
-    .onAppear {
-      incoming.setFirstRunFinished(true)
-      if incoming.deliverableID != nil {
-        place = .home
-      }
-    }
-    .onChange(of: incoming.deliverableID) { _, deliverableID in
+    .onChange(of: IncomingAudioFile.shared.deliverableID, initial: true) { _, deliverableID in
       if deliverableID != nil {
         place = .home
       }

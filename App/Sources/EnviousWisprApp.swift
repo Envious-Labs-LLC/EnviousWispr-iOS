@@ -89,7 +89,6 @@ extension EnvironmentValues {
 
 private struct AppRootView: View {
   @Environment(\.scenePhase) private var scenePhase
-  @AppStorage(FirstRun.key) private var firstRun = FirstRun.decided()
   private let store = AppearanceSettingsStore(appGroup: appGroup)
   private let incoming = IncomingAudioFile.shared
   @State private var appearance =
@@ -118,13 +117,9 @@ private struct AppRootView: View {
       }
       .onAppear {
         applyWindowStyle(appearance)
-        incoming.setFirstRunFinished(firstRun == .finished)
       }
       .onChange(of: scenePhase) { _, phase in
         if phase == .active { applyWindowStyle(appearance) }
-      }
-      .onChange(of: firstRun) { _, next in
-        incoming.setFirstRunFinished(next == .finished)
       }
       .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) {
         _ in

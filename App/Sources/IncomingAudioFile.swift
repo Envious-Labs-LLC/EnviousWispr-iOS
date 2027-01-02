@@ -15,7 +15,6 @@ struct PendingImport: Equatable, Sendable {
   static let shared = IncomingAudioFile()
 
   private(set) var pending: PendingImport?
-  private(set) var isFirstRunFinished: Bool
   private(set) var isStaging = false
   private(set) var errorMessage: String?
 
@@ -31,13 +30,11 @@ struct PendingImport: Equatable, Sendable {
   init(
     launchDate: Date = .now,
     tempBaseURL: URL = FileManager.default.temporaryDirectory,
-    inboxDirectory: URL? = IncomingAudioStaging.defaultInboxDirectory(),
-    isFirstRunFinished: Bool = FirstRun.decided() == .finished
+    inboxDirectory: URL? = IncomingAudioStaging.defaultInboxDirectory()
   ) {
     self.launchDate = launchDate
     self.tempBaseURL = tempBaseURL
     self.inboxDirectory = inboxDirectory
-    self.isFirstRunFinished = isFirstRunFinished
   }
 
   var deliverableID: UUID? {
@@ -45,17 +42,11 @@ struct PendingImport: Equatable, Sendable {
       let pending,
       IncomingAudioStaging.isReadyToDeliver(
         hasPending: true,
-        isFirstRunFinished: isFirstRunFinished,
         isRecording: AppDictation.shared.session.isRecording,
         isWriting: AppDictation.shared.session.isWriting
       )
     else { return nil }
     return pending.id
-  }
-
-  func setFirstRunFinished(_ finished: Bool) {
-    guard isFirstRunFinished != finished else { return }
-    isFirstRunFinished = finished
   }
 
   func sweepOrphansOnLaunch() {

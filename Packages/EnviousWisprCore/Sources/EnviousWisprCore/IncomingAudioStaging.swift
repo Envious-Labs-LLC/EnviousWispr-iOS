@@ -69,11 +69,10 @@ public enum IncomingAudioStaging {
 
   public static func isReadyToDeliver(
     hasPending: Bool,
-    isFirstRunFinished: Bool,
     isRecording: Bool,
     isWriting: Bool
   ) -> Bool {
-    hasPending && isFirstRunFinished && !isRecording && !isWriting
+    hasPending && !isRecording && !isWriting
   }
 
   /// Copies `sourceURL` off the main actor into `tempBaseURL/ew-open-<id>/<filename>` while

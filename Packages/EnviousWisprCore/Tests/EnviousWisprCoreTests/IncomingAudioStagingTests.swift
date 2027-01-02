@@ -280,11 +280,10 @@ struct IncomingAudioStagingTests {
     #expect(FileManager.default.fileExists(atPath: otherDir.path(percentEncoded: false)))
   }
 
-  @Test func deliveryReadinessRequiresFinishedFirstRunAndIdleSession() {
+  @Test func deliveryReadinessRequiresPendingAndIdleSession() {
     #expect(
       IncomingAudioStaging.isReadyToDeliver(
         hasPending: true,
-        isFirstRunFinished: true,
         isRecording: false,
         isWriting: false
       )
@@ -292,7 +291,6 @@ struct IncomingAudioStagingTests {
     #expect(
       !IncomingAudioStaging.isReadyToDeliver(
         hasPending: false,
-        isFirstRunFinished: true,
         isRecording: false,
         isWriting: false
       )
@@ -300,15 +298,6 @@ struct IncomingAudioStagingTests {
     #expect(
       !IncomingAudioStaging.isReadyToDeliver(
         hasPending: true,
-        isFirstRunFinished: false,
-        isRecording: false,
-        isWriting: false
-      )
-    )
-    #expect(
-      !IncomingAudioStaging.isReadyToDeliver(
-        hasPending: true,
-        isFirstRunFinished: true,
         isRecording: true,
         isWriting: false
       )
@@ -316,7 +305,6 @@ struct IncomingAudioStagingTests {
     #expect(
       !IncomingAudioStaging.isReadyToDeliver(
         hasPending: true,
-        isFirstRunFinished: true,
         isRecording: false,
         isWriting: true
       )

@@ -15,7 +15,7 @@ struct ContactsSyncSheet: View {
 
   private var toggleBinding: Binding<Bool> {
     Binding(
-      get: { coordinator.isEnabled && !coordinator.authorization.isBlocked },
+      get: { coordinator.isEnabled },
       set: { next in
         Task {
           await coordinator.setEnabled(next)

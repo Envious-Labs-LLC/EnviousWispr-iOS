@@ -3,10 +3,11 @@ import EnviousWisprCore
 import Foundation
 import Observation
 
-struct ContactSyncRecord: Equatable, Hashable, Sendable {
-  let identifier: String
-  let nameRecord: ContactNameRecord
-}
+#if targetEnvironment(simulator)
+  import CryptoKit
+#endif
+
+typealias ContactSyncRecord = ContactsSyncInput
 
 enum ContactsSyncAuthorization: Equatable, Sendable {
   case notDetermined
@@ -142,7 +143,7 @@ struct ContactsLaunchSyncResult: Equatable, Sendable {
       return
     }
 
-    await performIncrementalSync()
+    await syncIfOptedInAndAuthorized()
   }
 
   /// Removes dictionary words created by Contacts sync, clears sync state, and turns sync off
@@ -160,16 +161,14 @@ struct ContactsLaunchSyncResult: Equatable, Sendable {
 
     do {
       let removedCount = try await Task.detached(priority: .utility) {
-        let state = try stateStore?.read() ?? ContactsSyncState()
-        let wordIDs = Set(state.syncedWordIDs)
-        let removed =
-          wordIDs.isEmpty ? 0 : (try dictionaryStore?.removeMany(ids: wordIDs) ?? 0)
-        try stateStore?.clear()
-        try settingsStore?.write(ContactsSyncSettings(isEnabled: false))
-        return removed
+        try ContactsSyncOperations.removeSyncedNames(
+          settingsStore: settingsStore,
+          stateStore: stateStore,
+          dictionaryStore: dictionaryStore
+        )
       }.value
 
-      isEnabled = false
+      isEnabled = settingsStore?.read().isEnabled ?? false
       syncedWordCount = 0
       lastSyncedAt = nil
       if removedCount > 0 {
@@ -177,6 +176,11 @@ struct ContactsLaunchSyncResult: Equatable, Sendable {
       }
       return true
     } catch {
+      isEnabled = settingsStore?.read().isEnabled ?? false
+      if let state = try? stateStore?.read() {
+        syncedWordCount = state.syncedWordIDs.count
+        lastSyncedAt = state.lastSyncedAt
+      }
       problem = String(localized: "Could not remove synced names. Try again.")
       return false
     }
@@ -202,50 +206,31 @@ struct ContactsLaunchSyncResult: Equatable, Sendable {
       do {
         let fetchedContacts = try await Self.fetchContactsOffMainActor()
         let outcome = try await Task.detached(priority: .utility) {
-          () -> (state: ContactsSyncState, result: ContactsLaunchSyncResult) in
-          let state = try stateStore.read()
-          let seenIdentifiers = Set(state.syncedContactIDs)
-          let newContacts = fetchedContacts.filter {
-            !$0.identifier.isEmpty && !seenIdentifiers.contains($0.identifier)
-          }
-
-          guard !newContacts.isEmpty else {
-            return (
-              state: state,
-              result: ContactsLaunchSyncResult(addedWords: 0, newContactCount: 0)
-            )
-          }
-
-          let existingRecords = try dictionaryStore.readRecords()
-          let extracted = ContactNameExtractor.extractWords(
-            from: newContacts.map(\.nameRecord),
-            existing: existingRecords
-          )
-
-          let importOutcome = try dictionaryStore.importRecordsReturningIDs(extracted.toAdd)
-          let updatedState = try stateStore.recordSync(
-            contactIDs: newContacts.map(\.identifier),
-            wordIDs: importOutcome.createdWordIDs,
-            syncedAt: now()
-          )
-          return (
-            state: updatedState,
-            result: ContactsLaunchSyncResult(
-              addedWords: importOutcome.added,
-              newContactCount: newContacts.count
-            )
+          try ContactsSyncOperations.applyIncrementalSync(
+            contacts: fetchedContacts,
+            dictionaryStore: dictionaryStore,
+            stateStore: stateStore,
+            now: now()
           )
         }.value
 
-        guard let self else { return outcome.result }
+        guard let self else {
+          return ContactsLaunchSyncResult(
+            addedWords: outcome.addedWords,
+            newContactCount: outcome.newContactCount
+          )
+        }
         self.syncedWordCount = outcome.state.syncedWordIDs.count
         self.lastSyncedAt = outcome.state.lastSyncedAt
         self.isSyncing = false
         self.inFlightSync = nil
-        if outcome.result.addedWords > 0 {
+        if outcome.addedWords > 0 {
           Announcement.keyboardChanged.post()
         }
-        return outcome.result
+        return ContactsLaunchSyncResult(
+          addedWords: outcome.addedWords,
+          newContactCount: outcome.newContactCount
+        )
       } catch {
         guard let self else { return nil }
         self.isSyncing = false
@@ -343,11 +328,11 @@ struct ContactsLaunchSyncResult: Equatable, Sendable {
       guard UserDefaults.standard.bool(forKey: "simulatorResetContactsSync") else { return }
       didApplySimulatorReset = true
 
+      try? settingsStore?.write(ContactsSyncSettings(isEnabled: false))
       if let state = try? stateStore?.read(), !state.syncedWordIDs.isEmpty {
         _ = try? dictionaryStore?.removeMany(ids: Set(state.syncedWordIDs))
       }
       try? stateStore?.clear()
-      try? settingsStore?.write(ContactsSyncSettings(isEnabled: false))
     }
 
     nonisolated private static func simulatorAuthorizationOverride() -> ContactsSyncAuthorization? {
@@ -372,7 +357,9 @@ struct ContactsLaunchSyncResult: Equatable, Sendable {
       return raw.components(separatedBy: separatorCharacters).compactMap { entry in
         let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let identifier = "sim-\(trimmed.lowercased())"
+        let digest = SHA256.hash(data: Data(trimmed.lowercased().utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        let identifier = "sim-\(hex)"
         if trimmed.contains("|") {
           let parts = trimmed.components(separatedBy: "|").map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines)

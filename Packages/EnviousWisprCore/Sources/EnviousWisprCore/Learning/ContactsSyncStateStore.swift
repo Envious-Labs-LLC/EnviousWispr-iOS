@@ -223,3 +223,88 @@ public final class ContactsSyncStateStore: Sendable {
     return decoder
   }
 }
+
+public struct ContactsSyncInput: Equatable, Hashable, Sendable {
+  public let identifier: String
+  public let nameRecord: ContactNameRecord
+
+  public init(identifier: String, nameRecord: ContactNameRecord) {
+    self.identifier = identifier
+    self.nameRecord = nameRecord
+  }
+}
+
+public struct ContactsSyncExecutionResult: Equatable, Sendable {
+  public let state: ContactsSyncState
+  public let addedWords: Int
+  public let newContactCount: Int
+
+  public init(state: ContactsSyncState, addedWords: Int, newContactCount: Int) {
+    self.state = state
+    self.addedWords = addedWords
+    self.newContactCount = newContactCount
+  }
+}
+
+/// Coordinates incremental Contacts sync and fail-closed removal across settings, state,
+/// and dictionary stores.
+public enum ContactsSyncOperations {
+  public static func applyIncrementalSync(
+    contacts: [ContactsSyncInput],
+    dictionaryStore: CustomDictionaryStore,
+    stateStore: ContactsSyncStateStore,
+    now: Date = Date()
+  ) throws -> ContactsSyncExecutionResult {
+    let state = try stateStore.read()
+    let seenIdentifiers = Set(state.syncedContactIDs)
+    let newContacts = contacts.filter {
+      !$0.identifier.isEmpty && !seenIdentifiers.contains($0.identifier)
+    }
+
+    guard !newContacts.isEmpty else {
+      return ContactsSyncExecutionResult(state: state, addedWords: 0, newContactCount: 0)
+    }
+
+    let existingRecords = try dictionaryStore.readRecords()
+    let extracted = ContactNameExtractor.extractWords(
+      from: newContacts.map(\.nameRecord),
+      existing: existingRecords
+    )
+
+    let importOutcome = try dictionaryStore.importRecordsReturningIDs(extracted.toAdd)
+    do {
+      let updatedState = try stateStore.recordSync(
+        contactIDs: newContacts.map(\.identifier),
+        wordIDs: importOutcome.createdWordIDs,
+        syncedAt: now
+      )
+      return ContactsSyncExecutionResult(
+        state: updatedState,
+        addedWords: importOutcome.added,
+        newContactCount: newContacts.count
+      )
+    } catch {
+      if !importOutcome.createdWordIDs.isEmpty {
+        _ = try? dictionaryStore.removeMany(ids: Set(importOutcome.createdWordIDs))
+      }
+      throw error
+    }
+  }
+
+  /// Turns opt-in sync off BEFORE deleting synced dictionary words or clearing state so an
+  /// interrupted removal can never re-import removed names on the next launch.
+  @discardableResult
+  public static func removeSyncedNames(
+    settingsStore: ContactsSyncSettingsStore?,
+    stateStore: ContactsSyncStateStore?,
+    dictionaryStore: CustomDictionaryStore?
+  ) throws -> Int {
+    try settingsStore?.write(ContactsSyncSettings(isEnabled: false))
+    let state = try stateStore?.read() ?? ContactsSyncState()
+    let wordIDs = Set(state.syncedWordIDs)
+    let removed =
+      wordIDs.isEmpty ? 0 : (try dictionaryStore?.removeMany(ids: wordIDs) ?? 0)
+    try stateStore?.clear()
+    return removed
+  }
+}

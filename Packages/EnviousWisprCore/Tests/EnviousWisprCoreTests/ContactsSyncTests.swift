@@ -229,12 +229,92 @@ struct ContactsSyncTests {
       )
 
       // Remove synced names + turn off sync: only manual word stays.
-      let removed = try dictionary.removeMany(ids: Set(finalState.syncedWordIDs))
+      let removed = try ContactsSyncOperations.removeSyncedNames(
+        settingsStore: settingsStore,
+        stateStore: stateStore,
+        dictionaryStore: dictionary
+      )
       #expect(removed == 4)
-      try stateStore.clear()
-      _ = try settingsStore.setEnabled(false)
       #expect(try dictionary.readRecords() == [manualWord])
       #expect(settingsStore.read().isEnabled == false)
+      #expect(try stateStore.read() == ContactsSyncState())
+    }
+  }
+
+  @Test("applyIncrementalSync rolls back created dictionary words when state write fails")
+  func applyIncrementalSyncRollsBackCreatedWordsOnStateFailure() throws {
+    try withTemporaryDirectory { folder in
+      let dictionaryDir = folder.appendingPathComponent("Dictionary", isDirectory: true)
+      let stateDir = folder.appendingPathComponent("AppSupport", isDirectory: true)
+      try FileManager.default.createDirectory(at: dictionaryDir, withIntermediateDirectories: true)
+      try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+
+      let dictionary = CustomDictionaryStore(rootURL: dictionaryDir)
+      let stateStore = ContactsSyncStateStore(rootURL: stateDir)
+      let manualWord = try dictionary.add(word: "ManualTerm")
+
+      // Pre-create the lock path as a directory so stateStore.read() returns empty state
+      // (no file yet) while stateStore.recordSync(...) fails deterministically with EISDIR.
+      let lockURL = stateStore.fileURL.deletingLastPathComponent()
+        .appendingPathComponent("\(stateStore.fileURL.lastPathComponent).lock")
+      try FileManager.default.createDirectory(at: lockURL, withIntermediateDirectories: true)
+
+      #expect(throws: Error.self) {
+        _ = try ContactsSyncOperations.applyIncrementalSync(
+          contacts: [
+            ContactsSyncInput(
+              identifier: "c-rollback",
+              nameRecord: ContactNameRecord(givenName: "Siobhan", familyName: "O'Connor")
+            )
+          ],
+          dictionaryStore: dictionary,
+          stateStore: stateStore
+        )
+      }
+
+      // Newly inserted words must be rolled back; manual word must remain untouched.
+      #expect(try dictionary.readRecords() == [manualWord])
+      #expect(!FileManager.default.fileExists(atPath: stateStore.fileURL.path))
+    }
+  }
+
+  @Test("removeSyncedNames persists isEnabled = false before reading or clearing state")
+  func removeSyncedNamesDisablesSettingsFirstOnFailure() throws {
+    try withTemporaryDirectory { folder in
+      let dictionary = CustomDictionaryStore(rootURL: folder)
+      let stateStore = ContactsSyncStateStore(rootURL: folder)
+      let settingsStore = ContactsSyncSettingsStore(rootURL: folder)
+
+      let manualWord = try dictionary.add(word: "ManualTerm")
+      _ = try settingsStore.setEnabled(true)
+
+      let syncResult = try ContactsSyncOperations.applyIncrementalSync(
+        contacts: [
+          ContactsSyncInput(
+            identifier: "c-1",
+            nameRecord: ContactNameRecord(givenName: "Siobhan", familyName: "O'Connor")
+          )
+        ],
+        dictionaryStore: dictionary,
+        stateStore: stateStore
+      )
+      #expect(syncResult.addedWords == 2)
+      #expect(syncResult.newContactCount == 1)
+
+      // Corrupt state file so removal fails after writing settings.
+      try Data("{ corrupt".utf8).write(to: stateStore.fileURL)
+
+      #expect(throws: ContactsSyncStateError.corruptedFile) {
+        _ = try ContactsSyncOperations.removeSyncedNames(
+          settingsStore: settingsStore,
+          stateStore: stateStore,
+          dictionaryStore: dictionary
+        )
+      }
+
+      // Fail-closed invariant: opt-in setting is already disabled even though state read failed.
+      #expect(settingsStore.read().isEnabled == false)
+      #expect((try dictionary.readRecords()).contains(manualWord))
     }
   }
 }

@@ -2,18 +2,37 @@ import EnviousWisprCore
 import EnviousWisprDictation
 import Foundation
 import Observation
+import UIKit
 import WidgetKit
 
 /// Writes what the voice note widget shows, and asks iOS to draw it again. No dictation depends on
 /// it: a widget that cannot be told keeps what it had.
 @MainActor @Observable final class VoiceNoteBoard {
-  private var shown = VoiceNote.read()
+  private var shown: VoiceNote
   /// Writes the live words while a recording goes on.
   @ObservationIgnored private var following: Task<Void, Never>?
   /// How loud the voice was a moment ago.
   @ObservationIgnored private var voice: [Float] = []
   @ObservationIgnored private let history = DictationHistory(appGroup: appGroup)
-  @ObservationIgnored private let file = preparedFile()
+  @ObservationIgnored private let file: URL?
+  @ObservationIgnored private let isWidgetOnHomeScreen: @Sendable () async -> Bool
+  @ObservationIgnored private let reloadTimelines: @MainActor () -> Void
+
+  init(
+    initialShown: VoiceNote = VoiceNote.read(),
+    file: URL? = preparedFile(),
+    isWidgetOnHomeScreen: @escaping @Sendable () async -> Bool = {
+      await VoiceNoteBoard.isOnHomeScreen()
+    },
+    reloadTimelines: @escaping @MainActor () -> Void = {
+      WidgetCenter.shared.reloadTimelines(ofKind: VoiceNote.kind)
+    }
+  ) {
+    self.shown = initialShown
+    self.file = file
+    self.isWidgetOnHomeScreen = isWidgetOnHomeScreen
+    self.reloadTimelines = reloadTimelines
+  }
 
   /// A note is in the making.
   var isBusy: Bool { shown.stage.isBusy }
@@ -50,17 +69,17 @@ import WidgetKit
   func follow(
     since: Date, isEnding: Bool, _ now: @escaping @MainActor () -> (words: String, level: Float)
   ) {
-    if case .listening = shown.stage {} else { voice = [] }
-    show(.listening(since: since, isEnding: isEnding, words: now().words, voice: voice))
-    following = Task { [weak self] in
-      guard await Self.isOnHomeScreen() else { return }
+    following?.cancel()
+    following = Task { [weak self, isWidgetOnHomeScreen] in
+      guard await isWidgetOnHomeScreen(), !Task.isCancelled else { return }
+      self?.beginListening(since: since, isEnding: isEnding, now: now)
       var quietSeconds = 0
-      while true {
+      while !Task.isCancelled {
         for _ in 0..<10 {
           do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
           self?.hear(now().level)
         }
-        guard let self else { return }
+        guard !Task.isCancelled, let self else { return }
         let words = now().words
         // People stop talking, and then reach for Stop. The widget holds still for that long, and
         // the bars lie down later.
@@ -74,6 +93,35 @@ import WidgetKit
       }
     }
   }
+
+  private func beginListening(
+    since: Date, isEnding: Bool, now: @MainActor () -> (words: String, level: Float)
+  ) {
+    if case .listening = shown.stage {} else { voice = [] }
+    write(.listening(since: since, isEnding: isEnding, words: now().words, voice: voice))
+  }
+
+  #if DEBUG
+    func finishFollowingForTesting() async {
+      await following?.value
+    }
+
+    static func verifyFollowSkipsWithoutWidget(in directory: URL) async -> Bool {
+      @MainActor final class ReloadCounter { var count = 0 }
+      let probeFile = directory.appendingPathComponent("voice-note-probe.json")
+      let counter = ReloadCounter()
+      let board = VoiceNoteBoard(
+        initialShown: VoiceNote(),
+        file: probeFile,
+        isWidgetOnHomeScreen: { false },
+        reloadTimelines: { counter.count += 1 }
+      )
+      board.follow(since: .now, isEnding: false) { ("hello", 0.5) }
+      await board.finishFollowingForTesting()
+      return !board.isBusy && counter.count == 0
+        && !FileManager.default.fileExists(atPath: probeFile.path)
+    }
+  #endif
 
   /// In steps no widget can show the half of, so that silence looks the same each time.
   private func hear(_ level: Float) {
@@ -143,7 +191,7 @@ import WidgetKit
     do {
       try data.write(
         to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      WidgetCenter.shared.reloadTimelines(ofKind: VoiceNote.kind)
+      reloadTimelines()
     } catch {
       // The iPhone may be full. The widget keeps what it had until the next change.
     }
@@ -160,14 +208,38 @@ import WidgetKit
   }
 }
 
-/// Listens only while the widget is there to show the words.
+/// Listens while the voice note widget is on the Home Screen, or while in-app live preview is
+/// enabled and the app is active in the foreground.
 struct WidgetSpeech: LiveTranscribing {
   let speech: any LiveTranscribing
+  let isWidgetOnHomeScreen: @Sendable () async -> Bool
+  let isLivePreviewEnabled: @Sendable () -> Bool
+  let isAppForegroundActive: @Sendable () async -> Bool
+
+  init(
+    speech: any LiveTranscribing,
+    isWidgetOnHomeScreen: @escaping @Sendable () async -> Bool = {
+      await VoiceNoteBoard.isOnHomeScreen()
+    },
+    isLivePreviewEnabled: @escaping @Sendable () -> Bool = {
+      LivePreviewSettingsStore.isEnabled(in: appGroup)
+    },
+    isAppForegroundActive: @escaping @Sendable () async -> Bool = {
+      await MainActor.run { UIApplication.shared.applicationState == .active }
+    }
+  ) {
+    self.speech = speech
+    self.isWidgetOnHomeScreen = isWidgetOnHomeScreen
+    self.isLivePreviewEnabled = isLivePreviewEnabled
+    self.isAppForegroundActive = isAppForegroundActive
+  }
 
   func listen(
     to audio: AsyncStream<Data>, locale: Locale, heard: @escaping @Sendable (String) async -> Void
   ) async {
-    guard await VoiceNoteBoard.isOnHomeScreen() else { return }
+    let hasWidget = await isWidgetOnHomeScreen()
+    let shouldPreview = !hasWidget && isLivePreviewEnabled() ? await isAppForegroundActive() : false
+    guard hasWidget || shouldPreview else { return }
     await speech.listen(to: audio, locale: locale, heard: heard)
   }
 }

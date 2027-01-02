@@ -1,3 +1,4 @@
+import EnviousWisprCore
 import EnviousWisprDictation
 import SwiftUI
 
@@ -62,7 +63,9 @@ struct DictationBar: View {
   @Environment(\.verticalSizeClass) private var height
   @Environment(\.accessibilityReduceMotion) private var reducesMotion
   @Environment(\.openURL) private var openURL
+  @Environment(\.scenePhase) private var scenePhase
   @State private var isChoosingLanguage = false
+  @State private var isLivePreviewEnabled = LivePreviewSettingsStore.isEnabled(in: appGroup)
   private let dictation = AppDictation.shared
   private let languages = LanguageList.app
   private var session: DictationSession { dictation.session }
@@ -85,12 +88,21 @@ struct DictationBar: View {
     session.phase == .transcribing && session.isMicrophoneOn ? .listening : session.phase
   }
 
+  private var isShowingLivePreview: Bool {
+    phase == .listening
+      && isLivePreviewEnabled
+      && !session.liveWords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
   var body: some View {
     VStack(spacing: 10) {
       if let problem {
         trouble(problem).transition(.opacity)
       } else if case .words(let words) = dictation.page, !isHome {
         landed(words).transition(.opacity)
+      } else if isShowingLivePreview {
+        LivePreviewCaption(words: session.liveWords)
+          .transition(reducesMotion ? .identity : .opacity)
       }
       if isRunning || isHome && (problem == nil || problem == .nothingHeard) { button }
     }
@@ -100,9 +112,19 @@ struct DictationBar: View {
     .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     .animation(reducesMotion ? nil : .snappy(duration: 0.35), value: dictation.page)
     .animation(reducesMotion ? nil : .snappy(duration: 0.35), value: phase)
+    .animation(reducesMotion ? nil : .snappy(duration: 0.2), value: isShowingLivePreview)
+    .onAppear { refreshLivePreviewPreference() }
+    .onChange(of: isRunning) { _, _ in refreshLivePreviewPreference() }
+    .onChange(of: scenePhase) { _, next in
+      if next == .active { refreshLivePreviewPreference() }
+    }
     .sheet(isPresented: $isChoosingLanguage) { ClosableSheet { LanguageView() } }
     // The Action button can start one while the languages are open.
     .onChange(of: session.phase) { isChoosingLanguage = false }
+  }
+
+  private func refreshLivePreviewPreference() {
+    isLivePreviewEnabled = LivePreviewSettingsStore.isEnabled(in: appGroup)
   }
 
   // MARK: The button, and the lips it turns into

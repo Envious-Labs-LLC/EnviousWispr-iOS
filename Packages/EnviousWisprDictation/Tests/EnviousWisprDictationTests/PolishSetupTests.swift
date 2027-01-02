@@ -871,6 +871,72 @@ private final class FakeKeys: PolishKeyKeeping {
     setup.selectSelfHostedAPIStyle(.ollama)
     #expect(await eventually { setup.activeSelfHostedKeyPresence == .present })
   }
+
+  @Test
+  func selfHostedDraftKeyClearedOnDestinationChangeAndNeverSentToOtherServer() async throws {
+    let page = try Page()
+    let discovered = [CloudPolishModel(provider: .selfHosted, id: "qwen2.5-7b")]
+    let discoveryCalls = Mutex<[(CloudPolishProvider, String?, SelfHostedConfig?)]>([])
+    let setup = page.setup { provider, apiKey, config in
+      discoveryCalls.withLock { $0.append((provider, apiKey, config)) }
+      return DiscoveryResult(verdict: .valid, models: discovered)
+    }
+
+    setup.pick(.selfHosted)
+    #expect(await eventually { setup.keyPresence == .absent })
+
+    // 1. Save Server A with its own key.
+    setup.selfHostedEndpointInput = "https://a.example.com/team-a"
+    #expect(setup.saveSelfHostedEndpoint())
+    let serverA = try #require(setup.savedSelfHostedConfig)
+    setup.typedKey = "sk-team-a"
+    await setup.saveKey()
+    #expect(setup.keyPresence == .present)
+    #expect(setup.activeSelfHostedKeyPresence == .present)
+
+    // 2. Edit address to draft Server B and paste B's key without saving.
+    setup.selfHostedEndpointInput = "https://b.example.com/team-b"
+    #expect(await eventually { setup.activeSelfHostedKeyPresence == .absent })
+    setup.typedKey = "sk-team-b"
+    #expect(setup.typedKey == "sk-team-b")
+
+    // Formatting-only edit on the exact same destination preserves typedKey.
+    setup.selfHostedEndpointInput = "https://b.example.com/team-b/"
+    #expect(setup.typedKey == "sk-team-b")
+
+    // 3. Edit address back to Server A: typedKey must clear and Fetch models must send A's key.
+    setup.selfHostedEndpointInput = "https://a.example.com/team-a"
+    #expect(setup.typedKey.isEmpty)
+    #expect(await eventually { setup.activeSelfHostedKeyPresence == .present })
+
+    await setup.checkKeyAndDiscoverModels()
+    let call = try #require(discoveryCalls.withLock { $0.last })
+    let calledConfig = try #require(call.2)
+    let modelsURL = SelfHostedEndpointValidator.endpointURL(
+      base: calledConfig.endpointURL, appendingPath: "/v1/models")
+    #expect(call.0 == .selfHosted)
+    #expect(call.1 == "sk-team-a")
+    #expect(calledConfig == serverA)
+    #expect(modelsURL?.absoluteString == "https://a.example.com/team-a/v1/models")
+
+    // 4. API style change on a draft clears typedKey as well.
+    setup.selfHostedEndpointInput = "https://b.example.com/team-b"
+    #expect(await eventually { setup.activeSelfHostedKeyPresence == .absent })
+    setup.typedKey = "sk-team-b"
+    setup.selectSelfHostedAPIStyle(.ollama)
+    #expect(setup.typedKey.isEmpty)
+
+    // 5. Settings reload changing destination clears typedKey and reloads saved config.
+    let serverC = SelfHostedConfig(
+      endpointURL: try #require(URL(string: "https://c.example.com/team-c")),
+      apiStyle: .openAICompatible)
+    page.settings.selfHostedEndpoint = serverC.endpointURL
+    page.settings.selfHostedAPIStyle = serverC.apiStyle
+    setup.typedKey = "sk-team-b-ollama"
+    setup.reload()
+    #expect(setup.typedKey.isEmpty)
+    #expect(setup.activeSelfHostedConfig == serverC)
+  }
 }
 
 /// A yes to sending words goes with the key it was given for.

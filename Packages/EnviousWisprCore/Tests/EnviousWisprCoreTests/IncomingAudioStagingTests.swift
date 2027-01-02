@@ -85,11 +85,14 @@ struct IncomingAudioStagingTests {
     #expect(staged.id == id)
     #expect(staged.stagingDirectoryURL.lastPathComponent == "ew-open-\(id.uuidString)")
     #expect(staged.fileURL.lastPathComponent == "Voice Memo.m4a")
+    #expect(staged.inboxSourceURL == nil)
     #expect(try Data(contentsOf: staged.fileURL) == payload)
+    IncomingAudioStaging.removeInboxSourceIfNeeded(staged.inboxSourceURL, inboxDirectory: inboxDir)
+    IncomingAudioStaging.removeInboxSourceIfNeeded(source, inboxDirectory: inboxDir)
     #expect(FileManager.default.fileExists(atPath: source.path(percentEncoded: false)))
   }
 
-  @Test func stagesInboxFileAndRemovesInboxSource() async throws {
+  @Test func stagesInboxFileAndDefersInboxRemovalUntilCommitted() async throws {
     let root = try makeTempRoot()
     defer { try? FileManager.default.removeItem(at: root) }
 
@@ -109,6 +112,11 @@ struct IncomingAudioStagingTests {
     )
 
     #expect(try Data(contentsOf: staged.fileURL) == payload)
+    #expect(staged.inboxSourceURL == source)
+    // Source remains in Inbox until the caller commits the import (protects cancelled races).
+    #expect(FileManager.default.fileExists(atPath: source.path(percentEncoded: false)))
+
+    IncomingAudioStaging.removeInboxSourceIfNeeded(staged.inboxSourceURL, inboxDirectory: inboxDir)
     #expect(!FileManager.default.fileExists(atPath: source.path(percentEncoded: false)))
   }
 

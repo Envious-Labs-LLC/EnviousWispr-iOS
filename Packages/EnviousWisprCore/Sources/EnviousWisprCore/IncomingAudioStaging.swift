@@ -9,11 +9,18 @@ public enum IncomingAudioStaging {
     public let id: UUID
     public let fileURL: URL
     public let stagingDirectoryURL: URL
+    public let inboxSourceURL: URL?
 
-    public init(id: UUID, fileURL: URL, stagingDirectoryURL: URL) {
+    public init(
+      id: UUID,
+      fileURL: URL,
+      stagingDirectoryURL: URL,
+      inboxSourceURL: URL? = nil
+    ) {
       self.id = id
       self.fileURL = fileURL
       self.stagingDirectoryURL = stagingDirectoryURL
+      self.inboxSourceURL = inboxSourceURL
     }
   }
 
@@ -76,8 +83,8 @@ public enum IncomingAudioStaging {
   }
 
   /// Copies `sourceURL` off the main actor into `tempBaseURL/ew-open-<id>/<filename>` while
-  /// holding any security-scoped access for the full copy lifetime. Removes `sourceURL` only when
-  /// verified inside `inboxDirectory`.
+  /// holding any security-scoped access for the full copy lifetime. Records `inboxSourceURL` when
+  /// verified inside `inboxDirectory` so the caller can remove it only after committing the import.
   @concurrent public static func stageCopy(
     from sourceURL: URL,
     id: UUID = UUID(),
@@ -136,15 +143,22 @@ public enum IncomingAudioStaging {
       throw StageError.copyFailed
     }
 
-    if isInsideInbox(sourceURL, inboxDirectory: inboxDirectory) {
-      try? fileManager.removeItem(at: sourceURL)
-    }
+    let inboxSourceURL = isInsideInbox(sourceURL, inboxDirectory: inboxDirectory) ? sourceURL : nil
 
     return StagedImport(
       id: id,
       fileURL: destinationURL,
-      stagingDirectoryURL: stagingDirectoryURL
+      stagingDirectoryURL: stagingDirectoryURL,
+      inboxSourceURL: inboxSourceURL
     )
+  }
+
+  public static func removeInboxSourceIfNeeded(
+    _ sourceURL: URL?,
+    inboxDirectory: URL? = defaultInboxDirectory()
+  ) {
+    guard let sourceURL, isInsideInbox(sourceURL, inboxDirectory: inboxDirectory) else { return }
+    try? FileManager.default.removeItem(at: sourceURL)
   }
 
   public static func removeStagingDirectory(_ directoryURL: URL) {

@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 /// Turns an audio or video file on this iPhone into text and optional SRT or WebVTT subtitles.
 /// Imported media and transcripts stay in memory here and are never added to dictation history.
 struct TranscribeFileView: View {
+  var acceptsIncomingDelivery = false
+
   enum TextChoice: String, CaseIterable, Identifiable {
     case polished
     case original
@@ -86,8 +88,15 @@ struct TranscribeFileView: View {
     .navigationTitle("Transcribe a file")
     .navigationBarTitleDisplayMode(.inline)
     .onChange(of: IncomingAudioFile.shared.deliverableID, initial: true) { _, id in
-      guard let id, let file = IncomingAudioFile.shared.consumePending(id: id) else { return }
-      startTranscribing(url: file.url, cleanupURL: file.cleanupURL)
+      guard acceptsIncomingDelivery,
+        let id,
+        let file = IncomingAudioFile.shared.consumePending(id: id)
+      else { return }
+      startTranscribing(
+        url: file.fileURL,
+        cleanupURL: file.stagingDirectoryURL,
+        allowCloudPolish: false
+      )
     }
     .task { await languages.refresh() }
     .task(id: didCopy) {
@@ -385,7 +394,7 @@ struct TranscribeFileView: View {
     stage = .choose
   }
 
-  private func startTranscribing(url: URL, cleanupURL: URL?) {
+  private func startTranscribing(url: URL, cleanupURL: URL?, allowCloudPolish: Bool = true) {
     activeTask?.cancel()
     errorMessage = nil
     subtitleExportStatus = nil
@@ -399,7 +408,7 @@ struct TranscribeFileView: View {
     let cleanupSettings = CleanupSettingsStore(appGroup: appGroup)?.read() ?? CleanupSettings()
     let customWords = CustomDictionaryStore.words(in: appGroup)
     let usesOnDevicePolish = ModelOffer.isOn && OnDevicePolish.choice.isChosen
-    let cloudModel = usesOnDevicePolish ? nil : polisher.chosenModel
+    let cloudModel = allowCloudPolish && !usesOnDevicePolish ? polisher.chosenModel : nil
     let onDevice = OnDevicePolish.choice
 
     stage = .reading(fileName: fileName)

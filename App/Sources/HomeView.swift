@@ -78,7 +78,7 @@ struct HomeView: View {
         switch place {
         case .dictation(let id): PastDictationView(id: id, past: past)
         case .languages: LanguageView()
-        case .transcribeFile: TranscribeFileView()
+        case .transcribeFile: TranscribeFileView(acceptsIncomingDelivery: true)
         }
       }
     }

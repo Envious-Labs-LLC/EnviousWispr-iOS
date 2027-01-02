@@ -2,20 +2,10 @@ import EnviousWisprCore
 import Foundation
 import Observation
 
-struct PendingImport: Equatable, Sendable {
-  let id: UUID
-  let url: URL
-
-  var cleanupURL: URL {
-    url.deletingLastPathComponent()
-  }
-}
-
 @MainActor @Observable final class IncomingAudioFile {
   static let shared = IncomingAudioFile()
 
-  private(set) var pending: PendingImport?
-  private(set) var isStaging = false
+  private(set) var pending: IncomingAudioStaging.StagedImport?
   private(set) var errorMessage: String?
 
   @ObservationIgnored private var activeStagingTask: Task<Void, Never>?
@@ -72,21 +62,25 @@ struct PendingImport: Equatable, Sendable {
   }
 
   func handle(_ url: URL) {
+    activeStagingTask?.cancel()
+    stagingToken &+= 1
+    let token = stagingToken
+
     guard url.isFileURL else {
+      if let previous = pending {
+        IncomingAudioStaging.removeStagingDirectory(previous.stagingDirectoryURL)
+        pending = nil
+      }
       errorMessage = String(localized: "Could not open that file.")
       return
     }
     errorMessage = nil
-    activeStagingTask?.cancel()
-    stagingToken &+= 1
-    let token = stagingToken
     let importID = UUID()
     let directoryName = IncomingAudioStaging.stagingDirectoryName(for: importID)
     let canonicalSourcePath = url.resolvingSymlinksInPath().standardizedFileURL.path(
       percentEncoded: false)
     activeStagingDirectories.insert(directoryName)
     activeInboxSourcePaths[importID] = canonicalSourcePath
-    isStaging = true
 
     let tempBaseURL = tempBaseURL
     let inboxDirectory = inboxDirectory
@@ -95,9 +89,6 @@ struct PendingImport: Equatable, Sendable {
       defer {
         self?.activeStagingDirectories.remove(directoryName)
         self?.activeInboxSourcePaths.removeValue(forKey: importID)
-        if self?.stagingToken == token {
-          self?.isStaging = false
-        }
       }
       do {
         let staged = try await IncomingAudioStaging.stageCopy(
@@ -110,7 +101,11 @@ struct PendingImport: Equatable, Sendable {
           IncomingAudioStaging.removeStagingDirectory(staged.stagingDirectoryURL)
           return
         }
-        self.replacePending(with: PendingImport(id: staged.id, url: staged.fileURL))
+        self.replacePending(with: staged)
+        IncomingAudioStaging.removeInboxSourceIfNeeded(
+          staged.inboxSourceURL,
+          inboxDirectory: inboxDirectory
+        )
       } catch is CancellationError {
         return
       } catch {
@@ -120,26 +115,19 @@ struct PendingImport: Equatable, Sendable {
     }
   }
 
-  func consumePending(id: UUID) -> PendingImport? {
+  func consumePending(id: UUID) -> IncomingAudioStaging.StagedImport? {
     guard let current = pending, current.id == id else { return nil }
     pending = nil
     return current
-  }
-
-  func clearPending() {
-    if let current = pending {
-      IncomingAudioStaging.removeStagingDirectory(current.cleanupURL)
-    }
-    pending = nil
   }
 
   func clearError() {
     errorMessage = nil
   }
 
-  private func replacePending(with next: PendingImport) {
-    if let previous = pending, previous.cleanupURL != next.cleanupURL {
-      IncomingAudioStaging.removeStagingDirectory(previous.cleanupURL)
+  private func replacePending(with next: IncomingAudioStaging.StagedImport) {
+    if let previous = pending, previous.stagingDirectoryURL != next.stagingDirectoryURL {
+      IncomingAudioStaging.removeStagingDirectory(previous.stagingDirectoryURL)
     }
     pending = next
   }
@@ -147,7 +135,7 @@ struct PendingImport: Equatable, Sendable {
   private func excludedStagingDirectoryNames() -> Set<String> {
     var excluded = activeStagingDirectories
     if let pending {
-      excluded.insert(pending.cleanupURL.lastPathComponent)
+      excluded.insert(pending.stagingDirectoryURL.lastPathComponent)
     }
     return excluded
   }

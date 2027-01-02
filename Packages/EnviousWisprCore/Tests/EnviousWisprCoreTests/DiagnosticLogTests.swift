@@ -1,7 +1,12 @@
 import Foundation
 import Testing
+import os
 
 @testable import EnviousWisprCore
+
+private struct TestDefaultsBox: @unchecked Sendable {
+  let defaults: UserDefaults
+}
 
 @Suite("DiagnosticLog")
 struct DiagnosticLogTests {
@@ -56,7 +61,6 @@ struct DiagnosticLogTests {
     #expect(decoded.metrics == metrics)
     #expect(abs(decoded.ts.timeIntervalSince1970 - timestamp.timeIntervalSince1970) < 0.002)
 
-    // Verify all CloudPolishFallbackReason and KeychainError cases map cleanly.
     let reasons: [CloudPolishFallbackReason] = [
       .emptyInput, .invalidConfiguration, .apiKeyMissing, .apiKeyUnreadable, .apiKeyRejected,
       .accessDenied, .modelUnavailable, .rateLimited, .outOfCredits, .inputTooLong,
@@ -76,52 +80,56 @@ struct DiagnosticLogTests {
     #expect(Set(keychainErrors.map(DiagnosticProblemCode.init(keychainError:))).count == 6)
   }
 
-  @Test("off by default and Full Access gate create zero files when disabled or denied")
+  @Test("off by default and Full Access gate create zero files or directories")
   func offByDefaultAndFullAccessGate() throws {
     try withWorkspace { root, defaults, _ in
       let logsDir = DiagnosticLogStore.defaultDirectoryURL(in: root)
+      let store = DiagnosticLogStore(directoryURL: logsDir)
       let settings = DiagnosticLogSettingsStore(defaults: defaults, directoryURL: logsDir)
+      let box = TestDefaultsBox(defaults: defaults)
+      let isEnabled: @Sendable () -> Bool = {
+        box.defaults.bool(forKey: DiagnosticLogSettingsStore.enabledKey)
+      }
       #expect(settings.isEnabled == false)
 
-      // Disabled: creates zero directory or files.
+      // Disabled: creates zero directories or files anywhere in root.
       DiagnosticLog.recordIfEnabled(
-        defaults: defaults,
-        directoryURL: logsDir,
         hasFullAccess: true,
+        isEnabled: isEnabled,
+        directoryURL: { logsDir },
         process: .app,
         subsystem: .audio,
         event: .sessionStart
       )
       DiagnosticLog.flush()
-      #expect(!FileManager.default.fileExists(atPath: logsDir.path))
+      #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
 
-      // Enabled, but Full Access OFF in keyboard: still creates zero directory or files.
+      // Enabled, but Full Access OFF in keyboard: creates zero directories or files.
       try settings.setEnabled(true)
       #expect(settings.isEnabled == true)
       DiagnosticLog.recordIfEnabled(
-        defaults: defaults,
-        directoryURL: logsDir,
         hasFullAccess: false,
+        isEnabled: isEnabled,
+        directoryURL: { logsDir },
         process: .keyboard,
         subsystem: .keyboard,
         event: .keyboardOpen
       )
       DiagnosticLog.flush()
-      #expect(!FileManager.default.fileExists(atPath: logsDir.path))
+      #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
       #expect(DiagnosticLogSettingsStore.isEnabled(appGroup: "", hasFullAccess: false) == false)
 
       // Enabled and Full Access ON: writes entry cleanly.
       DiagnosticLog.recordIfEnabled(
-        defaults: defaults,
-        directoryURL: logsDir,
         hasFullAccess: true,
+        isEnabled: isEnabled,
+        directoryURL: { logsDir },
         process: .keyboard,
         subsystem: .keyboard,
         event: .keyboardOpen,
         metrics: DiagnosticMetrics(freeMB: 130, footprintMB: 22)
       )
       DiagnosticLog.flush()
-      let store = DiagnosticLogStore(directoryURL: logsDir)
       let entries = store.readEntries()
       #expect(entries.count == 1)
       #expect(entries.first?.process == .keyboard)
@@ -156,7 +164,6 @@ struct DiagnosticLogTests {
       let store = DiagnosticLogStore(directoryURL: logsDir)
       let baseTime = Date(timeIntervalSince1970: 1_767_336_000)
 
-      // Write ~180 KB into .app so it rotates app-current -> app-prev cleanly.
       for index in 0..<1_400 {
         try store.append(
           DiagnosticLogEntry(
@@ -180,7 +187,6 @@ struct DiagnosticLogTests {
       #expect(appCurrentSize > 0 && appCurrentSize <= DiagnosticLogStore.maxFileBytes)
       #expect(appPrevSize > 0 && appPrevSize <= DiagnosticLogStore.maxFileBytes)
 
-      // Fill keyboard and widgets past 640 KB aggregate demand.
       for process in [DiagnosticProcess.keyboard, .widgets] {
         for index in 0..<1_600 {
           try store.append(
@@ -241,6 +247,102 @@ struct DiagnosticLogTests {
     }
   }
 
+  @Test("disabled re-check inside lock prevents resurrection after setEnabled(false)")
+  func disabledReCheckInsideLockPreventsResurrection() throws {
+    try withWorkspace { root, defaults, _ in
+      let logsDir = DiagnosticLogStore.defaultDirectoryURL(in: root)
+      let settings = DiagnosticLogSettingsStore(defaults: defaults, directoryURL: logsDir)
+      let store = DiagnosticLogStore(directoryURL: logsDir)
+      let box = TestDefaultsBox(defaults: defaults)
+      let isEnabled: @Sendable () -> Bool = {
+        box.defaults.bool(forKey: DiagnosticLogSettingsStore.enabledKey)
+      }
+
+      #expect(store.lockURL.deletingLastPathComponent() == logsDir.deletingLastPathComponent())
+
+      try settings.setEnabled(true)
+      try store.append(
+        DiagnosticLogEntry(process: .app, subsystem: .audio, event: .sessionStart),
+        isEnabled: isEnabled
+      )
+
+      // Simulate a second process (Keyboard) that already passed its outer enabled check
+      // before the App toggled logging OFF and purged DiagnosticLogs/.
+      let outerSawEnabled = isEnabled()
+      #expect(outerSawEnabled == true)
+
+      try settings.setEnabled(false)
+      #expect(!FileManager.default.fileExists(atPath: logsDir.path))
+
+      // Delayed append runs after purge; locked re-check must abort with zero resurrection.
+      try store.append(
+        DiagnosticLogEntry(process: .keyboard, subsystem: .keyboard, event: .keyboardOpen),
+        isEnabled: isEnabled
+      )
+
+      #expect(store.readEntries().isEmpty)
+      #expect(store.totalBytes() == 0)
+      #expect(!FileManager.default.fileExists(atPath: logsDir.path))
+    }
+  }
+
+  @Test("concurrent appends racing with setEnabled(false) never resurrect files")
+  func concurrentAppendRacingSetEnabledFalseNeverResurrects() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("diag-race-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let suiteName = "com.enviouswispr.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defaults.removePersistentDomain(forName: suiteName)
+    defer {
+      defaults.removePersistentDomain(forName: suiteName)
+      try? FileManager.default.removeItem(at: root)
+    }
+
+    let logsDir = DiagnosticLogStore.defaultDirectoryURL(in: root)
+    let settings = DiagnosticLogSettingsStore(defaults: defaults, directoryURL: logsDir)
+    let store = DiagnosticLogStore(directoryURL: logsDir)
+    let box = TestDefaultsBox(defaults: defaults)
+    let isEnabled: @Sendable () -> Bool = {
+      box.defaults.bool(forKey: DiagnosticLogSettingsStore.enabledKey)
+    }
+
+    for round in 0..<20 {
+      try settings.setEnabled(true)
+      let outerPassed = OSAllocatedUnfairLock(initialState: 0)
+
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        for worker in 0..<4 {
+          group.addTask {
+            let entry = DiagnosticLogEntry(
+              process: worker.isMultiple(of: 2) ? .keyboard : .widgets,
+              subsystem: .eg1,
+              event: .eg1Loaded,
+              metrics: DiagnosticMetrics(footprintMB: round + worker)
+            )
+            // First call simulates outer check passing while enabled; lock re-checks `isEnabled()`.
+            try store.append(entry) {
+              let count = outerPassed.withLock { state -> Int in
+                state += 1
+                return state
+              }
+              return count <= 4 ? true : isEnabled()
+            }
+          }
+        }
+        group.addTask {
+          try settings.setEnabled(false)
+        }
+        try await group.waitForAll()
+      }
+
+      DiagnosticLog.flush()
+      #expect(settings.isEnabled == false)
+      #expect(store.readEntries().isEmpty)
+      #expect(store.totalBytes() == 0)
+    }
+  }
+
   @Test("merged reader sorts chronologically across processes and ignores truncated trailing lines")
   func mergedReaderSortsChronologicallyAndIgnoresCorruptLines() throws {
     try withWorkspace { root, _, _ in
@@ -283,7 +385,6 @@ struct DiagnosticLogTests {
         )
       )
 
-      // Simulate Jetsam kill mid-write leaving an incomplete trailing line + invalid UTF-8.
       let keyboardURL = store.fileURL(for: .keyboard, slot: .current)
       var raw = try Data(contentsOf: keyboardURL)
       raw.append(Data("{\"event\":\"eg1Unloaded\",\"pro".utf8))

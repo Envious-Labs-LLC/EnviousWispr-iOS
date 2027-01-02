@@ -267,12 +267,9 @@ public struct DiagnosticLogSettingsStore: Sendable {
     else {
       return nil
     }
-    let container = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: trimmed
-    )
     self.init(
       defaults: defaults,
-      directoryURL: container.map { DiagnosticLogStore.defaultDirectoryURL(in: $0) }
+      directoryURL: DiagnosticLogStore.defaultDirectoryURL(appGroup: trimmed)
     )
   }
 
@@ -293,7 +290,8 @@ public struct DiagnosticLogSettingsStore: Sendable {
     defaults?.bool(forKey: Self.enabledKey) ?? false
   }
 
-  /// Persists the setting and immediately purges all per-process files when turned off.
+  /// Persists the setting and immediately purges all per-process files under cross-process lock
+  /// when turned off.
   public func setEnabled(_ enabled: Bool) throws {
     guard let defaults else {
       throw CocoaError(.fileNoSuchFile)
@@ -308,31 +306,13 @@ public struct DiagnosticLogSettingsStore: Sendable {
   }
 }
 
-private final class DiagnosticLogLockTable: @unchecked Sendable {
-  // Serializes intra-process writes per standardized directory path.
-  static let shared = DiagnosticLogLockTable()
-
-  private let tableLock = NSLock()
-  private var locks: [String: NSLock] = [:]
-
-  func withLock<T>(for directoryURL: URL, _ body: () throws -> T) throws -> T {
-    let key = directoryURL.resolvingSymlinksInPath().standardizedFileURL.path
-    let lock = tableLock.withLock {
-      if let existing = locks[key] {
-        return existing
-      }
-      let created = NSLock()
-      locks[key] = created
-      return created
-    }
-    return try lock.withLock(body)
-  }
-}
-
-/// Manages per-process rotating NDJSON log files inside `Library/Caches/EnviousWispr/DiagnosticLogs/`.
+/// Manages per-process rotating NDJSON log files inside `Library/Caches/EnviousWispr/DiagnosticLogs/`
+/// serialized across processes with a sibling `flock` lock file.
 public struct DiagnosticLogStore: Sendable {
   public static let maxFileBytes = 128 * 1024
   public static let maxTotalBytes = 640 * 1024
+
+  private static let lockActivityReason = "EnviousWisprCore.DiagnosticLogStore.lock"
 
   public enum FileSlot: String, CaseIterable, Sendable {
     case current
@@ -353,13 +333,7 @@ public struct DiagnosticLogStore: Sendable {
       .appendingPathComponent("DiagnosticLogs", isDirectory: true)
   }
 
-  public let directoryURL: URL
-
-  public init(directoryURL: URL) {
-    self.directoryURL = directoryURL
-  }
-
-  public init?(appGroup: String) {
+  public static func defaultDirectoryURL(appGroup: String) -> URL? {
     let trimmed = appGroup.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty,
       let container = FileManager.default.containerURL(
@@ -368,23 +342,59 @@ public struct DiagnosticLogStore: Sendable {
     else {
       return nil
     }
-    self.init(directoryURL: Self.defaultDirectoryURL(in: container))
+    return defaultDirectoryURL(in: container)
+  }
+
+  public let directoryURL: URL
+
+  public init(directoryURL: URL) {
+    self.directoryURL = directoryURL
+  }
+
+  public init?(appGroup: String) {
+    guard let dir = Self.defaultDirectoryURL(appGroup: appGroup) else {
+      return nil
+    }
+    self.init(directoryURL: dir)
+  }
+
+  public var lockURL: URL {
+    directoryURL.deletingLastPathComponent().appendingPathComponent(".diagnostic-log.lock")
   }
 
   public func fileURL(for process: DiagnosticProcess, slot: FileSlot) -> URL {
     directoryURL.appendingPathComponent("\(process.filePrefix)-\(slot.rawValue).ndjson")
   }
 
-  public func append(_ entry: DiagnosticLogEntry) throws {
+  private var hasStateOrLock: Bool {
+    let fm = FileManager.default
+    return fm.fileExists(atPath: directoryURL.path) || fm.fileExists(atPath: lockURL.path)
+  }
+
+  /// Appends an entry under cross-process `flock`, re-checking `isEnabled` inside the lock
+  /// before creating `DiagnosticLogs/` or opening any log file.
+  public func append(
+    _ entry: DiagnosticLogEntry,
+    isEnabled: @escaping @Sendable () -> Bool = { true }
+  ) throws {
+    guard isEnabled() else { return }
+
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
-    var lineData = try encoder.encode(entry)
-    lineData.append(0x0A)
+    var encoded = try encoder.encode(entry)
+    encoded.append(0x0A)
+    let lineData = encoded
     guard lineData.count <= Self.maxFileBytes else { return }
 
-    try DurableFileIO.prepareDirectory(at: directoryURL, excludeFromBackup: true)
+    try DurableFileIO.prepareDirectory(at: lockURL.deletingLastPathComponent())
 
-    try DiagnosticLogLockTable.shared.withLock(for: directoryURL) {
+    try DurableFileIO.withExclusiveLock(
+      lockURL: lockURL,
+      activityReason: Self.lockActivityReason
+    ) {
+      guard isEnabled() else { return }
+      try DurableFileIO.prepareDirectory(at: directoryURL, excludeFromBackup: true)
+
       let currentURL = fileURL(for: entry.process, slot: .current)
       let prevURL = fileURL(for: entry.process, slot: .prev)
       let currentSize = Self.fileSize(at: currentURL)
@@ -420,44 +430,37 @@ public struct DiagnosticLogStore: Sendable {
     }
   }
 
-  /// Reads all per-process files, ignores corrupt/truncated lines, and sorts chronologically.
+  /// Reads all per-process files under cross-process `flock`, ignoring corrupt/truncated lines,
+  /// and sorts chronologically.
   public func readEntries() -> [DiagnosticLogEntry] {
-    guard FileManager.default.fileExists(atPath: directoryURL.path) else {
-      return []
-    }
-
-    let decoder = JSONDecoder()
-    var indexed: [(order: Int, entry: DiagnosticLogEntry)] = []
-    var order = 0
-
-    for process in DiagnosticProcess.allCases {
-      for slot in [FileSlot.prev, FileSlot.current] {
-        let url = fileURL(for: process, slot: slot)
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
-        for lineSlice in data.split(separator: 0x0A, omittingEmptySubsequences: true) {
-          if let decoded = try? decoder.decode(DiagnosticLogEntry.self, from: Data(lineSlice)) {
-            indexed.append((order: order, entry: decoded))
-            order += 1
-          }
-        }
-      }
-    }
-
-    indexed.sort { lhs, rhs in
-      if lhs.entry.ts != rhs.entry.ts {
-        return lhs.entry.ts < rhs.entry.ts
-      }
-      return lhs.order < rhs.order
-    }
-    return indexed.map(\.entry)
+    guard hasStateOrLock else { return [] }
+    return
+      (try? DurableFileIO.withExclusiveLock(
+        lockURL: lockURL,
+        activityReason: Self.lockActivityReason
+      ) {
+        readEntriesUnlocked()
+      }) ?? []
   }
 
   public func totalBytes() -> Int {
-    currentTotalBytes()
+    guard hasStateOrLock else { return 0 }
+    return
+      (try? DurableFileIO.withExclusiveLock(
+        lockURL: lockURL,
+        activityReason: Self.lockActivityReason
+      ) {
+        currentTotalBytes()
+      }) ?? 0
   }
 
   public func purgeAll() throws {
-    try DiagnosticLogLockTable.shared.withLock(for: directoryURL) {
+    guard hasStateOrLock else { return }
+    try DurableFileIO.prepareDirectory(at: lockURL.deletingLastPathComponent())
+    try DurableFileIO.withExclusiveLock(
+      lockURL: lockURL,
+      activityReason: Self.lockActivityReason
+    ) {
       let fileManager = FileManager.default
       for name in Self.allFileNames {
         let url = directoryURL.appendingPathComponent(name)
@@ -468,6 +471,11 @@ public struct DiagnosticLogStore: Sendable {
         {
           continue
         }
+      }
+      if let remaining = try? fileManager.contentsOfDirectory(atPath: directoryURL.path),
+        remaining.isEmpty
+      {
+        try? fileManager.removeItem(at: directoryURL)
       }
     }
   }
@@ -514,6 +522,37 @@ public struct DiagnosticLogStore: Sendable {
       parts.append("os=\(osStatus)")
     }
     return parts.joined(separator: " ")
+  }
+
+  private func readEntriesUnlocked() -> [DiagnosticLogEntry] {
+    guard FileManager.default.fileExists(atPath: directoryURL.path) else {
+      return []
+    }
+
+    let decoder = JSONDecoder()
+    var indexed: [(order: Int, entry: DiagnosticLogEntry)] = []
+    var order = 0
+
+    for process in DiagnosticProcess.allCases {
+      for slot in [FileSlot.prev, FileSlot.current] {
+        let url = fileURL(for: process, slot: slot)
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
+        for lineSlice in data.split(separator: 0x0A, omittingEmptySubsequences: true) {
+          if let decoded = try? decoder.decode(DiagnosticLogEntry.self, from: Data(lineSlice)) {
+            indexed.append((order: order, entry: decoded))
+            order += 1
+          }
+        }
+      }
+    }
+
+    indexed.sort { lhs, rhs in
+      if lhs.entry.ts != rhs.entry.ts {
+        return lhs.entry.ts < rhs.entry.ts
+      }
+      return lhs.order < rhs.order
+    }
+    return indexed.map(\.entry)
   }
 
   private func currentTotalBytes() -> Int {
@@ -578,11 +617,6 @@ public struct DiagnosticLogStore: Sendable {
   }
 }
 
-private struct UncheckedDefaultsBox: @unchecked Sendable {
-  // `UserDefaults` is documented thread-safe by Apple across threads and queues.
-  let defaults: UserDefaults
-}
-
 /// Zero-allocation fast-path logger gated on `hasFullAccess` and `DiagnosticLogSettingsStore`.
 public enum DiagnosticLog: Sendable {
   private static let queue = DispatchQueue(
@@ -601,48 +635,34 @@ public enum DiagnosticLog: Sendable {
   ) {
     guard hasFullAccess else { return }
     let trimmed = appGroup.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty,
-      let defaults = UserDefaults(suiteName: trimmed),
-      defaults.bool(forKey: DiagnosticLogSettingsStore.enabledKey)
-    else {
-      return
-    }
-    let entry = DiagnosticLogEntry(
-      ts: Date(),
+    guard !trimmed.isEmpty else { return }
+    recordIfEnabled(
+      hasFullAccess: true,
+      isEnabled: {
+        DiagnosticLogSettingsStore.isEnabled(appGroup: trimmed, hasFullAccess: true)
+      },
+      directoryURL: {
+        DiagnosticLogStore.defaultDirectoryURL(appGroup: trimmed)
+      },
       process: process,
       subsystem: subsystem,
       event: event,
       problem: problem,
       metrics: metrics
     )
-    queue.async {
-      guard let activeDefaults = UserDefaults(suiteName: trimmed),
-        activeDefaults.bool(forKey: DiagnosticLogSettingsStore.enabledKey),
-        let store = DiagnosticLogStore(appGroup: trimmed)
-      else {
-        return
-      }
-      try? store.append(entry)
-    }
   }
 
   package static func recordIfEnabled(
-    defaults: UserDefaults?,
-    directoryURL: URL,
     hasFullAccess: Bool = true,
+    isEnabled: @escaping @Sendable () -> Bool,
+    directoryURL: @escaping @Sendable () -> URL?,
     process: DiagnosticProcess,
     subsystem: DiagnosticSubsystem,
     event: DiagnosticEvent,
     problem: DiagnosticProblemCode? = nil,
     metrics: DiagnosticMetrics = DiagnosticMetrics()
   ) {
-    guard hasFullAccess,
-      let defaults,
-      defaults.bool(forKey: DiagnosticLogSettingsStore.enabledKey)
-    else {
-      return
-    }
-    let box = UncheckedDefaultsBox(defaults: defaults)
+    guard hasFullAccess, isEnabled() else { return }
     let entry = DiagnosticLogEntry(
       ts: Date(),
       process: process,
@@ -652,10 +672,8 @@ public enum DiagnosticLog: Sendable {
       metrics: metrics
     )
     queue.async {
-      guard box.defaults.bool(forKey: DiagnosticLogSettingsStore.enabledKey) else {
-        return
-      }
-      try? DiagnosticLogStore(directoryURL: directoryURL).append(entry)
+      guard isEnabled(), let dir = directoryURL() else { return }
+      try? DiagnosticLogStore(directoryURL: dir).append(entry, isEnabled: isEnabled)
     }
   }
 

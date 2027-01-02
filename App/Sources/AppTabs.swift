@@ -22,6 +22,11 @@ struct AppTabs: View {
       }
     }
     .tint(Color(Palette.accent))
+    .onChange(of: IncomingAudioFile.shared.deliverableID, initial: true) { _, deliverableID in
+      if deliverableID != nil {
+        place = .home
+      }
+    }
   }
 
   /// The pages' large titles in our own letters. They grow with the text size, up to what still

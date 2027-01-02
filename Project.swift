@@ -92,6 +92,35 @@ let project = Project(
           "NSSupportsLiveActivities": true,
           // A dictation started outside the app goes on while another app is on screen.
           "UIBackgroundModes": ["audio"],
+          "LSSupportsOpeningDocumentsInPlace": false,
+          "CFBundleDocumentTypes": [
+            [
+              "CFBundleTypeName": "Audio",
+              "CFBundleTypeRole": "Viewer",
+              "LSHandlerRank": "Alternate",
+              "LSItemContentTypes": [
+                "public.audio",
+                "public.mpeg-4-audio",
+                "public.mp3",
+                "com.microsoft.waveform-audio",
+                "public.aiff-audio",
+                "com.apple.coreaudio-format",
+                "org.xiph.flac",
+                "public.aac-audio",
+              ],
+            ],
+            [
+              "CFBundleTypeName": "Video",
+              "CFBundleTypeRole": "Viewer",
+              "LSHandlerRank": "Alternate",
+              "LSItemContentTypes": [
+                "public.movie",
+                "public.mpeg-4",
+                "com.apple.quicktime-movie",
+                "com.apple.m4v-video",
+              ],
+            ],
+          ],
         ]) { _, new in new }.merging(testerAppPlist) { _, new in new }),
       sources: .sourceFilesList(
         globs: ["App/Sources/**", "Shared/**", "Widgets/Shared/**"] + testerSources

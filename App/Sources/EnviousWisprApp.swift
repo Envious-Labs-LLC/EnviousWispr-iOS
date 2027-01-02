@@ -90,9 +90,17 @@ extension EnvironmentValues {
 private struct AppRootView: View {
   @Environment(\.scenePhase) private var scenePhase
   private let store = AppearanceSettingsStore(appGroup: appGroup)
+  private let incoming = IncomingAudioFile.shared
   @State private var appearance =
     AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
   @State private var appearanceProblem: String?
+
+  private var isShowingIncomingError: Binding<Bool> {
+    Binding(
+      get: { incoming.errorMessage != nil },
+      set: { if !$0 { incoming.clearError() } }
+    )
+  }
 
   var body: some View {
     // A download that an earlier run left goes on by itself, and so does a new model.
@@ -104,15 +112,46 @@ private struct AppRootView: View {
           preference: appearance, problem: appearanceProblem, select: selectAppearance)
       )
       .preferredColorScheme(appearance.colorScheme)
-      .onAppear { applyWindowStyle(appearance) }
+      .onOpenURL { url in
+        incoming.handle(url)
+      }
+      .onAppear {
+        applyWindowStyle(appearance)
+        #if targetEnvironment(simulator)
+          incoming.triggerSimulatorOpenAudioIfRequested(requireActiveRecording: false)
+        #endif
+      }
       .onChange(of: scenePhase) { _, phase in
         if phase == .active { applyWindowStyle(appearance) }
       }
+      #if targetEnvironment(simulator)
+        .onChange(of: AppDictation.shared.session.isRecording) { _, isRecording in
+          if isRecording {
+            incoming.triggerSimulatorOpenAudioIfRequested(requireActiveRecording: true)
+          }
+        }
+      #endif
       .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) {
         _ in
         applyWindowStyle(appearance)
       }
+      .closesForDictation(isShowingIncomingError)
+      .alert("Could not open file", isPresented: isShowingIncomingError) {
+        Button("OK", role: .cancel) {
+          incoming.clearError()
+        }
+      } message: {
+        if let errorMessage = incoming.errorMessage {
+          Text(errorMessage)
+        }
+      }
       .task { await OnDevicePolish.look() }
+      .task {
+        try? await Task.sleep(for: .seconds(2))
+        if !Task.isCancelled {
+          incoming.sweepOrphansOnLaunch()
+        }
+      }
   }
 
   @MainActor

@@ -35,8 +35,9 @@ struct PastDictationView: View {
   }
 
   var body: some View {
+    let item = past.all?.first(where: { $0.id == id })
     ScrollView {
-      if let item = past.all?.first(where: { $0.id == id }) {
+      if let item {
         VStack(alignment: .leading, spacing: 14) {
           Text(
             item.record.createdAt, format: .dateTime.weekday(.wide).day().month().hour().minute()
@@ -71,6 +72,15 @@ struct PastDictationView: View {
     .foregroundStyle(Color(Palette.text))
     .navigationTitle("Dictation")
     .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      if let item, item.isWritten {
+        ToolbarItem(placement: .topBarTrailing) {
+          ShareLink(item: item.displayText)
+            .accessibilityLabel("Share")
+            .accessibilityIdentifier("share dictation")
+        }
+      }
+    }
     .announcing(retentionProblem)
     .task(id: polishRefreshToken) { await refreshPolishChoices() }
     .task {

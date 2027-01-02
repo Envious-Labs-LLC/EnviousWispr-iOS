@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 /// Turns an audio or video file on this iPhone into text and optional SRT or WebVTT subtitles.
 /// Imported media and transcripts stay in memory here and are never added to dictation history.
 struct TranscribeFileView: View {
+  var acceptsIncomingDelivery = false
+
   enum TextChoice: String, CaseIterable, Identifiable {
     case polished
     case original
@@ -85,6 +87,17 @@ struct TranscribeFileView: View {
     .foregroundStyle(Color(Palette.text))
     .navigationTitle("Transcribe a file")
     .navigationBarTitleDisplayMode(.inline)
+    .onChange(of: IncomingAudioFile.shared.deliverableID, initial: true) { _, id in
+      guard acceptsIncomingDelivery,
+        let id,
+        let file = IncomingAudioFile.shared.consumePending(id: id)
+      else { return }
+      startTranscribing(
+        url: file.fileURL,
+        cleanupURL: file.stagingDirectoryURL,
+        allowCloudPolish: false
+      )
+    }
     .task { await languages.refresh() }
     .task(id: didCopy) {
       guard didCopy else { return }
@@ -253,13 +266,20 @@ struct TranscribeFileView: View {
         .padding(.horizontal, 6)
     }
 
-    Button(didCopy ? "Copied" : "Copy", systemImage: didCopy ? "checkmark" : "doc.on.doc") {
-      UIPasteboard.general.string = displayed
-      didCopy = true
-      UIAccessibility.announce(String(localized: "Copied"))
+    ButtonPair {
+      ShareLink(item: displayed)
+        .buttonStyle(.second)
+        .accessibilityLabel("Share")
+        .accessibilityIdentifier("share file transcript")
+    } main: {
+      Button(didCopy ? "Copied" : "Copy", systemImage: didCopy ? "checkmark" : "doc.on.doc") {
+        UIPasteboard.general.string = displayed
+        didCopy = true
+        UIAccessibility.announce(String(localized: "Copied"))
+      }
+      .buttonStyle(.main)
+      .accessibilityIdentifier("copy file transcript")
     }
-    .buttonStyle(.main)
-    .accessibilityIdentifier("copy file transcript")
 
     if !result.subtitleSegments.isEmpty {
       Card(spacing: 12) {
@@ -374,7 +394,7 @@ struct TranscribeFileView: View {
     stage = .choose
   }
 
-  private func startTranscribing(url: URL, cleanupURL: URL?) {
+  private func startTranscribing(url: URL, cleanupURL: URL?, allowCloudPolish: Bool = true) {
     activeTask?.cancel()
     errorMessage = nil
     subtitleExportStatus = nil
@@ -388,7 +408,7 @@ struct TranscribeFileView: View {
     let cleanupSettings = CleanupSettingsStore(appGroup: appGroup)?.read() ?? CleanupSettings()
     let customWords = CustomDictionaryStore.words(in: appGroup)
     let usesOnDevicePolish = ModelOffer.isOn && OnDevicePolish.choice.isChosen
-    let cloudModel = usesOnDevicePolish ? nil : polisher.chosenModel
+    let cloudModel = allowCloudPolish && !usesOnDevicePolish ? polisher.chosenModel : nil
     let onDevice = OnDevicePolish.choice
 
     stage = .reading(fileName: fileName)

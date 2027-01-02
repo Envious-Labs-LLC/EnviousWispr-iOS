@@ -171,7 +171,7 @@ package enum EnviousOutputFilter {
       )
     }
 
-    if rawInput.count >= 30 && Double(stripped.count) < Double(rawInput.count) * 0.4,
+    if isAggressivelyShortened(input: rawInput, output: stripped),
       !SpokenTakeBack.explains(stripped, of: rawInput)
     {
       return FilterResult(
@@ -188,6 +188,55 @@ package enum EnviousOutputFilter {
       fallbackReason: nil,
       guardTripped: nil
     )
+  }
+
+  private static func isAggressivelyShortened(input: String, output: String) -> Bool {
+    if isPrimarilyUnsegmentedScript(input) {
+      let inputScalars = nonWhitespaceScalarCount(in: input)
+      guard inputScalars >= 25 else { return false }
+      return nonWhitespaceScalarCount(in: output) < (inputScalars * 2 + 4) / 5
+    }
+    return input.count >= 30 && Double(output.count) < Double(input.count) * 0.4
+  }
+
+  private static func nonWhitespaceScalarCount(in text: String) -> Int {
+    text.unicodeScalars.count { !$0.properties.isWhitespace }
+  }
+
+  private static func isPrimarilyUnsegmentedScript(_ text: String) -> Bool {
+    var letterScalars = 0
+    var unsegmentedScalars = 0
+    for scalar in text.unicodeScalars {
+      if isUnsegmentedScriptScalar(scalar) {
+        unsegmentedScalars += 1
+        letterScalars += 1
+      } else if scalar.properties.isAlphabetic {
+        letterScalars += 1
+      }
+    }
+    return unsegmentedScalars > 0 && unsegmentedScalars * 2 >= letterScalars
+  }
+
+  private static func isUnsegmentedScriptScalar(_ scalar: Unicode.Scalar) -> Bool {
+    switch scalar.value {
+    case 0x0E00...0x0E7F,  // Thai
+      0x0E80...0x0EFF,  // Lao
+      0x1000...0x109F,  // Myanmar
+      0x1780...0x17FF,  // Khmer
+      0x19E0...0x19FF,  // Khmer Symbols
+      0x3040...0x309F,  // Hiragana
+      0x30A0...0x30FF,  // Katakana
+      0x3100...0x312F,  // Bopomofo
+      0x31F0...0x31FF,  // Katakana Phonetic Extensions
+      0x3400...0x4DBF,  // CJK Unified Ideographs Extension A
+      0x4E00...0x9FFF,  // CJK Unified Ideographs
+      0xF900...0xFAFF,  // CJK Compatibility Ideographs
+      0xFF66...0xFF9F,  // Halfwidth Katakana
+      0x20000...0x2EBEF:  // CJK Unified Ideographs Extensions B-F
+      return true
+    default:
+      return false
+    }
   }
 
   private static func looksLikeCode(_ text: String) -> Bool {

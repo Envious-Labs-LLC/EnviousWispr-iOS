@@ -131,7 +131,7 @@ public final class EG1Polish: EG1Running {
         maxTokens: EG1Prompt.maxTokens(for: part.text), until: deadline, since: stamp)
       switch answer {
       case .finished(let raw):
-        switch EG1Checks.result(raw, of: part.text) {
+        switch EG1Checks.result(raw, of: part.text, locale: locale) {
         case .success(let checked)
         where parts.count > 1 && EG1Parts.addsLoneListItem(part.text, checked):
           refusal = "loneListItem"

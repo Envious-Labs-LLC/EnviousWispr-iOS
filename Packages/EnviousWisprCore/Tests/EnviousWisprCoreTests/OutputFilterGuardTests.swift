@@ -1,0 +1,72 @@
+import Testing
+
+@testable import EnviousWisprCore
+
+struct OutputFilterGuardTests {
+  @Test func rejectsTruncatedUnsegmentedScriptInputsAtTwentyFiveScalars() {
+    let japanese25 = "明日の午後に会議室で新しいデザイン案を話し合います"
+    #expect(japanese25.unicodeScalars.count { !$0.properties.isWhitespace } == 25)
+
+    let truncatedJa = EnviousOutputFilter.filter(input: japanese25, output: "話し合います")
+    #expect(!truncatedJa.accepted)
+    #expect(truncatedJa.fallbackReason == .outputRejected)
+    #expect(truncatedJa.guardTripped == "aggressive_shortening_guard")
+    #expect(truncatedJa.text == japanese25)
+
+    let chinese25 = "我们明天上午九点在三楼大会议室讨论新产品的发布计划"
+    #expect(chinese25.unicodeScalars.count { !$0.properties.isWhitespace } == 25)
+    let truncatedZh = EnviousOutputFilter.filter(input: chinese25, output: "讨论发布计划")
+    #expect(!truncatedZh.accepted)
+    #expect(truncatedZh.fallbackReason == .outputRejected)
+    #expect(truncatedZh.guardTripped == "aggressive_shortening_guard")
+
+    let thaiLong = "พรุ่งนี้เช้าเราจะมีประชุมเรื่องแผนงานใหม่ที่ห้องประชุมใหญ่"
+    let truncatedTh = EnviousOutputFilter.filter(input: thaiLong, output: "ประชุม")
+    #expect(!truncatedTh.accepted)
+    #expect(truncatedTh.fallbackReason == .outputRejected)
+    #expect(truncatedTh.guardTripped == "aggressive_shortening_guard")
+  }
+
+  @Test func acceptsCleanUnsegmentedEditsAndShortInputs() {
+    let japanese = "明日の午後に会議室で新しいデザイン案を話し合います"
+    let cleanJa = EnviousOutputFilter.filter(
+      input: japanese, output: "明日の午後に会議室で新しいデザイン案を話し合います。")
+    #expect(cleanJa.accepted)
+    #expect(cleanJa.fallbackReason == nil)
+    #expect(cleanJa.guardTripped == nil)
+
+    let chinese = "我们明天上午九点在三楼大会议室讨论新产品的发布计划"
+    let cleanZh = EnviousOutputFilter.filter(
+      input: chinese, output: "我们明天上午九点在三楼大会议室讨论新产品的发布计划。")
+    #expect(cleanZh.accepted)
+
+    // Fewer than 25 non-whitespace scalars in unsegmented script does not trip guard.
+    let shortJa = "明日の会議は十時です"
+    let shortResult = EnviousOutputFilter.filter(input: shortJa, output: "十時")
+    #expect(shortResult.accepted)
+  }
+
+  @Test func preservesSpacedLengthBehaviorAndTranscriptTagBehavior() {
+    // Spaced English below 30 chars does not trip aggressive_shortening_guard.
+    let shortEnglish = "Send the short draft today."
+    #expect(shortEnglish.count < 30)
+    #expect(EnviousOutputFilter.filter(input: shortEnglish, output: "Send.").accepted)
+
+    // Spaced English >= 30 chars truncated < 40% trips guard unless SpokenTakeBack explains.
+    let longEnglish = "Please send the finalized report to Sam today."
+    let rejected = EnviousOutputFilter.filter(input: longEnglish, output: "Send it.")
+    #expect(!rejected.accepted)
+    #expect(rejected.guardTripped == "aggressive_shortening_guard")
+
+    let takeBack = "Let's have lunch at the Italian place, never mind, let's get tacos."
+    let explained = EnviousOutputFilter.filter(input: takeBack, output: "Let's get tacos.")
+    #expect(explained.accepted)
+
+    // strippingLLMPreamble preserves literal <transcript> tags.
+    let tagged = EnviousOutputFilter.filter(
+      input: "keep <transcript>foo</transcript> intact please",
+      output: "Here is your cleaned text:\nKeep <transcript>foo</transcript> intact please.")
+    #expect(tagged.accepted)
+    #expect(tagged.text == "Keep <transcript>foo</transcript> intact please.")
+  }
+}

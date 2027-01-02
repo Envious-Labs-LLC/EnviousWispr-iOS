@@ -167,7 +167,8 @@ public final class DictationStore: Sendable {
       rawText: nil,
       finalText: nil,
       failureReason: nil,
-      audioByteCount: 0
+      audioByteCount: 0,
+      sourceKind: owner.kind
     )
 
     try withRecordLock(id: id) { [self] requestUnlink in
@@ -545,6 +546,9 @@ public final class DictationStore: Sendable {
         }
       }
 
+      if record.sourceKind == nil {
+        record.sourceKind = record.owner.kind
+      }
       record.claimNumber += 1
       record.owner = owner
       record.heartbeatAt = currentNow

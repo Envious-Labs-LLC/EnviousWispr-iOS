@@ -422,4 +422,34 @@ import Testing
         "Bonjour Place nouvelle ligne monde", locale: Locale(identifier: "fr_FR")
       ).text == "Bonjour\nMonde")
   }
+
+  @Test(arguments: ["new line.", "new line, new paragraph"])
+  func standalonePunctuatedSpokenLineBreaksDoNotLeakPunctuation(heard: String) async {
+    let cleanup = SpeechCleanup(
+      cleanupSettings: { CleanupSettings(isOn: true, spokenPunctuation: true) }
+    )
+    let locale = Locale(identifier: "en_US")
+    let transcript = await cleanup.clean(heard, locale: locale)
+    #expect(transcript.text.isEmpty)
+
+    let microphone = FakeMicrophone()
+    let session = DictationSession(
+      microphone: microphone,
+      speech: FakeSpeech(.success(heard)),
+      cleanup: cleanup
+    )
+    var delivered: [String] = []
+    session.deliver = { text, _ in
+      delivered.append(text)
+      return true
+    }
+
+    session.start(locale: locale)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+    #expect(delivered.isEmpty)
+  }
 }

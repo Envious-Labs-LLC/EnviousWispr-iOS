@@ -165,13 +165,20 @@ extension InverseTextNormalizer {
     // R2: the command must stand after whitespace or at the start, exactly as the conversion needs it
     // (`semi-colon.` holds no command), and only one mark or the same mark twice is the engine's.
     t = reSub(#"(?<!\S)("# + markForms + #")\b([.,;:!?])\2?(?=\s|$)"#, t) { $0.g(1) }
-    // R3, after a MARK command and after an engine pause mark
+    // R3, after a MARK command, after an engine pause mark, and after leading break commands
     t = reSub(
       #"((?<!\S)(?:"# + markForms + #")\s+(?:"# + breakForms + #"))\b([.,])\2?(?=\s|$)"#, t
     ) { $0.g(1) }
     t = reSub(
       #"(\S[,;:]"# + closerClass + #"{0,3}\s+(?:"# + breakForms + #"))\b([.,])\2?(?=\s|$)"#, t
     ) { $0.g(1) }
+    let leadingBreakMark =
+      #"(\A\s*(?:(?:"# + breakForms + #")\b\s+)*(?:"# + breakForms + #")\b)([.,])\2?(?=\s|$)"#
+    var prev = ""
+    while prev != t {
+      prev = t
+      t = reSub(leadingBreakMark, t) { $0.g(1) }
+    }
     return t
   }
 

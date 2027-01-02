@@ -850,7 +850,10 @@ struct TextCleanupTests {
         options: TextCleanupOptions(
           language: "en-US", spokenPunctuation: true, normalizeText: normalize)
       )
-      for spoken in ["New line", "new paragraph", "Um, new line"] {
+      for spoken in [
+        "New line", "New line.", "new paragraph", "new paragraph.", "Um, new line",
+        "new line, new paragraph", "new line, new paragraph.",
+      ] {
         let meta = english.cleanWithMetadata(spoken)
         #expect(meta.text.isEmpty)
         #expect(meta.onlySpokenLineBreaks)
@@ -858,6 +861,14 @@ struct TextCleanupTests {
       let inline = english.cleanWithMetadata("hello new line world")
       #expect(inline.text == "hello\nworld")
       #expect(!inline.onlySpokenLineBreaks)
+
+      let commaWrappedInline = english.cleanWithMetadata("hello, new line, world")
+      #expect(commaWrappedInline.text == "hello,\nworld")
+      #expect(!commaWrappedInline.onlySpokenLineBreaks)
+
+      let sentenceBreakInline = english.cleanWithMetadata("Hello there. New line. World")
+      #expect(sentenceBreakInline.text == "Hello there.\nWorld")
+      #expect(!sentenceBreakInline.onlySpokenLineBreaks)
     }
 
     let french = TextCleanup(

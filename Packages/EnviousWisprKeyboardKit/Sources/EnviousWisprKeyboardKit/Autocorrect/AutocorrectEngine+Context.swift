@@ -207,6 +207,9 @@ extension AutocorrectEngine {
     for words in expanded where words.count == 2 {
       let u1 = words[0]
       let u2 = words[1]
+      let isModernIWill =
+        !isLiteral && cl == "i'll" && u2 == "will" && Self.iWillModernFollowers.contains(next)
+        && !model.hasPair(literalLower, next)
       if !isLiteral {
         if literalLower == "wed", cl == "we'd", u2 == "had", next == "to" { continue }
         if u2 != "is", u2 != "has", Self.invertedSubjects.contains(next) { continue }
@@ -216,9 +219,6 @@ extension AutocorrectEngine {
             model.hasPair($0, u1)
               || ((u1 == "i" || u1 == "we") && Self.chatClauseOpeners.contains($0))
           } ?? false)
-        let isModernIWill =
-          cl == "i'll" && u2 == "will" && Self.iWillModernFollowers.contains(next)
-          && !model.hasPair(literalLower, next)
         let rightOK =
           model.hasPair(u2, next) || isModernIWill
           || (!Self.contextRichFollowers.contains(u2)
@@ -238,9 +238,7 @@ extension AutocorrectEngine {
       if isLiteral || !sameLetters {
         cost += Self.calibratedPairCost(of: u2, after: u1, model: model)
       }
-      if Self.contextRichFollowers.contains(u2), !model.hasPair(u2, next),
-        !(cl == "i'll" && Self.iWillModernFollowers.contains(next))
-      {
+      if Self.contextRichFollowers.contains(u2), !model.hasPair(u2, next), !isModernIWill {
         cost += Self.contextMissingFollower
       }
       if startsSentence {

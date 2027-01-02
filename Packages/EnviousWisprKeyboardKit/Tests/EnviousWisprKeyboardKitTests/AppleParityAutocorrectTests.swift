@@ -553,13 +553,15 @@ final class AppleParityAutocorrectTests: XCTestCase {
       ("id figure ", "I'd figure "),
       ("id pick ", "I'd pick "),
       ("id watch ", "I'd watch "),
-      ("were supposed ", "we're supposed "),
-      ("were headed ", "we're headed "),
-      ("were able ", "we're able "),
-      ("were glad ", "we're glad "),
-      ("were thrilled ", "we're thrilled "),
+      ("were supposed to ", "we're supposed to "),
+      ("were headed to ", "we're headed to "),
+      ("were headed out ", "we're headed out "),
+      ("were able to ", "we're able to "),
+      ("were glad to ", "we're glad to "),
+      ("were thrilled to ", "we're thrilled to "),
+      ("were interested in ", "we're interested in "),
       ("were available ", "we're available "),
-      ("were tired ", "we're tired "),
+      ("were tired of ", "we're tired of "),
     ] {
       let (engine, target, _) = try makeHarness(before: "")
       try typeCentered(phrase, on: engine)
@@ -570,6 +572,8 @@ final class AppleParityAutocorrectTests: XCTestCase {
     for untouched in [
       "the id check ", "an id card ", "feel ill today ", "ok ill health ", "ok well done ",
       "they were going ", "were you there ", "were all the doors ",
+      "Were tired drivers pulled over?", "So were worried parents notified?",
+      "Were supposed experts consulted?",
     ] {
       let (engine, target, _) = try makeHarness(before: "")
       try typeCentered(untouched, on: engine)
@@ -595,11 +599,29 @@ final class AppleParityAutocorrectTests: XCTestCase {
       XCTAssertEqual(SmartPunctuation.plain(target.text), "so \(typed) \(typed) ")
     }
 
-    // Lowercase possessive of a capitalized custom word or contact name converts cleanly,
-    // while normal plural dictionary words (`bells`) stay untouched.
+    // Lowercase custom-name plural (`saurabhs`) must stay literal on Space so
+    // `"there are two saurabhs on the team"` is preserved, while offering `"Saurabh's"`
+    // as a tap-only strip suggestion. Title-Case `"Saurabhs"` still auto-replaces.
+    let (negEngine, negTarget, negAc) = try makeHarness(before: "")
+    negAc.setVocabulary(["Saurabh", "Bell"])
+    try typeCentered("there are two saurabhs on the team ", on: negEngine)
+    XCTAssertEqual(
+      SmartPunctuation.plain(negTarget.text), "there are two saurabhs on the team ")
+
+    let (tapEngine, tapTarget, tapAc) = try makeHarness(before: "ask ")
+    tapAc.setVocabulary(["Saurabh", "Bell"])
+    try typeCentered("saurabhs", on: tapEngine)
+    let tapOnly = try XCTUnwrap(
+      tapEngine.suggestions.first { $0.replacement == "Saurabh's" },
+      "expected tap-only Saurabh's in \(tapEngine.suggestions)"
+    )
+    XCTAssertFalse(tapOnly.willAutoReplace)
+    tapEngine.acceptSuggestion(tapOnly)
+    XCTAssertEqual(SmartPunctuation.plain(tapTarget.text), "ask Saurabh's ")
+
     let (engine, target, ac) = try makeHarness(before: "ask ")
     ac.setVocabulary(["Saurabh", "Bell"])
-    try typeCentered("saurabhs ", on: engine)
+    try typeCentered("Saurabhs ", on: engine)
     XCTAssertEqual(SmartPunctuation.plain(target.text), "ask Saurabh's ")
     try typeCentered("bells ", on: engine)
     XCTAssertEqual(SmartPunctuation.plain(target.text), "ask Saurabh's bells ")

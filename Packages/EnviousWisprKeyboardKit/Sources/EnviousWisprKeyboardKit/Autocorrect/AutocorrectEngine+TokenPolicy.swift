@@ -96,36 +96,47 @@ extension AutocorrectEngine {
     return prefix + " " + suffix
   }
 
-  /// Only unknown forms qualify: valid plurals and names ending in s win before stripping
-  /// anything. Ambiguous -ians (nationality plurals) stay literal. Lowercase tokens convert only
-  /// when the stem matches a capitalized custom/contact proper name.
-  func properNamePossessive(_ token: String) -> String? {
-    guard token.count >= 4, token.last == "s",
-      !token.hasSuffix("ss"), !token.hasSuffix("ians"),
-      token.dropFirst().allSatisfy(\.isLowercase), !checker.isWordValid(token.lowercased()),
-      !lexiconTerms.contains(where: { $0.caseInsensitiveCompare(token) == .orderedSame }),
+  private func isEligiblePossessiveCandidate(_ token: String) -> Bool {
+    token.count >= 4 && token.last == "s"
+      && !token.hasSuffix("ss") && !token.hasSuffix("ians")
+      && token.dropFirst().allSatisfy(\.isLowercase) && !checker.isWordValid(token.lowercased())
+      && !lexiconTerms.contains(where: { $0.caseInsensitiveCompare(token) == .orderedSame })
       // UIKit accepts invented capitalized plurals (Marys, Melanies). An attested
       // whole word still wins; this deliberately preserves the real plural Toms.
-      (contextModel ?? decoder?.model)?.index(of: token.lowercased()) == nil,
-      SortedWordList.names?.contains(token.lowercased()) != true
-    else { return nil }
-    let stem = String(token.dropLast())
-    if token.first?.isUppercase != true {
-      guard
-        let custom = (vocabulary + lexiconTerms).first(where: {
-          $0.first?.isUppercase == true && $0.caseInsensitiveCompare(stem) == .orderedSame
-        }),
-        !checker.isWordValid(stem.lowercased()),
-        mayOffer(custom + "'s")
-      else { return nil }
-      return custom + "'s"
+      && (contextModel ?? decoder?.model)?.index(of: token.lowercased()) == nil
+      && SortedWordList.names?.contains(token.lowercased()) != true
+  }
+
+  /// Only unknown title-case forms auto-replace on Space: valid plurals and names ending in s
+  /// win before stripping anything, and lowercase custom plurals ("two saurabhs") stay literal.
+  func properNamePossessive(_ token: String) -> String? {
+    guard token.first?.isUppercase == true, isEligiblePossessiveCandidate(token) else {
+      return nil
     }
+    let stem = String(token.dropLast())
     guard isProperName(stem), mayOffer(stem + "'s"),
       // The lowercase spelling's guesses expose attested names (Lukas), unlike
       // UIKit's title-case validity check, which also accepts generated plurals.
       !checker.guesses(for: token.lowercased()).contains(token)
     else { return nil }
     return stem + "'s"
+  }
+
+  /// Tap-only candidate bar possessive when a lowercase token matches a capitalized custom
+  /// vocabulary or contact proper name whose lowercase stem is not a dictionary word.
+  func suggestedCustomNamePossessive(for token: String) -> String? {
+    guard token.first?.isUppercase != true, isEligiblePossessiveCandidate(token) else {
+      return nil
+    }
+    let stem = String(token.dropLast())
+    guard
+      let custom = (vocabulary + lexiconTerms).first(where: {
+        $0.first?.isUppercase == true && $0.caseInsensitiveCompare(stem) == .orderedSame
+      }),
+      !checker.isWordValid(stem.lowercased()),
+      mayOffer(custom + "'s")
+    else { return nil }
+    return custom + "'s"
   }
 
   /// A shifted neighbour of I is never repaired at its own boundary. The following

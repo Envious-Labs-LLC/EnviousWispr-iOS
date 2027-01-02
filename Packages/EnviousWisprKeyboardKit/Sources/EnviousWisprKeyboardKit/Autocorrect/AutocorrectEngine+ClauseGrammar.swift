@@ -39,12 +39,11 @@ extension AutocorrectEngine {
   /// What follows "we're" at the start of a sentence, where "Were" would ask about someone
   /// ("Were you", "Were the kids"). Not "a" or "all": "Were all the doors locked".
   private static let weAreFollowers: Set<String> = [
-    "able", "about", "almost", "already", "also", "always", "at", "away", "back",
-    "closed", "done", "down", "excited", "finally", "fine", "glad", "gonna", "good", "great",
-    "happy", "headed", "here", "home", "hungry", "in", "interested", "just", "late", "lost",
-    "never", "not", "off", "ok", "okay", "on", "only", "open", "out", "over", "probably",
-    "proud", "ready", "really", "so", "sorry", "still", "stuck", "super", "supposed", "sure",
-    "thrilled", "tired", "too", "up", "very", "worried",
+    "about", "almost", "already", "also", "always", "at", "away", "back",
+    "closed", "done", "down", "excited", "finally", "fine", "gonna", "good", "great", "happy",
+    "here", "home", "in", "just", "late", "lost", "never", "not", "off", "on", "only", "open",
+    "out", "over", "probably", "proud", "ready", "really", "so", "sorry", "still", "stuck",
+    "super", "sure", "too", "up", "very",
   ]
 
   /// Words that may come before "we're" at a sentence's start ("yeah, we're coming"), and the
@@ -94,13 +93,23 @@ extension AutocorrectEngine {
       || inFirstClause && previous.map(thinkingVerbs.contains) == true
   }
 
-  /// "we're" or "we'll" for the word two back, now that "all set" or "figure it" follows it at
-  /// the start of a clause.
+  /// "we're" or "we'll" for the word two back, now that "all set", a predicate+preposition
+  /// tail ("supposed to", "interested in"), or "figure it" follows it at the start of a clause.
   static func clauseContraction(for word: String, middle: String, third: String) -> String? {
     switch word {
     case "were" where middle == "all":
       let settled = ["set", "good", "here", "ready", "done", "going", "doing", "fine"]
       return settled.contains(third) ? "we're" : nil
+    case "were" where middle == "supposed" || middle == "able":
+      return third == "to" ? "we're" : nil
+    case "were" where middle == "headed":
+      return ["to", "out", "home", "back", "in"].contains(third) ? "we're" : nil
+    case "were" where middle == "glad" || middle == "thrilled":
+      return ["to", "you", "you're", "we", "that"].contains(third) ? "we're" : nil
+    case "were" where middle == "interested":
+      return third == "in" ? "we're" : nil
+    case "were" where middle == "tired":
+      return third == "of" ? "we're" : nil
     case "well" where middle == "figure":
       return ["it", "something", "out"].contains(third) ? "we'll" : nil
     default:

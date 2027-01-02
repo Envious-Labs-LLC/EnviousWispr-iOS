@@ -96,6 +96,13 @@ private struct AppRootView: View {
     AppearanceSettingsStore(appGroup: appGroup)?.read().preference ?? .system
   @State private var appearanceProblem: String?
 
+  private var isShowingIncomingError: Binding<Bool> {
+    Binding(
+      get: { incoming.errorMessage != nil },
+      set: { if !$0 { incoming.clearError() } }
+    )
+  }
+
   var body: some View {
     // A download that an earlier run left goes on by itself, and so does a new model.
     AppView()
@@ -111,26 +118,27 @@ private struct AppRootView: View {
       }
       .onAppear {
         applyWindowStyle(appearance)
-        incoming.deliverIfReady(firstRun: firstRun)
+        incoming.setFirstRunFinished(firstRun == .finished)
       }
       .onChange(of: scenePhase) { _, phase in
-        if phase == .active {
-          applyWindowStyle(appearance)
-          incoming.deliverIfReady(firstRun: firstRun)
-        }
+        if phase == .active { applyWindowStyle(appearance) }
       }
       .onChange(of: firstRun) { _, next in
-        incoming.deliverIfReady(firstRun: next)
-      }
-      .onChange(of: AppDictation.shared.session.isRecording) { _, _ in
-        incoming.deliverIfReady(firstRun: firstRun)
-      }
-      .onChange(of: AppDictation.shared.session.isWriting) { _, _ in
-        incoming.deliverIfReady(firstRun: firstRun)
+        incoming.setFirstRunFinished(next == .finished)
       }
       .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) {
         _ in
         applyWindowStyle(appearance)
+      }
+      .closesForDictation(isShowingIncomingError)
+      .alert("Could not open file", isPresented: isShowingIncomingError) {
+        Button("OK", role: .cancel) {
+          incoming.clearError()
+        }
+      } message: {
+        if let errorMessage = incoming.errorMessage {
+          Text(errorMessage)
+        }
       }
       .task { await OnDevicePolish.look() }
       .task {

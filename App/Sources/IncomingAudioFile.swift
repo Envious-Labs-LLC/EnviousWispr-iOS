@@ -15,14 +15,14 @@ struct PendingImport: Equatable, Sendable {
   static let shared = IncomingAudioFile()
 
   private(set) var pending: PendingImport?
-  private(set) var deliverableID: UUID?
+  private(set) var isFirstRunFinished: Bool
   private(set) var isStaging = false
   private(set) var errorMessage: String?
 
   @ObservationIgnored private var activeStagingTask: Task<Void, Never>?
   @ObservationIgnored private var stagingToken = 0
   @ObservationIgnored private var activeStagingDirectories: Set<String> = []
-  @ObservationIgnored private var activeInboxSourcePaths: Set<String> = []
+  @ObservationIgnored private var activeInboxSourcePaths: [UUID: String] = [:]
   @ObservationIgnored private var hasSweptOnLaunch = false
   @ObservationIgnored private let launchDate: Date
   @ObservationIgnored private let tempBaseURL: URL
@@ -31,34 +31,31 @@ struct PendingImport: Equatable, Sendable {
   init(
     launchDate: Date = .now,
     tempBaseURL: URL = FileManager.default.temporaryDirectory,
-    inboxDirectory: URL? = IncomingAudioStaging.defaultInboxDirectory()
+    inboxDirectory: URL? = IncomingAudioStaging.defaultInboxDirectory(),
+    isFirstRunFinished: Bool = FirstRun.decided() == .finished
   ) {
     self.launchDate = launchDate
     self.tempBaseURL = tempBaseURL
     self.inboxDirectory = inboxDirectory
+    self.isFirstRunFinished = isFirstRunFinished
   }
 
-  var isDeliverable: Bool {
-    Self.canDeliver(
-      pending: pending,
-      firstRun: FirstRun.decided(),
-      isRecording: AppDictation.shared.session.isRecording,
-      isWriting: AppDictation.shared.session.isWriting
-    )
+  var deliverableID: UUID? {
+    guard
+      let pending,
+      IncomingAudioStaging.isReadyToDeliver(
+        hasPending: true,
+        isFirstRunFinished: isFirstRunFinished,
+        isRecording: AppDictation.shared.session.isRecording,
+        isWriting: AppDictation.shared.session.isWriting
+      )
+    else { return nil }
+    return pending.id
   }
 
-  static func canDeliver(
-    pending: PendingImport?,
-    firstRun: FirstRun,
-    isRecording: Bool,
-    isWriting: Bool
-  ) -> Bool {
-    IncomingAudioStaging.isReadyToDeliver(
-      hasPending: pending != nil,
-      isFirstRunFinished: firstRun == .finished,
-      isRecording: isRecording,
-      isWriting: isWriting
-    )
+  func setFirstRunFinished(_ finished: Bool) {
+    guard isFirstRunFinished != finished else { return }
+    isFirstRunFinished = finished
   }
 
   func sweepOrphansOnLaunch() {
@@ -67,7 +64,7 @@ struct PendingImport: Equatable, Sendable {
     let tempBaseURL = tempBaseURL
     let inboxDirectory = inboxDirectory
     let excluded = excludedStagingDirectoryNames()
-    let excludedInbox = activeInboxSourcePaths
+    let excludedInbox = Set(activeInboxSourcePaths.values)
     let tempCutoff = launchDate.addingTimeInterval(-1)
     Task.detached(priority: .utility) {
       await IncomingAudioStaging.sweepOrphans(
@@ -94,7 +91,7 @@ struct PendingImport: Equatable, Sendable {
     let canonicalSourcePath = url.resolvingSymlinksInPath().standardizedFileURL.path(
       percentEncoded: false)
     activeStagingDirectories.insert(directoryName)
-    activeInboxSourcePaths.insert(canonicalSourcePath)
+    activeInboxSourcePaths[importID] = canonicalSourcePath
     isStaging = true
 
     let tempBaseURL = tempBaseURL
@@ -103,7 +100,7 @@ struct PendingImport: Equatable, Sendable {
     activeStagingTask = Task { [weak self] in
       defer {
         self?.activeStagingDirectories.remove(directoryName)
-        self?.activeInboxSourcePaths.remove(canonicalSourcePath)
+        self?.activeInboxSourcePaths.removeValue(forKey: importID)
         if self?.stagingToken == token {
           self?.isStaging = false
         }
@@ -120,7 +117,6 @@ struct PendingImport: Equatable, Sendable {
           return
         }
         self.replacePending(with: PendingImport(id: staged.id, url: staged.fileURL))
-        _ = self.deliverIfReady()
       } catch is CancellationError {
         return
       } catch {
@@ -130,32 +126,9 @@ struct PendingImport: Equatable, Sendable {
     }
   }
 
-  @discardableResult
-  func deliverIfReady(
-    firstRun: FirstRun = FirstRun.decided(),
-    isRecording: Bool = AppDictation.shared.session.isRecording,
-    isWriting: Bool = AppDictation.shared.session.isWriting
-  ) -> PendingImport? {
-    guard
-      Self.canDeliver(
-        pending: pending,
-        firstRun: firstRun,
-        isRecording: isRecording,
-        isWriting: isWriting
-      ),
-      let pending
-    else {
-      deliverableID = nil
-      return nil
-    }
-    deliverableID = pending.id
-    return pending
-  }
-
   func consumePending(id: UUID) -> PendingImport? {
     guard let current = pending, current.id == id else { return nil }
     pending = nil
-    deliverableID = nil
     return current
   }
 
@@ -164,7 +137,6 @@ struct PendingImport: Equatable, Sendable {
       IncomingAudioStaging.removeStagingDirectory(current.cleanupURL)
     }
     pending = nil
-    deliverableID = nil
   }
 
   func clearError() {

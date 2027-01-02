@@ -24,7 +24,8 @@ struct AppTabs: View {
     }
     .tint(Color(Palette.accent))
     .onAppear {
-      if incoming.deliverIfReady(firstRun: .finished) != nil {
+      incoming.setFirstRunFinished(true)
+      if incoming.deliverableID != nil {
         place = .home
       }
     }

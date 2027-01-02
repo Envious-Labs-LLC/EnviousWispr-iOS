@@ -71,6 +71,15 @@ struct PastDictationView: View {
     .foregroundStyle(Color(Palette.text))
     .navigationTitle("Dictation")
     .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      if let item = past.all?.first(where: { $0.id == id }), item.isWritten {
+        ToolbarItem(placement: .topBarTrailing) {
+          ShareLink(item: item.displayText)
+            .accessibilityLabel("Share")
+            .accessibilityIdentifier("share dictation")
+        }
+      }
+    }
     .announcing(retentionProblem)
     .task(id: polishRefreshToken) { await refreshPolishChoices() }
     .task {

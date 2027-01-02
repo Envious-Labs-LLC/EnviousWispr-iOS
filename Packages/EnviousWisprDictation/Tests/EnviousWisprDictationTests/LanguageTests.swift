@@ -162,6 +162,7 @@ private final class FakeLanguages: SpeechLanguageSource {
     var downloaded: Set<String>
     var arriving: Set<String> = []
     var failure: NSError?
+    var failures: [String: NSError] = [:]
     var downloads: [String] = []
     var says: [@Sendable (Double) -> Void] = []
   }
@@ -186,6 +187,9 @@ private final class FakeLanguages: SpeechLanguageSource {
   }
 
   func fail(with error: NSError?) { state.withLock { $0.failure = error } }
+  func fail(_ locale: Locale, with error: NSError?) {
+    state.withLock { $0.failures[locale.bcp47] = error }
+  }
   func begin(_ locale: Locale) { state.withLock { _ = $0.arriving.insert(locale.bcp47) } }
   func arrive(_ locale: Locale) { state.withLock { _ = $0.downloaded.insert(locale.bcp47) } }
   func lose(_ locale: Locale) { state.withLock { _ = $0.downloaded.remove(locale.bcp47) } }
@@ -225,7 +229,9 @@ private final class FakeLanguages: SpeechLanguageSource {
     }
     progress(0.5)
     try await pause?(.seconds(1))
-    if let failure = state.withLock({ $0.failure }) { throw failure }
+    if let failure = state.withLock({ $0.failures[locale.bcp47] ?? $0.failure }) {
+      throw failure
+    }
     arrive(locale)
   }
 }
@@ -628,5 +634,326 @@ private final class FakeLanguages: SpeechLanguageSource {
     source.lose(spanish)
     await list.refresh()
     #expect(list.need == .download)
+  }
+
+  @Test func failedLanguagesTracksFailedAndExcludesDownloadedOrArriving() async {
+    let source = FakeLanguages(downloaded: [english])
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(german)
+    let list = list(source)
+    await list.refresh()
+
+    source.fail(spanish, with: NSError(domain: "Apple", code: 1))
+    source.fail(
+      german, with: NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
+    #expect(await list.download(spanish) == false)
+    #expect(await list.download(german) == false)
+    #expect(list.failedLanguages.map(\.bcp47) == ["es-ES", "de-DE"])
+
+    // Arriving takes precedence over an older failure for the same locale.
+    source.begin(spanish)
+    await list.refresh()
+    #expect(list.need(of: spanish) == .downloading(nil))
+    #expect(list.failedLanguages.map(\.bcp47) == ["de-DE"])
+
+    source.arrive(german)
+    await list.refresh()
+    #expect(list.failedLanguages.isEmpty)
+  }
+
+  @Test func retryFailedRecoversAllAndSupportsPartialRecovery() async {
+    let source = FakeLanguages(downloaded: [english])
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(german)
+    let list = list(source)
+    await list.refresh()
+
+    let error = NSError(domain: "Apple", code: 1)
+    source.fail(spanish, with: error)
+    source.fail(german, with: error)
+    #expect(await list.download(spanish) == false)
+    #expect(await list.download(german) == false)
+    #expect(list.failedLanguages.map(\.bcp47) == ["es-ES", "de-DE"])
+
+    // Partial recovery: Spanish succeeds while German still fails.
+    source.fail(spanish, with: nil)
+    #expect(await list.retryFailed() == 1)
+    #expect(list.need(of: spanish) == .nothing)
+    #expect(list.failedLanguages.map(\.bcp47) == ["de-DE"])
+    #expect(!list.isRetryingFailed)
+
+    // Full recovery of remaining failed language.
+    source.fail(german, with: nil)
+    #expect(await list.retryFailed() == 1)
+    #expect(list.failedLanguages.isEmpty)
+    #expect(list.need(of: german) == .nothing)
+    #expect(await list.retryFailed() == 0)
+  }
+
+  @Test func retryFailedGuardsConcurrentReentry() async {
+    let pause = ManualPause()
+    let source = FakeLanguages(downloaded: [english], pause: pause)
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(german)
+    let list = list(source)
+    await list.refresh()
+
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    let firstFail = Task { await list.download(spanish) }
+    pause.elapse(.seconds(1))
+    #expect(await firstFail.value == false)
+    let secondFail = Task { await list.download(german) }
+    pause.elapse(.seconds(1))
+    #expect(await secondFail.value == false)
+    #expect(list.failedLanguages.map(\.bcp47) == ["es-ES", "de-DE"])
+
+    source.fail(with: nil)
+    let retrying = Task { await list.retryFailed() }
+    #expect(
+      await eventually { list.isRetryingFailed && list.need(of: spanish) == .downloading(0.5) })
+    #expect(await list.retryFailed() == 0)
+    #expect(source.downloads == ["es-ES", "de-DE", "es-ES"])
+
+    pause.elapse(.seconds(1))
+    #expect(await eventually { list.need(of: german) == .downloading(0.5) })
+    pause.elapse(.seconds(1))
+    #expect(await retrying.value == 2)
+    #expect(!list.isRetryingFailed)
+    #expect(source.downloads == ["es-ES", "de-DE", "es-ES", "de-DE"])
+  }
+
+  @Test func retryFailedSkipsLocaleRemovedMidBatch() async {
+    let pause = ManualPause()
+    let source = FakeLanguages(downloaded: [english], pause: pause)
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(german)
+    let list = list(source)
+    await list.refresh()
+
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    let firstFail = Task { await list.download(spanish) }
+    pause.elapse(.seconds(1))
+    #expect(await firstFail.value == false)
+    let secondFail = Task { await list.download(german) }
+    pause.elapse(.seconds(1))
+    #expect(await secondFail.value == false)
+
+    source.fail(with: nil)
+    let retrying = Task { await list.retryFailed() }
+    #expect(
+      await eventually { list.isRetryingFailed && list.need(of: spanish) == .downloading(0.5) })
+
+    await list.remove(german)
+    #expect(!list.yours.contains { $0.bcp47 == "de-DE" })
+    pause.elapse(.seconds(1))
+    #expect(await retrying.value == 1)
+    #expect(source.downloads == ["es-ES", "de-DE", "es-ES"])
+  }
+
+  @Test func retryFailedDoesNotCountSupersededStalledDownloadAsRecovered() async throws {
+    let (clock, pause) = (ManualClock(), ManualPause())
+    let source = FakeLanguages(downloaded: [english], pause: pause)
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    let list = list(source, clock: clock)
+    await list.refresh()
+
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    let initial = Task { await list.download(spanish) }
+    #expect(await eventually { clock.begun[.seconds(30)] == 2 })
+    pause.elapse(.seconds(1))
+    #expect(await initial.value == false)
+
+    source.fail(with: nil)
+    let retrying = Task { await list.retryFailed() }
+    #expect(await eventually { list.isRetryingFailed && clock.begun[.seconds(30)] == 4 })
+    clock.advance(by: .seconds(30))
+    try #require(await eventually { list.need(of: spanish) == .failed(.stalled) })
+
+    // Supersede the stalled retry with a fresh download that later fails.
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    let replacement = Task { await list.download(spanish) }
+    #expect(await eventually { clock.begun[.seconds(30)] == 6 })
+    #expect(await retrying.value == 0)
+    #expect(!list.isRetryingFailed)
+
+    pause.elapse(.seconds(1))
+    #expect(await replacement.value == false)
+    #expect(list.need(of: spanish) == .failed(.other))
+  }
+
+  @Test func retryFailedStopsWhenTaskIsCancelled() async {
+    let pause = ManualPause()
+    let source = FakeLanguages(downloaded: [english], pause: pause)
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(german)
+    let list = list(source)
+    await list.refresh()
+
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    let firstFail = Task { await list.download(spanish) }
+    pause.elapse(.seconds(1))
+    #expect(await firstFail.value == false)
+    let secondFail = Task { await list.download(german) }
+    pause.elapse(.seconds(1))
+    #expect(await secondFail.value == false)
+
+    source.fail(with: nil)
+    let retrying = Task { await list.retryFailed() }
+    #expect(
+      await eventually { list.isRetryingFailed && list.need(of: spanish) == .downloading(0.5) })
+    retrying.cancel()
+
+    #expect(await retrying.value == 0)
+    #expect(!list.isRetryingFailed)
+    #expect(source.downloads == ["es-ES", "de-DE", "es-ES"])
+    #expect(list.failed.map(\.locale.bcp47) == ["es-ES", "de-DE"])
+  }
+
+  @Test(arguments: [true, false])
+  func retryFailedSettlesWhenWatchdogMarksStalledOrOfflineAndAdvances(online: Bool) async throws {
+    let expectedProblem: DownloadProblem = online ? .stalled : .offline
+    let (clock, pause) = (ManualClock(), ManualPause())
+    let source = FakeLanguages(downloaded: [english], pause: pause)
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(german)
+    let list = list(source, clock: clock, isOnline: online)
+    await list.refresh()
+
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    let firstFail = Task { await list.download(spanish) }
+    #expect(await eventually { clock.begun[.seconds(30)] == 2 })
+    pause.elapse(.seconds(1))
+    #expect(await firstFail.value == false)
+    let secondFail = Task { await list.download(german) }
+    #expect(await eventually { clock.begun[.seconds(30)] == 4 })
+    pause.elapse(.seconds(1))
+    #expect(await secondFail.value == false)
+
+    source.fail(with: nil)
+    let retrying = Task { await list.retryFailed() }
+    #expect(await eventually { list.isRetryingFailed && clock.begun[.seconds(30)] == 6 })
+
+    clock.advance(by: .seconds(30))
+    try #require(await eventually { list.need(of: spanish) == .failed(expectedProblem) })
+    #expect(await eventually { clock.begun[.seconds(30)] == 8 })
+    #expect(list.need(of: german) == .downloading(0.5))
+
+    // Let Spanish's abandoned background task throw and German finish cleanly.
+    source.fail(spanish, with: NSError(domain: "Apple", code: 1))
+    pause.elapse(.seconds(1))
+    pause.elapse(.seconds(1))
+
+    #expect(await retrying.value == 1)
+    #expect(!list.isRetryingFailed)
+    #expect(list.need(of: german) == .nothing)
+    #expect(list.failed.map(\.locale.bcp47) == ["es-ES"])
+  }
+
+  @Test func retryFailedSelectsLanguageTappedMidBatchAndIgnoresStaleTap() async {
+    let pause = ManualPause()
+    let source = FakeLanguages(downloaded: [english], pause: pause)
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(german)
+    let list = list(source)
+    await list.refresh()
+    #expect(list.current.bcp47 == "de-DE")
+
+    // Pre-retry tap that failed must not hijack current later on retry.
+    source.fail(spanish, with: NSError(domain: "Apple", code: 1))
+    let failedUse = Task { await list.use(spanish) }
+    pause.elapse(.seconds(1))
+    #expect(await failedUse.value == false)
+    #expect(list.current.bcp47 == "de-DE")
+
+    source.fail(spanish, with: nil)
+    let withoutNewTap = Task { await list.retryFailed() }
+    pause.elapse(.seconds(1))
+    #expect(await withoutNewTap.value == 1)
+    #expect(list.current.bcp47 == "de-DE")
+
+    // Now fail Spanish again, tap it mid-batch retry, and confirm it becomes current on finish.
+    source.lose(spanish)
+    await list.refresh()
+    source.fail(spanish, with: NSError(domain: "Apple", code: 1))
+    let failAgain = Task { await list.download(spanish) }
+    pause.elapse(.seconds(1))
+    #expect(await failAgain.value == false)
+
+    source.fail(spanish, with: nil)
+    let retrying = Task { await list.retryFailed() }
+    #expect(
+      await eventually { list.isRetryingFailed && list.need(of: spanish) == .downloading(0.5) })
+    #expect(await list.use(spanish) == false)
+    pause.elapse(.seconds(1))
+
+    #expect(await retrying.value == 1)
+    #expect(list.current.bcp47 == "es-ES")
+  }
+
+  @Test func retryFailedDoesNotCountWhenActiveLocaleIsRemovedMidDownload() async {
+    let pause = ManualPause()
+    let source = FakeLanguages(downloaded: [english], pause: pause)
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    let list = list(source)
+    await list.refresh()
+
+    source.fail(with: NSError(domain: "Apple", code: 1))
+    let initialFail = Task { await list.download(spanish) }
+    pause.elapse(.seconds(1))
+    #expect(await initialFail.value == false)
+
+    source.fail(with: nil)
+    let retrying = Task { await list.retryFailed() }
+    #expect(
+      await eventually { list.isRetryingFailed && list.need(of: spanish) == .downloading(0.5) })
+
+    await list.remove(spanish)
+    #expect(await retrying.value == 0)
+    #expect(!list.isRetryingFailed)
+    #expect(!list.yours.contains { $0.bcp47 == "es-ES" })
+  }
+
+  @Test func retryFailedAppliesMidDownloadTapWhenStalledDownloadFinishesLate() async throws {
+    let (clock, pause) = (ManualClock(), ManualPause())
+    let source = FakeLanguages(downloaded: [english], pause: pause)
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(english)
+    let list = list(source, clock: clock)
+    await list.refresh()
+    #expect(list.current.bcp47 == "en-US")
+
+    source.fail(spanish, with: NSError(domain: "Apple", code: 1))
+    let initialFail = Task { await list.download(spanish) }
+    #expect(await eventually { clock.begun[.seconds(30)] == 2 })
+    pause.elapse(.seconds(1))
+    #expect(await initialFail.value == false)
+
+    source.fail(spanish, with: nil)
+    let retrying = Task { await list.retryFailed() }
+    #expect(await eventually { list.isRetryingFailed && clock.begun[.seconds(30)] == 4 })
+    #expect(list.need(of: spanish) == .downloading(0.5))
+
+    // Tap Spanish while it is downloading, then stall the batch at 30 seconds.
+    #expect(await list.use(spanish) == false)
+    #expect(list.current.bcp47 == "en-US")
+    clock.advance(by: .seconds(30))
+    try #require(await eventually { list.need(of: spanish) == .failed(.stalled) })
+    #expect(await retrying.value == 0)
+    #expect(!list.isRetryingFailed)
+
+    // Apple finishes Spanish late on its own: the mid-download tap must still take effect.
+    pause.elapse(.seconds(1))
+    #expect(await eventually { list.need(of: spanish) == .nothing })
+    #expect(list.current.bcp47 == "es-ES")
   }
 }

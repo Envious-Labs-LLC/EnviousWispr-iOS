@@ -69,8 +69,13 @@ public enum DownloadProblem: Equatable, Sendable {
   public private(set) var hasRead = false
   /// Apple has been asked for the first time and is taking long to answer.
   public private(set) var isAnswerLate = false
+  /// Whether a batch retry of failed language downloads is running.
+  public private(set) var isRetryingFailed = false
   /// Counted so that a read going on meanwhile is done again.
   private var finished = 0
+  #if targetEnvironment(simulator)
+    @ObservationIgnored private var hasUsedSimulatorFailOnce = false
+  #endif
   /// The last tap on each language, and those swiped away since they were tapped. A download can
   /// end long after the tap that began it.
   @ObservationIgnored private var taps: [String: Tap] = [:]
@@ -88,8 +93,10 @@ public enum DownloadProblem: Equatable, Sendable {
   private struct Try {
     let id: UUID
     let download: Task<Void, any Error>
+    let tapFloor: Int?
     /// Ends when the download has not moved for a while.
     var watch: Task<Void, Never>?
+    var batchWaiter: CheckedContinuation<Bool, Never>?
   }
 
   /// How long Apple may take to answer before the page says so.
@@ -137,6 +144,17 @@ public enum DownloadProblem: Equatable, Sendable {
     if arriving.contains(id) { return .downloading(nil) }
     return problems[id].map(Need.failed) ?? .download
   }
+
+  /// Languages in `yours` whose download failed, paired with why, excluding any that arrived.
+  public var failed: [(locale: Locale, problem: DownloadProblem)] {
+    yours.compactMap { locale in
+      guard case .failed(let problem) = need(of: locale) else { return nil }
+      return (locale, problem)
+    }
+  }
+
+  /// Languages in `yours` whose download failed and have not arrived yet.
+  public var failedLanguages: [Locale] { failed.map(\.locale) }
 
   /// Whether another language can be added.
   public var hasRoom: Bool { choice.languages.count < SpeechChoice.most }
@@ -204,9 +222,46 @@ public enum DownloadProblem: Equatable, Sendable {
   /// Downloads the files of one language. False when it is not there afterwards. One that stands
   /// still gives way to a new try.
   @discardableResult public func download(_ locale: Locale) async -> Bool {
+    guard let started = beginDownload(locale) else { return false }
+    return await finishDownload(
+      locale, id: started.id, number: started.number, download: started.download)
+  }
+
+  /// Retries each failed language still in `yours` and returns how many recovered.
+  @discardableResult public func retryFailed() async -> Int {
+    guard !isRetryingFailed else { return 0 }
+    isRetryingFailed = true
+    defer { isRetryingFailed = false }
+    var recovered = 0
+    for (locale, _) in failed {
+      guard !Task.isCancelled else { break }
+      let id = locale.bcp47
+      guard yours.contains(where: { $0.bcp47 == id }),
+        case .failed = need(of: locale)
+      else { continue }
+      let tapFloor = choice.choices
+      if await downloadForBatch(locale, tapFloor: tapFloor), !removed.contains(id) {
+        recovered += 1
+      }
+    }
+    return recovered
+  }
+
+  private func beginDownload(
+    _ locale: Locale, tapFloor: Int? = nil
+  ) -> (id: String, number: UUID, download: Task<Void, any Error>)? {
     let id = locale.bcp47
-    guard progress[id] == nil || problems[id] != nil else { return false }
+    guard progress[id] == nil || problems[id] != nil else { return nil }
     end(id)
+    #if targetEnvironment(simulator)
+      if !hasUsedSimulatorFailOnce,
+        UserDefaults.standard.bool(forKey: "simulatorFailLanguageDownloadOnce")
+      {
+        hasUsedSimulatorFailOnce = true
+        problems[id] = .other
+        return nil
+      }
+    #endif
     let number = UUID()
     let download = Task { [weak self, source, keeping = choice.languages] in
       try await source.download(locale, keeping: keeping) { [weak self] fraction in
@@ -215,10 +270,16 @@ public enum DownloadProblem: Equatable, Sendable {
       // Given up for a newer try, it says nothing about the files.
       try Task.checkCancellation()
     }
-    tries[id] = Try(id: number, download: download)
+    tries[id] = Try(id: number, download: download, tapFloor: tapFloor)
     progress[id] = 0
     problems[id] = nil
-    watch(id)
+    watch(id, number: number)
+    return (id, number, download)
+  }
+
+  private func finishDownload(
+    _ locale: Locale, id: String, number: UUID, download: Task<Void, any Error>
+  ) async -> Bool {
     do {
       try await download.value
     } catch {
@@ -227,18 +288,49 @@ public enum DownloadProblem: Equatable, Sendable {
         let problem = DownloadProblem(error, isOnline: await isOnline())
         // A newer try says for itself how it ends.
         if tries[id]?.id == number {
-          end(id)
           problems[id] = problem
+          end(id)
         }
         return false
       }
     }
-    end(id)
+    guard let active = tries[id], active.id == number else { return false }
     problems[id] = nil
     downloaded.insert(id)
     arriving.remove(id)
     finished += 1
+    if let tapFloor = active.tapFloor,
+      !removed.contains(id),
+      let tap = taps[id],
+      tap.number > tapFloor
+    {
+      applyTap(for: locale)
+    }
+    end(id, recovered: true)
     return true
+  }
+
+  /// Waits until the download completes, or until the watchdog, removal, or cancellation settles
+  /// this batch attempt so later failed languages are never blocked.
+  private func downloadForBatch(_ locale: Locale, tapFloor: Int) async -> Bool {
+    let priorProblem = problems[locale.bcp47]
+    guard let started = beginDownload(locale, tapFloor: tapFloor) else { return false }
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        tries[started.id]?.batchWaiter = continuation
+        Task { @MainActor [weak self] in
+          guard let self else { return }
+          _ = await finishDownload(
+            locale, id: started.id, number: started.number, download: started.download)
+        }
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        guard let self, self.tries[started.id]?.id == started.number else { return }
+        self.problems[started.id] = priorProblem
+        self.end(started.id)
+      }
+    }
   }
 
   /// The person tapped it: it is downloaded when missing, then listened in. When they chose
@@ -251,14 +343,19 @@ public enum DownloadProblem: Equatable, Sendable {
     if !usable.contains(id) {
       guard await download(locale) else { return false }
     }
-    guard !removed.contains(id) else { return false }
-    if let old = taps[id]?.old {
+    return applyTap(for: locale)
+  }
+
+  @discardableResult private func applyTap(for locale: Locale) -> Bool {
+    let id = locale.bcp47
+    guard !removed.contains(id), let tap = taps.removeValue(forKey: id) else { return false }
+    if let old = tap.old {
       removed.insert(old.bcp47)
       choice.replace(old, with: locale)
     }
     // The iPhone's language alone is not a pick.
     if !choice.languages.isEmpty || id != iPhone?.bcp47 {
-      if choice.choices == taps[id]?.number {
+      if choice.choices == tap.number {
         choice.use(locale, beside: iPhone)
       } else {
         choice.add(locale, beside: iPhone)
@@ -269,7 +366,9 @@ public enum DownloadProblem: Equatable, Sendable {
   }
 
   public func remove(_ locale: Locale) async {
-    removed.insert(locale.bcp47)
+    let id = locale.bcp47
+    removed.insert(id)
+    end(id)
     choice.remove(locale, iPhone: iPhone)
     reread()
     await refresh()
@@ -286,25 +385,30 @@ public enum DownloadProblem: Equatable, Sendable {
     guard tries[id]?.id == number, let before = progress[id], fraction > before else { return }
     progress[id] = fraction
     problems[id] = nil
-    watch(id)
+    watch(id, number: number)
   }
 
   /// Waits anew each time the download moves. The download itself goes on: Apple may only have
   /// paused, or the app was away while it moved.
-  private func watch(_ id: String) {
+  private func watch(_ id: String, number: UUID) {
     tries[id]?.watch?.cancel()
     tries[id]?.watch = Task { [weak self, pause, isOnline] in
       guard (try? await pause(Self.downloadPatience)) != nil else { return }
       let problem: DownloadProblem = await isOnline() ? .stalled : .offline
-      guard !Task.isCancelled else { return }
-      self?.problems[id] = problem
+      guard !Task.isCancelled, let self, tries[id]?.id == number else { return }
+      problems[id] = problem
+      if let waiter = tries[id]?.batchWaiter {
+        tries[id]?.batchWaiter = nil
+        waiter.resume(returning: false)
+      }
     }
   }
 
-  private func end(_ id: String) {
+  private func end(_ id: String, recovered: Bool = false) {
     let ended = tries.removeValue(forKey: id)
     ended?.watch?.cancel()
     ended?.download.cancel()
+    ended?.batchWaiter?.resume(returning: recovered)
     progress[id] = nil
   }
 }

@@ -3,7 +3,16 @@ import SwiftUI
 
 extension LanguageList {
   /// One for the app, so a download goes on and keeps its state when its page is left.
-  static let app = LanguageList(choice: DictationSetup.choice, source: DictationSetup.languages)
+  static let app: LanguageList = {
+    #if targetEnvironment(simulator)
+      if UserDefaults.standard.bool(forKey: "simulatorResetDownloadedLanguages"),
+        let defaults = UserDefaults(suiteName: appGroup)
+      {
+        defaults.removeObject(forKey: "simulator.downloaded")
+      }
+    #endif
+    return LanguageList(choice: DictationSetup.choice, source: DictationSetup.languages)
+  }()
 }
 
 /// The languages the person speaks, in the three places there are for them.
@@ -12,6 +21,7 @@ struct LanguageView: View {
   @State private var isAdding = false
   @State private var isEditing = false
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
     ScrollView {
@@ -27,23 +37,50 @@ struct LanguageView: View {
             place($0)
           }
         }
-        ForEach(troubles, id: \.self) { trouble in
-          Text(trouble).foregroundStyle(Color(Palette.problem))
+        if !languages.failed.isEmpty || languages.isRetryingFailed {
+          Card(spacing: 12) {
+            ForEach(troubles, id: \.self) { trouble in
+              Text(trouble)
+                .foregroundStyle(Color(Palette.problem))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Button {
+              Task { await languages.retryFailed() }
+            } label: {
+              HStack(spacing: 8) {
+                if languages.isRetryingFailed {
+                  ProgressView()
+                    .controlSize(.small)
+                    .tint(Color(Palette.onButton))
+                }
+                Text(languages.isRetryingFailed ? "Retrying..." : "Retry failed downloads")
+              }
+            }
+            .buttonStyle(.main)
+            .disabled(languages.isRetryingFailed)
+            .contentShape(.capsule)
+            .accessibilityIdentifier("retry failed downloads")
+          }
         }
         if !languages.hasRoom, !isEditing {
           Button("Replace a language") { isAdding = true }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color(Palette.accent))
+            .padding(.horizontal, 12)
             .frame(minHeight: 44)
+            .contentShape(.rect)
         }
         if languages.current.language.languageCode != .english {
           Text("Typing and autocorrect stay in English.")
             .foregroundStyle(Color(Palette.secondaryText))
+            .fixedSize(horizontal: false, vertical: true)
         }
       }
       .font(.subheadline)
       .multilineTextAlignment(.center)
-      .padding(16)
+      .screenScrollPadding()
     }
     .background(Wall())
     .navigationTitle("Languages")
@@ -62,22 +99,32 @@ struct LanguageView: View {
   /// One of the person's languages. A tap dictates in it.
   private func tile(_ locale: Locale) -> some View {
     let isCurrent = locale.bcp47 == languages.current.bcp47
+    let need = languages.need(of: locale)
     let name = Text(verbatim: locale.ownShortName)
     let region = Text(verbatim: locale.ownRegion ?? " ")
+    let readiness = languages.hasRead ? readinessLabel(for: need) : nil
     return Button {
       if isEditing { remove(locale) } else { Task { await languages.use(locale) } }
     } label: {
       VStack(spacing: 8) {
-        mark(languages.need(of: locale), isCurrent: isCurrent).frame(minHeight: 30)
+        mark(languages.hasRead ? need : .nothing, isCurrent: isCurrent).frame(minHeight: 30)
         name.font(.headline).lineLimit(1).minimumScaleFactor(0.6)
         region.font(.footnote).lineLimit(1).minimumScaleFactor(0.7)
           .foregroundStyle(Color(isCurrent ? Palette.onButton : Palette.secondaryText))
+        if let readiness {
+          statusPill(readiness, for: need, isCurrent: isCurrent)
+        }
       }
       .foregroundStyle(Color(isCurrent ? Palette.onButton : Palette.text))
       .padding(.horizontal, 8)
       .padding(.vertical, 12)
       .frame(maxWidth: .infinity, minHeight: 132)
       .background(Color(isCurrent ? Palette.button : Palette.surface), in: RoundedRectangle.card)
+      .overlay {
+        if !isCurrent, contrast == .increased {
+          RoundedRectangle.card.strokeBorder(Color(Palette.secondaryText))
+        }
+      }
       .overlay(alignment: .topTrailing) {
         if isEditing {
           Image(systemName: "minus.circle.fill")
@@ -87,9 +134,11 @@ struct LanguageView: View {
             .offset(x: 6, y: -6)
         }
       }
+      .contentShape(RoundedRectangle.card)
     }
     .buttonStyle(.plain)
     .accessibilityLabel(isEditing ? "Remove \(locale.nameInApp)" : "\(locale.nameInApp)")
+    .readinessAccessibilityValue(readiness)
     .accessibilityAddTraits(isCurrent && !isEditing ? .isSelected : [])
   }
 
@@ -103,7 +152,55 @@ struct LanguageView: View {
     case .downloading(let progress):
       DownloadRing(progress: progress)
     case .failed:
-      Image(systemName: "arrow.clockwise.circle").font(.title2)
+      Image(systemName: "arrow.clockwise.circle")
+        .font(.title2)
+        .foregroundStyle(Color(isCurrent ? Palette.onButton : Palette.problem))
+    }
+  }
+
+  private func statusPill(
+    _ label: String,
+    for need: LanguageList.Need,
+    isCurrent: Bool
+  ) -> some View {
+    let textColor: Color
+    let fillColor: Color
+    if isCurrent {
+      textColor = Color(Palette.onButton)
+      fillColor = Color.black.opacity(0.26)
+    } else if case .failed = need {
+      textColor = Color(Palette.problem)
+      fillColor = Color(Palette.problem).opacity(0.14)
+    } else if case .nothing = need {
+      textColor = Color(Palette.text)
+      fillColor = Color(Palette.on).opacity(0.16)
+    } else if case .unsupported = need {
+      textColor = Color(Palette.text)
+      fillColor = Color(Palette.on).opacity(0.16)
+    } else {
+      textColor = Color(Palette.accent)
+      fillColor = Color(Palette.tint)
+    }
+    return Text(label)
+      .font(.caption2.weight(.semibold))
+      .lineLimit(1)
+      .minimumScaleFactor(0.65)
+      .foregroundStyle(textColor)
+      .padding(.horizontal, 8)
+      .padding(.vertical, 3)
+      .background(fillColor, in: .capsule)
+  }
+
+  private func readinessLabel(for need: LanguageList.Need) -> String {
+    switch need {
+    case .nothing, .unsupported:
+      String(localized: "Ready offline")
+    case .download:
+      String(localized: "Needs download")
+    case .downloading:
+      String(localized: "Downloading")
+    case .failed:
+      String(localized: "Download failed")
     }
   }
 
@@ -132,14 +229,26 @@ struct LanguageView: View {
   }
 
   private var troubles: [String] {
-    languages.yours.compactMap { locale in
-      if case .failed(let problem) = languages.need(of: locale) { problem.explanation } else { nil }
+    var seen = Set<String>()
+    return languages.failed.compactMap { item in
+      let explanation = item.problem.explanation
+      return seen.insert(explanation).inserted ? explanation : nil
     }
   }
 
   private func remove(_ locale: Locale) {
     withAnimation(.snappy) { isEditing = false }
     Task { await languages.remove(locale) }
+  }
+}
+
+extension View {
+  @ViewBuilder fileprivate func readinessAccessibilityValue(_ value: String?) -> some View {
+    if let value {
+      accessibilityValue(Text(value))
+    } else {
+      self
+    }
   }
 }
 

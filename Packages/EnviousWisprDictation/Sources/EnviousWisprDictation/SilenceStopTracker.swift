@@ -30,6 +30,7 @@ struct SilenceStopTracker: Sendable {
   private(set) var isArmed = false
   private(set) var consecutiveOnsetFrames = 0
   private(set) var stableFloorDB: Float?
+  private(set) var vadDisabledForTake = false
   private var armedWithNeural = false
   private var silentFrames = 0
   private var totalFrames = 0
@@ -62,6 +63,7 @@ struct SilenceStopTracker: Sendable {
     stableFloorDB = nil
     totalFrames = 0
     window = []
+    vadDisabledForTake = false
     pcmSampleBuffer.removeAll(keepingCapacity: true)
     trailingOddByte = nil
   }
@@ -69,8 +71,6 @@ struct SilenceStopTracker: Sendable {
   mutating func resetSilence() {
     silentFrames = 0
     resetNeuralTracking()
-    pcmSampleBuffer.removeAll(keepingCapacity: true)
-    trailingOddByte = nil
     if !isArmed {
       consecutiveOnsetFrames = 0
       onsetPeakDB = nil
@@ -97,58 +97,40 @@ struct SilenceStopTracker: Sendable {
   /// Advances the tracker by completed 32 ms frames (RMS-only mode) and returns `true` when
   /// post-speech silence reaches `delay`.
   mutating func ingest(_ frames: [VoiceMeter.FrameReading]) -> Bool {
-    ingestCore(frames, pcm: Data(), scorer: nil)
+    ingest(frames, pcm: Data(), vad: nil)
   }
 
   /// Advances the tracker by completed 32 ms frames, pairing them 1:1 with 512-sample PCM frames
-  /// scored by `vad`, and falling back cleanly to RMS when `vad` is `nil`, PCM is unavailable,
-  /// or `vad` throws.
+  /// scored by `vad`, and falling back cleanly to RMS for the remainder of the take when `vad`
+  /// is `nil`, PCM is unavailable, or `vad` throws / returns a non-finite score.
   mutating func ingest(
     _ frames: [VoiceMeter.FrameReading],
     pcm: Data,
     vad: (any SpeechProbabilityScoring)?
   ) -> Bool {
-    guard let vad else {
-      return ingestCore(frames, pcm: Data(), scorer: nil)
-    }
-    return ingestCore(frames, pcm: pcm) { samples in
-      try vad.speechProbability(frame512PCM: samples)
-    }
-  }
-
-  /// Advances the tracker using a per-512-sample-frame scoring closure, falling back to RMS when
-  /// `scoreFrame` is `nil`, PCM is unavailable, or `scoreFrame` throws.
-  mutating func ingest(
-    _ frames: [VoiceMeter.FrameReading],
-    pcm: Data,
-    scoreFrame: ((UnsafeBufferPointer<Int16>) throws -> Float)?
-  ) -> Bool {
-    ingestCore(frames, pcm: pcm, scorer: scoreFrame)
-  }
-
-  private mutating func ingestCore(
-    _ frames: [VoiceMeter.FrameReading],
-    pcm: Data,
-    scorer: ((UnsafeBufferPointer<Int16>) throws -> Float)?
-  ) -> Bool {
     guard let delay, delay > 0 else { return false }
 
-    let pcmFrames = scorer != nil ? extractCompletedPCMFrames(from: pcm) : []
+    let activeVad = vadDisabledForTake ? nil : vad
+    let pcmFrames = activeVad != nil ? extractCompletedPCMFrames(from: pcm) : []
 
     for (index, frame) in frames.enumerated() {
       updateNoiseFloor(with: frame)
 
       let energySpeech = frame.isHeard && frame.loudnessDB >= speechThresholdDB
       var rawProb: Float?
-      if let scorer, index < pcmFrames.count {
+      if let activeVad, !vadDisabledForTake, index < pcmFrames.count {
         do {
-          let prob = try pcmFrames[index].withUnsafeBufferPointer { try scorer($0) }
+          let prob = try pcmFrames[index].withUnsafeBufferPointer {
+            try activeVad.speechProbability(frame512PCM: $0)
+          }
           if prob.isFinite {
             rawProb = max(0, min(1, prob))
           } else {
+            vadDisabledForTake = true
             resetNeuralTracking()
           }
         } catch {
+          vadDisabledForTake = true
           resetNeuralTracking()
         }
       }

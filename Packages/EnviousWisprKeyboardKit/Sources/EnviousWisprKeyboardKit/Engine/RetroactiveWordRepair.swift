@@ -742,6 +742,7 @@ extension TypingEngine {
     if let contextFixed = autocorrect.revision(
       of: finished.text, before: beforeFirstWord, next: nextWord,
       beforeMark: ending.first.map(SmartPunctuation.clauseClosing.contains) ?? false,
+      endsStatement: ending.first == "." || ending.first == "!",
       field: field, autocorrectionType: target.autocorrectionType
     ), contextFixed != finished.text,
       !retroactiveRepair.isSuppressed(wrong: finished.text, right: contextFixed)

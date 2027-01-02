@@ -39,12 +39,24 @@ extension AutocorrectEngine {
   /// never a contraction whose subject is already bound ("*we're you", "*we'll we").
   private static let invertedSubjects: Set<String> = ["i", "you", "he", "she", "we", "they"]
 
-  /// Determiners and subjects that start past-tense "Were …?" questions ("Were the doors…",
-  /// "Were there any…", "Were your…") rather than "We're …".
-  private static let wereQuestionFollowers: Set<String> = [
+  /// Prenominal adjectives that start past-tense "Were …?" questions ("Were interested
+  /// buyers…", "Were available spots…") on Space or `?`, while still allowing short
+  /// statement replies ("Were available.", "Were interested!", "Were concerned.") to
+  /// contract to "We're …".
+  private static let wereQuestionAdjectives: Set<String> = [
+    "affected", "available", "concerned", "eligible", "interested", "involved", "prepared",
+    "present", "qualified", "satisfied", "supposed", "tired", "worried",
+  ]
+
+  /// Determiners, subjects, and prenominal adjectives that start past-tense "Were …?"
+  /// questions ("Were the doors…", "Were there any…", "Were interested buyers…",
+  /// "Were available spots…") rather than "We're …". Predicate uses with complements
+  /// ("were interested in", "were available to") are promoted on the third word in
+  /// `clauseContraction(for:middle:third:)`.
+  private static let wereQuestionFollowers: Set<String> = wereQuestionAdjectives.union([
     "you", "they", "we", "there", "these", "those", "the", "your", "their",
     "his", "her", "my", "our", "any", "both", "some", "many", "two", "three", "people", "things",
-  ]
+  ])
 
   /// Sentence-initial discourse continuations after "Well …" ("Well then", "Well no",
   /// "Well actually") when typed without a comma.
@@ -71,15 +83,33 @@ extension AutocorrectEngine {
     "their", "them", "us", "users", "you", "your",
   ]
 
-  /// "I'd" comes before a verb or an adverb, and "id" is only taken for it before one of these.
+  /// Words "I'd" comes before (verbs and adverbs that cannot follow the noun "id").
   private static let wouldOrHadFollowers: Set<String> = [
-    "actually", "agree", "already", "also", "appreciate", "ask", "be", "been", "bet", "better",
-    "bring", "call", "come", "definitely", "do", "done", "drive", "forgotten", "get", "give",
-    "gladly", "go", "gone", "gotten", "grab", "guess", "happily", "hate", "have", "help", "hope",
-    "just", "keep", "leave", "like", "love", "make", "need", "never", "not", "offer", "order",
-    "pay", "personally", "prefer", "probably", "put", "rather", "really", "recommend", "run",
-    "said", "say", "see", "seen", "send", "start", "stay", "suggest", "take", "tell", "think",
-    "thought", "totally", "try", "wait", "walk", "want",
+    "actually", "agree", "already", "also", "appreciate", "ask", "assume", "be", "been", "bet",
+    "better", "bring", "call", "come", "definitely", "do", "done", "drive", "eat", "enjoy",
+    "expect", "feel", "figure", "find", "finish", "fix", "forgotten", "get", "give", "gladly",
+    "go", "gone", "gotten", "grab", "guess", "happily", "hate", "have", "hear", "help", "hold",
+    "hope", "imagine", "join", "just", "keep", "know", "learn", "leave", "let", "like", "listen",
+    "live", "look", "lose", "love", "make", "mean", "meet", "miss", "move", "need", "never",
+    "not", "offer", "open", "order", "pass", "pay", "personally", "pick", "plan", "play",
+    "prefer", "probably", "put", "rather", "read", "really", "recommend", "remember", "reply",
+    "run", "said", "save", "say", "see", "seen", "sell", "send", "share", "show", "sit", "skip",
+    "sleep", "speak", "spend", "stand", "start", "stay", "stop", "study", "suggest", "take",
+    "talk", "tell", "text", "thank", "think", "thought", "totally", "trust", "try", "turn",
+    "understand", "use", "visit", "wait", "walk", "want", "watch", "wear", "win", "wonder",
+    "work", "write",
+  ]
+
+  /// Conversational openers after which "I" or "we" begins a new clause even when the book
+  /// bigram model lacks the pair ("ok ill call", "hey ill text", "btw ill bring").
+  private static let chatClauseOpeners: Set<String> = [
+    "ok", "okay", "hey", "yeah", "yes", "no", "oh", "wait", "sorry", "sure", "btw",
+    "actually", "honestly", "maybe",
+  ]
+
+  /// Everyday modern verbs that follow "I'll" even when absent from book bigrams after "will".
+  private static let iWillModernFollowers: Set<String> = [
+    "text", "email", "dm", "ping", "slack", "message", "facetime", "zoom",
   ]
 
   /// What follows "id" when it is the word itself (an identifier or a card).
@@ -141,6 +171,8 @@ extension AutocorrectEngine {
     previous: String?,
     next: String,
     startsSentence: Bool,
+    startsQuestionLead: Bool = false,
+    endsStatement: Bool = false,
     model: TypingDecoderModel
   ) -> Double? {
     let cl = candidate.lowercased()
@@ -172,9 +204,12 @@ extension AutocorrectEngine {
       if literalLower == "wed", cl == "we'd", let previous, model.hasPair(previous, "wed") {
         return nil
       }
+      let exemptStatementAdjective =
+        endsStatement && (startsSentence || startsQuestionLead)
+        && Self.wereQuestionAdjectives.contains(next)
       if literalLower == "were", cl == "we're",
-        startsSentence || previous.map(Self.questionWords.contains) == true,
-        Self.wereQuestionFollowers.contains(next)
+        startsSentence || startsQuestionLead || previous.map(Self.questionWords.contains) == true,
+        Self.wereQuestionFollowers.contains(next), !exemptStatementAdjective
       {
         return nil
       }
@@ -189,12 +224,20 @@ extension AutocorrectEngine {
     for words in expanded where words.count == 2 {
       let u1 = words[0]
       let u2 = words[1]
+      let isModernIWill =
+        !isLiteral && cl == "i'll" && u2 == "will" && Self.iWillModernFollowers.contains(next)
+        && !model.hasPair(literalLower, next)
       if !isLiteral {
         if literalLower == "wed", cl == "we'd", u2 == "had", next == "to" { continue }
         if u2 != "is", u2 != "has", Self.invertedSubjects.contains(next) { continue }
-        let leftOK = startsSentence || (previous.map { model.hasPair($0, u1) } ?? false)
+        let leftOK =
+          startsSentence
+          || (previous.map {
+            model.hasPair($0, u1)
+              || ((u1 == "i" || u1 == "we") && Self.chatClauseOpeners.contains($0))
+          } ?? false)
         let rightOK =
-          model.hasPair(u2, next)
+          model.hasPair(u2, next) || isModernIWill
           || (!Self.contextRichFollowers.contains(u2)
             && Self.calibratedPairCost(of: next, after: u2, model: model)
               < Self.calibratedPairCost(of: next, after: literalLower, model: model))
@@ -212,7 +255,7 @@ extension AutocorrectEngine {
       if isLiteral || !sameLetters {
         cost += Self.calibratedPairCost(of: u2, after: u1, model: model)
       }
-      if Self.contextRichFollowers.contains(u2), !model.hasPair(u2, next) {
+      if Self.contextRichFollowers.contains(u2), !model.hasPair(u2, next), !isModernIWill {
         cost += Self.contextMissingFollower
       }
       if startsSentence {
@@ -229,7 +272,8 @@ extension AutocorrectEngine {
   /// The word of `word`'s group (`contextGroups`) that the words around it make clearly
   /// likelier, cased as `word` is, or nil to keep it. Never a word you kept or one of yours.
   func contextChoice(
-    for word: String, previous: String?, next: String?, startsSentence: Bool = false
+    for word: String, previous: String?, next: String?, startsSentence: Bool = false,
+    startsQuestionLead: Bool = false, endsStatement: Bool = false
   ) -> String? {
     guard let model = contextModel ?? decoder?.model,
       let group = Self.contextGroupOf[word.lowercased()]
@@ -246,11 +290,13 @@ extension AutocorrectEngine {
         guard
           let own = retroactiveContextCost(
             candidate: word, literalLower: lower, isLiteral: true, sameLetters: sameLetters,
-            previous: previous, next: next, startsSentence: startsSentence, model: model
+            previous: previous, next: next, startsSentence: startsSentence,
+            startsQuestionLead: startsQuestionLead, endsStatement: endsStatement, model: model
           ),
           let cand = retroactiveContextCost(
             candidate: other, literalLower: lower, isLiteral: false, sameLetters: sameLetters,
-            previous: previous, next: next, startsSentence: startsSentence, model: model
+            previous: previous, next: next, startsSentence: startsSentence,
+            startsQuestionLead: startsQuestionLead, endsStatement: endsStatement, model: model
           )
         else { continue }
         let gain = own - cand
@@ -379,11 +425,12 @@ extension AutocorrectEngine {
 
   /// The word before the one being finished, revised now that `next` follows it: "well
   /// see" becomes "we'll see", as Apple's keyboard decides at the next word. `before` is
-  /// the text up to the end of `word`; `beforeMark` says punctuation closed `next`. Nil to
-  /// leave it.
+  /// the text up to the end of `word`; `beforeMark` says punctuation closed `next`, and
+  /// `endsStatement` says `.` or `!` closed it. Nil to leave it.
   func revision(
     of word: String, before: String, next: String, beforeMark: Bool = false,
-    field: KeyboardFieldKind, autocorrectionType: UITextAutocorrectionType?
+    endsStatement: Bool = false, field: KeyboardFieldKind,
+    autocorrectionType: UITextAutocorrectionType?
   ) -> String? {
     guard Self.mayBeRevised(word, field: field, autocorrectionType: autocorrectionType),
       let nextWord = next.split(separator: " ").first.map({ String($0).lowercased() })
@@ -412,10 +459,14 @@ extension AutocorrectEngine {
     if let byGrammar, let revised = mayRevise(word, to: byGrammar, after: around.previous) {
       return revised
     }
+    let startsQuestionLead =
+      around.lead != nil && around.lead == around.previous
+      && ["so", "and", "but"].contains(around.previous ?? "")
     guard
       let choice = contextChoice(
         for: word, previous: around.previous, next: nextWord,
-        startsSentence: around.startsSentence),
+        startsSentence: around.startsSentence, startsQuestionLead: startsQuestionLead,
+        endsStatement: endsStatement),
       mayOffer(choice, after: around.previous)
     else { return nil }
     return choice

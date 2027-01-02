@@ -361,7 +361,9 @@ final class AutocorrectEngine {
       && !Self.shorthandAllowlist.contains(lower)
       && !isDismantledRetype(beforeInput: beforeInput)
 
-    let autoFix = replaced?.replacement ?? (allowAuto ? cautiousReplacement(for: token) : nil)
+    let autoFix =
+      replaced?.replacement
+      ?? autoCorrection(for: token, before: beforeInput, allowAuto: allowAuto)?.replacement
     var pool: [String] = autoFix.map { [$0] } ?? []
     pool += candidates(for: token, autoFix: autoFix, limit: 2 - pool.count, model: predictionModel)
 
@@ -405,6 +407,10 @@ final class AutocorrectEngine {
 
     if autoFix == nil, let suggested = Self.suggestOnlyContractions[lower] {
       pool.append(Self.matchCase(of: token, onto: suggested))
+    }
+    if autoFix == nil, let possessive = suggestedCustomNamePossessive(for: token), !has(possessive)
+    {
+      pool.append(possessive)
     }
     // Your own word that starts with what you typed, before the dictionary's.
     if pool.count < end, let term = vocabularyCompletion(for: token), !has(term) {
@@ -522,6 +528,18 @@ final class AutocorrectEngine {
     return (common + yours + names).map { cased($0, typed: token) }
   }
 
+  /// Non-mutating automatic replacement lookup shared by `suggestions(...)` and
+  /// `replacementOnSpace(...)` (keeping `consumeDismantledRetype` strictly in the commit path).
+  private func autoCorrection(
+    for token: String, before beforeInput: String?, allowAuto: Bool
+  ) -> (original: String, replacement: String)? {
+    guard allowAuto else { return nil }
+    if let pronoun = pronounCapital(before: beforeInput) {
+      return (pronoun.typed, pronoun.replacement)
+    }
+    return cautiousReplacement(for: token).map { (token, $0) }
+  }
+
   /// Returns `(tokenToDelete, replacement)` only when cautious autocorrect is confident, or
   /// for a text replacement.
   func replacementOnSpace(
@@ -532,7 +550,7 @@ final class AutocorrectEngine {
     guard field.takesWords, autocorrectionType != .no else { return nil }
     // Your own text replacement comes first, as on Apple's keyboard: before the chat
     // shorthand left alone ("brb"), and however often you kept the shortcut.
-    if let replaced = textReplacement(before: beforeInput) ?? pronounCapital(before: beforeInput) {
+    if let replaced = textReplacement(before: beforeInput) {
       return (replaced.typed, replaced.replacement)
     }
     guard let token = Self.wordAtCursor(in: beforeInput) else { return nil }
@@ -541,11 +559,9 @@ final class AutocorrectEngine {
       return nil
     }
     let lower = token.lowercased()
-    guard !suppressedInSession.contains(lower), !Self.shorthandAllowlist.contains(lower) else {
-      return nil
-    }
-    guard let fix = cautiousReplacement(for: token) else { return nil }
-    return (token, fix)
+    let allowAuto =
+      !suppressedInSession.contains(lower) && !Self.shorthandAllowlist.contains(lower)
+    return autoCorrection(for: token, before: beforeInput, allowAuto: allowAuto)
   }
 
   /// What space puts in place of `token`, if anything.
@@ -614,6 +630,10 @@ final class AutocorrectEngine {
     if isAllCaps { return nil }
 
     if let possessive = properNamePossessive(token) { return possessive }
+    // Lowercase plural of a capitalized custom word/contact ("saurabhs") stays literal on
+    // Space rather than collapsing into the singular name ("Saurabh"); `"Saurabh's"` is
+    // offered tap-only in the candidate strip.
+    if suggestedCustomNamePossessive(for: token) != nil { return nil }
     // With no spatial evidence of a slip, an unknown title-case name is intentional.
     // Deterministic spelling fixes and explicit Shift/possessive evidence above still work.
     if token.first?.isUppercase == true, !knowsAsTyped(token),

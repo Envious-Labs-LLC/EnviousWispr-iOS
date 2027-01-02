@@ -93,13 +93,42 @@ extension AutocorrectEngine {
       || inFirstClause && previous.map(thinkingVerbs.contains) == true
   }
 
-  /// "we're" or "we'll" for the word two back, now that "all set" or "figure it" follows it at
-  /// the start of a clause.
+  /// "we're" or "we'll" for the word two back, now that "all set", a predicate+preposition
+  /// tail ("supposed to", "interested in"), or "figure it" follows it at the start of a clause.
   static func clauseContraction(for word: String, middle: String, third: String) -> String? {
     switch word {
     case "were" where middle == "all":
       let settled = ["set", "good", "here", "ready", "done", "going", "doing", "fine"]
       return settled.contains(third) ? "we're" : nil
+    case "were" where middle == "supposed" || middle == "able":
+      return third == "to" ? "we're" : nil
+    case "were" where middle == "headed":
+      return ["to", "out", "home", "back", "in"].contains(third) ? "we're" : nil
+    case "were" where middle == "glad" || middle == "thrilled":
+      return ["to", "you", "you're", "we", "that"].contains(third) ? "we're" : nil
+    case "were" where middle == "interested":
+      return third == "in" ? "we're" : nil
+    case "were" where middle == "available":
+      return [
+        "to", "for", "now", "today", "tomorrow", "anytime", "after", "before", "until", "on",
+        "at", "this",
+      ].contains(third) ? "we're" : nil
+    case "were" where middle == "concerned":
+      return ["about", "that", "for", "with", "by"].contains(third) ? "we're" : nil
+    case "were" where middle == "prepared":
+      return ["to", "for"].contains(third) ? "we're" : nil
+    case "were" where middle == "satisfied":
+      return ["with", "by", "that"].contains(third) ? "we're" : nil
+    case "were" where middle == "eligible" || middle == "qualified":
+      return ["for", "to"].contains(third) ? "we're" : nil
+    case "were" where middle == "involved":
+      return ["in", "with"].contains(third) ? "we're" : nil
+    case "were" where middle == "affected":
+      return third == "by" ? "we're" : nil
+    case "were" where middle == "tired":
+      return third == "of" ? "we're" : nil
+    case "were" where middle == "worried":
+      return ["about", "that", "for"].contains(third) ? "we're" : nil
     case "well" where middle == "figure":
       return ["it", "something", "out"].contains(third) ? "we'll" : nil
     default:

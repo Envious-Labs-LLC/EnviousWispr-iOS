@@ -449,6 +449,38 @@ struct SilenceStopTrackerTests {
     #expect(!armedEver)
     #expect(!triggered)
   }
+
+  @Test(
+    "soft -32 dBFS speech before a -26 dBFS fan turns on stays armed and stops after delay",
+    arguments: [0.3, 0.5]
+  )
+  func softSpeechBeforeFanStartsTriggersAutoStop(speechSeconds: Double) {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    var triggeredBeforeFan = false
+    for segment in [
+      SyntheticPCM.noise(seconds: 1.8, dBFS: -55, seed: 130),
+      SyntheticPCM.tone(seconds: speechSeconds, dBFS: -32),
+    ] {
+      SyntheticPCM.feed(segment, chunkBytes: 3_200) { chunk in
+        let reading = meter.hearFrames(chunk)
+        if tracker.ingest(reading.frames) { triggeredBeforeFan = true }
+      }
+    }
+    #expect(!triggeredBeforeFan)
+    #expect(tracker.isArmed)
+
+    var triggeredOnFan = false
+    SyntheticPCM.feed(
+      SyntheticPCM.noise(seconds: 4.0, dBFS: -26, seed: 131), chunkBytes: 3_200
+    ) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggeredOnFan = true }
+    }
+    #expect(triggeredOnFan)
+  }
 }
 
 @MainActor @Suite("DictationSession Silence Auto-Stop")

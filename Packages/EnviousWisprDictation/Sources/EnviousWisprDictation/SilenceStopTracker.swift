@@ -8,7 +8,7 @@ import Foundation
 struct SilenceStopTracker: Sendable {
   static let rawFloorDB: Float = -45
   static let speechLiftDB: Float = 5.5
-  static let stationaritySpreadDB: Float = 8
+  static let stationaritySpreadDB: Float = 4.5
   static let maxStationaryFloorDB: Float = -25.5
   static let warmupLoudSpeechFloorDB: Float = -24
   static let windowSize = 50
@@ -20,9 +20,10 @@ struct SilenceStopTracker: Sendable {
   private(set) var consecutiveOnsetFrames = 0
   private(set) var stableFloorDB: Float?
   private var silentFrames = 0
+  private var totalFrames = 0
+  private var armedFrameCount: Int?
   private var window: [Float] = []
   private var onsetPeakDB: Float?
-  private var peakLoudnessSinceArmDB: Float?
   private var triggered = false
 
   var silentDuration: TimeInterval {
@@ -42,22 +43,25 @@ struct SilenceStopTracker: Sendable {
     }
     disarm()
     stableFloorDB = nil
+    totalFrames = 0
     window = []
     triggered = false
   }
 
   mutating func resetSilence() {
     silentFrames = 0
-    consecutiveOnsetFrames = 0
-    onsetPeakDB = nil
+    if !isArmed {
+      consecutiveOnsetFrames = 0
+      onsetPeakDB = nil
+    }
   }
 
   private mutating func disarm() {
     isArmed = false
     consecutiveOnsetFrames = 0
     silentFrames = 0
+    armedFrameCount = nil
     onsetPeakDB = nil
-    peakLoudnessSinceArmDB = nil
   }
 
   /// Advances the tracker by completed 32 ms frames. Returns `true` once when post-speech
@@ -76,7 +80,7 @@ struct SilenceStopTracker: Sendable {
           if consecutiveOnsetFrames >= Self.onsetRequiredFrames {
             isArmed = true
             silentFrames = 0
-            peakLoudnessSinceArmDB = onsetPeakDB
+            armedFrameCount = totalFrames
           }
         } else {
           consecutiveOnsetFrames = 0
@@ -99,18 +103,16 @@ struct SilenceStopTracker: Sendable {
   private mutating func updateNoiseFloor(with frame: VoiceMeter.FrameReading) {
     guard frame.isHeard, frame.loudnessDB.isFinite else { return }
 
+    totalFrames += 1
     if window.count >= Self.windowSize {
       window.removeFirst()
     }
     window.append(frame.loudnessDB)
 
-    if isArmed {
-      peakLoudnessSinceArmDB = max(peakLoudnessSinceArmDB ?? frame.loudnessDB, frame.loudnessDB)
-    }
-
     guard window.count >= Self.onsetRequiredFrames else { return }
 
     let sorted = window.sorted()
+    let windowMin = sorted[0]
     let p15 = sorted[sorted.count / 6]
     let windowMax = sorted[sorted.count - 1]
 
@@ -125,12 +127,17 @@ struct SilenceStopTracker: Sendable {
     if window.count >= Self.minPullDownFrames, p15 < currentFloor {
       stableFloorDB = p15
     } else if window.count >= Self.windowSize,
-      windowMax - p15 < Self.stationaritySpreadDB,
+      windowMax - windowMin < Self.stationaritySpreadDB,
       p15 > currentFloor,
       p15 <= Self.maxStationaryFloorDB
     {
       stableFloorDB = p15
-      if isArmed, let peak = peakLoudnessSinceArmDB, peak < p15 + Self.speechLiftDB {
+      if isArmed,
+        let armedAt = armedFrameCount,
+        let peak = onsetPeakDB,
+        armedAt > totalFrames - Self.windowSize,
+        peak < p15 + Self.speechLiftDB
+      {
         disarm()
       }
     }

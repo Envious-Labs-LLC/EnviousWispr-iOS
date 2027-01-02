@@ -2,6 +2,7 @@ import EnviousWisprCore
 import EnviousWisprDictation
 import Foundation
 import Observation
+import UIKit
 import WidgetKit
 
 /// Writes what the voice note widget shows, and asks iOS to draw it again. No dictation depends on
@@ -160,14 +161,40 @@ import WidgetKit
   }
 }
 
-/// Listens only while the widget is there to show the words.
+/// Listens while the voice note widget is on the Home Screen, or while in-app live preview is
+/// enabled and the app is active in the foreground.
 struct WidgetSpeech: LiveTranscribing {
   let speech: any LiveTranscribing
+  let isWidgetOnHomeScreen: @Sendable () async -> Bool
+  let isLivePreviewEnabled: @Sendable () -> Bool
+  let isAppForegroundActive: @Sendable () async -> Bool
+
+  init(
+    speech: any LiveTranscribing,
+    isWidgetOnHomeScreen: @escaping @Sendable () async -> Bool = {
+      await VoiceNoteBoard.isOnHomeScreen()
+    },
+    isLivePreviewEnabled: @escaping @Sendable () -> Bool = {
+      LivePreviewSettingsStore(appGroup: appGroup)?.read().isEnabled ?? true
+    },
+    isAppForegroundActive: @escaping @Sendable () async -> Bool = {
+      await MainActor.run { UIApplication.shared.applicationState == .active }
+    }
+  ) {
+    self.speech = speech
+    self.isWidgetOnHomeScreen = isWidgetOnHomeScreen
+    self.isLivePreviewEnabled = isLivePreviewEnabled
+    self.isAppForegroundActive = isAppForegroundActive
+  }
 
   func listen(
     to audio: AsyncStream<Data>, locale: Locale, heard: @escaping @Sendable (String) async -> Void
   ) async {
-    guard await VoiceNoteBoard.isOnHomeScreen() else { return }
+    if await isWidgetOnHomeScreen() {
+      await speech.listen(to: audio, locale: locale, heard: heard)
+      return
+    }
+    guard isLivePreviewEnabled(), await isAppForegroundActive() else { return }
     await speech.listen(to: audio, locale: locale, heard: heard)
   }
 }

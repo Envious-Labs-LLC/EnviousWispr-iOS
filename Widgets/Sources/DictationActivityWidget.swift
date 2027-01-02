@@ -131,8 +131,9 @@ private struct StatusText: View {
     VStack(alignment: .leading, spacing: 2) {
       HStack(spacing: 6) {
         Text(status.title)
-          .lineLimit(2)
-          .minimumScaleFactor(0.85)
+          .lineLimit(status.listeningSince != nil && !status.isEnding ? 1 : 2)
+          .minimumScaleFactor(0.7)
+          .allowsTightening(true)
         if status.outcome == .words {
           Image(systemName: "checkmark.circle.fill")
             .foregroundStyle(.green)

@@ -11,6 +11,20 @@ public struct LanguageSwitch: Equatable, Sendable {
 
   /// Nil with one language, or when no other of theirs has its files on the iPhone.
   public init?(current: Locale, languages: [Locale], downloaded: Set<String>) {
+    self.init(
+      current: current,
+      languages: languages,
+      downloaded: downloaded,
+      appLocale: .current
+    )
+  }
+
+  package init?(
+    current: Locale,
+    languages: [Locale],
+    downloaded: Set<String>,
+    appLocale: Locale
+  ) {
     guard languages.count > 1 else { return nil }
     let start = languages.firstIndex { $0.bcp47 == current.bcp47 } ?? -1
     let after = (1...languages.count).map { languages[(start + $0) % languages.count] }
@@ -22,21 +36,43 @@ public struct LanguageSwitch: Equatable, Sendable {
     self.next = next
 
     let code = current.language.languageCode?.identifier ?? current.bcp47
-    let english = Locale(identifier: "en_US")
-    let name = english.localizedString(forLanguageCode: code) ?? code
+    let name = appLocale.localizedString(forLanguageCode: code) ?? code
     let ownName = current.localizedString(forLanguageCode: code)?.startingUppercase(current) ?? name
     let sharesName = languages.contains {
       $0.bcp47 != current.bcp47 && $0.language.languageCode == current.language.languageCode
     }
+    let bundle = Self.localizedBundle(for: appLocale)
     if sharesName, let region = current.region?.identifier {
       title = "\(ownName) (\(region == "GB" ? "UK" : region))"
+      let regionName = appLocale.localizedString(forRegionCode: region) ?? region
       spokenName = String(
-        localized:
-          "Language: \(name), \(english.localizedString(forRegionCode: region) ?? region)")
+        localized: "Language: \(name), \(regionName)",
+        bundle: bundle,
+        locale: appLocale
+      )
     } else {
       title = ownName
-      spokenName = String(localized: "Language: \(name)")
+      spokenName = String(
+        localized: "Language: \(name)",
+        bundle: bundle,
+        locale: appLocale
+      )
     }
+  }
+
+  private static func localizedBundle(for locale: Locale) -> Bundle {
+    let candidates = [
+      locale.identifier,
+      locale.language.languageCode?.identifier,
+    ].compactMap { $0 }
+    for id in candidates {
+      if let url = Bundle.module.url(forResource: id, withExtension: "lproj"),
+        let lprojBundle = Bundle(url: url)
+      {
+        return lprojBundle
+      }
+    }
+    return .module
   }
 }
 

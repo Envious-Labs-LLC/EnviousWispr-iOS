@@ -194,7 +194,7 @@ public final class TypingKeyboardView: UIView {
       addSubview(view)
     }
     accentCallout.isHidden = true
-    globe.accessibilityLabel = String(localized: "Next keyboard")
+    globe.accessibilityLabel = String(localized: "Next keyboard", bundle: .module)
     connect()
     loadModels()
     applyAppearance()

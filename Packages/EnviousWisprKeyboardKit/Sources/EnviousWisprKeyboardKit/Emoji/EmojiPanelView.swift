@@ -72,7 +72,7 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
     self.usage = usage
     grid = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
     categoryBar = EmojiCategoryBar(
-      items: [("clock", String(localized: "Frequently used"))]
+      items: [("clock", String(localized: "Frequently used", bundle: .module))]
         + EmojiCategory.allCases.map { ($0.symbol, $0.title) })
     super.init(frame: .zero)
     // Clear to the eye, but every point of the panel takes touches (`keyboardTouchFill`).
@@ -85,7 +85,7 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
         withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)),
       for: .normal
     )
-    searchButton.accessibilityLabel = String(localized: "Search emoji")
+    searchButton.accessibilityLabel = String(localized: "Search emoji", bundle: .module)
     searchButton.layer.cornerCurve = .continuous
     searchButton.addTarget(self, action: #selector(searchTapped), for: .touchUpInside)
     addSubview(searchButton)
@@ -123,12 +123,12 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
     addSubview(categoryBar)
 
     lettersKey.title = "ABC"
-    lettersKey.accessibilityLabel = String(localized: "Letters")
+    lettersKey.accessibilityLabel = String(localized: "Letters", bundle: .module)
     lettersKey.addTarget(self, action: #selector(lettersTapped), for: .touchUpInside)
     addSubview(lettersKey)
 
     deleteKey.symbol = "delete.left"
-    deleteKey.accessibilityLabel = String(localized: "Delete")
+    deleteKey.accessibilityLabel = String(localized: "Delete", bundle: .module)
     deleteKey.addTarget(self, action: #selector(deleteDown), for: .touchDown)
     deleteKey.addTarget(
       self, action: #selector(deleteUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
@@ -177,7 +177,9 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
   func show(suggestions: [Int], frequent: [Int]) {
     self.suggestions = suggestions
     suggestionRow.setItems(suggestions.map { (display(for: $0), library.name(of: $0)) })
-    var sections = [Section(title: String(localized: "Frequently used"), entries: frequent)]
+    var sections = [
+      Section(title: String(localized: "Frequently used", bundle: .module), entries: frequent)
+    ]
     var byCategory = Array(repeating: [Int](), count: EmojiCategory.allCases.count)
     for (index, entry) in library.entries.enumerated() {
       byCategory[entry.category.rawValue].append(index)

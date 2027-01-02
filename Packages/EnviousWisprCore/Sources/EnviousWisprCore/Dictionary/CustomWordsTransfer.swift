@@ -40,17 +40,19 @@ public enum CustomWordsTransferError: LocalizedError, Equatable, Sendable {
     case .tooLarge(let limit):
       return String(
         localized:
-          "That list has more than \(String(limit)) words. Try importing a smaller batch."
+          "That list has more than \(String(limit)) words. Try importing a smaller batch.",
+        bundle: .module
       )
     case .unsupportedVersion(let version):
       return String(
         localized:
-          "That file was exported by a newer version of EnviousWispr (format \(String(version))). Update the app, then try again."
+          "That file was exported by a newer version of EnviousWispr (format \(String(version))). Update the app, then try again.",
+        bundle: .module
       )
     case .notAnEnviousWisprFile:
-      return String(localized: "That file did not come from EnviousWispr.")
+      return String(localized: "That file did not come from EnviousWispr.", bundle: .module)
     case .malformed:
-      return String(localized: "That file is damaged and cannot be read.")
+      return String(localized: "That file is damaged and cannot be read.", bundle: .module)
     }
   }
 }

@@ -123,11 +123,13 @@ final class MicrophoneKey: UIControl {
     accessibilityTraits = dictation == .ready ? [.button, .startsMediaSession] : .button
     if isOff { accessibilityTraits.insert(.notEnabled) }
     accessibilityLabel =
-      isRecording ? String(localized: "Finish dictation") : String(localized: "Start dictation")
+      isRecording
+      ? String(localized: "Finish dictation", bundle: .module)
+      : String(localized: "Start dictation", bundle: .module)
     accessibilityValue =
       switch dictation {
-      case .unavailable: String(localized: "Unavailable")
-      case .working: String(localized: "Writing")
+      case .unavailable: String(localized: "Unavailable", bundle: .module)
+      case .working: String(localized: "Writing", bundle: .module)
       case .ready, .starting, .listening: nil
       }
   }

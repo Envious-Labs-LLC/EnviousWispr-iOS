@@ -121,7 +121,7 @@ extension TypingKeyboardView {
     results.renderer = panel.glyphs
     results.palette = palette
     results.fontSize = panel.rowFontSize
-    results.emptyText = String(localized: "No emoji")
+    results.emptyText = String(localized: "No emoji", bundle: .module)
     results.onPick = { [weak self] in
       self?.onTouch?()
       self?.pickEmojiResult($0)

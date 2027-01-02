@@ -6,18 +6,38 @@ import WidgetKit
 struct VoiceNoteWidget: Widget {
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: VoiceNote.kind, provider: VoiceNoteTimeline()) { entry in
+      VoiceNoteWidgetContent(entry: entry)
+    }
+    .configurationDisplayName("Voice note")
+    .description("Tap and talk. Your note comes out tidy.")
+    .supportedFamilies([
+      .systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular,
+    ])
+    // On a Mac it would still record with the iPhone, wherever that lies.
+    .disfavoredLocations([.iPhoneWidgetsOnMac], for: [.systemSmall, .systemMedium])
+    .contentMarginsDisabled()
+  }
+}
+
+/// Keeps the dark background strictly on `.systemSmall` and `.systemMedium` (Home Screen and
+/// StandBy), while `.accessoryCircular` and `.accessoryRectangular` (Lock Screen) use a clear
+/// container so `.vibrant` and tinted styles render naturally.
+private struct VoiceNoteWidgetContent: View {
+  let entry: VoiceNoteEntry
+
+  @Environment(\.widgetFamily) private var family
+
+  var body: some View {
+    if family == .systemSmall || family == .systemMedium {
       VoiceNoteView(entry: entry)
         // iOS lays its own light over this, which makes it the near black of the pill on the Mac.
         .containerBackground(Color(Palette.colour(0x07060C)), for: .widget)
         // Always dark, as the pill on the Mac.
         .environment(\.colorScheme, .dark)
+    } else {
+      VoiceNoteView(entry: entry)
+        .containerBackground(.clear, for: .widget)
     }
-    .configurationDisplayName("Voice note")
-    .description("Tap and talk. Your note comes out tidy.")
-    .supportedFamilies([.systemSmall, .systemMedium])
-    // On a Mac it would still record with the iPhone, wherever that lies.
-    .disfavoredLocations([.iPhoneWidgetsOnMac], for: [.systemSmall, .systemMedium])
-    .contentMarginsDisabled()
   }
 }
 

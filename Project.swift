@@ -176,7 +176,13 @@ let project = Project(
       product: .uiTests,
       bundleId: "\(appID).uitests",
       deploymentTargets: .iOS("26.0"),
-      sources: ["UITests/**", "Shared/Palette.swift"],
+      sources: [
+        "UITests/**",
+        "Shared/Palette.swift",
+        "Shared/AppGroup.swift",
+        "Widgets/Shared/VoiceNote.swift",
+        "Widgets/Shared/VoiceNoteLockScreen.swift",
+      ],
       dependencies: [.target(name: "EnviousWispr")]
     ),
     .target(

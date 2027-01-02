@@ -11,8 +11,22 @@ struct VoiceNoteView: View {
   @Environment(\.widgetFamily) private var family
 
   var body: some View {
+    switch family {
+    case .accessoryCircular:
+      LockScreenCircularView(entry: entry)
+    case .accessoryRectangular:
+      LockScreenRectangularView(entry: entry)
+    default:
+      homeScreenBody
+        .foregroundStyle(.white)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .environment(\.isWide, family != .systemSmall)
+    }
+  }
+
+  private var homeScreenBody: some View {
     let isWide = family != .systemSmall
-    GeometryReader { place in
+    return GeometryReader { place in
       if isWide {
         HStack(spacing: 0) {
           RecordPanel(stage: entry.shown.stage, ripple: entry.ripple)
@@ -27,9 +41,6 @@ struct VoiceNoteView: View {
         }
       }
     }
-    .foregroundStyle(.white)
-    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-    .environment(\.isWide, isWide)
   }
 
   /// One follows the other at once. In a fade the words of both would lie on top of each other.
@@ -654,4 +665,151 @@ extension View {
   }
 
   fileprivate func quiet(_ strength: Double) -> some View { modifier(Quiet(strength: strength)) }
+}
+
+// MARK: - Lock Screen
+
+private struct LockScreenCircularView: View {
+  let entry: VoiceNoteEntry
+
+  var body: some View {
+    let presentation = VoiceNoteLockScreen.presentation(
+      for: entry.shown.stage, notes: entry.shown.notes)
+    LockScreenZone(action: presentation.action) {
+      ZStack {
+        AccessoryWidgetBackground()
+        VStack(spacing: 2) {
+          Image(systemName: presentation.circularSymbol)
+            .font(.system(size: 16, weight: .semibold))
+            .widgetAccentable()
+            .accessibilityHidden(true)
+          if let since = presentation.listeningSince {
+            Text(
+              timerInterval: since...since.addingTimeInterval(DictationActivity.longest),
+              countsDown: presentation.isEnding
+            )
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .privacySensitive(presentation.isSensitive)
+          } else {
+            Text(LocalizedStringKey(presentation.circularWord))
+              .font(.system(size: 10, weight: .semibold))
+              .lineLimit(1)
+              .minimumScaleFactor(0.6)
+              .invalidatableContent()
+              .privacySensitive(presentation.isSensitive)
+          }
+        }
+        .padding(5)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+    .accessibilityLabel(Text(LocalizedStringKey(presentation.circularAccessibilityLabel)))
+  }
+}
+
+private struct LockScreenRectangularView: View {
+  let entry: VoiceNoteEntry
+
+  var body: some View {
+    let presentation = VoiceNoteLockScreen.presentation(
+      for: entry.shown.stage, notes: entry.shown.notes)
+    LockScreenZone(action: presentation.action) {
+      VStack(alignment: .leading, spacing: 2) {
+        header(for: presentation)
+        detail(for: presentation)
+      }
+      .padding(.horizontal, 2)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+  }
+
+  @ViewBuilder private func header(for presentation: VoiceNoteLockScreen) -> some View {
+    HStack(spacing: 4) {
+      Image(systemName: presentation.circularSymbol)
+        .font(.caption.weight(.semibold))
+        .widgetAccentable()
+        .accessibilityHidden(true)
+      if let since = presentation.listeningSince {
+        Text(LocalizedStringKey(presentation.rectangularTitle))
+          .font(.caption.weight(.semibold))
+          .lineLimit(1)
+          .minimumScaleFactor(0.75)
+          .privacySensitive(presentation.isSensitive)
+        Spacer(minLength: 4)
+        Text(
+          timerInterval: since...since.addingTimeInterval(DictationActivity.longest),
+          countsDown: presentation.isEnding
+        )
+        .font(.caption.weight(.semibold).monospacedDigit())
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.65)
+        .privacySensitive(presentation.isSensitive)
+      } else if let note = presentation.savedNote {
+        Text(presentation.showsSavedBadge ? "Saved" : "Voice note")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .minimumScaleFactor(0.75)
+          .privacySensitive(presentation.isSensitive)
+        Spacer(minLength: 4)
+        Text(NoteAge.text(of: note.madeAt, at: entry.date))
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .layoutPriority(1)
+          .privacySensitive(presentation.isSensitive)
+      } else {
+        Text(LocalizedStringKey(presentation.rectangularTitle))
+          .font(.headline)
+          .lineLimit(1)
+          .minimumScaleFactor(0.75)
+          .invalidatableContent()
+          .privacySensitive(presentation.isSensitive)
+      }
+    }
+  }
+
+  @ViewBuilder private func detail(for presentation: VoiceNoteLockScreen) -> some View {
+    if presentation.savedNote != nil {
+      Text(presentation.rectangularTitle)
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(2)
+        .minimumScaleFactor(0.75)
+        .privacySensitive(presentation.isSensitive)
+    } else if let detail = presentation.rectangularDetail {
+      Group {
+        if presentation.isSensitive {
+          Text(detail)
+        } else {
+          Text(LocalizedStringKey(detail))
+        }
+      }
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .lineLimit(2)
+      .minimumScaleFactor(0.75)
+      .privacySensitive(presentation.isSensitive)
+    }
+  }
+}
+
+private struct LockScreenZone<Content: View>: View {
+  let action: VoiceNoteLockScreenAction
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    switch action {
+    case .record:
+      Zone(intent: RecordVoiceNoteIntent()) { content }
+    case .finish:
+      Zone(intent: FinishVoiceNoteIntent()) { content }
+    case .stay:
+      Zone(intent: StayIntent()) { content }.accessibilityRemoveTraits(.isButton)
+    }
+  }
 }

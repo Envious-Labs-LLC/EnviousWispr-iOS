@@ -291,4 +291,52 @@ struct BritishSpellingConverterTests {
 
     TextCleanup.rest()
   }
+
+  @Test("protects entire URL, email, file path, and dotted literal tokens")
+  func urlEmailPathAndDottedLiteralsProtected() throws {
+    let converter = try BritishSpellingConverter.load()
+    let input =
+      "Check https://example.com/new-color-preview, jane-color-news@example.com, and /tmp/new-color-preview.txt for the favorite color."
+    let result = converter.convert(input)
+    #expect(
+      result.text
+        == "Check https://example.com/new-color-preview, jane-color-news@example.com, and /tmp/new-color-preview.txt for the favourite colour."
+    )
+    #expect(result.swaps == 2)
+  }
+
+  @Test("protects Custom Word possessives and plurals across smart and straight apostrophes")
+  func customWordPossessivesAndPluralsProtected() throws {
+    let converter = try BritishSpellingConverter.load()
+    let protected = BritishSpellingConverter.protectedWords(from: [
+      CustomWordEntry(word: "Color"),
+      CustomWordEntry(word: "Catalog"),
+    ])
+    let input =
+      "Color\u{2019}s account is ready. Check Color's settings, Colors, and Catalogs, plus my favorite flavor."
+    let result = converter.convert(input, protectedWords: protected)
+    #expect(
+      result.text
+        == "Color\u{2019}s account is ready. Check Color's settings, Colors, and Catalogs, plus my favourite flavour."
+    )
+    #expect(result.swaps == 2)
+  }
+
+  @Test("protects surnames after abbreviated titles while converting true sentence-start words")
+  func abbreviatedTitlesProtectFollowingSurname() throws {
+    let converter = try BritishSpellingConverter.load()
+    #expect(
+      converter.convert("I spoke with Mr. Gray yesterday").text
+        == "I spoke with Mr. Gray yesterday"
+    )
+    #expect(converter.convert("Dr. Gray called").text == "Dr. Gray called")
+    #expect(
+      converter.convert("It is cool. Gray clouds rolled in.").text
+        == "It is cool. Grey clouds rolled in."
+    )
+    #expect(
+      converter.convert("He said \"it.\" Gray clouds rolled in.").text
+        == "He said \"it.\" Grey clouds rolled in."
+    )
+  }
 }

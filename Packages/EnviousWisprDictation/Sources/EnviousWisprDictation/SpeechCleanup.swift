@@ -45,17 +45,15 @@ struct Transcript: Sendable, Equatable {
     let activeLocale = locale ?? languageCode
     let effectiveProtectedWords =
       userProtectedWords.isEmpty ? self.userProtectedWords : userProtectedWords
-    let polishedText: String
-    if result.didPolish, BritishSpellingConverter.isUKLocale(activeLocale) {
-      polishedText = BritishSpellingConverter.convertIfUK(
+    let polishedText =
+      result.didPolish
+      ? BritishSpellingConverter.convertIfUK(
         result.text,
         locale: activeLocale,
         userProtectedWords: effectiveProtectedWords,
         protectedSpans: snippetRecords.map(\.sentinel)
       )
-    } else {
-      polishedText = result.text
-    }
+      : result.text
 
     guard !snippetRecords.isEmpty else {
       let restored =

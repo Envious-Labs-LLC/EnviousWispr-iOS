@@ -200,7 +200,17 @@ public struct BritishSpellingConverter: Sendable {
   ) -> Result {
     let chars = Array(text)
     guard !chars.isEmpty else { return Result(text: text, swaps: 0) }
-    let blocked = Self.blockedMask(chars: chars, spans: protectedSpans)
+    let literals = Array(
+      Set(
+        text.split(whereSeparator: \.isWhitespace).filter { chunk in
+          chunk.contains("/") || chunk.contains("\\") || chunk.contains("@")
+            || zip(chunk, chunk.dropFirst()).contains { pair in
+              pair.0 == "." && (pair.1.isLetter || pair.1.isNumber)
+            }
+        }.map { String($0) }
+      )
+    )
+    let blocked = Self.blockedMask(chars: chars, spans: protectedSpans + literals)
 
     var output = ""
     output.reserveCapacity(text.utf8.count)
@@ -264,8 +274,16 @@ public struct BritishSpellingConverter: Sendable {
         key.append(contentsOf: character.lowercased())
       }
     }
-    if protectedWords.contains(key) { return nil }
-    guard let british = table[key] else { return nil }
+    let normalizedKey = key.replacingOccurrences(of: "\u{2019}", with: "'")
+    if protectedWords.contains(normalizedKey)
+      || ["'s", "s", "es"].contains(where: { ending in
+        normalizedKey.hasSuffix(ending)
+          && protectedWords.contains(String(normalizedKey.dropLast(ending.count)))
+      })
+    {
+      return nil
+    }
+    guard let british = table[normalizedKey] else { return nil }
 
     let isLower = token.allSatisfy { !$0.isUppercase }
     let isTitle =
@@ -305,16 +323,24 @@ public struct BritishSpellingConverter: Sendable {
     return false
   }
 
-  /// Start of text, or only spaces and opening quotes/brackets back to `.`, `!`, `?`, or a newline,
-  /// or back to a list marker that opens its line (`- `, `* `, `+ `, `• `, `# `, `1) `).
+  /// Start of text, or only spaces and opening quotes/brackets back to a sentence-ending mark
+  /// (excluding abbreviations like `Mr.` and `Dr.` via `InverseTextNormalizer.slashSentenceBreak`),
+  /// a newline, or a line-opening list marker (`- `, `* `, `+ `, `• `, `# `, `1) `).
   private static func isSentenceStart(_ start: Int, chars: [Character]) -> Bool {
     var cursor = start - 1
     while cursor >= 0, chars[cursor] == " " || chars[cursor] == "\t" || isOpening(chars[cursor]) {
       cursor -= 1
     }
     guard cursor >= 0 else { return true }
-    let character = chars[cursor]
-    if character == "." || character == "!" || character == "?" || character.isNewline {
+    if chars[cursor].isNewline { return true }
+    let previousToken = String(
+      chars[...cursor].reversed().prefix(while: { !$0.isWhitespace }).reversed()
+    )
+    if firstMatch(
+      "(?:\(InverseTextNormalizer.slashSentenceBreak))$",
+      previousToken + " ",
+      caseInsensitive: false
+    ) != nil {
       return true
     }
     return isLineOpeningListMarker(endingAt: cursor, chars: chars)

@@ -269,4 +269,30 @@ private final class UKPolishStub: TextPolishing {
     }
     #expect(version.new == "The organisation analysed the favourite colour at the centre today.")
   }
+
+  @Test(
+    "Pass 1 and Pass 2 protect URLs, emails, paths, Custom Word inflections, and title surnames"
+  )
+  func passOneAndTwoProtectUrlsInflectionsAndTitles() async {
+    let own = [CustomWordEntry(word: "Color")]
+    let cleanup = SpeechCleanup(ownWords: { own })
+    let heard =
+      "I spoke with Mr. Gray at https://example.com/new-color-preview and jane-color-news@example.com about /tmp/new-color-preview.txt, Color\u{2019}s Colors, and my favorite flavor."
+    let transcript = await cleanup.clean(heard, locale: Locale(identifier: "en-GB"))
+    let expected =
+      "I spoke with Mr. Gray at https://example.com/new-color-preview and jane-color-news@example.com about /tmp/new-color-preview.txt, Color\u{2019}s Colors, and my favourite flavour."
+    #expect(transcript.text == expected)
+
+    let polished = transcript.resolvingPolish(
+      CloudPolishResult(
+        text:
+          "Dr. Gray emailed jane-color-news@example.com from https://example.com/new-color-preview with /tmp/new-color-preview.txt about Color\u{2019}s Colors. Gray clouds stayed favorite.",
+        didPolish: true
+      )
+    )
+    #expect(
+      polished.text
+        == "Dr. Gray emailed jane-color-news@example.com from https://example.com/new-color-preview with /tmp/new-color-preview.txt about Color\u{2019}s Colors. Grey clouds stayed favourite."
+    )
+  }
 }

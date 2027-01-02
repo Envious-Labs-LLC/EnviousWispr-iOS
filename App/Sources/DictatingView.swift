@@ -65,8 +65,7 @@ struct DictationBar: View {
   @Environment(\.openURL) private var openURL
   @Environment(\.scenePhase) private var scenePhase
   @State private var isChoosingLanguage = false
-  @State private var isLivePreviewEnabled =
-    LivePreviewSettingsStore(appGroup: appGroup)?.read().isEnabled ?? true
+  @State private var isLivePreviewEnabled = LivePreviewSettingsStore.isEnabled(in: appGroup)
   private let dictation = AppDictation.shared
   private let languages = LanguageList.app
   private var session: DictationSession { dictation.session }
@@ -125,7 +124,7 @@ struct DictationBar: View {
   }
 
   private func refreshLivePreviewPreference() {
-    isLivePreviewEnabled = LivePreviewSettingsStore(appGroup: appGroup)?.read().isEnabled ?? true
+    isLivePreviewEnabled = LivePreviewSettingsStore.isEnabled(in: appGroup)
   }
 
   // MARK: The button, and the lips it turns into

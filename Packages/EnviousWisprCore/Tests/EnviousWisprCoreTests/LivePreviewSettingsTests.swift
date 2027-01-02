@@ -101,7 +101,10 @@ struct LivePreviewSettingsTests {
       try await group.waitForAll()
     }
 
-    let final = store.read()
+    let data = try Data(contentsOf: store.fileURL)
+    let raw = try JSONDecoder().decode([String: Bool].self, from: data)
+    let final = try JSONDecoder().decode(LivePreviewSettings.self, from: data)
+    #expect(raw["isEnabled"] == final.isEnabled)
     #expect(values.contains(final.isEnabled))
   }
 }

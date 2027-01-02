@@ -21,7 +21,7 @@ public struct LivePreviewSettings: Codable, Equatable, Sendable {
 
 /// The live transcript preview preference, stored in the shared App Group container.
 public struct LivePreviewSettingsStore: Sendable {
-  private let fileURL: URL
+  let fileURL: URL
 
   public init(rootURL: URL) {
     fileURL = rootURL.appendingPathComponent("live-preview-settings.json")
@@ -64,12 +64,9 @@ public struct LivePreviewSettingsStore: Sendable {
 
   @discardableResult
   public func save(_ isEnabled: Bool) throws -> LivePreviewSettings {
-    try withFileLock {
-      let next = LivePreviewSettings(isEnabled: isEnabled)
-      try DurableFileIO.writeJSONAtomically(
-        next, to: fileURL, tempPrefix: "live-preview-settings")
-      return next
-    }
+    let next = LivePreviewSettings(isEnabled: isEnabled)
+    try write(next)
+    return next
   }
 
   /// Convenience helper returning `true` when the store is unavailable or unread.

@@ -6,6 +6,7 @@ struct LivePreviewCaption: View {
   let words: String
 
   @Environment(\.accessibilityReduceMotion) private var reducesMotion
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
   @Environment(\.colorSchemeContrast) private var contrast
   private static let tailID = "live-preview-tail"
 
@@ -61,8 +62,11 @@ struct LivePreviewCaption: View {
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(Text(verbatim: displayText))
         .accessibilityIdentifier("live preview caption")
+        .accessibilityHidden(voiceOverEnabled)
     }
   }
 }

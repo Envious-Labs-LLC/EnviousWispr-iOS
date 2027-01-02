@@ -8,6 +8,11 @@ protocol AudioSession: Sendable {
   /// `lost` is called when iOS takes the microphone away, for a phone call for example.
   func open(lost: @escaping @Sendable () -> Void) throws
   func close()
+  func reapplyPreferredInput()
+}
+
+extension AudioSession {
+  func reapplyPreferredInput() {}
 }
 
 struct MicrophoneRefused: Error {}
@@ -20,6 +25,8 @@ struct MicrophoneRefused: Error {}
     }
 
     typealias Activator = @Sendable (Configuration) throws -> Void
+    typealias SessionConfigurator = @Sendable (Configuration, @Sendable () -> Void) throws -> Void
+    typealias InputApplier = @Sendable (AudioInputPreference) -> Void
     typealias Deactivator = @Sendable () -> Void
 
     /// Only ever handed back to the notification center.
@@ -27,7 +34,9 @@ struct MicrophoneRefused: Error {}
 
     private let mode: @Sendable () -> OtherAudioMode
     private let hasRecordPermission: @Sendable () -> Bool
-    private let activator: Activator
+    private let preferredInput: @Sendable () -> AudioInputPreference
+    private let inputApplier: InputApplier
+    private let configurator: SessionConfigurator
     private let deactivator: Deactivator
     private let observers = Mutex<[Observer]>([])
 
@@ -36,12 +45,47 @@ struct MicrophoneRefused: Error {}
       hasRecordPermission: @escaping @Sendable () -> Bool = {
         AVAudioApplication.shared.recordPermission == .granted
       },
-      activator: @escaping Activator = SystemAudioSession.activateSharedSession,
+      preferredInput: @escaping @Sendable () -> AudioInputPreference = {
+        MicrophonePreferenceStore(appGroup: MicrophonePreferenceStore.defaultAppGroup)
+          .readOrAutomatic()
+      },
+      inputApplier: @escaping InputApplier = AudioInputRouting.applyPreferredInput(preference:),
+      activator: Activator? = nil,
       deactivator: @escaping Deactivator = SystemAudioSession.deactivateSharedSession
     ) {
       self.mode = mode
       self.hasRecordPermission = hasRecordPermission
-      self.activator = activator
+      self.preferredInput = preferredInput
+      self.inputApplier = inputApplier
+      if let activator {
+        self.configurator = { config, applyInput in
+          try activator(config)
+          applyInput()
+        }
+      } else {
+        self.configurator = Self.activateSharedSession
+      }
+      self.deactivator = deactivator
+    }
+
+    init(
+      mode: @escaping @Sendable () -> OtherAudioMode = { .pause },
+      hasRecordPermission: @escaping @Sendable () -> Bool = {
+        AVAudioApplication.shared.recordPermission == .granted
+      },
+      preferredInput: @escaping @Sendable () -> AudioInputPreference = {
+        MicrophonePreferenceStore(appGroup: MicrophonePreferenceStore.defaultAppGroup)
+          .readOrAutomatic()
+      },
+      inputApplier: @escaping InputApplier = AudioInputRouting.applyPreferredInput(preference:),
+      configurator: @escaping SessionConfigurator,
+      deactivator: @escaping Deactivator = SystemAudioSession.deactivateSharedSession
+    ) {
+      self.mode = mode
+      self.hasRecordPermission = hasRecordPermission
+      self.preferredInput = preferredInput
+      self.inputApplier = inputApplier
+      self.configurator = configurator
       self.deactivator = deactivator
     }
 
@@ -75,19 +119,26 @@ struct MicrophoneRefused: Error {}
       }
       let currentMode = mode()
       let primary = Self.configuration(for: currentMode)
+      let applyInput: @Sendable () -> Void = { [preferredInput, inputApplier] in
+        inputApplier(preferredInput())
+      }
       do {
-        try activator(primary)
+        try configurator(primary, applyInput)
       } catch let refusal as NSError {
         guard let fallback = Self.fallbackConfiguration(after: refusal, for: currentMode) else {
           throw refusal
         }
-        try activator(fallback)
+        try configurator(fallback, applyInput)
       }
       listen(to: AVAudioSession.interruptionNotification) { notification in
         let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
         if type == AVAudioSession.InterruptionType.began.rawValue { lost() }
       }
       listen(to: AVAudioSession.mediaServicesWereResetNotification) { _ in lost() }
+    }
+
+    func reapplyPreferredInput() {
+      inputApplier(preferredInput())
     }
 
     /// An app that is not on screen may not stop or duck other sound, but it may record beside it.
@@ -98,10 +149,14 @@ struct MicrophoneRefused: Error {}
       return codes.contains { $0.rawValue == refusal.code }
     }
 
-    private static func activateSharedSession(_ config: Configuration) throws {
+    private static func activateSharedSession(
+      _ config: Configuration,
+      applyInput: @Sendable () -> Void
+    ) throws {
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(config.category, mode: .default, options: config.options)
       try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+      applyInput()
       try session.setActive(true)
     }
 

@@ -28,6 +28,7 @@ public enum SettingsSearchDestination: Equatable, Hashable, Sendable {
   case language
   case typing
   case appearance
+  case microphone
   case otherAudio
   case silenceStop
   case selfLearning
@@ -51,7 +52,7 @@ public enum SettingsSearchDestination: Equatable, Hashable, Sendable {
     case .tabHome: .switchTab(.home)
     case .tabDictionary: .switchTab(.dictionary)
     case .tabAIPolish: .switchTab(.aiPolish)
-    case .anywhere, .language, .typing, .selfLearning, .setupCheck, .bluetoothGuide,
+    case .anywhere, .language, .typing, .microphone, .selfLearning, .setupCheck, .bluetoothGuide,
       .whatsNew, .transcribeFile, .vocabularyPacks, .help, .acknowledgements:
       .push(self)
     }
@@ -199,6 +200,19 @@ public enum SettingsSearchCatalog: Sendable {
         destination: .bluetoothGuide,
         keywords: [
           "bluetooth", "airpods", "earbuds", "headphones", "headset", "mic", "wireless",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "microphone",
+        title: "Microphone",
+        subtitle: hasActionButton
+          ? "Choose the mic for the app, Action button, Control Center, or widgets"
+          : "Choose the mic for the app, Control Center, or widgets",
+        symbol: "mic",
+        destination: .microphone,
+        keywords: (hasActionButton ? ["action button"] : []) + [
+          "microphone", "mic", "input", "audio input", "airpods", "bluetooth",
+          "headset", "earbuds", "usb", "built in", "automatic", "wired",
         ]
       ),
       SettingsSearchEntry(

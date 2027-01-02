@@ -18,10 +18,10 @@ struct BluetoothGuideView: View {
         "iOS needs Full Access for the keyboard mic and Bluetooth. Turn it on in Settings, or dictate from the app."
     ),
     Tip(
-      symbol: "speaker.wave.2",
-      title: "Pick your mic in Control Center",
+      symbol: "mic",
+      title: "Choose your mic in Settings",
       body:
-        "While dictating, open Control Center, tap EnviousWispr Controls, then pick your earbuds under Audio Input."
+        "Open Settings, then Microphone to pick your earbuds for app, Action button, Control Center, and widget recordings. Keyboard dictation always follows iOS's active microphone."
     ),
     Tip(
       symbol: "music.note",

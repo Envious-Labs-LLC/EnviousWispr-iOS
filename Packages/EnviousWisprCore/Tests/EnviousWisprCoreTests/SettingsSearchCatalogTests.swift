@@ -12,6 +12,7 @@ struct SettingsSearchCatalogTests {
       .language,
       .typing,
       .appearance,
+      .microphone,
       .otherAudio,
       .silenceStop,
       .selfLearning,
@@ -133,6 +134,10 @@ struct SettingsSearchCatalogTests {
       ("license", .acknowledgements),
       ("history", .tabHome),
       ("language", .language),
+      ("microphone", .microphone),
+      ("audio input", .microphone),
+      ("usb", .microphone),
+      ("built in", .microphone),
       ("keep model in memory", .tabAIPolish),
       // Wave E-H destinations and features
       ("check setup", .setupCheck),

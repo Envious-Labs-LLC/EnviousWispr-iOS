@@ -89,5 +89,72 @@
       }
       #expect(attempts.withLock { $0 } == [SystemAudioSession.configuration(for: .mix)])
     }
+
+    @Test("preferredInput is applied on primary path and re-applied on mix fallback path")
+    func preferredInputAppliedOnPrimaryAndFallback() throws {
+      let airpods = AudioInputPreference.pinned(
+        uid: "bt-airpods", displayName: "AirPods Pro", portKind: .bluetooth)
+      let events = Mutex<[String]>([])
+
+      // 1. Primary path succeeds.
+      let primarySession = SystemAudioSession(
+        mode: { .pause },
+        hasRecordPermission: { true },
+        preferredInput: { airpods },
+        inputApplier: { pref in events.withLock { $0.append("apply:\(pref.pinnedUID ?? "nil")") } },
+        configurator: { config, applyInput in
+          events.withLock { $0.append("category:\(config.category.rawValue)") }
+          applyInput()
+          events.withLock { $0.append("active") }
+        },
+        deactivator: {}
+      )
+      try primarySession.open {}
+      primarySession.reapplyPreferredInput()
+      primarySession.close()
+      #expect(
+        events.withLock { $0 } == [
+          "category:\(AVAudioSession.Category.record.rawValue)",
+          "apply:bt-airpods",
+          "active",
+          "apply:bt-airpods",
+        ])
+
+      // 2. Primary throws after setCategory (e.g. setActive refuses interruption); fallback re-applies.
+      events.withLock { $0.removeAll() }
+      let onScreenError = NSError(
+        domain: NSOSStatusErrorDomain,
+        code: AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue)
+      let attemptCount = Mutex(0)
+      let fallbackSession = SystemAudioSession(
+        mode: { .pause },
+        hasRecordPermission: { true },
+        preferredInput: { airpods },
+        inputApplier: { pref in events.withLock { $0.append("apply:\(pref.pinnedUID ?? "nil")") } },
+        configurator: { config, applyInput in
+          let attempt = attemptCount.withLock { count -> Int in
+            count += 1
+            return count
+          }
+          events.withLock { $0.append("category:\(config.category.rawValue)") }
+          applyInput()
+          if attempt == 1 {
+            throw onScreenError
+          }
+          events.withLock { $0.append("active") }
+        },
+        deactivator: {}
+      )
+      try fallbackSession.open {}
+      fallbackSession.close()
+      #expect(
+        events.withLock { $0 } == [
+          "category:\(AVAudioSession.Category.record.rawValue)",
+          "apply:bt-airpods",
+          "category:\(AVAudioSession.Category.playAndRecord.rawValue)",
+          "apply:bt-airpods",
+          "active",
+        ])
+    }
   }
 #endif

@@ -152,7 +152,8 @@ import XCTest
     XCTAssertTrue(appRow.waitForNonExistence(timeout: 5))
     XCTAssertTrue(keyboardRow.waitForNonExistence(timeout: 5))
 
-    // 5. Search matches distinct rawText ("cafe") on All, and Export opens .fileExporter for .md & .txt.
+    // 5. Search matches distinct rawText ("cafe") on All, Show all resets both filter and search,
+    //    and Export opens .fileExporter for .md & .txt.
     selectFilter("all")
     XCTAssertTrue(appRow.appears(within: 5))
     let searchField = app.searchFields["Search your history"]
@@ -164,6 +165,18 @@ import XCTest
     XCTAssertTrue(appRow.waitForNonExistence(timeout: 5))
     clearSearch(searchField)
     XCTAssertTrue(appRow.appears(within: 5))
+
+    selectFilter("app")
+    searchField.tap()
+    searchField.typeText("zzznonexistent")
+    dismissSearchKeyboardIfPresent()
+    XCTAssertTrue(app.staticTexts["No matching dictations"].appears(within: 5))
+    XCTAssertTrue(showAllButton.appears(within: 5))
+    scrollHomeTo(showAllButton)
+    showAllButton.tap()
+    XCTAssertTrue(appRow.appears(within: 5))
+    XCTAssertTrue(keyboardRow.appears(within: 5))
+    XCTAssertTrue(unwrittenRow.appears(within: 5))
 
     more.tap()
     XCTAssertTrue(exportHistory.appears(within: 5))
@@ -215,27 +228,33 @@ import XCTest
     app.openTab("Home")
 
     app.startDictating()
-    app.finishDictating(reading: "From app: grocery list.")
+    app.buttons["Finish"].tap()
+    XCTAssertTrue(app.dictate.appears(within: 30))
 
-    XCTAssertTrue(app.dictation(reading: "From app: grocery list.").appears(within: 10))
-    XCTAssertTrue(app.dictation(reading: "From keyboard: meeting notes.").appears(within: 10))
+    let appRow = app.dictation(reading: "From app: grocery list.")
+    if !appRow.appears(within: 2) { scrollHomeTo(appRow) }
+    XCTAssertTrue(appRow.appears(within: 10))
+    let keyboardRow = app.dictation(reading: "From keyboard: meeting notes.")
+    if !keyboardRow.appears(within: 2) { scrollHomeTo(keyboardRow) }
+    XCTAssertTrue(keyboardRow.appears(within: 10))
     capture("\(modePrefix)01-home-all")
     try app.audit(for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
 
     selectFilter("keyboard")
-    XCTAssertTrue(app.dictation(reading: "From keyboard: meeting notes.").appears(within: 5))
+    XCTAssertTrue(keyboardRow.appears(within: 5))
     capture("\(modePrefix)02-filtered-keyboard")
+    try app.audit(for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
 
     selectFilter("needsAttention")
     XCTAssertTrue(app.staticTexts["No matching dictations"].appears(within: 5))
     capture("\(modePrefix)03-empty-filter")
+    try app.audit(for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait])
     let showAllButton = app.buttons["show all dictations"]
     XCTAssertTrue(showAllButton.appears(within: 5))
-    scrollHomeTo(showAllButton)
-    scrollHomeTo(showAllButton)
+    XCTAssertTrue(showAllButton.isHittable)
+    XCTAssertLessThanOrEqual(showAllButton.frame.maxY, app.dictate.frame.minY)
     showAllButton.tap()
     XCTAssertTrue(showAllButton.waitForNonExistence(timeout: 5))
-    let appRow = app.dictation(reading: "From app: grocery list.")
     scrollHomeTo(appRow)
     XCTAssertTrue(appRow.appears(within: 5))
 
@@ -254,16 +273,17 @@ import XCTest
     let pill = app.buttons["historyFilter.\(rawValue)"]
     XCTAssertTrue(pill.appears(within: 5), "Missing filter pill \(rawValue)")
     let bar = app.scrollViews.containing(.button, identifier: "historyFilter.all").firstMatch
-    let scrollTarget = bar.exists ? bar : pill
-    for _ in 0..<6 {
-      let frame = pill.frame
-      if !frame.isEmpty, frame.midX >= 20, frame.midX <= app.frame.maxX - 20 {
-        break
-      }
-      if frame.midX < 20 {
-        scrollTarget.swipeRight()
-      } else {
-        scrollTarget.swipeLeft()
+    if bar.exists {
+      for _ in 0..<6 {
+        let frame = pill.frame
+        if !frame.isEmpty, frame.midX >= 20, frame.midX <= app.frame.maxX - 20 {
+          break
+        }
+        if frame.midX < 20 {
+          bar.swipeRight()
+        } else {
+          bar.swipeLeft()
+        }
       }
     }
     XCTAssertTrue(pill.isHittable, "Filter pill \(rawValue) is not hittable")
@@ -274,10 +294,15 @@ import XCTest
     let filterScroll = app.scrollViews.containing(
       .button, identifier: "historyFilter.all"
     ).firstMatch
-    let topBound =
-      filterScroll.exists
-      ? filterScroll.frame.maxY + 4
-      : app.navigationBars["EnviousWispr"].frame.maxY + 4
+    let needsAttentionPill = app.buttons["historyFilter.needsAttention"]
+    let topBound: CGFloat
+    if filterScroll.exists {
+      topBound = filterScroll.frame.maxY + 4
+    } else if needsAttentionPill.exists {
+      topBound = needsAttentionPill.frame.maxY + 4
+    } else {
+      topBound = app.navigationBars["EnviousWispr"].frame.maxY + 4
+    }
     let bottomBound =
       (app.dictate.exists ? app.dictate.frame.minY : app.tabBars.firstMatch.frame.minY) - 24
     for _ in 0..<8 {

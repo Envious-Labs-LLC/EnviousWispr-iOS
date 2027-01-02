@@ -63,6 +63,8 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
   public var snippets: SnippetPresence?
   /// When capture first reached `.ready` or `.delivered`; written once and preserved across retries.
   public var completedAt: Date?
+  /// Original actor kind that created this dictation, preserved across later claims.
+  public var sourceKind: DictationActorKind?
 
   public init(
     schemaVersion: Int = DictationRecord.currentSchemaVersion,
@@ -80,7 +82,8 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
     audioByteCount: Int = 0,
     isOnClipboard: Bool? = nil,
     snippets: SnippetPresence? = nil,
-    completedAt: Date? = nil
+    completedAt: Date? = nil,
+    sourceKind: DictationActorKind? = nil
   ) {
     self.schemaVersion = schemaVersion
     self.id = id
@@ -98,6 +101,7 @@ public struct DictationRecord: Codable, Sendable, Equatable, Identifiable {
     self.isOnClipboard = isOnClipboard
     self.snippets = snippets
     self.completedAt = completedAt
+    self.sourceKind = sourceKind
   }
 }
 

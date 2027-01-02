@@ -278,22 +278,153 @@ struct DictationHistoryFilterAndExportTests {
       ## \(jan2Afternoon.formatted(dayFormat))
 
       - **\(jan2Afternoon.formatted(timeFormat))** (Keyboard)
+        ```text
         First paragraph.
         Second line.
         Third line.
+        ```
 
       - **\(jan2Morning.formatted(timeFormat))** (App)
+        ```text
         Single line note.
+        ```
 
       ## \(jan1Morning.formatted(dayFormat))
 
       - **\(jan1Morning.formatted(timeFormat))** (App)
+        ```text
         [Not turned into text yet]
+        ```
       """ + "\n"
 
     #expect(output == expected)
     #expect(!output.contains("\u{2013}"))
     #expect(!output.contains("\u{2014}"))
+  }
+
+  @Test(
+    "Escapes Markdown headings, bullets, Setext rules, and backtick runs inside fenced text blocks"
+  )
+  func escapesMarkdownSpecialTokensAndBackticks() throws {
+    let timeZone = try #require(TimeZone(identifier: "America/New_York"))
+    let locale = Locale(identifier: "en_US")
+    var calendar = locale.calendar
+    calendar.locale = locale
+    calendar.timeZone = timeZone
+
+    let moment = try makeDate(
+      year: 2027, month: 2, day: 10, hour: 15, minute: 45, timeZone: timeZone)
+    let trickyBody = """
+      # Heading line
+      * bullet line
+      ---
+      ```swift
+      let x = 1
+      ```
+      """
+    let item = makeItem(
+      createdAt: moment,
+      ownerKind: .app,
+      state: .delivered,
+      status: .delivered,
+      finalText: trickyBody
+    )
+
+    let data = try #require(
+      HistoryExporter.export([item], format: .markdown, locale: locale, timeZone: timeZone)
+    )
+    let output = try #require(String(data: data, encoding: .utf8))
+
+    let dayFormat = Date.FormatStyle(
+      date: .long, time: .omitted, locale: locale, calendar: calendar, timeZone: timeZone)
+    let timeFormat = Date.FormatStyle(
+      date: .omitted, time: .shortened, locale: locale, calendar: calendar, timeZone: timeZone)
+
+    let expected = """
+      # EnviousWispr History
+
+      ## \(moment.formatted(dayFormat))
+
+      - **\(moment.formatted(timeFormat))** (App)
+        ````text
+        # Heading line
+        * bullet line
+        ---
+        ```swift
+        let x = 1
+        ```
+        ````
+      """ + "\n"
+
+    #expect(output == expected)
+  }
+
+  @Test(
+    "Preserves original keyboard sourceKind across app claim in DictationStore, filter, and export"
+  )
+  func preservesSourceKindAcrossAppClaim() throws {
+    try withTemporaryStoreDirectory { rootURL in
+      let clock = TestClock()
+      let store = DictationStore(rootURL: rootURL, staleAfter: 10, now: { clock.now })
+      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "kb-origin")
+      let appOwner = DictationOwner(kind: .app, instanceID: "app-reprocess")
+
+      let kbClaim = try store.begin(owner: kbOwner, language: "en-US")
+      try store.finishCapture(claim: kbClaim)
+      try store.saveText(raw: "raw from kb", final: "Final from keyboard.", claim: kbClaim)
+      try store.finishDelivery(claim: kbClaim)
+
+      // Claim the delivered keyboard record from the containing app (e.g., Write again).
+      let appClaim = try store.claim(id: kbClaim.recordID, owner: appOwner)
+      try store.updateFinalText("Re-polished from app.", claim: appClaim)
+
+      let history = DictationHistory(store: store, owner: appOwner)
+      let items = try history.items(now: clock.now)
+      let item = try #require(items.first { $0.id == kbClaim.recordID })
+      #expect(item.record.owner.kind == .app)
+      #expect(item.record.sourceKind == .keyboard)
+
+      #expect(DictationHistoryFilter.filter(items, by: .keyboard).map(\.id) == [item.id])
+      #expect(DictationHistoryFilter.filter(items, by: .app).isEmpty)
+
+      let tz = TimeZone.gmt
+      let locale = Locale(identifier: "en_US")
+      let exported = try #require(
+        HistoryExporter.exportText(items, format: .markdown, locale: locale, timeZone: tz)
+      )
+      #expect(exported.contains("(Keyboard)"))
+      #expect(!exported.contains("(App)"))
+
+      // Also verify legacy record without persisted sourceKind captures prior owner.kind on claim.
+      let legacyID = UUID()
+      let legacyRecord = DictationRecord(
+        id: legacyID,
+        createdAt: clock.now,
+        updatedAt: clock.now,
+        heartbeatAt: clock.now,
+        owner: kbOwner,
+        claimNumber: 1,
+        state: .delivered,
+        language: "en-US",
+        rawText: "legacy raw",
+        finalText: "Legacy text.",
+        sourceKind: nil
+      )
+      let deliveredURL =
+        rootURL
+        .appendingPathComponent("delivered", isDirectory: true)
+        .appendingPathComponent("\(legacyID.uuidString).json")
+      try FileManager.default.createDirectory(
+        at: deliveredURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try JSONEncoder().encode(legacyRecord).write(to: deliveredURL)
+
+      _ = try store.claim(id: legacyID, owner: appOwner)
+      let reloadedLegacy = try #require(try history.item(id: legacyID, now: clock.now))
+      #expect(reloadedLegacy.record.owner.kind == .app)
+      #expect(reloadedLegacy.record.sourceKind == .keyboard)
+      #expect(DictationHistoryFilter.filter([reloadedLegacy], by: .keyboard).count == 1)
+      #expect(DictationHistoryFilter.filter([reloadedLegacy], by: .app).isEmpty)
+    }
   }
 
   @Test("Exports Plain Text with fixed Locale and TimeZone day boundaries")

@@ -22,10 +22,10 @@ struct HomeView: View {
   @State private var setupRefreshToken = 0
   @State private var path: [HomePlace] = []
   @State private var search = ""
+  @State private var isSearching = false
   @State private var filter: DictationHistoryFilter = .all
   @State private var isDeletingAll = false
   @State private var isExportingHistory = false
-  @State private var exportFormat: HistoryExportFormat = .markdown
   @State private var exportDocument: HistoryExportDocument?
   @State private var couldNotExport = false
   /// The one whose row asks whether it should go.
@@ -50,7 +50,8 @@ struct HomeView: View {
               list
             }
             .searchable(
-              text: $search, placement: .navigationBarDrawer(displayMode: .always),
+              text: $search, isPresented: $isSearching,
+              placement: .navigationBarDrawer(displayMode: .always),
               prompt: "Search your history")
           } else {
             list
@@ -96,13 +97,18 @@ struct HomeView: View {
     .fileExporter(
       isPresented: $isExportingHistory,
       document: exportDocument,
-      contentType: exportFormat == .markdown ? HistoryExportDocument.markdownType : .plainText,
+      contentType: exportDocument?.contentType ?? .plainText,
       defaultFilename: "EnviousWispr-History"
     ) { result in
       exportDocument = nil
-      if case .failure = result {
+      if case .failure(let error) = result,
+        (error as NSError).code != CocoaError.userCancelled.rawValue
+      {
         couldNotExport = true
       }
+    }
+    .onChange(of: isExportingHistory) { _, isPresented in
+      if !isPresented { exportDocument = nil }
     }
     .task {
       for await _ in Announcement.keyboardChanged.posts { refresh() }
@@ -121,19 +127,13 @@ struct HomeView: View {
     }
     // A search or filter would hide the words that are about to come.
     .onChange(of: dictation.page) { _, now in
-      if now == .running {
-        search = ""
-        filter = .all
-      }
+      if now == .running { resetHistoryScope() }
     }
     .onChange(of: AppDictation.shared.session.isWriting) { _, isWriting in
       if !isWriting { Task { await past.refresh() } }
     }
     .onChange(of: past.all?.isEmpty) { _, isEmpty in
-      if isEmpty == true {
-        search = ""
-        filter = .all
-      }
+      if isEmpty == true { resetHistoryScope() }
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
@@ -185,40 +185,53 @@ struct HomeView: View {
     .all, .app, .keyboard, .needsAttention,
   ]
 
-  private var filterBar: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
-        ForEach(Self.filterOptions, id: \.self) { option in
-          let isSelected = filter == option
-          Button {
-            filter = option
-          } label: {
-            Text(option.title)
-              .font(.subheadline.weight(.semibold))
-              .lineLimit(1)
-              .minimumScaleFactor(0.85)
-              .foregroundStyle(Color(isSelected ? Palette.onButton : Palette.text))
-              .padding(.horizontal, 14)
-              .frame(minWidth: 44, minHeight: 44)
-              .background(
-                Color(isSelected ? Palette.button : Palette.surface),
-                in: .capsule
-              )
-              .overlay {
-                if !isSelected {
-                  Capsule().strokeBorder(
-                    Color(contrast == .increased ? Palette.secondaryText : Palette.line))
-                }
-              }
-              .contentShape(.capsule)
-          }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("historyFilter.\(option.rawValue)")
-          .accessibilityAddTraits(isSelected ? .isSelected : [])
+  @ViewBuilder private var filterBar: some View {
+    if textSize.isAccessibilitySize {
+      Wrap(spacing: 8) {
+        filterPills
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 16)
+      .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    } else {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          filterPills
         }
       }
+      .contentMargins(.horizontal, 16, for: .scrollContent)
     }
-    .contentMargins(.horizontal, 16, for: .scrollContent)
+  }
+
+  private var filterPills: some View {
+    ForEach(Self.filterOptions, id: \.self) { option in
+      let isSelected = filter == option
+      Button {
+        filter = option
+      } label: {
+        Text(option.title)
+          .font(.subheadline.weight(.semibold))
+          .lineLimit(textSize.isAccessibilitySize ? nil : 1)
+          .multilineTextAlignment(.center)
+          .foregroundStyle(Color(isSelected ? Palette.onButton : Palette.text))
+          .padding(.horizontal, 14)
+          .frame(minWidth: 44, minHeight: 44)
+          .background(
+            Color(isSelected ? Palette.button : Palette.surface),
+            in: .capsule
+          )
+          .overlay {
+            if !isSelected {
+              Capsule().strokeBorder(
+                Color(contrast == .increased ? Palette.secondaryText : Palette.line))
+            }
+          }
+          .contentShape(.capsule)
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("historyFilter.\(option.rawValue)")
+      .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
   }
 
   private var emptyFilterMessage: LocalizedStringKey {
@@ -260,18 +273,21 @@ struct HomeView: View {
             Text("No matching dictations")
               .font(.headline)
               .accessibilityAddTraits(.isHeader)
-            Text(emptyFilterMessage)
-              .font(.subheadline)
-              .foregroundStyle(Color(Palette.secondaryText))
+            if !textSize.isAccessibilitySize {
+              Text(emptyFilterMessage)
+                .font(.subheadline)
+                .foregroundStyle(Color(Palette.secondaryText))
+            }
             Button("Show all") {
-              filter = .all
+              resetHistoryScope()
             }
             .buttonStyle(.main)
             .accessibilityIdentifier("show all dictations")
           }
           .multilineTextAlignment(.center)
           .frame(maxWidth: .infinity)
-          .padding(.vertical, 8)
+          .padding(.vertical, textSize.isAccessibilitySize ? 0 : 8)
+          .dynamicTypeSize(...DynamicTypeSize.accessibility1)
           .cardListRow()
         } else if !search.isEmpty {
           ContentUnavailableView.search(text: search)
@@ -400,9 +416,14 @@ struct HomeView: View {
     }
   }
 
+  private func resetHistoryScope() {
+    search = ""
+    isSearching = false
+    filter = .all
+  }
+
   private func exportHistory(format: HistoryExportFormat) {
     guard let data = HistoryExporter.export(visibleItems, format: format) else { return }
-    exportFormat = format
     exportDocument = HistoryExportDocument(data: data, format: format)
     isExportingHistory = true
   }

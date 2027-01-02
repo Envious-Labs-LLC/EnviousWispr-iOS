@@ -87,13 +87,19 @@ public enum HistoryExporter {
 
       for item in group {
         let timeLabel = item.record.createdAt.formatted(timeFormat)
-        let sourceLabel = sourceName(for: item.record.owner.kind)
+        let sourceLabel = sourceName(for: item.record.sourceKind ?? item.record.owner.kind)
         let body = bodyText(for: item)
 
         switch format {
         case .markdown:
+          let fence = String(
+            repeating: "`",
+            count: max(3, maxConsecutiveBackticks(in: body) + 1)
+          )
           let indented = body.replacingOccurrences(of: "\n", with: "\n  ")
-          lines.append("- **\(timeLabel)** (\(sourceLabel))\n  \(indented)")
+          lines.append(
+            "- **\(timeLabel)** (\(sourceLabel))\n  \(fence)text\n  \(indented)\n  \(fence)"
+          )
         case .plainText:
           lines.append("\(timeLabel) (\(sourceLabel))\n\(body)")
         }
@@ -121,5 +127,19 @@ public enum HistoryExporter {
       trimmed
       .replacingOccurrences(of: "\r\n", with: "\n")
       .replacingOccurrences(of: "\r", with: "\n")
+  }
+
+  private static func maxConsecutiveBackticks(in text: String) -> Int {
+    var best = 0
+    var current = 0
+    for character in text {
+      if character == "`" {
+        current += 1
+        if current > best { best = current }
+      } else {
+        current = 0
+      }
+    }
+    return best
   }
 }

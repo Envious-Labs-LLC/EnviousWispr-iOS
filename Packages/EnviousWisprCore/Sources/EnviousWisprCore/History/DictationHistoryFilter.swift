@@ -8,15 +8,16 @@ public enum DictationHistoryFilter: String, CaseIterable, Equatable, Hashable, S
   case needsAttention
 
   public func matches(_ item: DictationHistoryItem) -> Bool {
+    let source = item.record.sourceKind ?? item.record.owner.kind
     switch self {
     case .all:
-      true
+      return true
     case .keyboard:
-      item.record.owner.kind == .keyboard
+      return source == .keyboard
     case .app:
-      item.record.owner.kind == .app
+      return source == .app
     case .needsAttention:
-      item.status == .failed
+      return item.status == .failed
         || item.status == .interrupted
         || item.status == .deliveryUncertain
         || item.displayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

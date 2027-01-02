@@ -34,6 +34,15 @@ enum OutsideNote: Equatable {
       downloaded: choice.usable(downloaded ?? [], answered: downloaded != nil))
   }
 
+  /// Nil while polish cannot be toggled for this recording; `true` when active, `false` when
+  /// skipped for this take.
+  var polishToggle: Bool? { session?.polishToggle }
+
+  func toggleSkipPolish() {
+    guard let session else { return }
+    session.setSkipPolishForCurrentTake(!session.pendingSkipPolish)
+  }
+
   func switchLanguage() {
     guard let next = languageSwitch?.next else { return }
     session?.switchLanguage(to: next, saving: choice)

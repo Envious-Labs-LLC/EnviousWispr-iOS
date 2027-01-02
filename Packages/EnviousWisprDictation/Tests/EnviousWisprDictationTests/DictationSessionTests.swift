@@ -911,4 +911,160 @@ import Testing
     #expect(texts == ["We all met on Tuesday morning.", "Let's meet again tomorrow afternoon."])
     #expect(polisher.texts == ["Let us meet again tomorrow afternoon."])
   }
+
+  @Test func setSkipPolishForCurrentTakeTogglesDuringRecordingAndIgnoresOnceTranscribing() async {
+    let speech = FakeSpeech(
+      .success("Please send raw URL https://example.com right now."),
+      .success("Please polish this seven word sentence cleanly."))
+    let polisher = FakePolisher()
+    let session = DictationSession(microphone: microphone, speech: speech, polisher: polisher)
+    var texts: [String] = []
+    session.deliver = { text, _ in
+      texts.append(text)
+      return true
+    }
+
+    // No-op when idle.
+    #expect(session.polishToggle == nil)
+    session.setSkipPolishForCurrentTake(true)
+    #expect(!session.pendingSkipPolish)
+
+    session.start(locale: english)
+    #expect(session.phase == .starting)
+    #expect(session.polishToggle == true)
+    session.setSkipPolishForCurrentTake(true)
+    #expect(session.pendingSkipPolish)
+    #expect(session.polishToggle == false)
+
+    microphone.speak()
+    #expect(session.phase == .listening)
+    session.setSkipPolishForCurrentTake(false)
+    #expect(!session.pendingSkipPolish)
+    #expect(session.polishToggle == true)
+    session.setSkipPolishForCurrentTake(true)
+    #expect(session.pendingSkipPolish)
+    #expect(session.polishToggle == false)
+
+    session.finish(atOnce: true)
+    #expect(session.phase == .transcribing)
+    #expect(session.polishToggle == nil)
+    // Ignored once transcription has started.
+    session.setSkipPolishForCurrentTake(false)
+    #expect(session.pendingSkipPolish)
+
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(!session.pendingSkipPolish, "resets on delivery")
+    #expect(texts == ["Please send raw URL https://example.com right now."])
+    #expect(polisher.texts.isEmpty)
+
+    // Next recording polishes as usual.
+    polisher.succeed("Please polish this seven-word sentence cleanly.")
+    session.start(locale: english)
+    #expect(session.polishToggle == true)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(!session.pendingSkipPolish)
+    #expect(
+      texts == [
+        "Please send raw URL https://example.com right now.",
+        "Please polish this seven-word sentence cleanly.",
+      ])
+    #expect(polisher.texts == ["Please polish this seven word sentence cleanly."])
+  }
+
+  @Test func setSkipPolishForCurrentTakeRestoresCapturedRouteAndIgnoresWhenPolishIsOff() async {
+    let speech = FakeSpeech(.success("Dictating a long enough six word sentence."))
+    let polisher = FakePolisher()
+    let session = DictationSession(microphone: microphone, speech: speech, polisher: polisher)
+    var texts: [String] = []
+    session.deliver = { text, _ in
+      texts.append(text)
+      return true
+    }
+
+    polisher.succeed("Dictating a long enough, six-word sentence.")
+    session.start(locale: english)
+    microphone.speak()
+    #expect(session.polishToggle == true)
+    session.setSkipPolishForCurrentTake(true)
+    #expect(session.polishToggle == false)
+    session.setSkipPolishForCurrentTake(false)
+    #expect(session.polishToggle == true)
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(polisher.texts == ["Dictating a long enough six word sentence."])
+    #expect(texts == ["Dictating a long enough, six-word sentence."])
+
+    // When AI polish is off at start, polishToggle stays nil and setSkipPolishForCurrentTake is a no-op.
+    let noPolishSession = DictationSession(
+      microphone: microphone, speech: FakeSpeech(.success("Raw text with six words total.")))
+    noPolishSession.start(locale: english)
+    microphone.speak()
+    #expect(noPolishSession.polishToggle == nil)
+    noPolishSession.setSkipPolishForCurrentTake(true)
+    #expect(!noPolishSession.pendingSkipPolish)
+    #expect(noPolishSession.polishToggle == nil)
+    noPolishSession.cancel()
+  }
+
+  @Test func setSkipPolishForCurrentTakeOnDeviceSurvivesRetryAndResetsOnWaiting() async throws {
+    let speech = FakeSpeech(
+      .failure(.unreadableAudio),
+      .success("Raw on-device retry dictation with six words."),
+      .success("Polished on-device next dictation with six words."))
+    let onDevice = FakeOnDevice(isChosen: true, answer: "Polished on device.")
+    let session = DictationSession(microphone: microphone, speech: speech, onDevice: onDevice)
+    session.deliver = { _, _ in false }
+    #if TESTER
+      let (reported, reportSent) = AsyncStream.makeStream(of: DictationReport.self)
+      session.report = { reportSent.yield($0) }
+    #endif
+
+    session.start(locale: english)
+    microphone.speak()
+    #expect(session.polishToggle == true)
+    session.setSkipPolishForCurrentTake(true)
+    #expect(session.pendingSkipPolish)
+    #expect(session.polishToggle == false)
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .failed(.transcriptionFailed) })
+    #expect(session.pendingSkipPolish, "preserved across failed retry")
+
+    session.retry()
+    // Ignored during .transcribing on retry as well.
+    session.setSkipPolishForCurrentTake(false)
+    #expect(session.pendingSkipPolish)
+    #expect(await eventually { session.phase == .idle })
+    #expect(!session.pendingSkipPolish, "resets when transitioning to idle via waiting")
+    #expect(session.waitingText == "Raw on-device retry dictation with six words.")
+    #if TESTER
+      let timeout = Task {
+        try? await Task.sleep(for: .seconds(5))  // deadline-fallback: bounds report stream wait
+        reportSent.finish()
+      }
+      var waitingReport: DictationReport?
+      for await report in reported where report.ending == .waiting {
+        waitingReport = report
+        break
+      }
+      timeout.cancel()
+      let report = try #require(waitingReport)
+      #expect(report.route == DictationReport.Route.none)
+      #expect(report.eg1AtStart == nil)
+    #endif
+
+    session.forgetWaitingText()
+    session.start(locale: english)
+    #expect(session.polishToggle == true)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(session.waitingText == "Polished on device.")
+  }
 }

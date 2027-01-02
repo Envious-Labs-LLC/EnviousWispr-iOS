@@ -33,12 +33,13 @@ package struct NearbyNameMatcher: Sendable {
     let eligible = names.filter { !NearbySavedWords.conflictsWithSaved($0, savedWords: savedWords) }
     guard !eligible.isEmpty else { return [] }
 
-    let tokens = Self.tokenize(text)
+    let tokens = Self.tokenize(text, ordinaryWords: ordinaryWords)
     guard !tokens.isEmpty else { return [] }
 
     let candidates = eligible.map(Candidate.init)
     let multiWord = candidates.filter(\.isMultiWord)
     let singleWord = candidates.filter { !$0.isMultiWord }
+    let exactSingleNames = Set(singleWord.map(\.shown))
     let compoundSingle = singleWord.filter { $0.subParts.count >= 2 || $0.hasInternalCapital }
 
     var scratch = WordCorrector.LevenshteinScratch()
@@ -76,7 +77,9 @@ package struct NearbyNameMatcher: Sendable {
       // Single spoken token matching a joined multi-word name (e.g. "ananyarao" -> "Ananya Rao").
       for index in tokens.indices where !taken[index] {
         let token = tokens[index]
-        guard token.folded.count >= 6, !isKnownWord(token.stem) else { continue }
+        guard token.folded.count >= 6, !isKnownWord(token.stem),
+          !exactSingleNames.contains(token.stem)
+        else { continue }
         guard
           let match = bestJoinedMultiWordMatch(
             token, among: multiWord, savedMatcher: &savedMatcher, tokenIndex: index,
@@ -506,7 +509,7 @@ package struct NearbyNameMatcher: Sendable {
     return true
   }
 
-  private static func tokenize(_ text: String) -> [Token] {
+  private static func tokenize(_ text: String, ordinaryWords: OrdinaryEnglishWords?) -> [Token] {
     var tokens: [Token] = []
     var nextBreaksBefore = false
 
@@ -548,7 +551,7 @@ package struct NearbyNameMatcher: Sendable {
       }
 
       guard lower < upper else {
-        // Standalone punctuation chunk ("/", "-", "—", etc.) ends the preceding phrase.
+        // Standalone punctuation chunk ("/", "-", "\u{2014}", etc.) ends the preceding phrase.
         recordBreak()
         cursor = pieceEnd
         continue
@@ -571,7 +574,7 @@ package struct NearbyNameMatcher: Sendable {
         break
       }
       let folded = NameSound.plainAlnum(stem)
-      if folded.isEmpty {
+      if folded.isEmpty || Self.isEnglishContraction(stem, ordinaryWords: ordinaryWords) {
         recordBreak()
       } else {
         let subTokens = stem.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(

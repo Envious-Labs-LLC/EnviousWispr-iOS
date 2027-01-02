@@ -83,6 +83,9 @@ struct NearbyNamesTests {
     #expect(matcher.applying(to: "we will check with him") == "we will check with him")
     #expect(matcher.applying(to: "i will chin up") == "i will chin up")
     #expect(matcher.applying(to: "I can't, don't, we'll") == "I can't, don't, we'll")
+
+    let shantMatcher = NearbyNameMatcher(names: ["Shant"], ordinaryWords: words)
+    #expect(shantMatcher.applying(to: "I shan’t be late") == "I shan’t be late")
   }
 
   @Test("Handles punctuation wrappers, standalone separators, and interior marks safely")
@@ -129,6 +132,10 @@ struct NearbyNamesTests {
     #expect(matcher.applying(to: "Keep IPv4 enabled") == "Keep IPv4 enabled")
     #expect(matcher.applying(to: "ask Renée Chen") == "ask Renée Chen")
     #expect(matcher.applying(to: "ask José García") == "ask José García")
+
+    let jeanLucMatcher = NearbyNameMatcher(
+      names: ["Jean-Luc", "Jean Luc"], ordinaryWords: words)
+    #expect(jeanLucMatcher.applying(to: "Ask Jean-Luc") == "Ask Jean-Luc")
   }
 
   @Test("Enforces macos-5772 saved-name precedence in conflictsWithSaved and matcher")

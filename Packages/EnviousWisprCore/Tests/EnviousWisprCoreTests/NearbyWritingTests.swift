@@ -52,6 +52,8 @@ struct NearbyWritingTests {
     #expect(typed("i will chin up", before: box) == "i will chin up")
     #expect(
       typed("I can't, don't, we'll", before: "Kant, Donte, Welle") == "I can't, don't, we'll")
+    #expect(typed("I shan’t be late", before: "Shant is coming") == "I shan’t be late")
+    #expect(typed("Ask Jean-Luc", before: "Jean-Luc or Jean Luc") == "Ask Jean-Luc")
 
     // macos-5772-saved-name-screen-write precedence.
     #expect(typed("ask keeva", before: box, savedWords: ["caoimhe"]) == "ask Caoimhe")

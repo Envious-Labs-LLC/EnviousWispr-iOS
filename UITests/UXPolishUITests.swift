@@ -122,15 +122,38 @@ import XCTest
     capture("\(modePrefix)08-settings-bottom")
     collectAudit(screen: "\(modePrefix)settings-bottom", into: &auditFailures)
 
+    ackButton.tap()
+    XCTAssertTrue(app.navigationBars["Acknowledgements"].appears(within: 10))
+    let eg1License = app.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS %@", "EG-1 Community Model License")
+    ).firstMatch
+    bringIntoView(eg1License)
+    let eg1Terms = app.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS %@", "This license governs the EG-1 model weights")
+    ).firstMatch
+    bringIntoView(eg1Terms)
+    for platform in ["Android", "macOS", "Windows"] {
+      let match = app.staticTexts.matching(
+        NSPredicate(format: "label CONTAINS[c] %@", platform)
+      ).firstMatch
+      XCTAssertFalse(
+        match.exists, "Found forbidden platform reference '\(platform)' in AcknowledgementsView")
+    }
+    capture("\(modePrefix)08d-acknowledgements")
+    collectAudit(screen: "\(modePrefix)acknowledgements", into: &auditFailures)
+    app.navigationBars["Acknowledgements"].buttons.element(boundBy: 0).tap()
+
     // 4b. Dictate from anywhere & Speech language
     app.openPage("Dictate from anywhere")
     XCTAssertTrue(app.navigationBars["Dictate from anywhere"].appears(within: 10))
     capture("\(modePrefix)08b-anywhere")
+    collectAudit(screen: "\(modePrefix)anywhere", into: &auditFailures)
     app.navigationBars["Dictate from anywhere"].buttons.element(boundBy: 0).tap()
 
     app.openPage("Speech language")
     XCTAssertTrue(app.navigationBars["Languages"].appears(within: 10))
     capture("\(modePrefix)08c-languages")
+    collectAudit(screen: "\(modePrefix)languages", into: &auditFailures)
     app.navigationBars["Languages"].buttons.element(boundBy: 0).tap()
 
     // 5. Typing
@@ -250,6 +273,14 @@ import XCTest
         issue in
         // iOS 27 UINavigationBar system back button (_UIButtonBarButton) reports <44pt on SE.
         if issue.element == nil, issue.detailedDescription.contains("_UIButtonBarButton") {
+          return true
+        }
+        // Apple's hardware name "Action button" inside a UISegmentedControl segment carries the
+        // system .button trait, which triggers UIKit's generic "Label duplicates traits" audit.
+        if issue.compactDescription == "Label duplicates traits",
+          issue.detailedDescription.contains("UISegment"),
+          issue.element?.label == "Action button"
+        {
           return true
         }
         let entry =

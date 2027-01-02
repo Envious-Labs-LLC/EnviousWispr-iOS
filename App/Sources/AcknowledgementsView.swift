@@ -15,7 +15,7 @@ struct AcknowledgementsView: View {
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(20)
+      .screenScrollPadding()
       .textSelection(.enabled)
     }
     .background(Wall())

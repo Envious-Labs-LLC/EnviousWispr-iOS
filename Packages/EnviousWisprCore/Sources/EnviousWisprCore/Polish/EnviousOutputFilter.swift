@@ -191,8 +191,10 @@ package enum EnviousOutputFilter {
   }
 
   private static func isAggressivelyShortened(input: String, output: String) -> Bool {
-    if UnsegmentedScriptGuard.isPrimarilyUnsegmentedScript(input) {
-      return UnsegmentedScriptGuard.isShortened(input: input, output: output)
+    if UnsegmentedScriptGuard.isPrimarilyUnsegmentedScript(input),
+      UnsegmentedScriptGuard.isShortened(input: input, output: output)
+    {
+      return true
     }
     return input.count >= 30 && Double(output.count) < Double(input.count) * 0.4
   }

@@ -43,6 +43,22 @@ struct OutputFilterGuardTests {
     let truncatedBo = EnviousOutputFilter.filter(input: tibetan, output: "ཚོགས་འདུ།")
     #expect(!truncatedBo.accepted)
     #expect(truncatedBo.guardTripped == "aggressive_shortening_guard")
+
+    // Mixed English+Japanese dropping the entire English sentence still trips the 40% count floor.
+    let droppedJapaneseClause = "今日は午後の会議で新しいデザイン案について全員で話し合います。"
+    let mixedEnglishJapanese =
+      "I can set up the room if you bring the slides. \(droppedJapaneseClause)"
+    let rejectedMixed1 = EnviousOutputFilter.filter(
+      input: mixedEnglishJapanese, output: droppedJapaneseClause)
+    #expect(!rejectedMixed1.accepted)
+    #expect(rejectedMixed1.guardTripped == "aggressive_shortening_guard")
+
+    let mixedConferenceJapanese =
+      "Please set up the conference room and bring the slides. \(droppedJapaneseClause)"
+    let rejectedMixed2 = EnviousOutputFilter.filter(
+      input: mixedConferenceJapanese, output: droppedJapaneseClause)
+    #expect(!rejectedMixed2.accepted)
+    #expect(rejectedMixed2.guardTripped == "aggressive_shortening_guard")
   }
 
   @Test func acceptsCleanUnsegmentedEditsAndShortInputs() {

@@ -19,22 +19,7 @@ import XCTest
   func testQuickAddSheetCommaParsingChipMergePersistenceAndLightDark() throws {
     reopen(app)
     app.openDictionary()
-
-    // Ensure clean state if prior test data exists in the simulator container.
-    if app.buttons["Select"].appears(within: 2) {
-      app.buttons["Select"].tap()
-      let selectAll = app.buttons["Select all"]
-      XCTAssertTrue(selectAll.appears(within: 5))
-      selectAll.tap()
-      let deleteAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Delete ("))
-        .firstMatch
-      XCTAssertTrue(deleteAll.appears(within: 5))
-      deleteAll.tap()
-      let alert = app.alerts.firstMatch
-      XCTAssertTrue(alert.appears(within: 5))
-      alert.buttons["Delete"].tap()
-      XCTAssertTrue(app.staticTexts["No words yet"].appears(within: 5))
-    }
+    resetDictionaryIfNeeded()
 
     capture("\(shotPrefix)01-dictionary-light")
 
@@ -129,12 +114,15 @@ import XCTest
     app.buttons["Close"].tap()
     XCTAssertTrue(app.dictionaryField.appears(within: 10))
 
-    // Clean up appearance and word so repeated simulator runs start clean.
+    // Clean up appearance and test-added words so repeated runs stay isolated.
     app.openTab("Settings")
     XCTAssertTrue(picker.appears(within: 10))
     app.bringOnScreen(picker, named: "Appearance")
     picker.buttons["System"].tap()
     eventually("System segment selected") { picker.buttons["System"].isSelected }
+
+    app.openDictionary()
+    resetDictionaryIfNeeded()
   }
 
   func testQuickAddSheetAccessibility5() throws {
@@ -144,6 +132,8 @@ import XCTest
     reopen(app)
     app.openTab("Dictionary")
     XCTAssertTrue(app.navigationBars["Dictionary"].appears(within: 10))
+    resetDictionaryIfNeeded()
+
     capture("\(shotPrefix)ax5-01-dictionary")
 
     try app.audit(
@@ -175,6 +165,25 @@ import XCTest
     let savedRow = app.buttons["EnviousWispr, Instead of envious wispr"]
     scrollToElement(savedRow)
     XCTAssertTrue(savedRow.appears(within: 10), app.debugDescription)
+
+    resetDictionaryIfNeeded()
+  }
+
+  private func resetDictionaryIfNeeded() {
+    guard app.buttons["Select"].appears(within: 2) else { return }
+    app.buttons["Select"].tap()
+    let selectAll = app.buttons["Select all"]
+    XCTAssertTrue(selectAll.appears(within: 5))
+    selectAll.tap()
+    let deleteAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Delete ("))
+      .firstMatch
+    XCTAssertTrue(deleteAll.appears(within: 5))
+    deleteAll.tap()
+    let alert = app.alerts.firstMatch
+    XCTAssertTrue(alert.appears(within: 5))
+    alert.buttons["Delete"].tap()
+    XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Select"].waitForNonExistence(timeout: 5))
   }
 
   private func openQuickAddSheet() {

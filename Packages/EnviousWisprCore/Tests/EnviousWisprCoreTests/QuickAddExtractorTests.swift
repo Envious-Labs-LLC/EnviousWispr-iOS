@@ -35,6 +35,108 @@ struct QuickAddExtractorTests {
     )
   }
 
+  @Test("Upgrades canonical word casing when a later occurrence has a higher-priority tier")
+  func upgradesCanonicalWordOnTierUpgrade() {
+    let candidates = QuickAddExtractor.extract(
+      heard: nil,
+      current: "use posthog and PostHog"
+    )
+
+    #expect(candidates == [QuickAddCandidate(word: "PostHog", heardAs: [])])
+  }
+
+  @Test("Rejects all-caps ordinary English words while keeping genuine non-ordinary acronyms")
+  func filtersAllCapsOrdinaryWords() {
+    let candidates = QuickAddExtractor.extract(
+      heard: nil,
+      current: "SQL API NASA UI AI IT US OK HELLO WORLD URGENT DO NOT"
+    )
+    let words = candidates.map(\.word)
+
+    #expect(words == ["SQL", "API", "NASA", "UI"])
+    #expect(!words.contains("HELLO"))
+    #expect(!words.contains("WORLD"))
+    #expect(!words.contains("URGENT"))
+    #expect(!words.contains("DO"))
+    #expect(!words.contains("NOT"))
+    #expect(!words.contains("IT"))
+    #expect(!words.contains("US"))
+    #expect(!words.contains("OK"))
+  }
+
+  @Test("Suppresses fallback component tokens covered by multi-word matches or saved records")
+  func suppressesCoveredMultiWordComponents() {
+    let diffMatched = QuickAddExtractor.extract(
+      heard: "Fly to sau powlo tomorrow",
+      current: "Fly to S\u{00E3}o Paulo tomorrow"
+    )
+    #expect(diffMatched == [QuickAddCandidate(word: "S\u{00E3}o Paulo", heardAs: ["sau powlo"])])
+
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let existing = [
+      CustomWordRecord(word: "S\u{00E3}o Paulo", createdAt: now, updatedAt: now),
+      CustomWordRecord(word: "Envious Wispr", createdAt: now, updatedAt: now),
+    ]
+    let fromExisting = QuickAddExtractor.extract(
+      heard: nil,
+      current: "Check S\u{00E3}o Paulo and Envious Wispr notes",
+      existing: existing
+    )
+    #expect(fromExisting.isEmpty)
+  }
+
+  @Test("Suppresses existing aliases as standalone candidates and normalizes alias whitespace")
+  func suppressesKnownAliasesAndNormalizesWhitespace() {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let existing = [
+      CustomWordRecord(
+        word: "Siobhan",
+        aliases: ["shivon"],
+        createdAt: now,
+        updatedAt: now
+      ),
+      CustomWordRecord(
+        word: "PostHog",
+        aliases: ["post  hog"],
+        createdAt: now,
+        updatedAt: now
+      ),
+    ]
+
+    let knownAliasAsStandalone = QuickAddExtractor.extract(
+      heard: nil,
+      current: "Call shivon later",
+      existing: existing
+    )
+    #expect(knownAliasAsStandalone.isEmpty)
+
+    let normalizedAliasDuplicate = QuickAddExtractor.extract(
+      heard: "Track post hog events",
+      current: "Track PostHog events",
+      existing: existing
+    )
+    #expect(normalizedAliasDuplicate.isEmpty)
+  }
+
+  @Test("Splits tokens on commas, slashes, and dashes while suppressing URLs and domains")
+  func splitsPunctuationSeparatorsAndSkipsURLs() {
+    let candidates = QuickAddExtractor.extract(
+      heard: nil,
+      current:
+        "Visit https://api.posthog.com/v1 or enviouswispr.com for PostHog,Kubernetes\u{2014}Siobhan\u{2013}Niamh/Mixpanel"
+    )
+
+    #expect(
+      candidates == [
+        QuickAddCandidate(word: "PostHog", heardAs: []),
+        QuickAddCandidate(word: "Kubernetes", heardAs: []),
+        QuickAddCandidate(word: "Siobhan", heardAs: []),
+        QuickAddCandidate(word: "Niamh", heardAs: []),
+        QuickAddCandidate(word: "Mixpanel", heardAs: []),
+      ]
+    )
+  }
+
   @Test("Strips outer punctuation, possessives, and collapses whitespace")
   func stripsPunctuationAndCollapsesWhitespace() {
     let candidates = QuickAddExtractor.extract(

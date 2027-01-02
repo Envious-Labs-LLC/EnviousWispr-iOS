@@ -169,6 +169,7 @@ import XCTest
       NSPredicate(format: "label CONTAINS %@", "self-hosted Ollama or OpenAI-compatible server")
     ).firstMatch
     XCTAssertTrue(selfHostedHelpText.appears(within: 10))
+    XCTAssertFalse(selfHostedHelpText.label.contains("Nothing goes to Envious Labs"))
     capture("04-help-ai-polish-privacy")
     if shotPrefix.isEmpty {
       try app.audit(for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]) {

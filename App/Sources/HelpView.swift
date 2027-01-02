@@ -239,23 +239,17 @@ struct HelpView: View {
           Text(
             "With your own key, \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
           )
-          Text(
-            "With a self-hosted Ollama or OpenAI-compatible server you choose, \(PolishView.whatGoes(to: String(localized: "that server address"))) Nothing goes to Envious Labs. Any optional key stays in this iPhone's Keychain and goes only to that address. Plain HTTP works only on your local network, which needs Local Network access in iOS Settings; remote servers require HTTPS."
-          )
-          Text(
-            Self.moreAboutYourKey
-          )
         } else {
           Text(
             "Off until you turn it on with your own key. Then \(PolishView.whatGoes(to: String(localized: "the company you chose"))) Very short dictations are not polished. The company handles the text under its own terms. Your key stays in this iPhone's Keychain and goes only to that company. You can turn it off at any time."
           )
-          Text(
-            "With a self-hosted Ollama or OpenAI-compatible server you choose, \(PolishView.whatGoes(to: String(localized: "that server address"))) Nothing goes to Envious Labs. Any optional key stays in this iPhone's Keychain and goes only to that address. Plain HTTP works only on your local network, which needs Local Network access in iOS Settings; remote servers require HTTPS."
-          )
-          Text(
-            Self.moreAboutYourKey
-          )
         }
+        Text(
+          "With a self-hosted Ollama or OpenAI-compatible server you choose, \(PolishView.whatGoes(to: String(localized: "that server address"))) Any optional key stays in this iPhone's Keychain and goes only to that address. Plain HTTP works only on your local network, which needs Local Network access in iOS Settings; remote servers require HTTPS."
+        )
+        Text(
+          Self.moreAboutYourKey
+        )
       }
       topic("Full Access", symbol: "lock.open") {
         Text(

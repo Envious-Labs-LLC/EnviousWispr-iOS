@@ -317,4 +317,51 @@ struct ContactsSyncTests {
       #expect((try dictionary.readRecords()).contains(manualWord))
     }
   }
+
+  @Test("removeSyncedNames preserves dictionary words and state when disabling settings fails")
+  func removeSyncedNamesStopsIfSettingsWriteFails() throws {
+    try withTemporaryDirectory { folder in
+      let settingsDir = folder.appendingPathComponent("Settings", isDirectory: true)
+      let dictDir = folder.appendingPathComponent("Dict", isDirectory: true)
+      let stateDir = folder.appendingPathComponent("State", isDirectory: true)
+      try FileManager.default.createDirectory(at: settingsDir, withIntermediateDirectories: true)
+      try FileManager.default.createDirectory(at: dictDir, withIntermediateDirectories: true)
+      try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+
+      let settingsStore = ContactsSyncSettingsStore(rootURL: settingsDir)
+      let dictionary = CustomDictionaryStore(rootURL: dictDir)
+      let stateStore = ContactsSyncStateStore(rootURL: stateDir)
+
+      _ = try settingsStore.setEnabled(true)
+      let syncResult = try ContactsSyncOperations.applyIncrementalSync(
+        contacts: [
+          ContactsSyncInput(
+            identifier: "c-keep",
+            nameRecord: ContactNameRecord(givenName: "Siobhan", familyName: "O'Connor")
+          )
+        ],
+        dictionaryStore: dictionary,
+        stateStore: stateStore
+      )
+      #expect(syncResult.addedWords == 2)
+
+      // Block settings lock file so disabling isEnabled fails deterministically.
+      let settingsLockURL = settingsDir.appendingPathComponent("contacts-sync-settings.json.lock")
+      try FileManager.default.removeItem(at: settingsLockURL)
+      try FileManager.default.createDirectory(
+        at: settingsLockURL, withIntermediateDirectories: true)
+
+      #expect(throws: Error.self) {
+        _ = try ContactsSyncOperations.removeSyncedNames(
+          settingsStore: settingsStore,
+          stateStore: stateStore,
+          dictionaryStore: dictionary
+        )
+      }
+
+      #expect(settingsStore.read().isEnabled == true)
+      #expect(Set(try dictionary.readRecords().map(\.word)) == Set(["Siobhan", "O'Connor"]))
+      #expect((try stateStore.read()).syncedWordIDs.count == 2)
+    }
+  }
 }

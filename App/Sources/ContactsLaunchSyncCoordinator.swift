@@ -326,13 +326,16 @@ struct ContactsLaunchSyncResult: Equatable, Sendable {
     ) {
       guard !didApplySimulatorReset else { return }
       guard UserDefaults.standard.bool(forKey: "simulatorResetContactsSync") else { return }
-      didApplySimulatorReset = true
-
-      try? settingsStore?.write(ContactsSyncSettings(isEnabled: false))
-      if let state = try? stateStore?.read(), !state.syncedWordIDs.isEmpty {
-        _ = try? dictionaryStore?.removeMany(ids: Set(state.syncedWordIDs))
+      do {
+        _ = try ContactsSyncOperations.removeSyncedNames(
+          settingsStore: settingsStore,
+          stateStore: stateStore,
+          dictionaryStore: dictionaryStore
+        )
+        didApplySimulatorReset = true
+      } catch {
+        // Keep didApplySimulatorReset false so a transient lock/IO failure retries on next init.
       }
-      try? stateStore?.clear()
     }
 
     nonisolated private static func simulatorAuthorizationOverride() -> ContactsSyncAuthorization? {

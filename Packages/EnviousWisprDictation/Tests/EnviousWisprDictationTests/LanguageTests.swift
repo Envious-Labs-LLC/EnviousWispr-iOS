@@ -921,4 +921,39 @@ private final class FakeLanguages: SpeechLanguageSource {
     #expect(!list.isRetryingFailed)
     #expect(!list.yours.contains { $0.bcp47 == "es-ES" })
   }
+
+  @Test func retryFailedAppliesMidDownloadTapWhenStalledDownloadFinishesLate() async throws {
+    let (clock, pause) = (ManualClock(), ManualPause())
+    let source = FakeLanguages(downloaded: [english], pause: pause)
+    let choice = saved.choice()
+    choice.use(spanish, beside: english)
+    choice.use(english)
+    let list = list(source, clock: clock)
+    await list.refresh()
+    #expect(list.current.bcp47 == "en-US")
+
+    source.fail(spanish, with: NSError(domain: "Apple", code: 1))
+    let initialFail = Task { await list.download(spanish) }
+    #expect(await eventually { clock.begun[.seconds(30)] == 2 })
+    pause.elapse(.seconds(1))
+    #expect(await initialFail.value == false)
+
+    source.fail(spanish, with: nil)
+    let retrying = Task { await list.retryFailed() }
+    #expect(await eventually { list.isRetryingFailed && clock.begun[.seconds(30)] == 4 })
+    #expect(list.need(of: spanish) == .downloading(0.5))
+
+    // Tap Spanish while it is downloading, then stall the batch at 30 seconds.
+    #expect(await list.use(spanish) == false)
+    #expect(list.current.bcp47 == "en-US")
+    clock.advance(by: .seconds(30))
+    try #require(await eventually { list.need(of: spanish) == .failed(.stalled) })
+    #expect(await retrying.value == 0)
+    #expect(!list.isRetryingFailed)
+
+    // Apple finishes Spanish late on its own: the mid-download tap must still take effect.
+    pause.elapse(.seconds(1))
+    #expect(await eventually { list.need(of: spanish) == .nothing })
+    #expect(list.current.bcp47 == "es-ES")
+  }
 }

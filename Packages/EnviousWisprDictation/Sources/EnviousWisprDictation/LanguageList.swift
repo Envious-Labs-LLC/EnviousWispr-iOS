@@ -93,6 +93,7 @@ public enum DownloadProblem: Equatable, Sendable {
   private struct Try {
     let id: UUID
     let download: Task<Void, any Error>
+    let tapFloor: Int?
     /// Ends when the download has not moved for a while.
     var watch: Task<Void, Never>?
     var batchWaiter: CheckedContinuation<Bool, Never>?
@@ -239,18 +240,15 @@ public enum DownloadProblem: Equatable, Sendable {
         case .failed = need(of: locale)
       else { continue }
       let tapFloor = choice.choices
-      if await downloadForBatch(locale), !removed.contains(id) {
+      if await downloadForBatch(locale, tapFloor: tapFloor), !removed.contains(id) {
         recovered += 1
-        if let tap = taps[id], tap.number > tapFloor {
-          applyTap(for: locale)
-        }
       }
     }
     return recovered
   }
 
   private func beginDownload(
-    _ locale: Locale
+    _ locale: Locale, tapFloor: Int? = nil
   ) -> (id: String, number: UUID, download: Task<Void, any Error>)? {
     let id = locale.bcp47
     guard progress[id] == nil || problems[id] != nil else { return nil }
@@ -272,7 +270,7 @@ public enum DownloadProblem: Equatable, Sendable {
       // Given up for a newer try, it says nothing about the files.
       try Task.checkCancellation()
     }
-    tries[id] = Try(id: number, download: download)
+    tries[id] = Try(id: number, download: download, tapFloor: tapFloor)
     progress[id] = 0
     problems[id] = nil
     watch(id, number: number)
@@ -296,20 +294,27 @@ public enum DownloadProblem: Equatable, Sendable {
         return false
       }
     }
-    guard tries[id]?.id == number else { return false }
+    guard let active = tries[id], active.id == number else { return false }
     problems[id] = nil
     downloaded.insert(id)
     arriving.remove(id)
     finished += 1
+    if let tapFloor = active.tapFloor,
+      !removed.contains(id),
+      let tap = taps[id],
+      tap.number > tapFloor
+    {
+      applyTap(for: locale)
+    }
     end(id, recovered: true)
     return true
   }
 
   /// Waits until the download completes, or until the watchdog, removal, or cancellation settles
   /// this batch attempt so later failed languages are never blocked.
-  private func downloadForBatch(_ locale: Locale) async -> Bool {
+  private func downloadForBatch(_ locale: Locale, tapFloor: Int) async -> Bool {
     let priorProblem = problems[locale.bcp47]
-    guard let started = beginDownload(locale) else { return false }
+    guard let started = beginDownload(locale, tapFloor: tapFloor) else { return false }
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         tries[started.id]?.batchWaiter = continuation

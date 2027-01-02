@@ -47,22 +47,20 @@ public enum NearbyWriting {
     return fileNames.applying(to: words, saved: savedWords)
   }
 
-  /// English only: other languages capitalize ordinary words.
+  /// English only, and only in a box that takes letters: visible names stay untouched in
+  /// search, address, or number fields, and user-saved words always win over different targets.
   private static func named(
     _ words: String, _ around: Surroundings, language: String?, savedWords: [String]
   ) -> String {
-    guard language == "en" else { return words }
+    guard language == "en", around.takesLetters else { return words }
+    let ordinaryWords = OrdinaryEnglishWords.shared
     let names = NearbyNames.pick(
       from: [around.before, around.selected, around.after],
-      ordinaryWords: OrdinaryEnglishWords.shared
+      ordinaryWords: ordinaryWords
     ).filter { !NearbyFileNames.conflictsWithSaved($0, savedWords: savedWords) }
     guard !names.isEmpty else { return words }
-    // The dictionary's own matching, which never replaces a word that is itself a word or a name.
-    return TextCleanup(
-      dictionary: names.map { CustomWordEntry(word: $0) },
-      options: TextCleanupOptions(
-        language: "en", removeFillers: false, spokenPunctuation: false, normalizeText: false)
-    ).clean(words)
+    return NearbyNameMatcher(names: names, ordinaryWords: ordinaryWords)
+      .applying(to: words, savedWords: savedWords)
   }
 
   /// The keyboard is not told which app it is in, so both a greeting and a sign-off have to be

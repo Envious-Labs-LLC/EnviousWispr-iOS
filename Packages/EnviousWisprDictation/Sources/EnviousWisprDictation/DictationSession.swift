@@ -865,8 +865,10 @@ import Observation
     #if TESTER
       let began = ContinuousClock.now
       let isHere = source == .thisIPhone
-      let answer = await polishing.value
-      let resolved = words.resolvingPolish(answer)
+    #endif
+    let answer = await polishing.value
+    let resolved = words.resolvingPolish(answer, recoverEmptyOutput: true)
+    #if TESTER
       note(id) {
         $0.secondsToPolish = began.duration(to: .now) / .seconds(1)
         if isHere { $0.eg1AtPolish = onDevice?.lastLook }
@@ -874,8 +876,6 @@ import Observation
           answer, from: isHere ? .eg1 : .ownKey, accepted: resolved.didPolish,
           reason: resolved.fallbackReason?.rawValue)
       }
-    #else
-      let resolved = words.resolvingPolish(await polishing.value)
     #endif
     let result = CloudPolishResult(
       text: resolved.text, didPolish: resolved.didPolish,

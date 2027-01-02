@@ -144,7 +144,8 @@ public enum PolishChoiceOverride: Equatable, Sendable {
     case .off: break
     case .onDevice(let onDevice):
       let resolved = words.resolvingPolish(
-        await onDevice.polish(words.textForPolish, locale: locale, orGiveUpAfter: limit))
+        await onDevice.polish(words.textForPolish, locale: locale, orGiveUpAfter: limit),
+        recoverEmptyOutput: true)
       // The words stay as they are.
       guard resolved.didPolish else {
         let result = CloudPolishResult(
@@ -157,7 +158,8 @@ public enum PolishChoiceOverride: Equatable, Sendable {
     case .cloud(let polisher, let model):
       let resolved = words.resolvingPolish(
         await polisher.polish(
-          words.textForPolish, with: model, locale: locale, orGiveUpAfter: limit))
+          words.textForPolish, with: model, locale: locale, orGiveUpAfter: limit),
+        recoverEmptyOutput: true)
       guard resolved.didPolish else {
         return resolved.fallbackReason.map {
           .problem(.polish(PolishProblem(provider: model.provider, reason: $0)))
@@ -166,7 +168,9 @@ public enum PolishChoiceOverride: Equatable, Sendable {
       text = resolved.text
       snippets = resolved.snippets
     }
-    guard !text.isEmpty, text != item.displayText else { return .same }
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      text != item.displayText
+    else { return .same }
     return .newVersion(
       NewVersion(id: item.id, current: item.displayText, new: text, snippets: snippets))
   }

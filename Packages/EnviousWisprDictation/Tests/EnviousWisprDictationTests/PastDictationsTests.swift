@@ -563,4 +563,24 @@ private final class RecordingModelPolisher: TextPolishing {
     #expect(past.all?.isEmpty == true)
     #expect(try dynamicStore.record(id: claim.recordID) == nil)
   }
+
+  @Test func writingAgainRejectsBlankPolishAndKeepsExistingHistoryText() async throws {
+    try dictated("um we all met tuesday", "Older text.")
+    let past = await past()
+    let item = try #require(past.all?.first)
+    polisher.succeed("   \n")
+    #expect(
+      await past.writeAgain(item)
+        == .problem(.polish(PolishProblem(provider: .claude, reason: .outputRejected))))
+    #expect(past.all?.map(\.displayText) == ["Older text."])
+
+    let blankOnDevice = FakeReadyOnDevice(isChosen: false, isReady: true, answer: "   \n")
+    let onDevicePast = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup { [] }, polisher: polisher, onDevice: blankOnDevice)
+    await onDevicePast.refresh()
+    let onDeviceItem = try #require(onDevicePast.all?.first)
+    #expect(await onDevicePast.writeAgain(onDeviceItem, using: .onDevice) == .same)
+    #expect(onDevicePast.all?.map(\.displayText) == ["Older text."])
+  }
 }

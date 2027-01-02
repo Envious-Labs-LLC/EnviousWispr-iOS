@@ -323,7 +323,7 @@ package struct InverseTextNormalizer: Sendable {
     spokenPunctuation settings: SpokenPunctuationSettings,
     savedAddresses: Set<String> = [],
     restoreSentinels: (String) -> String = { $0 }
-  ) -> (text: String, spokenFinalFullStop: Bool) {
+  ) -> (text: String, spokenFinalFullStop: Bool, onlySpokenLineBreaks: Bool) {
     // Only the switch and the English period word matter here; start words are the caller's route.
     let spokenPunctuation = settings.enabled
     let periodWord = settings.englishPeriodWord
@@ -747,7 +747,8 @@ package struct InverseTextNormalizer: Sendable {
       periodWord ? Self.spokenFinalFullStopPattern : Self.spokenFinalFullStopOnlyPattern  // #4216
     let spokenFinalFullStop =
       spokenPunctuation && firstMatch(finalFullStopPattern, t) != nil  // #3737
-    t = applyPunct(t, spokenPunctuation: spokenPunctuation, periodWord: periodWord)
+    let punctuated = applyPunct(t, spokenPunctuation: spokenPunctuation, periodWord: periodWord)
+    t = punctuated.text
 
     // restore register-preserved spans verbatim
     t = Self.restoreProtectedSpans(t, protected)
@@ -770,7 +771,8 @@ package struct InverseTextNormalizer: Sendable {
     }
     t = restoreSentinels(t)
     t = tightenEnglishPunctuationSpacing(t)
-    return (t.trimmingCharacters(in: .whitespacesAndNewlines), spokenFinalFullStop)
+    let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (trimmed, spokenFinalFullStop, punctuated.lineBreakFired && trimmed.isEmpty)
   }
 
   // MARK: - Strict cardinal parser
@@ -3000,7 +3002,9 @@ package struct InverseTextNormalizer: Sendable {
   ///   (#3038). Sentence capitalization below runs REGARDLESS: it keys off `.!?` whoever produced
   ///   them, including the marks the speech recognizer adds on its own, so it is general
   ///   formatting rather than part of the spoken-command feature.
-  private func applyPunct(_ t0: String, spokenPunctuation: Bool, periodWord: Bool) -> String {
+  private func applyPunct(
+    _ t0: String, spokenPunctuation: Bool, periodWord: Bool
+  ) -> (text: String, lineBreakFired: Bool) {
     var t = t0
     // #3738: spoken symbols FIRST, as on the start-word route, so the only commas the symbol pass can
     // drop inside a pair are the engine's: a spoken "comma" is still the word here and converts below
@@ -3011,10 +3015,15 @@ package struct InverseTextNormalizer: Sendable {
     if spokenPunctuation {
       t = Self.applyEnglishSymbolCommands(t, joinerGap: joinerGap, periodWord: periodWord)
     }
+    var lineBreakFired = false
     if spokenPunctuation {
       // #4216: with the English period switch off, "period" is an ordinary word; "full stop" stays.
       for (pat, rep) in Self.punct where periodWord || pat != Self.periodRow {
-        t = reSub(pat, t) { _ in rep }
+        let isBreak = rep == "\n" || rep == "\n\n"
+        t = reSub(pat, t) { _ in
+          if isBreak { lineBreakFired = true }
+          return rep
+        }
       }
     }
     var previous: SlashReading? = nil
@@ -3113,7 +3122,7 @@ package struct InverseTextNormalizer: Sendable {
     t = reSub(Self.sentenceStart, t, caseInsensitive: false) { m in
       (m.g(1) ?? "") + (m.g(2) ?? "").uppercased()
     }
-    return t
+    return (t, lineBreakFired)
   }
 
   private func tightenEnglishPunctuationSpacing(_ text: String) -> String {
@@ -3146,15 +3155,17 @@ package struct InverseTextNormalizer: Sendable {
     _ text: String,
     englishPeriodWord: Bool = true,
     restoreSentinels: (String) -> String = { $0 }
-  ) -> (text: String, spokenFinalFullStop: Bool) {
+  ) -> (text: String, spokenFinalFullStop: Bool, onlySpokenLineBreaks: Bool) {
     var t = " " + text.trimmingCharacters(in: .whitespacesAndNewlines) + " "
     t = Self.reconcileEnglishRecognizerMarks(t, periodWord: englishPeriodWord)
     let finalFullStopPattern =
       englishPeriodWord ? Self.spokenFinalFullStopPattern : Self.spokenFinalFullStopOnlyPattern
     let spokenFinalFullStop = firstMatch(finalFullStopPattern, t) != nil
-    t = applyPunct(t, spokenPunctuation: true, periodWord: englishPeriodWord)
+    let punctuated = applyPunct(t, spokenPunctuation: true, periodWord: englishPeriodWord)
+    t = punctuated.text
     t = restoreSentinels(t)
     t = tightenEnglishPunctuationSpacing(t)
-    return (t.trimmingCharacters(in: .whitespacesAndNewlines), spokenFinalFullStop)
+    let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (trimmed, spokenFinalFullStop, punctuated.lineBreakFired && trimmed.isEmpty)
   }
 }

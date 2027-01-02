@@ -34,7 +34,29 @@ struct Transcript: Sendable, Equatable {
         tidied, locale: locale, excludingSentinels: snippetRecords.map(\.sentinel))
   }
 
-  func resolvingPolish(_ result: CloudPolishResult) -> (
+  func resolvingPolish(_ result: CloudPolishResult, recoverEmptyOutput: Bool = false) -> (
+    text: String, snippets: SnippetPresence, didPolish: Bool,
+    fallbackReason: CloudPolishFallbackReason?
+  ) {
+    let resolved = resolvingPolishWithoutFloor(result)
+    guard recoverEmptyOutput else { return resolved }
+    let recovered = EmptyOutputFloor.recover(
+      candidate: resolved.text,
+      deterministicFallback: text,
+      rawASR: heard,
+      language: languageCode,
+      englishVetoed: EmptyOutputFloor.isExplicitUnmappedLanguage(languageCode)
+    )
+    guard recovered != resolved.text else { return resolved }
+    return (
+      recovered,
+      snippets,
+      false,
+      resolved.fallbackReason ?? .outputRejected
+    )
+  }
+
+  private func resolvingPolishWithoutFloor(_ result: CloudPolishResult) -> (
     text: String, snippets: SnippetPresence, didPolish: Bool,
     fallbackReason: CloudPolishFallbackReason?
   ) {
@@ -210,6 +232,9 @@ public struct SpeechCleanup: Sendable {
         protectedSentinels: snippetSentinels
       )
     ).cleanWithMetadata(input)
+    if useCleanup, tidiedResult.onlySpokenLineBreaks, !expansion.didFire {
+      return Transcript(heard: heard, text: "")
+    }
     let tidied = tidiedResult.text
     let maskedText: String
     let spokenFinalFullStop: Bool
@@ -224,6 +249,7 @@ public struct SpeechCleanup: Sendable {
       spokenFinalFullStop = false
     }
     let ukProtectedWords = BritishSpellingConverter.isUKLocale(locale) ? words : []
+    let englishVetoed = EmptyOutputFloor.isExplicitUnmappedLanguage(locale.identifier)
     guard expansion.didFire else {
       var transcript = Transcript(
         heard: heard,
@@ -234,7 +260,14 @@ public struct SpeechCleanup: Sendable {
         languageCode: locale.identifier,
         userProtectedWords: ukProtectedWords
       )
-      transcript.text = transcript.finalizedText(maskedText, snippets: .none)
+      let finalized = transcript.finalizedText(maskedText, snippets: .none)
+      transcript.text = EmptyOutputFloor.recover(
+        candidate: finalized,
+        deterministicFallback: maskedText,
+        rawASR: heard,
+        language: locale.identifier,
+        englishVetoed: englishVetoed
+      )
       return transcript
     }
     let preservedMarks: [String: Set<Character>]
@@ -277,8 +310,15 @@ public struct SpeechCleanup: Sendable {
       languageCode: locale.identifier,
       userProtectedWords: ukProtectedWords
     )
-    transcript.text = transcript.finalizedText(
+    let finalized = transcript.finalizedText(
       deterministic.finalText, snippets: deterministic.snippets)
+    transcript.text = EmptyOutputFloor.recover(
+      candidate: finalized,
+      deterministicFallback: deterministic.finalText,
+      rawASR: heard,
+      language: locale.identifier,
+      englishVetoed: englishVetoed
+    )
     return transcript
   }
 

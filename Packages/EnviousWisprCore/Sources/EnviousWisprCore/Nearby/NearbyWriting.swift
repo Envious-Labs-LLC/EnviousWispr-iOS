@@ -28,10 +28,13 @@ public enum NearbyWriting {
   public static func text(
     _ words: String, in around: Surroundings, locale: Locale, savedWords: [String] = []
   ) -> String {
+    guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return words }
     let language = locale.language.languageCode?.identifier
     let withFiles = fileNamed(words, around, language: language, savedWords: savedWords)
     let withNames = named(withFiles, around, language: language, savedWords: savedWords)
-    return laidOut(withNames, around, language: language)
+    let laidOutText = laidOut(withNames, around, language: language)
+    return laidOutText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      ? words : laidOutText
   }
 
   /// English only, and only in a box that takes letters: visible file names stay untouched in

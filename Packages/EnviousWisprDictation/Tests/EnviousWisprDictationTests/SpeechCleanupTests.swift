@@ -325,4 +325,131 @@ import Testing
       ).text == "alex@example.com."
     )
   }
+
+  @Test(arguments: ["um uh", "hmm", "uh...", "mm, um", ", , ,"])
+  func bareFillersAndMarksRouteToNothingHeardAndNeverPaste(heard: String) async {
+    let cleanedText = await cleaned(heard)
+    #expect(cleanedText.isEmpty)
+
+    let microphone = FakeMicrophone()
+    let session = DictationSession(microphone: microphone, speech: FakeSpeech(.success(heard)))
+    var delivered: [String] = []
+    session.deliver = { text, _ in
+      delivered.append(text)
+      return true
+    }
+
+    session.start(locale: Locale(identifier: "en_US"))
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+    #expect(delivered.isEmpty)
+  }
+
+  @Test func explicitUnmappedLanguageProtectsForeignFillersWhileEnglishDoesNot() async {
+    #expect(await cleaned("er", "und") == "er")
+    #expect(await cleaned("um", "und") == "um")
+    #expect(await cleaned("uh hmm", "und").isEmpty)
+    #expect(await cleaned("er", "en_US").isEmpty)
+    #expect(await cleaned("um uh", "en_US").isEmpty)
+  }
+
+  @Test func snippetExpansionResolvesSentinelsBeforeEmptyOutputFloor() async throws {
+    let vocab = SnippetVocabulary(
+      snippets: [Snippet(trigger: "my email", expansion: "alex@example.com")],
+      keyword: "backslash"
+    )
+    let cleanup = SpeechCleanup(
+      cleanupSettings: { CleanupSettings(isOn: true, spokenPunctuation: true, casualMode: true) },
+      snippets: { vocab },
+      now: { .current() }
+    )
+    let transcript = await cleanup.clean(
+      "Um backslash my email",
+      locale: Locale(identifier: "en_US")
+    )
+    #expect(transcript.text == "alex@example.com")
+    #expect(!transcript.text.contains("EWSNIP"))
+  }
+
+  @Test(arguments: [
+    ("New line", "en_US"),
+    ("new paragraph", "en_US"),
+    ("Place nouvelle ligne", "fr_FR"),
+  ])
+  func standaloneSpokenLineBreaksRouteToNothingHeardInsteadOfPastingCommand(
+    heard: String, language: String
+  ) async {
+    let cleanup = SpeechCleanup(
+      cleanupSettings: { CleanupSettings(isOn: true, spokenPunctuation: true) }
+    )
+    let locale = Locale(identifier: language)
+    let transcript = await cleanup.clean(heard, locale: locale)
+    #expect(transcript.text.isEmpty)
+
+    let microphone = FakeMicrophone()
+    let session = DictationSession(
+      microphone: microphone,
+      speech: FakeSpeech(.success(heard)),
+      cleanup: cleanup
+    )
+    var delivered: [String] = []
+    session.deliver = { text, _ in
+      delivered.append(text)
+      return true
+    }
+
+    session.start(locale: locale)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+    #expect(delivered.isEmpty)
+  }
+
+  @Test func inlineSpokenLineBreaksKeepSurroundingWordsAcrossEnglishAndFrench() async {
+    let cleanup = SpeechCleanup(
+      cleanupSettings: { CleanupSettings(isOn: true, spokenPunctuation: true) }
+    )
+    #expect(
+      await cleanup.clean("hello new line world", locale: Locale(identifier: "en_US")).text
+        == "hello\nworld")
+    #expect(
+      await cleanup.clean(
+        "Bonjour Place nouvelle ligne monde", locale: Locale(identifier: "fr_FR")
+      ).text == "Bonjour\nMonde")
+  }
+
+  @Test(arguments: ["new line.", "new line, new paragraph"])
+  func standalonePunctuatedSpokenLineBreaksDoNotLeakPunctuation(heard: String) async {
+    let cleanup = SpeechCleanup(
+      cleanupSettings: { CleanupSettings(isOn: true, spokenPunctuation: true) }
+    )
+    let locale = Locale(identifier: "en_US")
+    let transcript = await cleanup.clean(heard, locale: locale)
+    #expect(transcript.text.isEmpty)
+
+    let microphone = FakeMicrophone()
+    let session = DictationSession(
+      microphone: microphone,
+      speech: FakeSpeech(.success(heard)),
+      cleanup: cleanup
+    )
+    var delivered: [String] = []
+    session.deliver = { text, _ in
+      delivered.append(text)
+      return true
+    }
+
+    session.start(locale: locale)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+    #expect(delivered.isEmpty)
+  }
 }

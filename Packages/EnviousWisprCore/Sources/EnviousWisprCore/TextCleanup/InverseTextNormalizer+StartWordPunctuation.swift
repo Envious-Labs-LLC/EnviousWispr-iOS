@@ -10,11 +10,17 @@ package struct SpokenPunctuationResult: Sendable, Equatable {
   /// #3737: the text ENDS with a full stop the user said: the last MARK command was a period, and only
   /// whitespace and line or paragraph break commands follow it. Casual mode keeps that full stop.
   package let spokenFinalFullStop: Bool
+  /// True when at least one line or paragraph break command fired and only whitespace remains.
+  package let onlySpokenLineBreaks: Bool
 
-  package init(text: String, rulesFired: Int, spokenFinalFullStop: Bool = false) {
+  package init(
+    text: String, rulesFired: Int, spokenFinalFullStop: Bool = false,
+    onlySpokenLineBreaks: Bool = false
+  ) {
     self.text = text
     self.rulesFired = rulesFired
     self.spokenFinalFullStop = spokenFinalFullStop
+    self.onlySpokenLineBreaks = onlySpokenLineBreaks
   }
 }
 
@@ -112,6 +118,7 @@ extension InverseTextNormalizer {
     var cursor = 0
     var pendingCapital = false
     var fired = symbolPass.fired
+    var lineBreakFired = false
     // #3737: whether the last mark command was a period with nothing but whitespace and break commands
     // after it. Anything else that survives between or after (a mark the matcher did not consume, a
     // closer, a word) makes it false, so an untouched input dot is never attributed to a command.
@@ -164,7 +171,7 @@ extension InverseTextNormalizer {
       fired += 1
       switch rule.command {
       case .period: finalFullStop = true
-      case .lineBreak, .paragraphBreak: break
+      case .lineBreak, .paragraphBreak: lineBreakFired = true
       case .comma, .questionMark, .exclamationMark, .colon, .semicolon: finalFullStop = false
       // #3738: symbols never reach this matcher (filtered out of its forms above; the symbol pass
       // renders them first). Listed so a new command is a compile error here, not a silent default.
@@ -192,8 +199,11 @@ extension InverseTextNormalizer {
       pendingCapital
       ? Self.capitalizing(tail, sentinels: protectedSentinels, pending: &pendingCapital) : tail
     if tail.contains(where: { !$0.isWhitespace }) { finalFullStop = false }
+    let onlySpokenLineBreaks =
+      lineBreakFired && out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     return SpokenPunctuationResult(
-      text: out, rulesFired: fired, spokenFinalFullStop: finalFullStop)
+      text: out, rulesFired: fired, spokenFinalFullStop: finalFullStop,
+      onlySpokenLineBreaks: onlySpokenLineBreaks)
   }
 
   /// #3624: whether `text` holds at least one COMPLETE start-word command of `language`: the start

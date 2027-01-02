@@ -91,7 +91,7 @@ enum EG1Parts {
 
   private static func isCorrection(_ sentence: String) -> Bool {
     let pattern =
-      #"^\s*(?:(?:um+|uh+)[,\s]+)?(?:sorry|actually|no|wait|i mean|scratch that|correction|rather|make that|instead|never ?mind|or rather)\b"#
+      #"^\s*(?:(?:um+|uh+|oh|ah|ähm?|euh|eh|ach)[,\s]+)?(?:sorry|actually|no(?!-)|wait|i\s+mean|scratch\s+that|correction|rather|make\s+that|instead|never ?mind|or\s+rather|nein|entschuldigung|eigentlich|ich\s+meine|warte|moment|non(?!-)|pardon|en\s+fait|je\s+veux\s+dire|attends|attendez|perd[oó]n|en\s+realidad|quiero\s+decir|espera|scusa|scusi|anzi|voglio\s+dire|aspetta|n[aã]o|desculpa|na\s+verdade|quer\s+dizer|nee|eigenlijk|ik\s+bedoel|wacht|nie|przepraszam|w[lł]a[sś]ciwie)\b"#
     return sentence.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
   }
 

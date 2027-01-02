@@ -171,7 +171,7 @@ package enum EnviousOutputFilter {
       )
     }
 
-    if rawInput.count >= 30 && Double(stripped.count) < Double(rawInput.count) * 0.4,
+    if isAggressivelyShortened(input: rawInput, output: stripped),
       !SpokenTakeBack.explains(stripped, of: rawInput)
     {
       return FilterResult(
@@ -188,6 +188,15 @@ package enum EnviousOutputFilter {
       fallbackReason: nil,
       guardTripped: nil
     )
+  }
+
+  private static func isAggressivelyShortened(input: String, output: String) -> Bool {
+    if UnsegmentedScriptGuard.isPrimarilyUnsegmentedScript(input),
+      UnsegmentedScriptGuard.isShortened(input: input, output: output)
+    {
+      return true
+    }
+    return input.count >= 30 && Double(output.count) < Double(input.count) * 0.4
   }
 
   private static func looksLikeCode(_ text: String) -> Bool {

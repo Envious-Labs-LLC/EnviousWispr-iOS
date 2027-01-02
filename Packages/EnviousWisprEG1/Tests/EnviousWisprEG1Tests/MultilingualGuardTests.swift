@@ -410,6 +410,19 @@ struct MultilingualGuardTests {
       EG1Checks.result("PR 文档", of: longMixedEnglishCJK, locale: Locale(identifier: "en_US"))
         == .failure(.tooShort))
 
+    // Dropping an entire English sentence while keeping a long Japanese clause still trips .tooShort.
+    let mixedEnglishAndJapanese =
+      "I can set up the room if you bring the slides. 今日は午後の会議で新しいデザイン案について全員で話し合います。"
+    let droppedEnglishClause = "今日は午後の会議で新しいデザイン案について全員で話し合います。"
+    #expect(
+      EG1Checks.result(
+        droppedEnglishClause, of: mixedEnglishAndJapanese, locale: Locale(identifier: "en_US"))
+        == .failure(.tooShort))
+    #expect(
+      EG1Checks.result(
+        droppedEnglishClause, of: mixedEnglishAndJapanese, locale: Locale(identifier: "ja_JP"))
+        == .failure(.tooShort))
+
     let tibetan = "སང་ཉིན་ཞོགས་པ་ཆུ་ཚོད་དགུ་པར་ཚོགས་ཁང་ནང་དུ་ཚོགས་འདུ་ཚོགས་རྒྱུ་ཡིན།"
     #expect(
       EG1Checks.result("ཚོགས་འདུ།", of: tibetan, locale: Locale(identifier: "en_US"))

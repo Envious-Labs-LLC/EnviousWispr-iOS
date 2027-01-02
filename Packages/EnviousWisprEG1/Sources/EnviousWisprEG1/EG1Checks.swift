@@ -29,19 +29,13 @@ enum EG1Checks {
     let isUnsegmented =
       baseCode.map { UnsegmentedScriptGuard.unsegmentedLanguageCodes.contains($0) } == true
       || UnsegmentedScriptGuard.isPrimarilyUnsegmentedScript(text)
-    if isUnsegmented {
-      if UnsegmentedScriptGuard.isShortened(input: text, output: polished),
-        !SpokenTakeBack.explains(polished, of: text)
-      {
-        return .failure(.tooShort)
-      }
-    } else {
-      let words = text.split(whereSeparator: \.isWhitespace).count
-      if words >= 10, polished.split(whereSeparator: \.isWhitespace).count < (words * 2 + 4) / 5,
-        !SpokenTakeBack.explains(polished, of: text)
-      {
-        return .failure(.tooShort)
-      }
+    let isScalarShortened =
+      isUnsegmented && UnsegmentedScriptGuard.isShortened(input: text, output: polished)
+    let words = text.split(whereSeparator: \.isWhitespace).count
+    let isWordCountShortened =
+      words >= 10 && polished.split(whereSeparator: \.isWhitespace).count < (words * 2 + 4) / 5
+    if isScalarShortened || isWordCountShortened, !SpokenTakeBack.explains(polished, of: text) {
+      return .failure(.tooShort)
     }
     // A question that comes back as a statement was answered, not edited, unless the person broke
     // off asking it: "Can somebody call the, never mind, come in through the lobby."

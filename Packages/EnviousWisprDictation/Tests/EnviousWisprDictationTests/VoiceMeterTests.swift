@@ -193,7 +193,7 @@ struct VoiceMeterTests {
       microphone: microphone, speech: speech, pause: { [pause] in try await pause($0) })
   }
 
-  @Test func thereIsALevelOnlyWhileItListens() async {
+  @Test func thereIsALevelOnlyWhileListeningOrLastWord() async {
     let session = session(FakeSpeech(.success("Hi.")))
     #expect(session.level == 0)
     session.start(locale: english)
@@ -201,9 +201,12 @@ struct VoiceMeterTests {
     microphone.send(loud)
     #expect(session.level > 0.5)
     session.finish()
-    #expect(session.level == 0)
+    #expect(session.level > 0.5, "live level stays active during the last-word tail")
     microphone.send(loud)
-    #expect(session.level == 0, "the last word is kept, not shown")
+    #expect(session.level > 0.5, "audio arriving during lastWord updates the live level")
+    pause.elapse(.milliseconds(300))
+    #expect(await eventually { microphone.calls == [.start, .stop] })
+    #expect(session.level == 0, "stopMicrophone() clears level immediately")
     microphone.send(.stopped)
     #expect(await eventually { session.phase == .idle })
     #expect(session.level == 0)

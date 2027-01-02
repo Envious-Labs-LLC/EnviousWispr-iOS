@@ -21,9 +21,8 @@ artifacts (the "Model") distributed by Envious Labs LLC, including the
 files served from models.enviouswispr.com and models.enviouslabs.co. The
 Model is a fine-tuned derivative of Alibaba Cloud's Qwen base models
 (Apache License 2.0, Copyright Alibaba Cloud): Qwen3-4B-Instruct-2507 for
-earlier macOS releases, and Qwen3.5-4B (EG-1 Full), Qwen3.5-2B (EG-1 Mini),
-and Qwen3.5-0.8B (EG-1 Micro) for current macOS, Windows, and Android
-releases. This license applies to the fine-tuned weights as a derivative
+earlier EnviousWispr releases, and Qwen3.5-4B (EG-1 Full), Qwen3.5-2B (EG-1 Mini),
+and Qwen3.5-0.8B (EG-1 Micro) for current EnviousWispr releases. This license applies to the fine-tuned weights as a derivative
 work and does not limit any rights you have in the unmodified base models
 obtained from their original sources.
 

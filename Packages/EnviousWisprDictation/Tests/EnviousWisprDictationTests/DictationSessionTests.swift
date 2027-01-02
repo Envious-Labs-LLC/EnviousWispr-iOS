@@ -1091,4 +1091,92 @@ import Testing
     #expect(delivered == ["Please clean up this sentence now."])
     #expect(session.polishProblem == nil)
   }
+
+  private func loudPCM(seconds: Double = 0.256, dBFS: Float = -12) -> Data {
+    let sampleCount = Int((seconds * SpeechAudio.sampleRate).rounded())
+    let peak = pow(10.0, Double(dBFS) / 20.0) * 2.0.squareRoot() * 32_768.0
+    var data = Data(capacity: sampleCount * 2)
+    for index in 0..<sampleCount {
+      let phase = 2.0 * Double.pi * 440.0 * (Double(index) / SpeechAudio.sampleRate)
+      let sample = Int16(max(-32_767, min(32_767, Int((sin(phase) * peak).rounded()))))
+      var le = sample.littleEndian
+      withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+    }
+    return data
+  }
+
+  @Test func liveLevelContinuesDuringLastWordTailAndClearsOnStopMicrophone() async {
+    let speech = FakeSpeech(.success("Hello."))
+    let session = session(speech)
+    session.deliver = { _, _ in true }
+
+    // 1. Existing level is preserved across finish(), updated during lastWord, cleared on stop.
+    session.start(locale: english)
+    microphone.send(.audio(loudPCM()))
+    #expect(session.phase == .listening)
+    #expect(session.level > 0)
+
+    session.finish()
+    #expect(session.phase == .transcribing)
+    #expect(session.level > 0, "live level remains active during Limits.lastWord tail")
+
+    microphone.send(.audio(Data(count: Int(0.5 * Double(SpeechAudio.bytesPerSecond)))))
+    #expect(session.level == 0, "quiet tail frames update level during lastWord")
+
+    microphone.send(.audio(loudPCM()))
+    #expect(session.level > 0, "spoken tail frames drive live level during lastWord")
+
+    pause.elapse(.milliseconds(300))
+    #expect(await eventually { microphone.calls == [.start, .stop] })
+    #expect(session.level == 0, "stopMicrophone() clears level immediately")
+
+    // Late audio after stopMicrophone() (ending == .microphone) must keep level at 0.
+    microphone.send(.audio(loudPCM()))
+    #expect(session.level == 0)
+
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+    #expect(session.level == 0)
+  }
+
+  @Test func levelClearsImmediatelyOnFinishAtOnceTranscribeCancelAndFail() async {
+    let speech = FakeSpeech(.success("First."), .success("Second."))
+    let session = session(speech)
+    session.deliver = { _, _ in true }
+
+    // 1. finish(atOnce: true) invokes stopMicrophone() and clears level immediately.
+    session.start(locale: english)
+    microphone.send(.audio(loudPCM()))
+    #expect(session.level > 0)
+    session.finish(atOnce: true)
+    #expect(session.level == 0)
+    microphone.send(.stopped)
+    #expect(await eventually { session.phase == .idle })
+
+    // 2. transcribe() via .stopped during lastWord clears level immediately.
+    session.start(locale: english)
+    microphone.send(.audio(loudPCM()))
+    session.finish()
+    #expect(session.level > 0)
+    microphone.send(.stopped)
+    #expect(session.level == 0)
+    #expect(await eventually { session.phase == .idle })
+
+    // 3. cancel() during lastWord clears level immediately.
+    session.start(locale: english)
+    microphone.send(.audio(loudPCM()))
+    session.finish()
+    #expect(session.level > 0)
+    session.cancel()
+    #expect(session.level == 0)
+    #expect(session.phase == .idle)
+
+    // 4. fail(...) clears level immediately.
+    session.start(locale: english)
+    microphone.send(.audio(loudPCM()))
+    #expect(session.level > 0)
+    microphone.send(.available(false))
+    #expect(session.level == 0)
+    #expect(session.phase == .failed(.cannotRecord))
+  }
 }

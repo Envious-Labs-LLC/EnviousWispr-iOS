@@ -50,14 +50,14 @@ import Observation
 
   public private(set) var phase: Phase = .idle {
     didSet {
-      if phase != .listening { level = 0 }
+      if phase != .listening, ending != .lastWord { level = 0 }
       guard phase == .idle, mustLookAgain else { return }
       mustLookAgain = false
       Task { await recover() }
     }
   }
   /// How loud the voice is now, for what moves on screen: from 0 to 1, and 0 while nobody
-  /// speaks and in every phase but listening.
+  /// speaks and once the microphone stops.
   public private(set) var level: Float = 0
   /// What the person seems to have said until now, for show only: the text is written afterwards,
   /// from the whole recording. Empty where nothing listens for it.
@@ -250,6 +250,7 @@ import Observation
     unfinishedAudio = nil
     polishProblem = nil
     signsSinceAudio = 0
+    meter = VoiceMeter()
     liveWords = ""
     silenceTracker.reset(delay: silenceStopDelay())
     phase = .starting
@@ -305,8 +306,8 @@ import Observation
       stopTimers()
       stopLive()
       // Even before the first audio arrives, the microphone may hold a short word.
-      phase = .transcribing
       ending = .lastWord
+      phase = .transcribing
       if !atOnce { waitForLastWord() }
     }
     if atOnce, ending == .lastWord { stopMicrophone() }
@@ -315,6 +316,7 @@ import Observation
   private func stopMicrophone() {
     stopTimers()
     ending = .microphone
+    level = 0
     // First, because a microphone may answer before `stop` returns. The writing has begun then, and
     // has ended this deadline and set its own.
     startStopDeadline()
@@ -333,6 +335,7 @@ import Observation
     polishing?.cancel()
     polishProblem = nil
     ending = nil
+    level = 0
     timeLimit = nil
     endedByLimit = false
     pendingSkipPolish = false
@@ -610,12 +613,14 @@ import Observation
       scanAudio(piece)
       journal?.add(piece)
       if isFirst { listenLive() } else { toLive?.yield(piece) }
-      if phase == .listening {
+      if phase == .listening || ending == .lastWord {
         let reading = meter.hearFrames(piece)
         level = reading.loudest
-        watchTheTime()
-        if phase == .listening, silenceTracker.ingest(reading.frames) {
-          finish(atOnce: false)
+        if phase == .listening {
+          watchTheTime()
+          if phase == .listening, silenceTracker.ingest(reading.frames) {
+            finish(atOnce: false)
+          }
         }
       }
       // Last, so that the first audio is kept before anyone is told.
@@ -699,6 +704,7 @@ import Observation
     stopTimers()
     stopLive()
     ending = nil
+    level = 0
     // The microphone is off from here on.
     if endedByLimit { timeLimit = .reached } else if timeLimit == .near { timeLimit = nil }
     endedByLimit = false
@@ -960,6 +966,7 @@ import Observation
     stopTimers()
     stopLive()
     ending = nil
+    level = 0
     if timeLimit == .near { timeLimit = nil }
     endedByLimit = false
     audio = Data()

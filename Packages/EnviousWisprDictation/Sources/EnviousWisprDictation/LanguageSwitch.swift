@@ -41,38 +41,26 @@ public struct LanguageSwitch: Equatable, Sendable {
     let sharesName = languages.contains {
       $0.bcp47 != current.bcp47 && $0.language.languageCode == current.language.languageCode
     }
-    let bundle = Self.localizedBundle(for: appLocale)
     if sharesName, let region = current.region?.identifier {
       title = "\(ownName) (\(region == "GB" ? "UK" : region))"
       let regionName = appLocale.localizedString(forRegionCode: region) ?? region
       spokenName = String(
-        localized: "Language: \(name), \(regionName)",
-        bundle: bundle,
-        locale: appLocale
+        localized: LocalizedStringResource(
+          "Language: \(name), \(regionName)",
+          locale: appLocale,
+          bundle: .atURL(Bundle.module.bundleURL)
+        )
       )
     } else {
       title = ownName
       spokenName = String(
-        localized: "Language: \(name)",
-        bundle: bundle,
-        locale: appLocale
+        localized: LocalizedStringResource(
+          "Language: \(name)",
+          locale: appLocale,
+          bundle: .atURL(Bundle.module.bundleURL)
+        )
       )
     }
-  }
-
-  private static func localizedBundle(for locale: Locale) -> Bundle {
-    let candidates = [
-      locale.identifier,
-      locale.language.languageCode?.identifier,
-    ].compactMap { $0 }
-    for id in candidates {
-      if let url = Bundle.module.url(forResource: id, withExtension: "lproj"),
-        let lprojBundle = Bundle(url: url)
-      {
-        return lprojBundle
-      }
-    }
-    return .module
   }
 }
 

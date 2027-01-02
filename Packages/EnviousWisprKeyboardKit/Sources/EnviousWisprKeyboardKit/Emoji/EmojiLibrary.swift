@@ -1,6 +1,10 @@
 import CoreText
 import Foundation
 
+extension Bundle {
+  package static var keyboardKit: Bundle { .module }
+}
+
 /// The emoji panel's categories, in the order its bar shows them.
 nonisolated enum EmojiCategory: Int, CaseIterable, Sendable {
   case smileysPeople

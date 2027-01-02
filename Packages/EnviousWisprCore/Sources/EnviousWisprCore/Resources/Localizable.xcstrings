@@ -572,6 +572,50 @@
           }
         }
       }
+    },
+    "That's about %lld pages you didn't type." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das sind etwa %lld Seiten, die du nicht tippen musstest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Son unas %lld páginas que no has tenido que teclear."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce sont environ %lld pages que vous n’avez pas eu à taper."
+          }
+        }
+      }
+    },
+    "That's about a page you didn't type." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das ist etwa eine Seite, die du nicht tippen musstest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es más o menos una página que no has tenido que teclear."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "C’est environ une page que vous n’avez pas eu à taper."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

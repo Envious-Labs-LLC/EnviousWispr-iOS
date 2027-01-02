@@ -139,71 +139,63 @@ struct LocalizationAndBundleTests {
         "Ce fichier n’est pas un fichier d’extraits de texte EnviousWispr.",
         "Ese archivo no es un archivo de fragmentos de texto de EnviousWispr."
       ),
+      (
+        "That's about a page you didn't type.",
+        "That's about a page you didn't type.",
+        "Das ist etwa eine Seite, die du nicht tippen musstest.",
+        "C’est environ une page que vous n’avez pas eu à taper.",
+        "Es más o menos una página que no has tenido que teclear."
+      ),
     ]
 
     for item in cases {
       let key = String.LocalizationValue(item.key)
-      #expect(
-        String(
-          localized: key,
-          bundle: Self.localizedBundle(for: "en"),
-          locale: Locale(identifier: "en")
-        ) == item.en
-      )
-      #expect(
-        String(
-          localized: key,
-          bundle: Self.localizedBundle(for: "de"),
-          locale: Locale(identifier: "de")
-        ) == item.de
-      )
-      #expect(
-        String(
-          localized: key,
-          bundle: Self.localizedBundle(for: "fr"),
-          locale: Locale(identifier: "fr")
-        ) == item.fr
-      )
-      #expect(
-        String(
-          localized: key,
-          bundle: Self.localizedBundle(for: "es"),
-          locale: Locale(identifier: "es")
-        ) == item.es
-      )
+      #expect(Self.resolve(key, languageCode: "en") == item.en)
+      #expect(Self.resolve(key, languageCode: "de") == item.de)
+      #expect(Self.resolve(key, languageCode: "fr") == item.fr)
+      #expect(Self.resolve(key, languageCode: "es") == item.es)
     }
 
     // Interpolated runtime lookups for both %@ and %lld specifiers.
     #expect(
-      String(
-        localized: "That CSV has a quoting problem on line \(4).",
-        bundle: Self.localizedBundle(for: "de"),
-        locale: Locale(identifier: "de")
-      ) == "In der CSV gibt es in Zeile 4 ein Problem mit Anführungszeichen."
+      Self.resolve("That CSV has a quoting problem on line \(4).", languageCode: "de")
+        == "In der CSV gibt es in Zeile 4 ein Problem mit Anführungszeichen."
     )
     #expect(
-      String(
-        localized: "Category: \("Fehlerbericht")",
-        bundle: Self.localizedBundle(for: "de"),
-        locale: Locale(identifier: "de")
-      ) == "Kategorie: Fehlerbericht"
+      Self.resolve("Category: \("Fehlerbericht")", languageCode: "de")
+        == "Kategorie: Fehlerbericht"
     )
     #expect(
-      String(
-        localized: "That list has more than \("5000") words. Try importing a smaller batch.",
-        bundle: Self.localizedBundle(for: "es"),
-        locale: Locale(identifier: "es")
+      Self.resolve(
+        "That list has more than \("5000") words. Try importing a smaller batch.",
+        languageCode: "es"
       ) == "Esa lista tiene más de 5000 palabras. Intenta importar un lote más pequeño."
+    )
+    #expect(
+      Self.resolve("That's about \(3) pages you didn't type.", languageCode: "de")
+        == "Das sind etwa 3 Seiten, die du nicht tippen musstest."
+    )
+    #expect(
+      Self.resolve("That's about \(3) pages you didn't type.", languageCode: "fr")
+        == "Ce sont environ 3 pages que vous n’avez pas eu à taper."
+    )
+    #expect(
+      Self.resolve("That's about \(3) pages you didn't type.", languageCode: "es")
+        == "Son unas 3 páginas que no has tenido que teclear."
     )
   }
 
-  private static func localizedBundle(for languageCode: String) -> Bundle {
-    if let url = Bundle.module.url(forResource: languageCode, withExtension: "lproj"),
-      let lprojBundle = Bundle(url: url)
-    {
-      return lprojBundle
-    }
-    return .module
+  private static func resolve(
+    _ key: String.LocalizationValue,
+    languageCode: String
+  ) -> String {
+    String(
+      localized: LocalizedStringResource(
+        key,
+        locale: Locale(identifier: languageCode),
+        bundle: .atURL(Bundle.module.bundleURL)
+      )
+    )
   }
 
   private static func containsProhibitedDash(_ string: String) -> Bool {

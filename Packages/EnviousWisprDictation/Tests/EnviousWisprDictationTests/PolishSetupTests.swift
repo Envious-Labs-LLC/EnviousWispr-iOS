@@ -763,6 +763,114 @@ private final class FakeKeys: PolishKeyKeeping {
     #expect(setup.selfHostedEndpointInput == "http://192.168.1.77:11434")
     #expect(setup.selfHostedAPIStyle == .ollama)
   }
+
+  @Test
+  func selfHostedDraftServerKeySaveRemoveAndDiscoveryUseActiveDestination() async throws {
+    let page = try Page()
+    let discovered = [CloudPolishModel(provider: .selfHosted, id: "qwen2.5-7b")]
+    let discoveryCalls = Mutex<[(CloudPolishProvider, String?, SelfHostedConfig?)]>([])
+    let setup = page.setup { provider, apiKey, config in
+      discoveryCalls.withLock { $0.append((provider, apiKey, config)) }
+      return DiscoveryResult(verdict: .valid, models: discovered)
+    }
+
+    setup.pick(.selfHosted)
+    #expect(await eventually { setup.keyPresence == .absent })
+
+    // 1. Save /team-a with no key, choose a model, and allow sending.
+    setup.selfHostedEndpointInput = "https://proxy.example.com/team-a"
+    #expect(setup.saveSelfHostedEndpoint())
+    #expect(await eventually { setup.activeSelfHostedKeyPresence == .absent })
+    let teamA = try #require(setup.savedSelfHostedConfig)
+    let model = CloudPolishModel(provider: .selfHosted, id: "qwen2.5-7b")
+    setup.choose(model)
+    setup.allowSending(with: model)
+    #expect(setup.isOn)
+    #expect(setup.keyPresence == .absent)
+    #expect(setup.activeSelfHostedKeyPresence == .absent)
+
+    // 2. Edit address to draft /team-b without saving it; saved /team-a readiness stays on.
+    setup.selfHostedEndpointInput = "https://proxy.example.com/team-b"
+    #expect(setup.hasUnsavedSelfHostedEndpoint)
+    #expect(setup.savedSelfHostedConfig == teamA)
+    let draftTeamB = try #require(setup.activeSelfHostedConfig)
+    #expect(draftTeamB.endpointURL.absoluteString == "https://proxy.example.com/team-b")
+    #expect(setup.isOn)
+    #expect(setup.incompleteReason == nil)
+    #expect(await eventually { setup.activeSelfHostedKeyPresence == .absent })
+
+    // 3. Save a key for draft /team-b: active row updates, saved /team-a stays intact.
+    setup.typedKey = "sk-team-b"
+    await setup.saveKey()
+    #expect(setup.activeSelfHostedKeyPresence == .present)
+    #expect(setup.keyPresence == .absent)
+    #expect(setup.isOn)
+    #expect(
+      await page.keys.readKey(for: .selfHosted, selfHosted: draftTeamB) == .found("sk-team-b"))
+    #expect(await page.keys.readKey(for: .selfHosted, selfHosted: teamA) == .absent)
+
+    // 4. Fetch models on draft /team-b reads /team-b's saved key directly.
+    await setup.checkKeyAndDiscoverModels()
+    let authedCall = try #require(discoveryCalls.withLock { $0.last })
+    #expect(authedCall.0 == .selfHosted)
+    #expect(authedCall.1 == "sk-team-b")
+    #expect(authedCall.2 == draftTeamB)
+
+    // 5. Remove key targets draft /team-b (not /team-a), clears Keychain, and keeps /team-a on.
+    await setup.removeKey()
+    #expect(setup.activeSelfHostedKeyPresence == .absent)
+    #expect(await page.keys.readKey(for: .selfHosted, selfHosted: draftTeamB) == .absent)
+    #expect(setup.keyPresence == .absent)
+    #expect(setup.isOn)
+    #expect(setup.isAllowed)
+
+    // 6. Subsequent Fetch models on draft /team-b sends no key.
+    await setup.checkKeyAndDiscoverModels()
+    let unauthedCall = try #require(discoveryCalls.withLock { $0.last })
+    #expect(unauthedCall.0 == .selfHosted)
+    #expect(unauthedCall.1 == nil)
+    #expect(unauthedCall.2 == draftTeamB)
+
+    // 7. When /team-a itself has a saved key, draft /team-b save/remove preserves /team-a's key
+    //    and switching draft destinations/styles refreshes activeSelfHostedKeyPresence cleanly.
+    setup.selfHostedEndpointInput = "https://proxy.example.com/team-a"
+    #expect(await eventually { setup.activeSelfHostedKeyPresence == .absent })
+    setup.typedKey = "sk-team-a"
+    await setup.saveKey()
+    #expect(setup.keyPresence == .present)
+    #expect(setup.activeSelfHostedKeyPresence == .present)
+    #expect(setup.isOn)
+
+    setup.selfHostedEndpointInput = "https://proxy.example.com/team-b"
+    #expect(await eventually { setup.activeSelfHostedKeyPresence == .absent })
+    #expect(setup.keyPresence == .present)
+    #expect(setup.isOn)
+
+    setup.typedKey = "sk-team-b-second"
+    await setup.saveKey()
+    #expect(setup.activeSelfHostedKeyPresence == .present)
+    await setup.removeKey()
+    #expect(setup.activeSelfHostedKeyPresence == .absent)
+    #expect(await page.keys.readKey(for: .selfHosted, selfHosted: draftTeamB) == .absent)
+    #expect(await page.keys.readKey(for: .selfHosted, selfHosted: teamA) == .found("sk-team-a"))
+    #expect(setup.keyPresence == .present)
+    #expect(setup.isOn)
+
+    // Switching back to /team-a refreshes activeSelfHostedKeyPresence to .present.
+    setup.selfHostedEndpointInput = "https://proxy.example.com/team-a"
+    #expect(await eventually { setup.activeSelfHostedKeyPresence == .present })
+
+    // Switching API style on a draft refreshes activeSelfHostedKeyPresence to that style's key.
+    setup.selfHostedEndpointInput = "https://proxy.example.com/team-b"
+    #expect(await eventually { setup.activeSelfHostedKeyPresence == .absent })
+    setup.selectSelfHostedAPIStyle(.ollama)
+    let teamBOllama = try #require(setup.activeSelfHostedConfig)
+    page.keys.setPresence(.present, for: .selfHosted, selfHosted: teamBOllama)
+    setup.selectSelfHostedAPIStyle(.openAICompatible)
+    #expect(await eventually { setup.activeSelfHostedKeyPresence == .absent })
+    setup.selectSelfHostedAPIStyle(.ollama)
+    #expect(await eventually { setup.activeSelfHostedKeyPresence == .present })
+  }
 }
 
 /// A yes to sending words goes with the key it was given for.

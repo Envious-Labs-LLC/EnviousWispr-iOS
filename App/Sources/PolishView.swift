@@ -559,41 +559,51 @@ struct PolishView: View {
         .accessibilityIdentifier("use self hosted model")
       }
 
-      if setup.keyPresence == .present {
-        savedKey
-      } else if setup.keyPresence == .absent {
-        DisclosureGroup("Optional API key", isExpanded: $showOptionalKey) {
-          VStack(alignment: .leading, spacing: 10) {
-            SecureField(
-              "Paste optional API key",
-              text: $setup.typedKey,
-              prompt: Text("Paste optional API key")
-                .foregroundStyle(Color(Palette.secondaryText))
-            )
-            .focused($isTypingKey)
-            .textContentType(.password)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .onSubmit { Task { await setup.saveKey() } }
-            .padding(12)
-            .background(Color(Palette.field), in: .rect(cornerRadius: 14))
-
-            Button("Save key") { Task { await setup.saveKey() } }
-              .buttonStyle(.second)
-              .disabled(setup.isChangingKey || !setup.hasUnsavedTypedKey)
-              .id(Self.saveKeyRow)
-
-            if let problem = setup.keyProblem {
-              Text(problem).foregroundStyle(Color(Palette.problem))
-            }
+      if setup.activeSelfHostedConfig != nil {
+        switch setup.activeSelfHostedKeyPresence {
+        case .present:
+          savedKey
+          if let problem = setup.keyProblem {
+            Text(problem).foregroundStyle(Color(Palette.problem))
           }
-          .padding(.top, 8)
-        }
-        .tint(Color(Palette.accent))
-      }
+        case .absent:
+          DisclosureGroup("Optional API key", isExpanded: $showOptionalKey) {
+            VStack(alignment: .leading, spacing: 10) {
+              SecureField(
+                "Paste optional API key",
+                text: $setup.typedKey,
+                prompt: Text("Paste optional API key")
+                  .foregroundStyle(Color(Palette.secondaryText))
+              )
+              .focused($isTypingKey)
+              .textContentType(.password)
+              .autocorrectionDisabled()
+              .textInputAutocapitalization(.never)
+              .onSubmit { Task { await setup.saveKey() } }
+              .padding(12)
+              .background(Color(Palette.field), in: .rect(cornerRadius: 14))
 
-      if setup.keyPresence == .present, let problem = setup.keyProblem {
-        Text(problem).foregroundStyle(Color(Palette.problem))
+              Button("Save key") { Task { await setup.saveKey() } }
+                .buttonStyle(.second)
+                .disabled(setup.isChangingKey || !setup.hasUnsavedTypedKey)
+                .id(Self.saveKeyRow)
+
+              if let problem = setup.keyProblem {
+                Text(problem).foregroundStyle(Color(Palette.problem))
+              }
+            }
+            .padding(.top, 8)
+          }
+          .tint(Color(Palette.accent))
+        case .unreadable:
+          Text("Your Self-hosted key could not be read from this iPhone's Keychain right now.")
+            .font(.footnote)
+            .foregroundStyle(Color(Palette.problem))
+          Button("Try again") { setup.retryKeyRead() }
+            .buttonStyle(.second)
+        case nil:
+          EmptyView()
+        }
       }
     }
   }

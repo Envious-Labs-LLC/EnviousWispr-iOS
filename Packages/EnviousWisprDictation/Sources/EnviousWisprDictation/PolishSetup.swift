@@ -137,6 +137,8 @@ extension PolishKeys: PolishKeyKeeping {}
     (config: SelfHostedConfig, key: String?, models: [CloudPolishModel])?
   private var discoveryEpoch: UInt64 = 0
   private var discoveryTask: Task<Void, Never>?
+  private var savedSelfHostedKeyEpoch: UInt64 = 0
+  private var activeSelfHostedKeyEpoch: UInt64 = 0
   @ObservationIgnored private var isNormalizingSelfHostedInput = false
 
   /// The company saved: the one that polishes, or is remembered. Saved by `take`, never by reading
@@ -169,6 +171,13 @@ extension PolishKeys: PolishKeyKeeping {}
       else { return }
       selfHostedEndpointError = nil
       cancelDiscovery()
+      let previousConfig = resolvedSelfHostedConfig(
+        forEndpointInput: oldValue, apiStyle: selfHostedAPIStyle)
+      let currentConfig = activeSelfHostedConfig
+      if !SelfHostedEndpointValidator.hasSameDestination(previousConfig, currentConfig) {
+        keyProblem = nil
+        refreshActiveSelfHostedKeyPresence()
+      }
     }
   }
   public private(set) var selfHostedAPIStyle: SelfHostedAPIStyle = .openAICompatible
@@ -186,14 +195,19 @@ extension PolishKeys: PolishKeyKeeping {}
     return true
   }
   public var activeSelfHostedConfig: SelfHostedConfig? {
-    let trimmed = selfHostedEndpointInput.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !trimmed.isEmpty, savedSelfHostedConfig == nil || hasUnsavedSelfHostedEndpoint {
-      if case .success(let normalized) = SelfHostedEndpointValidator.validate(trimmed) {
-        return SelfHostedConfig(endpointURL: normalized, apiStyle: selfHostedAPIStyle)
-      }
+    resolvedSelfHostedConfig(
+      forEndpointInput: selfHostedEndpointInput, apiStyle: selfHostedAPIStyle)
+  }
+
+  private func resolvedSelfHostedConfig(
+    forEndpointInput input: String, apiStyle: SelfHostedAPIStyle
+  ) -> SelfHostedConfig? {
+    let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return savedSelfHostedConfig }
+    guard case .success(let normalized) = SelfHostedEndpointValidator.validate(trimmed) else {
       return nil
     }
-    return savedSelfHostedConfig
+    return SelfHostedConfig(endpointURL: normalized, apiStyle: apiStyle)
   }
   public var selfHostedConsentHost: String? {
     savedSelfHostedConfig.map {
@@ -203,7 +217,9 @@ extension PolishKeys: PolishKeyKeeping {}
   public var selfHostedConsentURL: URL? { savedSelfHostedConfig?.endpointURL }
   public var typedKey = "" {
     didSet {
-      guard keyPresence == .absent,
+      let effectivePresence =
+        provider == .selfHosted ? activeSelfHostedKeyPresence : keyPresence
+      guard effectivePresence == .absent,
         typedKey.trimmingCharacters(in: .whitespacesAndNewlines)
           != oldValue.trimmingCharacters(in: .whitespacesAndNewlines)
       else { return }
@@ -211,8 +227,10 @@ extension PolishKeys: PolishKeyKeeping {}
     }
   }
   public private(set) var discoveryState: DiscoveryState = .idle
-  /// Three-valued Keychain presence for the current provider; nil until the Keychain answers.
+  /// Three-valued Keychain presence for the current saved provider; nil until the Keychain answers.
   public private(set) var keyPresence: KeyPresence?
+  /// Three-valued Keychain presence for `activeSelfHostedConfig` (including unsaved drafts).
+  public private(set) var activeSelfHostedKeyPresence: KeyPresence?
   /// Nil until the Keychain has answered or while the Keychain item is unreadable.
   public var hasKey: Bool? {
     switch keyPresence {
@@ -448,6 +466,8 @@ extension PolishKeys: PolishKeyKeeping {}
   /// Removing EG-1 while it was on leaves AI polish off.
   public func reload() {
     let before = provider
+    let previousSaved = savedSelfHostedConfig
+    let previousActive = activeSelfHostedConfig
     saved = settings?.provider
     loadSelfHostedSettings()
     loadPersistedDiscoveredModels()
@@ -461,6 +481,16 @@ extension PolishKeys: PolishKeyKeeping {}
       let targetSelfHosted = provider == .selfHosted ? savedSelfHostedConfig : nil
       isAllowed = settings?.isAllowed(provider, selfHosted: targetSelfHosted) == true
       model = settings?.model(for: provider)
+      if provider == .selfHosted {
+        if !SelfHostedEndpointValidator.hasSameDestination(previousSaved, savedSelfHostedConfig) {
+          refreshSelfHostedKeyPresence()
+        } else if !SelfHostedEndpointValidator.hasSameDestination(
+          previousActive, activeSelfHostedConfig)
+        {
+          activeSelfHostedKeyEpoch &+= 1
+          activeSelfHostedKeyPresence = savedSelfHostedConfig == nil ? nil : keyPresence
+        }
+      }
     }
   }
 
@@ -539,6 +569,7 @@ extension PolishKeys: PolishKeyKeeping {}
     guard style != selfHostedAPIStyle else { return }
     selfHostedAPIStyle = style
     cancelDiscovery()
+    keyProblem = nil
     if settings?.selfHostedEndpoint != nil {
       settings?.selfHostedAPIStyle = style
       savedSelfHostedConfig = settings?.selfHostedConfig
@@ -547,7 +578,14 @@ extension PolishKeys: PolishKeyKeeping {}
       persistedDiscoveredModels[.selfHosted] = []
       answer = nil
       refreshSelfHostedKeyPresence()
+      if !SelfHostedEndpointValidator.hasSameDestination(
+        savedSelfHostedConfig, activeSelfHostedConfig)
+      {
+        refreshActiveSelfHostedKeyPresence()
+      }
       notifyDidChange()
+    } else {
+      refreshActiveSelfHostedKeyPresence()
     }
   }
 
@@ -641,12 +679,6 @@ extension PolishKeys: PolishKeyKeeping {}
     guard let targetProvider = provider else { return }
     let trimmedDraft = typedKey.trimmingCharacters(in: .whitespacesAndNewlines)
     let isDraftKey = !trimmedDraft.isEmpty
-    if targetProvider.requiresAPIKey, !isDraftKey, keyPresence != .present {
-      return
-    }
-    if case .unreadable = keyPresence, !isDraftKey {
-      return
-    }
 
     let resolvedSelfHosted: SelfHostedConfig?
     let isDraftEndpoint: Bool
@@ -669,7 +701,16 @@ extension PolishKeys: PolishKeyKeeping {}
         }
         return
       }
+      if case .unreadable = activeSelfHostedKeyPresence, !isDraftKey {
+        return
+      }
     } else {
+      if targetProvider.requiresAPIKey, !isDraftKey, keyPresence != .present {
+        return
+      }
+      if case .unreadable = keyPresence, !isDraftKey {
+        return
+      }
       resolvedSelfHosted = nil
       isDraftEndpoint = false
     }
@@ -689,9 +730,26 @@ extension PolishKeys: PolishKeyKeeping {}
       let apiKey: String?
       if isDraftKey {
         apiKey = trimmedDraft
-      } else if keyPresence == .present {
+      } else if targetProvider == .selfHosted {
         let readResult = await self.keys.readKey(
           for: targetProvider, selfHosted: resolvedSelfHosted)
+        guard !Task.isCancelled, self.discoveryEpoch == epoch, self.provider == targetProvider
+        else { return }
+        switch readResult {
+        case .found(let key):
+          apiKey = key
+          self.syncSelfHostedKeyPresence(.present, for: resolvedSelfHosted)
+        case .absent:
+          self.syncSelfHostedKeyPresence(.absent, for: resolvedSelfHosted)
+          apiKey = nil
+        case .unreadable(let error):
+          self.syncSelfHostedKeyPresence(.unreadable(error), for: resolvedSelfHosted)
+          self.discoveryState = .idle
+          return
+        }
+      } else if keyPresence == .present {
+        let readResult = await self.keys.readKey(
+          for: targetProvider, selfHosted: nil)
         guard !Task.isCancelled, self.discoveryEpoch == epoch, self.provider == targetProvider
         else { return }
         switch readResult {
@@ -773,9 +831,15 @@ extension PolishKeys: PolishKeyKeeping {}
       } else {
         nil
       }
+    let updatesSavedSelfHosted =
+      provider != .selfHosted
+      || SelfHostedEndpointValidator.hasSameDestination(targetSelfHosted, savedSelfHostedConfig)
     cancelDiscovery()
     let didChange = await changeKey(
-      of: provider, to: .present, reloadSelfHostedSettings: false, orSay: couldNot.save
+      of: provider, to: .present,
+      selfHostedTarget: targetSelfHosted,
+      reloadSelfHostedSettings: false,
+      orSay: couldNot.save
     ) {
       try await keys.save(key, for: provider, selfHosted: targetSelfHosted)
     }
@@ -794,23 +858,36 @@ extension PolishKeys: PolishKeyKeeping {}
         discoveryState = .ready(count: verifiedModels.count)
       }
     }
-    storedDismissedEpisode = nil
-    if !isOn, settings?.onDevice == nil {
-      storedLastEditedProvider = provider
-      lastEditedKeyPresence = .present
+    if updatesSavedSelfHosted {
+      storedDismissedEpisode = nil
+      if !isOn, settings?.onDevice == nil {
+        storedLastEditedProvider = provider
+        lastEditedKeyPresence = .present
+      }
+      takeIfAble()
     }
-    takeIfAble()
     notifyDidChange()
   }
 
   /// Polish without a key would only fail for key-required providers, so their model goes as well.
   public func removeKey() async {
     guard let provider else { return }
-    let targetSelfHosted =
-      provider == .selfHosted ? (savedSelfHostedConfig ?? activeSelfHostedConfig) : nil
+    let targetSelfHosted: SelfHostedConfig?
+    if provider == .selfHosted {
+      guard let resolved = activeSelfHostedConfig else { return }
+      targetSelfHosted = resolved
+    } else {
+      targetSelfHosted = nil
+    }
+    let updatesSavedSelfHosted =
+      provider != .selfHosted
+      || SelfHostedEndpointValidator.hasSameDestination(targetSelfHosted, savedSelfHostedConfig)
     cancelDiscovery()
     let didChange = await changeKey(
-      of: provider, to: .absent, reloadSelfHostedSettings: false, orSay: couldNot.remove
+      of: provider, to: .absent,
+      selfHostedTarget: targetSelfHosted,
+      reloadSelfHostedSettings: false,
+      orSay: couldNot.remove
     ) {
       try await keys.remove(for: provider, selfHosted: targetSelfHosted)
       if provider.requiresAPIKey {
@@ -824,13 +901,15 @@ extension PolishKeys: PolishKeyKeeping {}
     }
     if verifiedDraftKey?.provider == provider { verifiedDraftKey = nil }
     if provider == .selfHosted { verifiedDraftSelfHosted = nil }
-    storedDismissedEpisode = nil
-    if settings?.provider == nil, storedLastEditedProvider == provider {
-      if provider.requiresAPIKey || savedSelfHostedConfig == nil {
-        storedLastEditedProvider = nil
-        lastEditedKeyPresence = nil
-      } else {
-        lastEditedKeyPresence = .absent
+    if updatesSavedSelfHosted {
+      storedDismissedEpisode = nil
+      if settings?.provider == nil, storedLastEditedProvider == provider {
+        if provider.requiresAPIKey || savedSelfHostedConfig == nil {
+          storedLastEditedProvider = nil
+          lastEditedKeyPresence = nil
+        } else {
+          lastEditedKeyPresence = .absent
+        }
       }
     }
     notifyDidChange()
@@ -840,6 +919,7 @@ extension PolishKeys: PolishKeyKeeping {}
   private func changeKey(
     of changed: CloudPolishProvider,
     to newPresence: KeyPresence,
+    selfHostedTarget: SelfHostedConfig? = nil,
     reloadSelfHostedSettings: Bool = true,
     orSay problem: String,
     _ change: () async throws -> Void
@@ -850,7 +930,27 @@ extension PolishKeys: PolishKeyKeeping {}
     do {
       try await change()
       if changed == provider {
-        show(keyPresence: newPresence, reloadSelfHostedSettings: reloadSelfHostedSettings)
+        if changed == .selfHosted {
+          let updatesSaved = SelfHostedEndpointValidator.hasSameDestination(
+            savedSelfHostedConfig, selfHostedTarget)
+          let savedPresenceToShow = updatesSaved ? newPresence : keyPresence
+          show(
+            keyPresence: savedPresenceToShow,
+            reloadSelfHostedSettings: reloadSelfHostedSettings)
+          if updatesSaved {
+            savedSelfHostedKeyEpoch &+= 1
+          }
+          if SelfHostedEndpointValidator.hasSameDestination(
+            activeSelfHostedConfig, selfHostedTarget)
+          {
+            activeSelfHostedKeyEpoch &+= 1
+            activeSelfHostedKeyPresence = newPresence
+          } else {
+            refreshActiveSelfHostedKeyPresence()
+          }
+        } else {
+          show(keyPresence: newPresence, reloadSelfHostedSettings: reloadSelfHostedSettings)
+        }
       }
       return true
     } catch {
@@ -886,19 +986,21 @@ extension PolishKeys: PolishKeyKeeping {}
       }
       return
     }
-    let expectedSelfHosted = provider == .selfHosted ? savedSelfHostedConfig : nil
-    Task {
-      let presence = await keys.presence(for: provider, selfHosted: expectedSelfHosted)
-      if provider == self.provider,
-        keyPresence == nil,
-        provider != .selfHosted
-          || SelfHostedEndpointValidator.hasSameDestination(
-            self.savedSelfHostedConfig, expectedSelfHosted)
+    if provider == .selfHosted {
+      refreshSelfHostedKeyPresence()
+      if !SelfHostedEndpointValidator.hasSameDestination(
+        savedSelfHostedConfig, activeSelfHostedConfig)
       {
+        refreshActiveSelfHostedKeyPresence()
+      }
+      return
+    }
+    Task {
+      let presence = await keys.presence(for: provider, selfHosted: nil)
+      if provider == self.provider, keyPresence == nil {
         keyPresence = presence
         let shouldTrackIncomplete =
-          (presence == .present || (!provider.requiresAPIKey && savedSelfHostedConfig != nil))
-          && !isOn && settings?.onDevice == nil
+          presence == .present && !isOn && settings?.onDevice == nil
         if shouldTrackIncomplete {
           storedLastEditedProvider = provider
           lastEditedKeyPresence = presence
@@ -910,20 +1012,72 @@ extension PolishKeys: PolishKeyKeeping {}
 
   private func refreshSelfHostedKeyPresence() {
     guard provider == .selfHosted else { return }
+    savedSelfHostedKeyEpoch &+= 1
+    let epoch = savedSelfHostedKeyEpoch
     keyPresence = nil
     let expectedConfig = savedSelfHostedConfig
+    let mirrorsActive = SelfHostedEndpointValidator.hasSameDestination(
+      expectedConfig, activeSelfHostedConfig)
+    let activeEpoch: UInt64?
+    if mirrorsActive {
+      activeSelfHostedKeyEpoch &+= 1
+      activeEpoch = activeSelfHostedKeyEpoch
+      activeSelfHostedKeyPresence = nil
+    } else {
+      activeEpoch = nil
+    }
     Task {
       let presence = await keys.presence(for: .selfHosted, selfHosted: expectedConfig)
       guard self.provider == .selfHosted,
+        self.savedSelfHostedKeyEpoch == epoch,
         SelfHostedEndpointValidator.hasSameDestination(
           self.savedSelfHostedConfig, expectedConfig)
       else { return }
       self.keyPresence = presence
+      if let activeEpoch,
+        self.activeSelfHostedKeyEpoch == activeEpoch,
+        SelfHostedEndpointValidator.hasSameDestination(
+          self.activeSelfHostedConfig, expectedConfig)
+      {
+        self.activeSelfHostedKeyPresence = expectedConfig == nil ? nil : presence
+      }
       if self.savedSelfHostedConfig != nil, !self.isOn, self.settings?.onDevice == nil {
         self.storedLastEditedProvider = .selfHosted
         self.lastEditedKeyPresence = presence
       }
       self.takeIfAble()
+    }
+  }
+
+  private func refreshActiveSelfHostedKeyPresence() {
+    activeSelfHostedKeyEpoch &+= 1
+    let epoch = activeSelfHostedKeyEpoch
+    guard provider == .selfHosted, let expectedConfig = activeSelfHostedConfig else {
+      activeSelfHostedKeyPresence = nil
+      return
+    }
+    activeSelfHostedKeyPresence = nil
+    Task {
+      let presence = await keys.presence(for: .selfHosted, selfHosted: expectedConfig)
+      guard self.provider == .selfHosted,
+        self.activeSelfHostedKeyEpoch == epoch,
+        SelfHostedEndpointValidator.hasSameDestination(
+          self.activeSelfHostedConfig, expectedConfig)
+      else { return }
+      self.activeSelfHostedKeyPresence = presence
+    }
+  }
+
+  private func syncSelfHostedKeyPresence(
+    _ presence: KeyPresence, for config: SelfHostedConfig?
+  ) {
+    if SelfHostedEndpointValidator.hasSameDestination(activeSelfHostedConfig, config) {
+      activeSelfHostedKeyEpoch &+= 1
+      activeSelfHostedKeyPresence = config == nil ? nil : presence
+    }
+    if SelfHostedEndpointValidator.hasSameDestination(savedSelfHostedConfig, config) {
+      savedSelfHostedKeyEpoch &+= 1
+      keyPresence = presence
     }
   }
 
@@ -958,6 +1112,12 @@ extension PolishKeys: PolishKeyKeeping {}
     cancelDiscovery()
     if reloadSelfHostedSettings {
       loadSelfHostedSettings()
+      activeSelfHostedKeyEpoch &+= 1
+      activeSelfHostedKeyPresence = nil
+    }
+    if provider != .selfHosted {
+      activeSelfHostedKeyEpoch &+= 1
+      activeSelfHostedKeyPresence = nil
     }
     loadPersistedDiscoveredModels()
     typedKey = ""

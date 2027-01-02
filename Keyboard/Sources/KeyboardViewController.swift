@@ -19,6 +19,7 @@ final class KeyboardViewController: UIInputViewController {
   /// What follows the keyboard's preferred height, from `holdToBottom(of:)`.
   private var heights: [NSLayoutConstraint] = []
   private var appearanceTask: Task<Void, Never>?
+  private var typingTask: Task<Void, Never>?
   private var historyTask: Task<Void, Never>?
   private var latestDelivered: DictationHistoryItem?
   private var latestDeliveredTask: Task<Void, Never>?
@@ -27,6 +28,8 @@ final class KeyboardViewController: UIInputViewController {
   isolated deinit {
     appearanceTask?.cancel()
     appearanceTask = nil
+    typingTask?.cancel()
+    typingTask = nil
     historyTask?.cancel()
     historyTask = nil
     latestDeliveredTask?.cancel()
@@ -69,6 +72,13 @@ final class KeyboardViewController: UIInputViewController {
       for await _ in Announcement.appearanceChanged.posts {
         guard !Task.isCancelled else { break }
         self?.applyAppearance()
+      }
+    }
+    typingTask = Task { [weak self] in
+      for await _ in Announcement.typingChanged.posts {
+        guard !Task.isCancelled else { break }
+        guard let self else { break }
+        self.keys.options = self.typingOptions()
       }
     }
     historyTask = Task { [weak self] in
@@ -385,7 +395,7 @@ final class KeyboardViewController: UIInputViewController {
     InsertionSpacing.text(next, after: before) != next
   }
 
-  /// The app's Typing page, read once each time the keyboard comes up.
+  /// The app's Typing page, read when the keyboard comes up or when a switch changes.
   private func typingOptions() -> TypingOptions {
     let settings = TypingSettingsStore(appGroup: appGroup)?.read() ?? TypingSettings()
     return TypingOptions(

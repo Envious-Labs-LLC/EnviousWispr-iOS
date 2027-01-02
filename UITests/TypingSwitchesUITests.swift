@@ -4,7 +4,8 @@ import XCTest
   private let app = XCUIApplication()
 
   private var shotsDirectory: String? {
-    let raw = ProcessInfo.processInfo.environment["ENVIOUSWISPR_WAVEF5_SHOTS_DIR"]
+    let env = ProcessInfo.processInfo.environment
+    let raw = env["ENVIOUSWISPR_WAVEF5_SHOTS_DIR"] ?? env["ENVIOUSWISPR_SHOTS_DIR"]
     return raw?.isEmpty == false ? raw : nil
   }
 
@@ -40,6 +41,8 @@ import XCTest
 
     app.bringOnScreen(swipeSwitch, named: "Swipe typing")
     app.bringOnScreen(smartSwitch, named: "Smart punctuation")
+    let footer = app.staticTexts["Applies right away to your keyboard."]
+    XCTAssertTrue(scrollDownUntilExists(footer))
     setSwitch(swipeSwitch, to: "1")
     setSwitch(smartSwitch, to: "1")
     capture("typing-switches-light")

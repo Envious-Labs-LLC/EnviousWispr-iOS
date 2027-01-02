@@ -202,4 +202,356 @@ final class EmojiPanelTests: XCTestCase {
     view.engine.touchEnded(id: 1, at: CGPoint(x: a.midX, y: a.midY))
     XCTAssertEqual(target.text, "One. A")
   }
+
+  // MARK: - EmojiUsage Persistence
+
+  func testEmojiUsagePersistsCountsAndTonesAndRestoresMonotonicPicks() throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("emoji-usage-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("emoji-usage.json")
+
+    let first = EmojiUsage(storageURL: url)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    first.record("🍕")
+    first.record("🔥")
+    first.record("🔥")
+    first.setTone(3, for: "👍")
+    first.flush()
+    XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+
+    let second = EmojiUsage(storageURL: url)
+    XCTAssertEqual(second.ranked().map(\.emoji), ["🔥", "🍕"])
+    XCTAssertEqual(second.tone(for: "👍"), 3)
+    // `picks` restored monotonically so a new count-1 pick outranks earlier count-1 picks.
+    second.record("☕")
+    XCTAssertEqual(second.ranked().map(\.emoji), ["🔥", "☕", "🍕"])
+    second.setTone(0, for: "👍")
+    second.flush()
+
+    let third = EmojiUsage(storageURL: url)
+    XCTAssertEqual(third.ranked().map(\.emoji), ["🔥", "☕", "🍕"])
+    XCTAssertEqual(third.tone(for: "👍"), 0)
+  }
+
+  func testEmojiUsageLazyLoadsOnlyOnFirstReadOrMutation() throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("emoji-lazy-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("emoji-usage.json")
+
+    let seed = EmojiUsage(storageURL: url)
+    seed.record("🍕")
+    seed.flush()
+
+    let lazyUsage = EmojiUsage(storageURL: url)
+
+    // Overwrite disk after `init`: if `init` had loaded eagerly, `ranked()` would show "🍕".
+    let updated = EmojiUsage(storageURL: url)
+    updated.record("🔥")
+    updated.flush()
+
+    XCTAssertEqual(lazyUsage.ranked().map(\.emoji), ["🔥", "🍕"])
+  }
+
+  func testEmojiUsageEnforcesUsesAndTonesCapsInMemoryAndOnDisk() throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("emoji-caps-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("emoji-usage.json")
+
+    let usage = EmojiUsage(storageURL: url)
+    usage.record("🍕")
+    usage.record("🍕")
+    for index in 0..<70 {
+      usage.record("u\(index)")
+    }
+    for index in 0..<140 {
+      usage.setTone((index % 5) + 1, for: "t\(index)")
+    }
+
+    let inMemoryRanked = usage.ranked(limit: 100).map(\.emoji)
+    XCTAssertEqual(inMemoryRanked.count, EmojiUsage.maxUses)
+    XCTAssertTrue(inMemoryRanked.contains("🍕"))
+    XCTAssertTrue(inMemoryRanked.contains("u69"))
+    XCTAssertFalse(inMemoryRanked.contains("u0"))
+    XCTAssertEqual(usage.tone(for: "t0"), 0)
+    XCTAssertEqual(usage.tone(for: "t139"), (139 % 5) + 1)
+
+    usage.flush()
+    let data = try Data(contentsOf: url)
+    XCTAssertLessThan(data.count, 6144)
+
+    let reloaded = EmojiUsage(storageURL: url)
+    let reloadedRanked = reloaded.ranked(limit: 100).map(\.emoji)
+    XCTAssertEqual(reloadedRanked.count, EmojiUsage.maxUses)
+    XCTAssertTrue(reloadedRanked.contains("🍕"))
+    XCTAssertTrue(reloadedRanked.contains("u69"))
+    XCTAssertFalse(reloadedRanked.contains("u0"))
+    let survivingTones = (0..<140).filter { reloaded.tone(for: "t\($0)") > 0 }
+    XCTAssertEqual(survivingTones.count, EmojiUsage.maxTones)
+    XCTAssertEqual(reloaded.tone(for: "t0"), 0)
+    XCTAssertEqual(reloaded.tone(for: "t139"), (139 % 5) + 1)
+  }
+
+  func testEmojiUsageRecoversFromCorruptJSONAndIgnoresInvalidEntries() throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("emoji-corrupt-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let url = dir.appendingPathComponent("emoji-usage.json")
+
+    try Data("corrupt{json".utf8).write(to: url, options: .atomic)
+    let recovered = EmojiUsage(storageURL: url)
+    XCTAssertTrue(recovered.ranked().isEmpty)
+    XCTAssertEqual(recovered.tone(for: "👍"), 0)
+    recovered.record("☕")
+    recovered.setTone(5, for: "👍")
+    recovered.setTone(9, for: "🤷")
+    recovered.flush()
+
+    let afterRecovery = EmojiUsage(storageURL: url)
+    XCTAssertEqual(afterRecovery.ranked().map(\.emoji), ["☕"])
+    XCTAssertEqual(afterRecovery.tone(for: "👍"), 5)
+    XCTAssertEqual(afterRecovery.tone(for: "🤷"), 0)
+  }
+
+  func testEmojiUsageCoalescesWritesAndDefaultTestViewRemainsInMemoryOnly() async throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("emoji-coalesce-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("emoji-usage.json")
+
+    let usage = EmojiUsage(storageURL: url)
+    usage.writeDebounceInterval = 0.02
+    usage.record("🍕")
+    usage.record("🔥")
+    usage.setTone(4, for: "👍")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+
+    let wrote = expectation(description: "coalesced EmojiUsage write flushed")
+    // test-fixture-timer: wait for `writeDebounceInterval` coalesced write to create file on disk
+    let checkTimer = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { timer in
+      if FileManager.default.fileExists(atPath: url.path) {
+        timer.invalidate()
+        wrote.fulfill()
+      }
+    }
+    defer { checkTimer.invalidate() }
+    // deadline-fallback: bound wait for coalesced EmojiUsage write timer
+    await fulfillment(of: [wrote], timeout: 2.0)
+
+    let reloaded = EmojiUsage(storageURL: url)
+    XCTAssertEqual(reloaded.ranked().map(\.emoji), ["🔥", "🍕"])
+    XCTAssertEqual(reloaded.tone(for: "👍"), 4)
+
+    let testView = TypingKeyboardView.upright(FixtureTextTarget())
+    testView.emojiUsage.record("🍕")
+    testView.emojiUsage.flush()
+    XCTAssertEqual(testView.emojiUsage.ranked().map(\.emoji), ["🍕"])
+  }
+
+  // MARK: - Live Typing Options Reload
+
+  func testTypingOptionsReloadMidSessionPreservesContextAndSkipsProxyBeforeSnapshot() async throws {
+    let proxy = OptionsTestDocumentProxy()
+    proxy.text = "hi. "
+    proxy.autocapitalizationType = .sentences
+    let host = OptionsTestHostController(proxy: proxy)
+    let view = TypingKeyboardView(host: host, style: KeyboardStyle())
+    view.feedback.playClick = {}
+    view.frame = CGRect(x: 0, y: 0, width: 402, height: view.preferredHeight)
+    view.layoutIfNeeded()
+
+    // Before initial snapshot (`hasSnapshot == false`), changing `options` performs 0 proxy reads.
+    view.options = TypingOptions(autocorrects: false, capitalizes: false, vibrates: true)
+    XCTAssertEqual(proxy.getterReads, 0)
+    XCTAssertFalse(view.engine.options.autocorrects)
+    XCTAssertNotNil(view.feedback.ticks)
+
+    // Snapshot arrives: `capitalizes: false` leaves shift off even at sentence boundary.
+    view.textChanged()
+    XCTAssertEqual(view.engine.shift.state, .off)
+
+    // During UIKit's `[textWillChange, textDidChange]` swap window (`isHostUpdating == true`),
+    // changing `options` must also perform 0 proxy reads.
+    proxy.getterReads = 0
+    view.textWillChange()
+    view.options = TypingOptions(autocorrects: true, capitalizes: true, vibrates: false)
+    XCTAssertEqual(proxy.getterReads, 0)
+    XCTAssertNil(view.feedback.ticks)
+    view.textChanged()
+
+    // Production mid-word repro: snapshot stays at `"hello "` while key-typing `"teh"`, then
+    // toggling options off and back on must preserve `"hello teh"` and `"the"` auto-replace.
+    proxy.text = "hello "
+    view.textChanged()
+    view.layoutIfNeeded()
+    for (idx, ch) in "teh".enumerated() {
+      let key = try XCTUnwrap(view.engine.layout.key(.character(String(ch))))
+      let pt = CGPoint(x: key.frame.midX, y: key.frame.midY)
+      let t = Double(idx + 1)
+      view.plane.began(id: 1, sample: TouchSample(point: pt, timestamp: t))
+      view.plane.ended(id: 1, sample: TouchSample(point: pt, timestamp: t + 0.04))
+    }
+    view.engine.suggestionWorker.queue.sync {}
+    await Task { @MainActor in }.value
+    XCTAssertEqual(view.engine.typingContext, "hello teh")
+    XCTAssertTrue(
+      view.engine.suggestions.contains { $0.replacement == "the" && $0.willAutoReplace })
+
+    view.options = TypingOptions(autocorrects: false, capitalizes: false, vibrates: true)
+    view.engine.suggestionWorker.queue.sync {}
+    await Task { @MainActor in }.value
+    XCTAssertEqual(view.engine.typingContext, "hello teh")
+    XCTAssertFalse(view.engine.suggestions.contains(where: \.willAutoReplace))
+    XCTAssertNotNil(view.feedback.ticks)
+
+    view.options = TypingOptions(autocorrects: true, capitalizes: true, vibrates: false)
+    view.engine.suggestionWorker.queue.sync {}
+    await Task { @MainActor in }.value
+    XCTAssertEqual(view.engine.typingContext, "hello teh")
+    XCTAssertTrue(
+      view.engine.suggestions.contains { $0.replacement == "the" && $0.willAutoReplace })
+    XCTAssertNil(view.feedback.ticks)
+  }
+}
+
+private final class OptionsTestHostController: UIInputViewController {
+  private let stubProxy: OptionsTestDocumentProxy
+  init(proxy: OptionsTestDocumentProxy) {
+    self.stubProxy = proxy
+    super.init(nibName: nil, bundle: nil)
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override var textDocumentProxy: any UITextDocumentProxy { stubProxy }
+  override var hasFullAccess: Bool { true }
+  override var needsInputModeSwitchKey: Bool { true }
+}
+
+private final class OptionsTestDocumentProxy: NSObject, UITextDocumentProxy {
+  var text = ""
+  var getterReads = 0
+  var storedDocumentIdentifier = UUID()
+  private var storedAutocapitalizationType: UITextAutocapitalizationType = .sentences
+  private var storedAutocorrectionType: UITextAutocorrectionType = .default
+  private var storedKeyboardType: UIKeyboardType = .default
+  private var storedReturnKeyType: UIReturnKeyType = .default
+  private var storedEnablesReturnKeyAutomatically = false
+  private var storedKeyboardAppearance: UIKeyboardAppearance = .default
+  private var storedTextContentType: UITextContentType?
+  private var storedIsSecureTextEntry = false
+  private var storedSmartQuotesType: UITextSmartQuotesType = .default
+  private var storedSmartDashesType: UITextSmartDashesType = .default
+
+  var autocapitalizationType: UITextAutocapitalizationType {
+    get {
+      getterReads += 1
+      return storedAutocapitalizationType
+    }
+    set { storedAutocapitalizationType = newValue }
+  }
+  var autocorrectionType: UITextAutocorrectionType {
+    get {
+      getterReads += 1
+      return storedAutocorrectionType
+    }
+    set { storedAutocorrectionType = newValue }
+  }
+  var keyboardType: UIKeyboardType {
+    get {
+      getterReads += 1
+      return storedKeyboardType
+    }
+    set { storedKeyboardType = newValue }
+  }
+  var returnKeyType: UIReturnKeyType {
+    get {
+      getterReads += 1
+      return storedReturnKeyType
+    }
+    set { storedReturnKeyType = newValue }
+  }
+  var enablesReturnKeyAutomatically: Bool {
+    get {
+      getterReads += 1
+      return storedEnablesReturnKeyAutomatically
+    }
+    set { storedEnablesReturnKeyAutomatically = newValue }
+  }
+  var keyboardAppearance: UIKeyboardAppearance {
+    get {
+      getterReads += 1
+      return storedKeyboardAppearance
+    }
+    set { storedKeyboardAppearance = newValue }
+  }
+  var textContentType: UITextContentType! {
+    get {
+      getterReads += 1
+      return storedTextContentType
+    }
+    set { storedTextContentType = newValue }
+  }
+  var isSecureTextEntry: Bool {
+    get {
+      getterReads += 1
+      return storedIsSecureTextEntry
+    }
+    set { storedIsSecureTextEntry = newValue }
+  }
+  var smartQuotesType: UITextSmartQuotesType {
+    get {
+      getterReads += 1
+      return storedSmartQuotesType
+    }
+    set { storedSmartQuotesType = newValue }
+  }
+  var smartDashesType: UITextSmartDashesType {
+    get {
+      getterReads += 1
+      return storedSmartDashesType
+    }
+    set { storedSmartDashesType = newValue }
+  }
+
+  var documentContextBeforeInput: String? {
+    getterReads += 1
+    return text
+  }
+  var documentContextAfterInput: String? {
+    getterReads += 1
+    return ""
+  }
+  var selectedText: String? {
+    getterReads += 1
+    return nil
+  }
+  var documentInputMode: UITextInputMode? { nil }
+  @objc var documentIdentifier: UUID {
+    getterReads += 1
+    return storedDocumentIdentifier
+  }
+  override func value(forKey key: String) -> Any? {
+    if key == "documentIdentifier" {
+      let id: UUID = MainActor.assumeIsolated {
+        getterReads += 1
+        return storedDocumentIdentifier
+      }
+      return id
+    }
+    return super.value(forKey: key)
+  }
+  var hasText: Bool {
+    getterReads += 1
+    return !text.isEmpty
+  }
+  func insertText(_ inserted: String) { text += inserted }
+  func deleteBackward() {
+    if !text.isEmpty { text.removeLast() }
+  }
+  func adjustTextPosition(byCharacterOffset offset: Int) {}
+  func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
+  func unmarkText() {}
 }

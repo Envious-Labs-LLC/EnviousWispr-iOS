@@ -1,8 +1,8 @@
 import EnviousWisprCore
 import SwiftUI
 
-/// How the keyboard types. Each switch is saved as it is flipped, and the keyboard follows them the
-/// next time it opens.
+/// How the keyboard types. Each switch is saved as it is flipped, and the keyboard follows them
+/// right away.
 struct TypingView: View {
   @Environment(\.dynamicTypeSize) private var textSize
   private let store: TypingSettingsStore?
@@ -50,7 +50,7 @@ struct TypingView: View {
           note: "Haptic tap on each key. Needs Allow Full Access."
         )
       } footer: {
-        Text("Changes apply next time the keyboard opens.").quiet()
+        Text("Applies right away to your keyboard.").quiet()
       }
       .listRowBackground(Color(Palette.surface))
     }
@@ -92,6 +92,7 @@ struct TypingView: View {
       guard let store else { throw CocoaError(.fileNoSuchFile) }
       settings = try store.save(isOn, to: key)
       problem = nil
+      Announcement.typingChanged.post()
     } catch {
       problem = String(localized: "Could not save. Try again.")
     }

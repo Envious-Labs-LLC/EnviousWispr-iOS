@@ -325,15 +325,19 @@ struct CloudPolishProviderTests {
     "CloudPolishClient round-trips end-to-end across all three providers using isolated URLProtocol stubs",
     arguments: CloudPolishProvider.allCases
   )
-  func clientRoundTripAcrossAllProviders(provider: CloudPolishProvider) async {
+  func clientRoundTripAcrossAllProviders(provider: CloudPolishProvider) async throws {
     let apiKey = "stub-roundtrip-\(provider.rawValue)-\(UUID().uuidString)"
+    let selfHostedConfig =
+      provider == .selfHosted
+      ? SelfHostedConfig(endpointURL: URL(string: "http://localhost:11434")!, apiStyle: .ollama)
+      : nil
     let backend = InMemoryKeychainBackend()
-    backend.seed(key: apiKey, for: provider)
     let keyStore = KeychainAPIKeyStore(
       service: "com.enviouswispr.ios.api-keys.test",
       accessGroup: "TEAMID.com.enviouswispr.ios.shared",
       backend: backend
     )
+    try keyStore.saveKey(apiKey, for: provider, selfHosted: selfHostedConfig)
     let client = CloudPolishClient(
       keyStore: keyStore, session: StubURLProtocol.makeIsolatedSession())
 
@@ -351,6 +355,10 @@ struct CloudPolishProviderTests {
         let body =
           #"{"stop_reason":"end_turn","content":[{"type":"text","text":"Please send the report today."}]}"#
         return .http(statusCode: 200, data: Data(body.utf8))
+      case .selfHosted:
+        let body =
+          #"{"message":{"role":"assistant","content":"Please send the report today."},"done":true}"#
+        return .http(statusCode: 200, data: Data(body.utf8))
       }
     }
     defer { StubURLProtocol.unregisterRoute(apiKey: apiKey) }
@@ -360,10 +368,12 @@ struct CloudPolishProviderTests {
       case .openAI: "gpt-4o-mini"
       case .gemini: "gemini-2.5-flash"
       case .claude: "claude-haiku-4-5"
+      case .selfHosted: "llama3.2"
       }
     let result = await client.polish(
       "please send the report today",
-      configuration: CloudPolishConfiguration(provider: provider, model: model)
+      configuration: CloudPolishConfiguration(
+        provider: provider, model: model, selfHostedConfig: selfHostedConfig)
     )
 
     #expect(result.didPolish)
@@ -375,20 +385,25 @@ struct CloudPolishProviderTests {
   }
 
   @Test(
-    "CloudPolishModel.choices(for:) exposes 3 unique models per provider with exact recommended flag and valid wire payloads"
+    "CloudPolishModel.choices(for:) exposes 3 unique models per cloud provider with exact recommended flag and valid wire payloads"
   )
   func modelChoicesAndWirePayloads() throws {
     let expected: [CloudPolishProvider: [String]] = [
       .openAI: ["gpt-6-luna", "gpt-5.6-luna", "gpt-6.1-terra"],
       .gemini: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"],
       .claude: ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5"],
+      .selfHosted: [],
     ]
 
     for provider in CloudPolishProvider.allCases {
       let choices = CloudPolishModel.choices(for: provider)
       #expect(choices.map(\.id) == expected[provider])
       #expect(choices.allSatisfy { $0.provider == provider })
-      #expect(choices.filter(\.isRecommended).map(\.id) == expected[provider].map { [$0[0]] })
+      if let firstExpected = expected[provider]?.first {
+        #expect(choices.filter(\.isRecommended).map(\.id) == [firstExpected])
+      } else {
+        #expect(choices.isEmpty)
+      }
     }
 
     // OpenAI choices
@@ -496,15 +511,19 @@ struct CloudPolishProviderTests {
     "Unlisted or retired string model IDs construct requests and map HTTP 404 to .modelUnavailable",
     arguments: CloudPolishProvider.allCases
   )
-  func unlistedStringModelIDsAnd404Fallback(provider: CloudPolishProvider) async {
+  func unlistedStringModelIDsAnd404Fallback(provider: CloudPolishProvider) async throws {
     let apiKey = "unlisted-404-\(provider.rawValue)-\(UUID().uuidString)"
+    let selfHostedConfig =
+      provider == .selfHosted
+      ? SelfHostedConfig(endpointURL: URL(string: "http://localhost:11434")!, apiStyle: .ollama)
+      : nil
     let backend = InMemoryKeychainBackend()
-    backend.seed(key: apiKey, for: provider)
     let keyStore = KeychainAPIKeyStore(
       service: "com.enviouswispr.ios.api-keys.test",
       accessGroup: "TEAMID.com.enviouswispr.ios.shared",
       backend: backend
     )
+    try keyStore.saveKey(apiKey, for: provider, selfHosted: selfHostedConfig)
     let client = CloudPolishClient(
       keyStore: keyStore, session: StubURLProtocol.makeIsolatedSession())
 
@@ -518,7 +537,8 @@ struct CloudPolishProviderTests {
       input,
       configuration: CloudPolishConfiguration(
         provider: provider,
-        model: "retired-custom-model-2025"
+        model: "retired-custom-model-2025",
+        selfHostedConfig: selfHostedConfig
       )
     )
 

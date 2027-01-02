@@ -9,18 +9,20 @@ struct AliasSuggesterTests {
   private static func makeKeyStore(
     key: String?,
     provider: CloudPolishProvider,
+    selfHosted: SelfHostedConfig? = nil,
     overrideStatus: OSStatus? = nil
   ) -> KeychainAPIKeyStore {
     let backend = InMemoryKeychainBackend()
     let service = "com.enviouswispr.ios.alias-test.\(UUID().uuidString)"
     let accessGroup = "TEAMID.com.enviouswispr.ios.alias-test"
+    let store = KeychainAPIKeyStore(service: service, accessGroup: accessGroup, backend: backend)
     if let key {
-      backend.seed(key: key, for: provider, service: service, accessGroup: accessGroup)
+      try? store.saveKey(key, for: provider, selfHosted: selfHosted)
     }
     if let overrideStatus {
       backend.setCopyMatchingOverride(status: overrideStatus)
     }
-    return KeychainAPIKeyStore(service: service, accessGroup: accessGroup, backend: backend)
+    return store
   }
 
   private static func providerJSON(for provider: CloudPolishProvider, content: String) -> Data {
@@ -48,6 +50,11 @@ struct AliasSuggesterTests {
       payload = [
         "stop_reason": "end_turn",
         "content": [["type": "text", "text": content]],
+      ]
+    case .selfHosted:
+      payload = [
+        "message": ["role": "assistant", "content": content],
+        "done": true,
       ]
     }
     return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
@@ -196,8 +203,15 @@ struct AliasSuggesterTests {
   func aiPassProvidersAndSanitization() async throws {
     for provider in CloudPolishProvider.allCases {
       let apiKey = "alias-test-\(provider.rawValue)-\(UUID().uuidString)"
-      let keyStore = Self.makeKeyStore(key: apiKey, provider: provider)
-      let model = try #require(CloudPolishModel.choices(for: provider).first)
+      let model =
+        CloudPolishModel.choices(for: provider).first
+        ?? CloudPolishModel(provider: provider, id: "qwen3:8b")
+      let selfHostedConfig =
+        provider == .selfHosted
+        ? SelfHostedConfig(endpointURL: URL(string: "http://localhost:11434")!, apiStyle: .ollama)
+        : nil
+      let keyStore = Self.makeKeyStore(
+        key: apiKey, provider: provider, selfHosted: selfHostedConfig)
       let responseText = """
         ```json
         ["sequel", "ai", "s cue el", "ess queue ell", "SQL", "s q l"]
@@ -212,7 +226,12 @@ struct AliasSuggesterTests {
       let result = await AliasSuggester.suggestWithAI(
         for: "SQL",
         excluding: ["s q l"],
-        configuration: CloudPolishConfiguration(model: model, timeout: 3.0, maxOutputTokens: 160),
+        configuration: CloudPolishConfiguration(
+          model: model,
+          timeout: 3.0,
+          maxOutputTokens: 160,
+          selfHostedConfig: selfHostedConfig
+        ),
         keyStore: keyStore,
         session: StubURLProtocol.makeIsolatedSession()
       )

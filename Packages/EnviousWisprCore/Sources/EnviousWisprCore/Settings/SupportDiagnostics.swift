@@ -52,7 +52,11 @@ public struct SupportDiagnostics: Equatable, Sendable {
         case .unreadable:
           base = "Cloud (\(name), Keychain unavailable)"
         case .absent:
-          base = "Cloud (\(name), no key)"
+          if !provider.requiresAPIKey {
+            base = isSetupComplete ? "Cloud (\(name))" : "Cloud (\(name), setup incomplete)"
+          } else {
+            base = "Cloud (\(name), no key)"
+          }
         case .present:
           base = isSetupComplete ? "Cloud (\(name))" : "Cloud (\(name), setup incomplete)"
         }
@@ -183,6 +187,7 @@ extension CloudPolishProvider {
     case .openAI: "OpenAI"
     case .gemini: "Gemini"
     case .claude: "Claude"
+    case .selfHosted: "Self-hosted"
     }
   }
 }

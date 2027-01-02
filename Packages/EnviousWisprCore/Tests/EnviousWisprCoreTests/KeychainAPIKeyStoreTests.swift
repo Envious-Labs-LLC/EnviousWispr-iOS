@@ -149,16 +149,24 @@ struct KeychainAPIKeyStoreTests {
   )
   func roundTripPerProvider(provider: CloudPolishProvider) throws {
     let (store, backend) = makeStore()
-    #expect(store.keyPresence(for: provider) == .absent)
-    #expect(try store.readKey(for: provider) == nil)
+    let selfHosted: SelfHostedConfig? =
+      provider == .selfHosted
+      ? SelfHostedConfig(endpointURL: URL(string: "http://localhost:11434")!, apiStyle: .ollama)
+      : nil
+    let expectedAccount =
+      selfHosted.flatMap { SelfHostedEndpointValidator.keychainAccount(for: $0) }
+      ?? provider.keychainAccount
 
-    try store.saveKey("  sk-initial-123  \n", for: provider)
-    #expect(try store.readKey(for: provider) == "sk-initial-123")
-    #expect(store.keyPresence(for: provider) == .present)
+    #expect(store.keyPresence(for: provider, selfHosted: selfHosted) == .absent)
+    #expect(try store.readKey(for: provider, selfHosted: selfHosted) == nil)
+
+    try store.saveKey("  sk-initial-123  \n", for: provider, selfHosted: selfHosted)
+    #expect(try store.readKey(for: provider, selfHosted: selfHosted) == "sk-initial-123")
+    #expect(store.keyPresence(for: provider, selfHosted: selfHosted) == .present)
 
     // Verify update-in-place succeeds without delete-then-add, and verify security attributes.
-    try store.saveKey("sk-updated-456", for: provider)
-    #expect(try store.readKey(for: provider) == "sk-updated-456")
+    try store.saveKey("sk-updated-456", for: provider, selfHosted: selfHosted)
+    #expect(try store.readKey(for: provider, selfHosted: selfHosted) == "sk-updated-456")
 
     let queries = backend.recordedQueries
     let addQuery = try #require(
@@ -167,7 +175,7 @@ struct KeychainAPIKeyStoreTests {
           && $0[kSecValueData as String] as? Data == Data("sk-initial-123".utf8)
       }
     )
-    #expect(addQuery[kSecAttrAccount as String] as? String == provider.keychainAccount)
+    #expect(addQuery[kSecAttrAccount as String] as? String == expectedAccount)
     #expect(
       addQuery[kSecAttrAccessGroup as String] as? String == "TEAMID.com.enviouswispr.ios.shared")
     #expect(
@@ -179,12 +187,52 @@ struct KeychainAPIKeyStoreTests {
       #expect((addQuery[kSecUseDataProtectionKeychain as String] as? Bool) == true)
     #endif
 
-    try store.deleteKey(for: provider)
-    #expect(try store.readKey(for: provider) == nil)
-    #expect(store.keyPresence(for: provider) == .absent)
+    try store.deleteKey(for: provider, selfHosted: selfHosted)
+    #expect(try store.readKey(for: provider, selfHosted: selfHosted) == nil)
+    #expect(store.keyPresence(for: provider, selfHosted: selfHosted) == .absent)
 
     // Deleting an already-absent item is idempotent.
-    try store.deleteKey(for: provider)
+    try store.deleteKey(for: provider, selfHosted: selfHosted)
+  }
+
+  @Test("Self-hosted keys are destination-bound and ignore legacy global items")
+  func selfHostedDestinationBoundKeysAndLegacyIsolation() throws {
+    let (store, backend) = makeStore()
+    let serverA = SelfHostedConfig(
+      endpointURL: URL(string: "https://proxy.example.com/team-a")!, apiStyle: .openAICompatible)
+    let serverB = SelfHostedConfig(
+      endpointURL: URL(string: "https://proxy.example.com/team-b")!, apiStyle: .openAICompatible)
+    let serverAOllama = SelfHostedConfig(
+      endpointURL: URL(string: "https://proxy.example.com/team-a")!, apiStyle: .ollama)
+
+    // Unbound saves are rejected.
+    #expect(throws: KeychainError.invalidConfiguration) {
+      try store.saveKey("sk-global", for: .selfHosted, selfHosted: nil)
+    }
+    #expect(store.keyPresence(for: .selfHosted, selfHosted: nil) == .absent)
+    #expect(try store.readKey(for: .selfHosted, selfHosted: nil) == nil)
+
+    // Any legacy unbound item stored under "self-hosted-api-key" is treated as absent.
+    _ = backend.add([
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "com.enviouswispr.ios.api-keys.test",
+      kSecAttrAccessGroup as String: "TEAMID.com.enviouswispr.ios.shared",
+      kSecAttrAccount as String: CloudPolishProvider.selfHosted.keychainAccount,
+      kSecValueData as String: Data("legacy-global-secret".utf8),
+    ])
+    #expect(store.keyPresence(for: .selfHosted, selfHosted: nil) == .absent)
+    #expect(store.keyPresence(for: .selfHosted, selfHosted: serverA) == .absent)
+    #expect(try store.readKey(for: .selfHosted, selfHosted: serverA) == nil)
+
+    // Keys stay isolated across base paths and API styles on the same host.
+    try store.saveKey("sk-team-a", for: .selfHosted, selfHosted: serverA)
+    #expect(try store.readKey(for: .selfHosted, selfHosted: serverA) == "sk-team-a")
+    #expect(store.keyPresence(for: .selfHosted, selfHosted: serverB) == .absent)
+    #expect(try store.readKey(for: .selfHosted, selfHosted: serverB) == nil)
+    #expect(store.keyPresence(for: .selfHosted, selfHosted: serverAOllama) == .absent)
+
+    try store.deleteKey(for: .selfHosted, selfHosted: serverB)
+    #expect(try store.readKey(for: .selfHosted, selfHosted: serverA) == "sk-team-a")
   }
 
   @Test("saveKey retries update when SecItemAdd races with errSecDuplicateItem")

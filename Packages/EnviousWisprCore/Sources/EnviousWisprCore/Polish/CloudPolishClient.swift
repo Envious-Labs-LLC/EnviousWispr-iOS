@@ -78,6 +78,19 @@ public final class CloudPolishClient: Sendable {
         fallbackReason: .invalidConfiguration
       )
     }
+    let prevalidatedSelfHostedURL: URL?
+    if configuration.provider == .selfHosted {
+      guard let url = SelfHostedConnector.resolveChatURL(for: configuration.selfHostedConfig) else {
+        return CloudPolishResult(
+          text: cleanedText,
+          didPolish: false,
+          fallbackReason: .invalidConfiguration
+        )
+      }
+      prevalidatedSelfHostedURL = url
+    } else {
+      prevalidatedSelfHostedURL = nil
+    }
 
     if configuration.timeout <= 0 {
       return CloudPolishResult(
@@ -95,7 +108,12 @@ public final class CloudPolishClient: Sendable {
       )
     }
 
-    let keyOutcome = Result { try keyStore.readKey(for: configuration.provider) }
+    let keyOutcome = Result {
+      try keyStore.readKey(
+        for: configuration.provider,
+        selfHosted: configuration.selfHostedConfig
+      )
+    }
     if Task.isCancelled {
       return CloudPolishResult(
         text: cleanedText,
@@ -109,11 +127,14 @@ public final class CloudPolishClient: Sendable {
     case .success(let storedKey?):
       apiKey = storedKey
     case .success(nil):
-      return CloudPolishResult(
-        text: cleanedText,
-        didPolish: false,
-        fallbackReason: .apiKeyMissing
-      )
+      guard !configuration.provider.requiresAPIKey else {
+        return CloudPolishResult(
+          text: cleanedText,
+          didPolish: false,
+          fallbackReason: .apiKeyMissing
+        )
+      }
+      apiKey = ""
     case .failure:
       return CloudPolishResult(
         text: cleanedText,
@@ -122,7 +143,8 @@ public final class CloudPolishClient: Sendable {
       )
     }
 
-    let connector = Self.connector(for: configuration.provider)
+    let connector = Self.connector(
+      for: configuration, prevalidatedSelfHostedURL: prevalidatedSelfHostedURL)
     let prompt = CloudFixedPromptBuilder.build(
       transcript: cleanedText,
       configuration: configuration
@@ -186,14 +208,22 @@ public final class CloudPolishClient: Sendable {
     )
   }
 
-  private static func connector(for provider: CloudPolishProvider) -> any CloudPolishConnector {
-    switch provider {
+  private static func connector(
+    for configuration: CloudPolishConfiguration,
+    prevalidatedSelfHostedURL: URL? = nil
+  ) -> any CloudPolishConnector {
+    switch configuration.provider {
     case .openAI:
       return OpenAIConnector()
     case .gemini:
       return GeminiConnector()
     case .claude:
       return ClaudeConnector()
+    case .selfHosted:
+      return SelfHostedConnector(
+        style: configuration.selfHostedConfig?.apiStyle ?? .openAICompatible,
+        prevalidatedEndpointURL: prevalidatedSelfHostedURL
+      )
     }
   }
 

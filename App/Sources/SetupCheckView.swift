@@ -400,6 +400,8 @@ struct SetupCheckView: View {
       switch reason {
       case .missingKey:
         (.problem, String(localized: "Needs API key"))
+      case .missingEndpoint:
+        (.problem, String(localized: "Needs server address"))
       case .missingModel:
         (.attention, String(localized: "Choose a model"))
       case .missingConsent:
@@ -578,20 +580,26 @@ struct SetupCheckView: View {
   private struct SimulatorUnreadableKeys: PolishKeyKeeping {
     let base: PolishKeys
 
-    func presence(for provider: CloudPolishProvider) async -> KeyPresence {
+    func presence(
+      for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+    ) async -> KeyPresence {
       .unreadable(.interactionNotAllowed)
     }
 
-    func readKey(for provider: CloudPolishProvider) async -> KeyReadResult {
+    func readKey(
+      for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+    ) async -> KeyReadResult {
       .unreadable(.interactionNotAllowed)
     }
 
-    func save(_ key: String, for provider: CloudPolishProvider) async throws {
-      try await base.save(key, for: provider)
+    func save(
+      _ key: String, for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+    ) async throws {
+      try await base.save(key, for: provider, selfHosted: selfHosted)
     }
 
-    func remove(for provider: CloudPolishProvider) async throws {
-      try await base.remove(for: provider)
+    func remove(for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?) async throws {
+      try await base.remove(for: provider, selfHosted: selfHosted)
     }
   }
 #endif

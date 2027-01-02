@@ -56,8 +56,15 @@ public struct KeychainAPIKeyStore: Sendable {
     self.backend = backend
   }
 
-  public func saveKey(_ key: String, for provider: CloudPolishProvider) throws {
+  public func saveKey(
+    _ key: String,
+    for provider: CloudPolishProvider,
+    selfHosted: SelfHostedConfig? = nil
+  ) throws {
     let config = try validatedConfiguration()
+    guard let account = Self.keychainAccount(for: provider, selfHosted: selfHosted) else {
+      throw KeychainError.invalidConfiguration
+    }
     let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedKey.isEmpty else {
       throw KeychainError.emptyKey
@@ -69,7 +76,7 @@ public struct KeychainAPIKeyStore: Sendable {
     let query = baseQuery(
       service: config.service,
       accessGroup: config.accessGroup,
-      provider: provider
+      account: account
     )
     let updateAttributes: [String: Any] = [
       kSecValueData as String: data,
@@ -102,12 +109,18 @@ public struct KeychainAPIKeyStore: Sendable {
     }
   }
 
-  public func readKey(for provider: CloudPolishProvider) throws -> String? {
+  public func readKey(
+    for provider: CloudPolishProvider,
+    selfHosted: SelfHostedConfig? = nil
+  ) throws -> String? {
     let config = try validatedConfiguration()
+    guard let account = Self.keychainAccount(for: provider, selfHosted: selfHosted) else {
+      return nil
+    }
     var query = baseQuery(
       service: config.service,
       accessGroup: config.accessGroup,
-      provider: provider
+      account: account
     )
     query[kSecReturnData as String] = kCFBooleanTrue as Any
     query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -129,9 +142,12 @@ public struct KeychainAPIKeyStore: Sendable {
     }
   }
 
-  public func keyPresence(for provider: CloudPolishProvider) -> KeyPresence {
+  public func keyPresence(
+    for provider: CloudPolishProvider,
+    selfHosted: SelfHostedConfig? = nil
+  ) -> KeyPresence {
     do {
-      return try readKey(for: provider) != nil ? .present : .absent
+      return try readKey(for: provider, selfHosted: selfHosted) != nil ? .present : .absent
     } catch let error as KeychainError {
       return .unreadable(error)
     } catch {
@@ -139,12 +155,18 @@ public struct KeychainAPIKeyStore: Sendable {
     }
   }
 
-  public func deleteKey(for provider: CloudPolishProvider) throws {
+  public func deleteKey(
+    for provider: CloudPolishProvider,
+    selfHosted: SelfHostedConfig? = nil
+  ) throws {
     let config = try validatedConfiguration()
+    guard let account = Self.keychainAccount(for: provider, selfHosted: selfHosted) else {
+      return
+    }
     let query = baseQuery(
       service: config.service,
       accessGroup: config.accessGroup,
-      provider: provider
+      account: account
     )
     let status = backend.delete(query)
     switch status {
@@ -177,15 +199,28 @@ public struct KeychainAPIKeyStore: Sendable {
     return (trimmedService, trimmedAccessGroup)
   }
 
+  private static func keychainAccount(
+    for provider: CloudPolishProvider,
+    selfHosted: SelfHostedConfig?
+  ) -> String? {
+    switch provider {
+    case .openAI, .gemini, .claude:
+      return provider.keychainAccount
+    case .selfHosted:
+      guard let selfHosted else { return nil }
+      return SelfHostedEndpointValidator.keychainAccount(for: selfHosted)
+    }
+  }
+
   private func baseQuery(
     service: String,
     accessGroup: String,
-    provider: CloudPolishProvider
+    account: String
   ) -> [String: Any] {
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
-      kSecAttrAccount as String: provider.keychainAccount,
+      kSecAttrAccount as String: account,
       kSecAttrAccessGroup as String: accessGroup,
       kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
     ]

@@ -57,12 +57,16 @@ public enum AliasSuggester {
     provider: CloudPolishProvider,
     model: CloudPolishModel,
     accessGroup: String,
-    timeout: TimeInterval = 6.0
+    timeout: TimeInterval = 6.0,
+    selfHostedConfig: SelfHostedConfig? = nil,
+    selfHostedSupportsThinking: Bool? = nil
   ) async -> [String] {
     let configuration = CloudPolishConfiguration(
       model: model,
       timeout: timeout,
-      maxOutputTokens: 160
+      maxOutputTokens: 160,
+      selfHostedConfig: selfHostedConfig,
+      selfHostedSupportsThinking: selfHostedSupportsThinking
     )
     let keyStore = KeychainAPIKeyStore(accessGroup: accessGroup)
     return await suggestWithAI(
@@ -102,17 +106,37 @@ public enum AliasSuggester {
     {
       return fallback
     }
+    let prevalidatedSelfHostedURL: URL?
+    if configuration.provider == .selfHosted {
+      guard let url = SelfHostedConnector.resolveChatURL(for: configuration.selfHostedConfig) else {
+        return fallback
+      }
+      prevalidatedSelfHostedURL = url
+    } else {
+      prevalidatedSelfHostedURL = nil
+    }
 
     guard !Task.isCancelled else { return fallback }
 
-    guard
-      let apiKey = await readKeyOffMainActor(keyStore: keyStore, provider: configuration.provider),
-      !Task.isCancelled
-    else {
+    let keyPresence = await readKeyResultOffMainActor(
+      keyStore: keyStore,
+      provider: configuration.provider,
+      selfHosted: configuration.selfHostedConfig
+    )
+    guard !Task.isCancelled else { return fallback }
+    let apiKey: String
+    switch keyPresence {
+    case .found(let stored):
+      apiKey = stored
+    case .absent:
+      guard !configuration.provider.requiresAPIKey else { return fallback }
+      apiKey = ""
+    case .unreadable:
       return fallback
     }
 
-    let connector = Self.connector(for: configuration.provider)
+    let connector = Self.connector(
+      for: configuration, prevalidatedSelfHostedURL: prevalidatedSelfHostedURL)
     let prompt = Self.buildPrompt(for: trimmedCanonical)
     let boundedConfiguration = CloudPolishConfiguration(
       provider: configuration.provider,
@@ -122,7 +146,9 @@ public enum AliasSuggester {
       timeout: configuration.timeout,
       maxOutputTokens: configuration.maxOutputTokens ?? 160,
       temperature: configuration.temperature,
-      thinkingMode: configuration.thinkingMode
+      thinkingMode: configuration.thinkingMode,
+      selfHostedConfig: configuration.selfHostedConfig,
+      selfHostedSupportsThinking: configuration.selfHostedSupportsThinking
     )
 
     let request: URLRequest
@@ -506,26 +532,48 @@ public enum AliasSuggester {
 
   // MARK: - Keychain & Network Plumbing
 
-  private static func readKeyOffMainActor(
+  private enum AliasKeyRead: Sendable {
+    case found(String)
+    case absent
+    case unreadable
+  }
+
+  private static func readKeyResultOffMainActor(
     keyStore: KeychainAPIKeyStore,
-    provider: CloudPolishProvider
-  ) async -> String? {
+    provider: CloudPolishProvider,
+    selfHosted: SelfHostedConfig?
+  ) async -> AliasKeyRead {
     await withCheckedContinuation { continuation in
       keyQueue.async {
-        let key = try? keyStore.readKey(for: provider)
-        continuation.resume(returning: key)
+        do {
+          if let key = try keyStore.readKey(for: provider, selfHosted: selfHosted) {
+            continuation.resume(returning: .found(key))
+          } else {
+            continuation.resume(returning: .absent)
+          }
+        } catch {
+          continuation.resume(returning: .unreadable)
+        }
       }
     }
   }
 
-  private static func connector(for provider: CloudPolishProvider) -> any CloudPolishConnector {
-    switch provider {
+  private static func connector(
+    for configuration: CloudPolishConfiguration,
+    prevalidatedSelfHostedURL: URL? = nil
+  ) -> any CloudPolishConnector {
+    switch configuration.provider {
     case .openAI:
       return OpenAIConnector()
     case .gemini:
       return GeminiConnector()
     case .claude:
       return ClaudeConnector()
+    case .selfHosted:
+      return SelfHostedConnector(
+        style: configuration.selfHostedConfig?.apiStyle ?? .openAICompatible,
+        prevalidatedEndpointURL: prevalidatedSelfHostedURL
+      )
     }
   }
 

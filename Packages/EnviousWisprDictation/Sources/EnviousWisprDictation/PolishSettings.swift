@@ -14,6 +14,9 @@ public enum OnDeviceChoice: String, Sendable {
 public struct PolishSettings {
   private static let providerKey = "polish.provider"
   private static let onDeviceKey = "polish.eg1"
+  private static let selfHostedEndpointKey = "polish.selfHosted.endpoint"
+  private static let selfHostedAPIStyleKey = "polish.selfHosted.apiStyle"
+  private static let selfHostedConsentedDestinationKey = "polish.selfHosted.consentedDestination"
 
   private let defaults: UserDefaults
 
@@ -76,13 +79,84 @@ public struct PolishSettings {
     }
   }
 
-  /// Whether the person said yes to their words going to this company. It is asked once for each.
-  public func isAllowed(_ provider: CloudPolishProvider) -> Bool {
-    defaults.bool(forKey: Self.allowedKey(provider))
+  /// Whether the person said yes to their words going to this company. It is asked once for each,
+  /// and for self-hosted servers it is bound to the exact normalized destination.
+  public func isAllowed(
+    _ provider: CloudPolishProvider, selfHosted: SelfHostedConfig? = nil
+  ) -> Bool {
+    guard provider == .selfHosted else {
+      return defaults.bool(forKey: Self.allowedKey(provider))
+    }
+    guard let target = selfHosted ?? selfHostedConfig,
+      let destinationKey = SelfHostedEndpointValidator.destinationKey(for: target)
+    else {
+      return false
+    }
+    return defaults.string(forKey: Self.selfHostedConsentedDestinationKey) == destinationKey
   }
 
-  public func allow(_ allowed: Bool, for provider: CloudPolishProvider) {
-    defaults.set(allowed, forKey: Self.allowedKey(provider))
+  public func allow(
+    _ allowed: Bool, for provider: CloudPolishProvider, selfHosted: SelfHostedConfig? = nil
+  ) {
+    guard provider == .selfHosted else {
+      defaults.set(allowed, forKey: Self.allowedKey(provider))
+      return
+    }
+    guard allowed,
+      let target = selfHosted ?? selfHostedConfig,
+      let destinationKey = SelfHostedEndpointValidator.destinationKey(for: target)
+    else {
+      defaults.removeObject(forKey: Self.selfHostedConsentedDestinationKey)
+      return
+    }
+    defaults.set(destinationKey, forKey: Self.selfHostedConsentedDestinationKey)
+  }
+
+  public var selfHostedEndpoint: URL? {
+    get {
+      guard let raw = defaults.string(forKey: Self.selfHostedEndpointKey),
+        case .success(let normalized) = SelfHostedEndpointValidator.validate(raw)
+      else {
+        return nil
+      }
+      return normalized
+    }
+    nonmutating set {
+      let previousConfig = selfHostedConfig
+      let next: URL?
+      if let newValue,
+        case .success(let normalized) = SelfHostedEndpointValidator.validate(newValue)
+      {
+        next = normalized
+      } else {
+        next = nil
+      }
+      if let next {
+        defaults.set(next.absoluteString, forKey: Self.selfHostedEndpointKey)
+      } else {
+        defaults.removeObject(forKey: Self.selfHostedEndpointKey)
+      }
+      if !SelfHostedEndpointValidator.hasSameDestination(previousConfig, selfHostedConfig) {
+        allow(false, for: .selfHosted)
+      }
+    }
+  }
+
+  public var selfHostedAPIStyle: SelfHostedAPIStyle {
+    get {
+      defaults.string(forKey: Self.selfHostedAPIStyleKey).flatMap(SelfHostedAPIStyle.init)
+        ?? .openAICompatible
+    }
+    nonmutating set {
+      guard newValue != selfHostedAPIStyle else { return }
+      defaults.set(newValue.rawValue, forKey: Self.selfHostedAPIStyleKey)
+      allow(false, for: .selfHosted)
+    }
+  }
+
+  public var selfHostedConfig: SelfHostedConfig? {
+    guard let endpoint = selfHostedEndpoint else { return nil }
+    return SelfHostedConfig(endpointURL: endpoint, apiStyle: selfHostedAPIStyle)
   }
 
   /// The company model that polishes, or nil. There is no default model, and nothing goes to a
@@ -90,7 +164,12 @@ public struct PolishSettings {
   public var chosenModel: CloudPolishModel? {
     // Read in this order: see `save`.
     guard onDevice != .on else { return nil }
-    return provider.flatMap { isAllowed($0) ? model(for: $0) : nil }
+    return provider.flatMap { provider in
+      let activeSelfHosted = provider == .selfHosted ? selfHostedConfig : nil
+      if provider == .selfHosted, activeSelfHosted == nil { return nil }
+      guard isAllowed(provider, selfHosted: activeSelfHosted) else { return nil }
+      return model(for: provider)
+    }
   }
 
   private static func allowedKey(_ provider: CloudPolishProvider) -> String {
@@ -108,7 +187,9 @@ public struct PolishSettings {
 
 extension CloudPolishModel {
   /// "claude-haiku-5-5" reads "Claude Haiku 5.5", and "gpt-5.6-luna" reads "GPT-5.6 Luna".
+  /// Self-hosted servers use exact model IDs and tags such as "qwen3:8b".
   public var displayName: String {
+    if provider == .selfHosted { return id }
     var name = ""
     var isAfterNumber = false
     for word in id.split(separator: "-") {

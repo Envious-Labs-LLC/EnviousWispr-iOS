@@ -6,6 +6,7 @@ struct CloudModelDiscoveryView: View {
   let provider: CloudPolishProvider
   let setup: PolishSetup
   let isDraftKey: Bool
+  @Environment(\.openURL) private var openURL
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -37,7 +38,17 @@ struct CloudModelDiscoveryView: View {
   }
 
   private var buttonTitle: LocalizedStringKey {
-    isDraftKey ? "Verify before saving" : "Check key & refresh models"
+    if provider == .selfHosted {
+      return "Fetch models"
+    }
+    return isDraftKey ? "Verify before saving" : "Check key & refresh models"
+  }
+
+  private var isLocalSelfHosted: Bool {
+    guard provider == .selfHosted, let config = setup.activeSelfHostedConfig else {
+      return false
+    }
+    return SelfHostedEndpointValidator.isLocalNetworkURL(config.endpointURL)
   }
 
   @ViewBuilder private var statusLine: some View {
@@ -45,7 +56,7 @@ struct CloudModelDiscoveryView: View {
     case .idle:
       EmptyView()
     case .checking:
-      Text("Checking \(provider.name) key")
+      Text(provider == .selfHosted ? "Fetching models" : "Checking \(provider.name) key")
         .foregroundStyle(Color(Palette.secondaryText))
     case .ready(let count):
       HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -59,29 +70,67 @@ struct CloudModelDiscoveryView: View {
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         Image(systemName: "exclamationmark.triangle.fill")
           .accessibilityHidden(true)
-        Text("\(provider.name) rejected this key.")
+        Text(
+          provider == .selfHosted
+            ? "Server rejected the API key."
+            : "\(provider.name) rejected this key."
+        )
       }
       .foregroundStyle(Color(Palette.problem))
     case .accessDenied:
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         Image(systemName: "exclamationmark.triangle.fill")
           .accessibilityHidden(true)
-        Text("Permission required to list \(provider.name) models.")
+        Text(
+          provider == .selfHosted
+            ? "Server denied access."
+            : "Permission required to list \(provider.name) models."
+        )
       }
       .foregroundStyle(Color(Palette.problem))
     case .unreachable:
-      HStack(alignment: .firstTextBaseline, spacing: 6) {
-        Image(systemName: "wifi.exclamationmark")
-          .accessibilityHidden(true)
-        Text("Could not reach \(provider.name).")
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          Image(systemName: "wifi.exclamationmark")
+            .accessibilityHidden(true)
+          Text(unreachableMessage)
+        }
+        .foregroundStyle(Color(Palette.secondaryText))
+
+        if isLocalSelfHosted {
+          Button("Open Settings") {
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+              openURL(url)
+            }
+          }
+          .buttonStyle(.borderless)
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Color(Palette.accent))
+          .frame(minHeight: 44, alignment: .leading)
+          .contentShape(.rect)
+        }
       }
-      .foregroundStyle(Color(Palette.secondaryText))
     }
+  }
+
+  private var unreachableMessage: String {
+    if isLocalSelfHosted {
+      return String(
+        localized:
+          "Could not reach server. Check that it is running and allow Local Network access in Settings."
+      )
+    }
+    if provider == .selfHosted {
+      return String(localized: "Could not reach server.")
+    }
+    return String(localized: "Could not reach \(provider.name).")
   }
 
   private func readyMessage(count: Int) -> String {
     if count == 0 {
-      return String(localized: "No extra models found.")
+      return provider == .selfHosted
+        ? String(localized: "No models found.")
+        : String(localized: "No extra models found.")
     }
     if count == 1 {
       return String(localized: "1 model found.")

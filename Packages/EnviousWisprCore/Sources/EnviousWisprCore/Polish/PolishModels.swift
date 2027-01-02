@@ -4,6 +4,11 @@ public enum CloudPolishProvider: String, Codable, CaseIterable, Hashable, Sendab
   case openAI
   case gemini
   case claude
+  case selfHosted
+
+  public var requiresAPIKey: Bool {
+    self != .selfHosted
+  }
 
   public var keychainAccount: String {
     switch self {
@@ -13,7 +18,35 @@ public enum CloudPolishProvider: String, Codable, CaseIterable, Hashable, Sendab
       return "gemini-api-key"
     case .claude:
       return "claude-api-key"
+    case .selfHosted:
+      return "self-hosted-api-key"
     }
+  }
+}
+
+public enum SelfHostedAPIStyle: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
+  case openAICompatible
+  case ollama
+
+  package var chatPath: String {
+    switch self {
+    case .ollama: "/api/chat"
+    case .openAICompatible: "/v1/chat/completions"
+    }
+  }
+}
+
+public struct SelfHostedConfig: Codable, Equatable, Hashable, Sendable {
+  public let endpointURL: URL
+  public let apiStyle: SelfHostedAPIStyle
+
+  public init(endpointURL: URL, apiStyle: SelfHostedAPIStyle) {
+    self.endpointURL = endpointURL
+    self.apiStyle = apiStyle
+  }
+
+  public var destinationKey: String? {
+    SelfHostedEndpointValidator.destinationKey(for: self)
   }
 }
 
@@ -50,19 +83,22 @@ public struct CloudPolishModel: Identifiable, Codable, Equatable, Hashable, Send
   public let thinkingMode: CloudPolishThinkingMode?
   public let temperature: Double?
   public let isRecommended: Bool
+  public let supportsThinking: Bool?
 
   public init(
     provider: CloudPolishProvider,
     id: String,
     thinkingMode: CloudPolishThinkingMode? = nil,
     temperature: Double? = nil,
-    isRecommended: Bool = false
+    isRecommended: Bool = false,
+    supportsThinking: Bool? = nil
   ) {
     self.provider = provider
     self.id = id
     self.thinkingMode = thinkingMode
     self.temperature = temperature
     self.isRecommended = isRecommended
+    self.supportsThinking = supportsThinking
   }
 
   /// The models on offer, checked against each company's own pages on 2026-12-25. None had an
@@ -132,6 +168,8 @@ public struct CloudPolishModel: Identifiable, Codable, Equatable, Hashable, Send
           thinkingMode: .claudeBetweenTools
         ),
       ]
+    case .selfHosted:
+      return []
     }
   }
 }
@@ -145,6 +183,8 @@ public struct CloudPolishConfiguration: Codable, Equatable, Sendable {
   public let maxOutputTokens: Int?
   public let temperature: Double?
   public let thinkingMode: CloudPolishThinkingMode?
+  public let selfHostedConfig: SelfHostedConfig?
+  public let selfHostedSupportsThinking: Bool
 
   public init(
     provider: CloudPolishProvider,
@@ -154,7 +194,9 @@ public struct CloudPolishConfiguration: Codable, Equatable, Sendable {
     timeout: TimeInterval = 8.0,
     maxOutputTokens: Int? = nil,
     temperature: Double? = nil,
-    thinkingMode: CloudPolishThinkingMode? = nil
+    thinkingMode: CloudPolishThinkingMode? = nil,
+    selfHostedConfig: SelfHostedConfig? = nil,
+    selfHostedSupportsThinking: Bool = false
   ) {
     self.provider = provider
     self.model = model
@@ -164,6 +206,8 @@ public struct CloudPolishConfiguration: Codable, Equatable, Sendable {
     self.maxOutputTokens = maxOutputTokens
     self.temperature = temperature
     self.thinkingMode = thinkingMode
+    self.selfHostedConfig = selfHostedConfig
+    self.selfHostedSupportsThinking = selfHostedSupportsThinking
   }
 
   public init(
@@ -171,7 +215,9 @@ public struct CloudPolishConfiguration: Codable, Equatable, Sendable {
     language: String? = nil,
     customWords: [CustomWordEntry] = [],
     timeout: TimeInterval = 8.0,
-    maxOutputTokens: Int? = nil
+    maxOutputTokens: Int? = nil,
+    selfHostedConfig: SelfHostedConfig? = nil,
+    selfHostedSupportsThinking: Bool? = nil
   ) {
     self.init(
       provider: choice.provider,
@@ -181,7 +227,9 @@ public struct CloudPolishConfiguration: Codable, Equatable, Sendable {
       timeout: timeout,
       maxOutputTokens: maxOutputTokens,
       temperature: choice.temperature,
-      thinkingMode: choice.thinkingMode
+      thinkingMode: choice.thinkingMode,
+      selfHostedConfig: selfHostedConfig,
+      selfHostedSupportsThinking: selfHostedSupportsThinking ?? (choice.supportsThinking == true)
     )
   }
 }

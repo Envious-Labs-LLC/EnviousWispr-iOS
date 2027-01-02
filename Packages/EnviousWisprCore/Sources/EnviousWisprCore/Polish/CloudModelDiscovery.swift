@@ -81,8 +81,16 @@ public final class CloudModelDiscovery: Sendable {
   }
 
   public func discover(provider: CloudPolishProvider, apiKey: String) async -> DiscoveryResult {
-    let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedKey.isEmpty else {
+    await discover(provider: provider, apiKey: apiKey, selfHosted: nil)
+  }
+
+  public func discover(
+    provider: CloudPolishProvider,
+    apiKey: String?,
+    selfHosted: SelfHostedConfig?
+  ) async -> DiscoveryResult {
+    let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if provider.requiresAPIKey, trimmedKey.isEmpty {
       return DiscoveryResult(verdict: .unreachable("Missing API key."), models: [])
     }
 
@@ -93,6 +101,14 @@ public final class CloudModelDiscovery: Sendable {
       return await fetchClaudeModels(apiKey: trimmedKey)
     case .gemini:
       return await fetchGeminiModels(apiKey: trimmedKey)
+    case .selfHosted:
+      guard let selfHosted else {
+        return DiscoveryResult(verdict: .unreachable("Invalid server address."), models: [])
+      }
+      return await fetchSelfHostedModels(
+        config: selfHosted,
+        apiKey: trimmedKey.isEmpty ? nil : trimmedKey
+      )
     }
   }
 
@@ -303,6 +319,180 @@ public final class CloudModelDiscovery: Sendable {
     return request
   }
 
+  // MARK: - Self-Hosted
+
+  private func fetchSelfHostedModels(
+    config: SelfHostedConfig,
+    apiKey: String?
+  ) async -> DiscoveryResult {
+    let pathSuffix =
+      switch config.apiStyle {
+      case .ollama: "/api/tags"
+      case .openAICompatible: "/v1/models"
+      }
+    guard
+      let url = SelfHostedEndpointValidator.endpointURL(
+        base: config.endpointURL, appendingPath: pathSuffix)
+    else {
+      return DiscoveryResult(verdict: .unreachable("Invalid server address."), models: [])
+    }
+
+    var request = URLRequest(url: url)
+    request.httpMethod = "GET"
+    request.timeoutInterval = Self.requestTimeout
+    if let apiKey, !apiKey.isEmpty {
+      request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+    }
+
+    switch await performJSONRequest(request, provider: .selfHosted) {
+    case .failure(let verdict):
+      return DiscoveryResult(verdict: verdict, models: [])
+    case .success(let json):
+      switch config.apiStyle {
+      case .ollama:
+        return await parseAndInspectOllamaModels(json, config: config, apiKey: apiKey)
+      case .openAICompatible:
+        return parseOpenAICompatibleModelsResponse(json)
+      }
+    }
+  }
+
+  private enum OllamaShowFetchOutcome: Sendable {
+    case capabilities(index: Int, [String]?)
+    case abort(KeyCheckVerdict)
+  }
+
+  private func parseAndInspectOllamaModels(
+    _ json: [String: Any],
+    config: SelfHostedConfig,
+    apiKey: String?
+  ) async -> DiscoveryResult {
+    guard let rows = json["models"] as? [[String: Any]] else {
+      return DiscoveryResult(verdict: .unreachable("Invalid response."), models: [])
+    }
+    var seen: Set<String> = []
+    var entries: [(id: String, tagsCapabilities: [String]?)] = []
+    for row in rows {
+      let rawName = (row["name"] as? String) ?? (row["model"] as? String)
+      guard let id = rawName?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !id.isEmpty,
+        seen.insert(id).inserted
+      else { continue }
+      entries.append((id: id, tagsCapabilities: row["capabilities"] as? [String]))
+    }
+    guard !entries.isEmpty else {
+      return DiscoveryResult(verdict: .valid, models: [])
+    }
+    guard
+      let showURL = SelfHostedEndpointValidator.endpointURL(
+        base: config.endpointURL, appendingPath: "/api/show")
+    else {
+      return DiscoveryResult(verdict: .unreachable("Invalid server address."), models: [])
+    }
+
+    var showCapabilitiesByIndex = [[String]?](repeating: nil, count: entries.count)
+    let maxConcurrency = 4
+    var nextIndex = 0
+
+    let abortVerdict: KeyCheckVerdict? = await withTaskGroup(of: OllamaShowFetchOutcome.self) {
+      group in
+      func enqueueNext() {
+        guard nextIndex < entries.count else { return }
+        let idx = nextIndex
+        let id = entries[idx].id
+        nextIndex += 1
+        group.addTask {
+          await self.fetchOllamaShowCapabilities(
+            showURL: showURL, modelID: id, index: idx, apiKey: apiKey)
+        }
+      }
+
+      for _ in 0..<min(maxConcurrency, entries.count) {
+        enqueueNext()
+      }
+
+      while let outcome = await group.next() {
+        switch outcome {
+        case .capabilities(let index, let capabilities):
+          showCapabilitiesByIndex[index] = capabilities
+          enqueueNext()
+        case .abort(let verdict):
+          group.cancelAll()
+          return verdict
+        }
+      }
+      return nil
+    }
+
+    if let abortVerdict {
+      return DiscoveryResult(verdict: abortVerdict, models: [])
+    }
+
+    var models: [CloudPolishModel] = []
+    for (index, entry) in entries.enumerated() {
+      let capabilities = showCapabilitiesByIndex[index] ?? entry.tagsCapabilities
+      if let capabilities {
+        guard capabilities.contains("completion") else { continue }
+      }
+      let supportsThinking = capabilities.map { $0.contains("thinking") }
+      models.append(
+        CloudPolishModel(
+          provider: .selfHosted,
+          id: entry.id,
+          supportsThinking: supportsThinking
+        )
+      )
+    }
+    return DiscoveryResult(verdict: .valid, models: models)
+  }
+
+  private func fetchOllamaShowCapabilities(
+    showURL: URL,
+    modelID: String,
+    index: Int,
+    apiKey: String?
+  ) async -> OllamaShowFetchOutcome {
+    guard !Task.isCancelled else { return .abort(.unreachable("Cancelled.")) }
+    guard let body = try? JSONSerialization.data(withJSONObject: ["model": modelID]) else {
+      return .capabilities(index: index, nil)
+    }
+    var request = URLRequest(url: showURL)
+    request.httpMethod = "POST"
+    request.timeoutInterval = Self.requestTimeout
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let apiKey, !apiKey.isEmpty {
+      request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+    }
+    request.httpBody = body
+
+    switch await performJSONRequest(request, provider: .selfHosted) {
+    case .success(let json):
+      return .capabilities(index: index, json["capabilities"] as? [String])
+    case .failure(let verdict):
+      if verdict == .rejected || verdict == .accessDenied
+        || verdict == .unreachable("Cancelled.")
+      {
+        return .abort(verdict)
+      }
+      return .capabilities(index: index, nil)
+    }
+  }
+
+  private func parseOpenAICompatibleModelsResponse(_ json: [String: Any]) -> DiscoveryResult {
+    guard let rows = json["data"] as? [[String: Any]] else {
+      return DiscoveryResult(verdict: .unreachable("Invalid response."), models: [])
+    }
+    var seen: Set<String> = []
+    var models: [CloudPolishModel] = []
+    for row in rows {
+      guard let rawID = row["id"] as? String else { continue }
+      let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !id.isEmpty, seen.insert(id).inserted else { continue }
+      models.append(CloudPolishModel(provider: .selfHosted, id: id))
+    }
+    return DiscoveryResult(verdict: .valid, models: models)
+  }
+
   // MARK: - Shared Helpers
 
   private enum JSONFetchOutcome {
@@ -364,6 +554,8 @@ public final class CloudModelDiscovery: Sendable {
       reason = ClaudeConnector.classify(statusCode: statusCode, bodyString: bodyString)
     case .gemini:
       reason = GeminiConnector.classify(statusCode: statusCode, bodyString: bodyString)
+    case .selfHosted:
+      reason = SelfHostedConnector.classify(statusCode: statusCode, bodyString: bodyString)
     }
 
     switch reason {
@@ -371,6 +563,8 @@ public final class CloudModelDiscovery: Sendable {
       return .rejected
     case .accessDenied:
       return .accessDenied
+    case .modelUnavailable:
+      return .unreachable("Endpoint not found (HTTP \(statusCode)).")
     case .rateLimited:
       return .unreachable("Rate limited (HTTP \(statusCode)).")
     case .outOfCredits:

@@ -431,7 +431,11 @@ struct TranscribeFileView: View {
               try await Task.sleep(for: timeout)
             }
             if answer.didPolish, !answer.text.isEmpty {
-              polishedText = answer.text
+              polishedText = SpeechCleanup.applyingUKSpellingIfNeeded(
+                answer.text,
+                locale: locale,
+                customWords: customWords
+              )
             } else {
               polishNote = PolishProblem(source: .thisIPhone, result: answer)?.explanation
             }
@@ -440,7 +444,11 @@ struct TranscribeFileView: View {
               try await Task.sleep(for: timeout)
             }
             if answer.didPolish, !answer.text.isEmpty {
-              polishedText = answer.text
+              polishedText = SpeechCleanup.applyingUKSpellingIfNeeded(
+                answer.text,
+                locale: locale,
+                customWords: customWords
+              )
             } else {
               polishNote =
                 PolishProblem(source: .company(model.provider), result: answer)?.explanation

@@ -103,6 +103,22 @@
       #expect(await AssetInventory.status(forModules: [engine.module]) == .supported)
     }
 
+    private enum TestFailoverError: Error, Equatable {
+      case primaryFailed
+      case fallbackFailed
+    }
+
+    private static func testEngines() -> [AppleSpeech.Engine] {
+      [
+        .speech(SpeechTranscriber(locale: english, preset: .transcription)),
+        .dictation(DictationTranscriber(locale: english, preset: .longDictation)),
+      ]
+    }
+
+    private static func enginePlace(_ engine: AppleSpeech.Engine) -> Int {
+      if case .speech = engine { 0 } else { 1 }
+    }
+
     /// `installed`: Apple counts it as this program's. `here`: its files are on the device.
     @Test(
       arguments: [
@@ -114,17 +130,234 @@
         (installed: [], here: [], used: nil),
       ] as [(installed: Set<Int>, here: Set<Int>, used: Int?)])
     func usesAnEngineThatHasTheLanguage(installed: Set<Int>, here: Set<Int>, used: Int?) async {
-      let engines: [AppleSpeech.Engine] = [
-        .speech(SpeechTranscriber(locale: Self.english, preset: .transcription)),
-        .dictation(DictationTranscriber(locale: Self.english, preset: .longDictation)),
-      ]
-      func place(_ engine: AppleSpeech.Engine) -> Int {
-        if case .speech = engine { 0 } else { 1 }
-      }
+      let engines = Self.testEngines()
       let ready = await AppleSpeech.Engine.ready(
-        among: engines, isInstalled: { installed.contains(place($0)) },
-        hasFiles: { here.contains(place($0)) })
-      #expect(ready.map(place) == used)
+        among: engines, isInstalled: { installed.contains(Self.enginePlace($0)) },
+        hasFiles: { here.contains(Self.enginePlace($0)) })
+      #expect(ready.map(Self.enginePlace) == used)
+    }
+
+    @Test(
+      arguments: [
+        (installed: [0, 1], here: [0, 1], expected: [0, 1]),
+        (installed: [1], here: [0, 1], expected: [0, 1]),
+        (installed: [], here: [1], expected: [1]),
+        (installed: [1], here: [1], expected: [1]),
+        (installed: [], here: [], expected: []),
+      ] as [(installed: Set<Int>, here: Set<Int>, expected: [Int])])
+    func allReadyPreservesPriorityOrder(
+      installed: Set<Int>, here: Set<Int>, expected: [Int]
+    ) async {
+      let engines = Self.testEngines()
+      let ready = await AppleSpeech.Engine.allReady(
+        among: engines,
+        isInstalled: { installed.contains(Self.enginePlace($0)) },
+        hasFiles: { here.contains(Self.enginePlace($0)) })
+      #expect(ready.map(Self.enginePlace) == expected)
+    }
+
+    @Test func readyEnginesMapsEmptyAndUnreadyLocales() async throws {
+      let speech = AppleSpeech()
+      let engines = Self.testEngines()
+      await #expect(throws: SpeechFailure.languageNotSupported) {
+        try await speech.readyEngines(
+          for: Self.english, allEngines: { _ in [] }, allReady: { $0 })
+      }
+      await #expect(throws: SpeechFailure.languageNotInstalled) {
+        try await speech.readyEngines(
+          for: Self.english, allEngines: { _ in engines }, allReady: { _ in [] })
+      }
+      let ready = try await speech.readyEngines(
+        for: Self.english, allEngines: { _ in engines }, allReady: { $0 })
+      #expect(ready.map(Self.enginePlace) == [0, 1])
+    }
+
+    @Test(arguments: ["hello world", ""])
+    func failoverDoesNotInvokeFallbackWhenPrimarySucceeds(transcript: String) async throws {
+      let speech = AppleSpeech()
+      let engines = Self.testEngines()
+      var attempts: [Int] = []
+      var winners: [Int] = []
+
+      let result = try await speech.transcribeWithFailover(
+        engines: engines,
+        run: { engine in
+          attempts.append(Self.enginePlace(engine))
+          return transcript
+        },
+        onSuccess: { engine in
+          winners.append(Self.enginePlace(engine))
+        })
+
+      #expect(result == transcript)
+      #expect(attempts == [0])
+      #expect(winners == [0])
+      #if TESTER
+        #expect(speech.lastEngine == "SpeechTranscriber")
+      #endif
+    }
+
+    @Test func failoverSwitchesToFallbackForTranscribeWhenPrimaryFails() async throws {
+      let speech = AppleSpeech()
+      let engines = Self.testEngines()
+      var attempts: [Int] = []
+      var winners: [Int] = []
+
+      let result = try await speech.transcribeWithFailover(
+        engines: engines,
+        run: { engine in
+          let place = Self.enginePlace(engine)
+          attempts.append(place)
+          if place == 0 { throw TestFailoverError.primaryFailed }
+          return "fallback transcript"
+        },
+        onSuccess: { engine in
+          winners.append(Self.enginePlace(engine))
+        })
+
+      #expect(result == "fallback transcript")
+      #expect(attempts == [0, 1])
+      #expect(winners == [1])
+      #if TESTER
+        #expect(speech.lastEngine == "DictationTranscriber")
+      #endif
+    }
+
+    @Test func failoverSwitchesToFallbackForTranscribeTimedWhenPrimaryFails() async throws {
+      let speech = AppleSpeech()
+      let engines = Self.testEngines()
+      var attempts: [Int] = []
+      var winners: [Int] = []
+      let expected = TimedTranscription(
+        text: "timed fallback",
+        segments: [TimedSpeechSegment(startMs: 0, endMs: 1_000, text: "timed fallback")])
+
+      let result = try await speech.transcribeWithFailover(
+        engines: engines,
+        run: { engine in
+          let place = Self.enginePlace(engine)
+          attempts.append(place)
+          if place == 0 { throw TestFailoverError.primaryFailed }
+          return expected
+        },
+        onSuccess: { engine in
+          winners.append(Self.enginePlace(engine))
+        })
+
+      #expect(result == expected)
+      #expect(attempts == [0, 1])
+      #expect(winners == [1])
+      #if TESTER
+        #expect(speech.lastEngine == "DictationTranscriber")
+      #endif
+    }
+
+    @Test func failoverDoesNotRunOnCancellationError() async {
+      let speech = AppleSpeech()
+      let engines = Self.testEngines()
+      var attempts: [Int] = []
+      var winners: [Int] = []
+
+      await #expect(throws: CancellationError.self) {
+        try await speech.transcribeWithFailover(
+          engines: engines,
+          run: { engine in
+            attempts.append(Self.enginePlace(engine))
+            throw CancellationError()
+          },
+          onSuccess: { engine in
+            winners.append(Self.enginePlace(engine))
+          })
+      }
+
+      #expect(attempts == [0])
+      #expect(winners.isEmpty)
+      #if TESTER
+        #expect(speech.lastEngine == nil)
+      #endif
+    }
+
+    @Test func taskCancellationWhilePrimaryRunsSkipsFailover() async {
+      let speech = AppleSpeech()
+      let engines = Self.testEngines()
+      let attempts = Mutex<[Int]>([])
+      let (started, markStarted) = AsyncStream.makeStream(of: Void.self)
+      let (release, markReleased) = AsyncStream.makeStream(of: Void.self)
+
+      let task = Task { @Sendable in
+        try await speech.transcribeWithFailover(engines: engines) { engine in
+          attempts.withLock { $0.append(Self.enginePlace(engine)) }
+          markStarted.yield()
+          var it = release.makeAsyncIterator()
+          _ = await it.next()
+          throw TestFailoverError.primaryFailed
+        }
+      }
+
+      var startedIt = started.makeAsyncIterator()
+      _ = await startedIt.next()
+      task.cancel()
+      markReleased.finish()
+
+      await #expect(throws: CancellationError.self) {
+        try await task.value
+      }
+      #expect(attempts.withLock { $0 } == [0])
+      #if TESTER
+        #expect(speech.lastEngine == nil)
+      #endif
+    }
+
+    @Test func alreadyCancelledTaskSkipsAllEngines() async {
+      let speech = AppleSpeech()
+      let engines = Self.testEngines()
+      let attempts = Mutex<[Int]>([])
+
+      let task = Task { @Sendable in
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await speech.transcribeWithFailover(engines: engines) { engine in
+          attempts.withLock { $0.append(Self.enginePlace(engine)) }
+          return "unreachable"
+        }
+      }
+
+      await #expect(throws: CancellationError.self) {
+        try await task.value
+      }
+      #expect(attempts.withLock { $0 }.isEmpty)
+      #if TESTER
+        #expect(speech.lastEngine == nil)
+      #endif
+    }
+
+    @Test func failoverPropagatesErrorWhenAllEnginesFail() async {
+      let speech = AppleSpeech()
+      let engines = Self.testEngines()
+      var attempts: [Int] = []
+      var winners: [Int] = []
+
+      await #expect(throws: TestFailoverError.fallbackFailed) {
+        try await speech.transcribeWithFailover(
+          engines: engines,
+          run: { engine in
+            let place = Self.enginePlace(engine)
+            attempts.append(place)
+            throw place == 0 ? TestFailoverError.primaryFailed : TestFailoverError.fallbackFailed
+          },
+          onSuccess: { engine in
+            winners.append(Self.enginePlace(engine))
+          })
+      }
+
+      #expect(attempts == [0, 1])
+      #expect(winners.isEmpty)
+      #if TESTER
+        #expect(speech.lastEngine == nil)
+      #endif
+
+      await #expect(throws: SpeechFailure.languageNotInstalled) {
+        try await speech.transcribeWithFailover(engines: []) { _ in "unreachable" }
+      }
     }
 
     @Test(.enabled("needs Apple's Dutch speech files", hasDutch), .timeLimit(.minutes(1)))
@@ -153,6 +386,9 @@
       #expect(await SpeechLanguage.readiness(of: klingon) == .unsupported)
       await #expect(throws: SpeechFailure.languageNotSupported) {
         try await AppleSpeech().transcribe(Data(count: 3_200), locale: klingon)
+      }
+      await #expect(throws: SpeechFailure.languageNotSupported) {
+        try await AppleSpeech().transcribeTimed(Data(count: 3_200), locale: klingon)
       }
     }
   }

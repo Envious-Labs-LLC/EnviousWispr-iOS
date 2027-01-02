@@ -64,24 +64,69 @@ public struct AppleSpeech: SpeechTranscribing {
     self.ownWords = ownWords
   }
 
-  private func readyEngine(for locale: Locale) async throws -> Engine {
+  private func readyEngines(for locale: Locale) async throws -> [Engine] {
+    try await readyEngines(
+      for: locale,
+      allEngines: { await Engine.all(for: $0) },
+      allReady: { await Engine.allReady(among: $0) }
+    )
+  }
+
+  func readyEngines(
+    for locale: Locale,
+    allEngines: (Locale) async -> [Engine],
+    allReady: ([Engine]) async -> [Engine]
+  ) async throws -> [Engine] {
     #if TESTER
       used.name.withLock { $0 = nil }
     #endif
-    let engines = await Engine.all(for: locale)
+    let engines = await allEngines(locale)
     guard !engines.isEmpty else { throw SpeechFailure.languageNotSupported }
-    guard let engine = await Engine.ready(among: engines) else {
-      throw SpeechFailure.languageNotInstalled
+    let ready = await allReady(engines)
+    guard !ready.isEmpty else { throw SpeechFailure.languageNotInstalled }
+    return ready
+  }
+
+  func transcribeWithFailover<Result: Sendable>(
+    engines: [Engine],
+    run: (Engine) async throws -> Result,
+    onSuccess: (Engine) -> Void = { _ in }
+  ) async throws -> Result {
+    #if TESTER
+      used.name.withLock { $0 = nil }
+    #endif
+    guard !engines.isEmpty else { throw SpeechFailure.languageNotInstalled }
+    var lastError: (any Error)?
+    for engine in engines {
+      try Task.checkCancellation()
+      do {
+        let result = try await run(engine)
+        #if TESTER
+          used.name.withLock { $0 = engine.name }
+        #endif
+        onSuccess(engine)
+        return result
+      } catch {
+        if error is CancellationError { throw error }
+        try Task.checkCancellation()
+        lastError = error
+      }
     }
-    return engine
+    throw lastError ?? SpeechFailure.languageNotInstalled
   }
 
   public func transcribe(_ audio: Data, locale: Locale) async throws -> String {
-    try await write(audio, with: try await readyEngine(for: locale))
+    let engines = try await readyEngines(for: locale)
+    return try await transcribeWithFailover(engines: engines) { engine in
+      try await write(audio, with: engine)
+    }
   }
 
   public func transcribeTimed(_ audio: Data, locale: Locale) async throws -> TimedTranscription {
-    try await writeTimed(audio, with: try await readyEngine(for: locale))
+    let engines = try await readyEngines(for: locale)
+    return try await transcribeWithFailover(engines: engines) { engine in
+      try await writeTimed(audio, with: engine)
+    }
   }
 
   /// The person's own words. Only one of the two engines takes hints.
@@ -114,9 +159,6 @@ public struct AppleSpeech: SpeechTranscribing {
     if audio.isEmpty {
       return try await collectEmpty(Result.self)
     }
-    #if TESTER
-      used.name.withLock { $0 = engine.name }
-    #endif
 
     let analyzer = SpeechAnalyzer(modules: [engine.module])
     await hint(analyzer, for: engine)
@@ -378,18 +420,33 @@ public struct AppleSpeech: SpeechTranscribing {
       ].compactMap(\.self)
     }
 
-    /// The first that can write now. An engine whose files are here needs no reservation to write
-    /// (measured on a Mac), so a keyboard that iOS lets reserve nothing still uses it.
+    /// All engines that can write now, preserving `engines` priority order. An engine whose files
+    /// are here needs no reservation to write (measured on a Mac), so a keyboard that iOS lets
+    /// reserve nothing still uses it.
+    static func allReady(
+      among engines: [Engine],
+      isInstalled: (Engine) async -> Bool = { await $0.status() == .installed },
+      hasFiles: (Engine) async -> Bool = { await $0.hasFiles() }
+    ) async -> [Engine] {
+      var ready: [Engine] = []
+      ready.reserveCapacity(engines.count)
+      for engine in engines {
+        if await isInstalled(engine) {
+          ready.append(engine)
+        } else if await hasFiles(engine) {
+          ready.append(engine)
+        }
+      }
+      return ready
+    }
+
+    /// The first that can write now.
     static func ready(
       among engines: [Engine],
       isInstalled: (Engine) async -> Bool = { await $0.status() == .installed },
       hasFiles: (Engine) async -> Bool = { await $0.hasFiles() }
     ) async -> Engine? {
-      for engine in engines {
-        if await isInstalled(engine) { return engine }
-        if await hasFiles(engine) { return engine }
-      }
-      return nil
+      await allReady(among: engines, isInstalled: isInstalled, hasFiles: hasFiles).first
     }
 
     private static func speech(_ locale: Locale, isLive: Bool) -> Engine {

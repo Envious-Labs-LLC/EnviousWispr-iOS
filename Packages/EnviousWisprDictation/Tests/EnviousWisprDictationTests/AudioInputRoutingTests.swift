@@ -60,22 +60,42 @@ struct AudioInputRoutingTests {
   }
 
   private final class RecordingOrderSession: AudioSession {
-    private let events = Mutex<[String]>([])
-    private let lostHandler = Mutex<(@Sendable () -> Void)?>(nil)
-    private let changes = AsyncStream.makeStream(of: [String].self)
+    private struct Waiter {
+      let id: UUID
+      let predicate: @Sendable ([String]) -> Bool
+      let continuation: CheckedContinuation<Bool, Never>
+    }
 
-    var currentEvents: [String] { events.withLock { $0 } }
+    private struct State {
+      var events: [String] = []
+      var waiters: [Waiter] = []
+      var lost: (@Sendable () -> Void)?
+    }
+
+    private let state = Mutex(State())
+
+    var currentEvents: [String] { state.withLock { $0.events } }
 
     func record(_ event: String) {
-      let snapshot = events.withLock {
-        $0.append(event)
-        return $0
+      let satisfied = state.withLock { state -> [CheckedContinuation<Bool, Never>] in
+        state.events.append(event)
+        var resumed: [CheckedContinuation<Bool, Never>] = []
+        state.waiters.removeAll { waiter in
+          if waiter.predicate(state.events) {
+            resumed.append(waiter.continuation)
+            return true
+          }
+          return false
+        }
+        return resumed
       }
-      changes.continuation.yield(snapshot)
+      for continuation in satisfied {
+        continuation.resume(returning: true)
+      }
     }
 
     func open(lost: @escaping @Sendable () -> Void) throws {
-      lostHandler.withLock { $0 = lost }
+      state.withLock { $0.lost = lost }
       record("open")
     }
 
@@ -89,16 +109,37 @@ struct AudioInputRoutingTests {
 
     func wait(until predicate: @escaping @Sendable ([String]) -> Bool) async -> Bool {
       if predicate(currentEvents) { return true }
+      let id = UUID()
       let timeout = Task {
-        // deadline-fallback: bounds the signal stream wait
+        // deadline-fallback: bounds the waiter list wait
         try? await Task.sleep(for: .seconds(10))
-        changes.continuation.finish()
+        self.cancelWaiter(id: id, result: false)
       }
       defer { timeout.cancel() }
-      for await snapshot in changes.stream {
-        if predicate(snapshot) { return true }
+
+      return await withTaskCancellationHandler {
+        await withCheckedContinuation { continuation in
+          let alreadyMet = state.withLock { state -> Bool in
+            if predicate(state.events) { return true }
+            state.waiters.append(
+              Waiter(id: id, predicate: predicate, continuation: continuation))
+            return false
+          }
+          if alreadyMet {
+            continuation.resume(returning: true)
+          }
+        }
+      } onCancel: {
+        self.cancelWaiter(id: id, result: false)
       }
-      return predicate(currentEvents)
+    }
+
+    private func cancelWaiter(id: UUID, result: Bool) {
+      let removed = state.withLock { state -> CheckedContinuation<Bool, Never>? in
+        guard let index = state.waiters.firstIndex(where: { $0.id == id }) else { return nil }
+        return state.waiters.remove(at: index).continuation
+      }
+      removed?.resume(returning: result)
     }
   }
 
@@ -110,7 +151,6 @@ struct AudioInputRoutingTests {
     ]
     let driver = FakeDriver(inputs: inputs)
     #expect(AudioInputRouting.resolveTargetUID(for: .automatic, availableInputs: inputs) == nil)
-    #expect(!AudioInputRouting.isPinnedInputMissing(for: .automatic, availableInputs: inputs))
 
     AudioInputRouting.apply(preference: .automatic, using: driver)
     #expect(driver.state.withLock { $0.appliedUIDs } == [nil])
@@ -138,12 +178,13 @@ struct AudioInputRoutingTests {
 
     let driver = FakeDriver(inputs: connected)
     let initialPref = try store.read()
+    #expect(
+      AudioInputRouting.resolveTargetUID(for: airpods, availableInputs: connected) == "bt-airpods")
     AudioInputRouting.apply(preference: initialPref, using: driver)
-    #expect(!AudioInputRouting.isPinnedInputMissing(for: airpods, availableInputs: connected))
 
     // Simulate disconnect: falls back to nil, but store still keeps the pinned choice.
     driver.state.withLock { $0.inputs = disconnected }
-    #expect(AudioInputRouting.isPinnedInputMissing(for: airpods, availableInputs: disconnected))
+    #expect(AudioInputRouting.resolveTargetUID(for: airpods, availableInputs: disconnected) == nil)
     AudioInputRouting.apply(preference: try store.read(), using: driver)
     let afterDisconnect = try store.read()
     #expect(afterDisconnect == airpods)
@@ -151,6 +192,9 @@ struct AudioInputRoutingTests {
     // Reconnect: resolves pinned UID again automatically.
     driver.state.withLock { $0.inputs = connected }
     let afterReconnect = try store.read()
+    #expect(
+      AudioInputRouting.resolveTargetUID(for: afterReconnect, availableInputs: connected)
+        == "bt-airpods")
     AudioInputRouting.apply(preference: afterReconnect, using: driver)
     #expect(driver.state.withLock { $0.appliedUIDs } == ["bt-airpods", nil, "bt-airpods"])
   }
@@ -209,10 +253,10 @@ struct AudioInputRoutingTests {
       optionsRawValue: 32
     )
     let driver = FakeDriver(configuration: recordingConfig, inputs: [])
-    var isRecording = true
+    let isRecording = Mutex(true)
     let discovery = AudioInputDiscovery(
       driver: driver,
-      isRecordingActive: { isRecording },
+      isRecordingActive: { isRecording.withLock { $0 } },
       simulatorInputsProvider: { nil }
     )
 
@@ -222,10 +266,10 @@ struct AudioInputRoutingTests {
     #expect(driver.state.withLock { $0.setConfigurations }.isEmpty)
 
     // Recording starts while discovery is open: endDiscovery must not clobber active recording.
-    isRecording = false
+    isRecording.withLock { $0 = false }
     discovery.beginDiscovery()
     #expect(driver.state.withLock { $0.setConfigurations }.count == 1)
-    isRecording = true
+    isRecording.withLock { $0 = true }
     discovery.endDiscovery()
     #expect(driver.state.withLock { $0.setConfigurations }.count == 1)
     #expect(driver.currentConfiguration() == AudioInputRouting.discoveryConfiguration)

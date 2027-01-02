@@ -57,15 +57,6 @@ public enum AudioInputRouting: Sendable {
     return availableInputs.contains { $0.uid == uid } ? uid : nil
   }
 
-  /// True when the user pinned a microphone that is not currently connected.
-  public static func isPinnedInputMissing(
-    for preference: AudioInputPreference,
-    availableInputs: [AudioInputDescriptor]
-  ) -> Bool {
-    guard case .pinned(let uid, _, _) = preference else { return false }
-    return !availableInputs.contains { $0.uid == uid }
-  }
-
   /// Applies `preference` to `driver`. Falls back to system default (`nil`) when automatic,
   /// disconnected, or when setting the preferred port fails, without modifying the stored choice.
   public static func apply(

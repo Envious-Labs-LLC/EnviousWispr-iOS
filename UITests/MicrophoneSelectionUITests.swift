@@ -24,6 +24,7 @@ import XCTest
   }
 
   func testSelectPersistDisconnectedAndSearch() throws {
+    registerTeardownRestore()
     let fullInputs =
       "built-in|iPhone Microphone|builtIn|1;bt-airpods|AirPods Pro|bluetooth|0;usb-mv7|Shure MV7|usb|0"
     let disconnectedInputs = "built-in|iPhone Microphone|builtIn|1"
@@ -40,6 +41,7 @@ import XCTest
     // Start from Automatic so state is deterministic across repeated test runs.
     let automatic = app.buttons["mic.option.automatic"]
     XCTAssertTrue(automatic.appears(within: 5))
+    app.bringOnScreen(automatic, named: "Automatic")
     automatic.tap()
 
     let airpods = app.buttons["mic.option.bt-airpods"]
@@ -50,6 +52,7 @@ import XCTest
         NSPredicate(format: "label CONTAINS %@", "Keyboard dictation always follows")
       ).firstMatch.appears(within: 5))
 
+    app.bringOnScreen(airpods, named: "AirPods Pro")
     airpods.tap()
     XCTAssertTrue(airpods.isSelected)
     capture("microphone-light")
@@ -78,12 +81,10 @@ import XCTest
     micRow.tap()
     XCTAssertTrue(app.navigationBars["Microphone"].appears(within: 10))
 
-    let disconnected = app.otherElements["mic.option.disconnected"]
-    XCTAssertTrue(
-      disconnected.appears(within: 5)
-        || app.staticTexts["Not connected"].appears(within: 5))
-    XCTAssertTrue(app.staticTexts["AirPods Pro"].appears(within: 5))
-    XCTAssertTrue(app.staticTexts["Not connected"].appears(within: 5))
+    let disconnected = app.descendants(matching: .any)["mic.option.disconnected"]
+    XCTAssertTrue(disconnected.appears(within: 5))
+    XCTAssertTrue(disconnected.label.contains("AirPods Pro"))
+    XCTAssertTrue(disconnected.label.contains("Not connected"))
     capture("microphone-disconnected-light")
 
     // Dark mode check on MicrophoneView.
@@ -108,6 +109,7 @@ import XCTest
 
     // Restore Automatic and System appearance.
     XCTAssertTrue(automatic.appears(within: 5))
+    app.bringOnScreen(automatic, named: "Automatic")
     automatic.tap()
     app.navigationBars["Microphone"].buttons.element(boundBy: 0).tap()
     XCTAssertTrue(app.navigationBars["Settings"].appears(within: 10))
@@ -129,6 +131,7 @@ import XCTest
   }
 
   func testAccessibility5MicrophoneLayout() throws {
+    registerTeardownRestore()
     app.launchArguments += [
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
     ]
@@ -144,6 +147,7 @@ import XCTest
 
     let airpods = app.buttons["mic.option.bt-airpods"]
     XCTAssertTrue(airpods.appears(within: 5))
+    app.bringOnScreen(airpods, named: "AirPods Pro")
     airpods.tap()
     capture("microphone-ax5")
 
@@ -154,11 +158,52 @@ import XCTest
 
     let automatic = app.buttons["mic.option.automatic"]
     XCTAssertTrue(automatic.appears(within: 5))
+    app.bringOnScreen(automatic, named: "Automatic")
     automatic.tap()
   }
 
+  private func registerTeardownRestore() {
+    addTeardownBlock { @MainActor in
+      self.clearLaunchOverrideFlags()
+      self.reopen(self.app)
+      self.app.openTab("Settings")
+
+      let micRow = self.app.buttons["Microphone"]
+      if micRow.appears(within: 5), (micRow.value as? String) != "Automatic" {
+        self.app.bringOnScreen(micRow, named: "Microphone")
+        micRow.tap()
+        let automatic = self.app.buttons["mic.option.automatic"]
+        if self.app.navigationBars["Microphone"].appears(within: 5), automatic.appears(within: 5) {
+          self.app.bringOnScreen(automatic, named: "Automatic")
+          automatic.tap()
+          self.app.navigationBars["Microphone"].buttons.element(boundBy: 0).tap()
+        }
+      }
+
+      let appearance = self.app.segmentedControls["Appearance"]
+      if appearance.appears(within: 5) {
+        self.app.bringOnScreen(appearance, named: "Appearance")
+        let system = appearance.buttons["System"]
+        if system.appears(within: 3), !system.isSelected {
+          system.tap()
+        }
+      }
+    }
+  }
+
+  private func clearLaunchOverrideFlags() {
+    for flag in ["-simulatorAudioInputs", "-UIPreferredContentSizeCategoryName"] {
+      if let index = app.launchArguments.firstIndex(of: flag), index + 1 < app.launchArguments.count
+      {
+        app.launchArguments.removeSubrange(index...(index + 1))
+      }
+    }
+  }
+
   private func launchWithInputs(_ inputs: String) {
-    if let index = app.launchArguments.firstIndex(of: "-simulatorAudioInputs") {
+    if let index = app.launchArguments.firstIndex(of: "-simulatorAudioInputs"),
+      index + 1 < app.launchArguments.count
+    {
       app.launchArguments.removeSubrange(index...(index + 1))
     }
     app.launchArguments += ["-simulatorAudioInputs", inputs]

@@ -49,6 +49,7 @@ struct PolishView: View {
         }
       }
       .contentMargins(.top, 10, for: .scrollContent)
+      .contentMargins(.bottom, 16, for: .scrollContent)
       .listSectionSpacing(14)
       // The keyboard would cover half of "Save key" on the smallest iPhone.
       .onKeyboardGrowth {
@@ -424,7 +425,7 @@ struct PolishView: View {
     Button(role: .destructive) {
       Task { await setup.removeKey() }
     } label: {
-      Text("Remove key").frame(minHeight: 44).contentShape(.rect)
+      Text("Remove key").frame(minWidth: 44, minHeight: 44).contentShape(.rect)
     }
     .buttonStyle(.borderless)
     .font(.subheadline.weight(.semibold))

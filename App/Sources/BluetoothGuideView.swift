@@ -9,25 +9,25 @@ struct BluetoothGuideView: View {
       symbol: "clock",
       title: "Wait a beat after tapping Dictate",
       body:
-        "Bluetooth earbuds take a moment to switch their microphone on. Pause briefly before you start speaking so your first words are not cut off."
+        "Bluetooth mics take a moment to wake up. Pause briefly before speaking so your first words are not cut off."
     ),
     Tip(
       symbol: "lock.open",
       title: "Allow Full Access for keyboard dictation",
       body:
-        "iOS blocks keyboard microphone access and Bluetooth audio routing without Full Access. Turn on Allow Full Access in Settings, or tap Dictate in the EnviousWispr app instead."
+        "iOS needs Full Access for the keyboard mic and Bluetooth. Turn it on in Settings, or dictate from the app."
     ),
     Tip(
       symbol: "speaker.wave.2",
       title: "Pick your mic in Control Center",
       body:
-        "Start a dictation in EnviousWispr, then open Control Center and tap EnviousWispr Controls. If Audio Input appears, tap the current device and choose your earbuds."
+        "While dictating, open Control Center, tap EnviousWispr Controls, then pick your earbuds under Audio Input."
     ),
     Tip(
       symbol: "music.note",
       title: "When music is playing",
       body:
-        "Dictation pauses music or podcasts while you speak and resumes them when you finish. If another app is on screen and keeps playing, EnviousWispr records alongside it."
+        "In Settings, use Other audio while dictating for recordings started from the app, Action button, Control Center, or a widget. When another app is on screen, audio may keep playing."
     ),
   ]
 
@@ -55,7 +55,7 @@ struct BluetoothGuideView: View {
           .accessibilityElement(children: .combine)
         }
       }
-      .padding(16)
+      .screenScrollPadding()
     }
     .dynamicTypeSize(...DynamicTypeSize.accessibility4)
     .background(Wall())

@@ -64,7 +64,7 @@ struct PastDictationView: View {
             }
           }
         }
-        .padding(16)
+        .screenScrollPadding()
       }
     }
     .background(Wall())

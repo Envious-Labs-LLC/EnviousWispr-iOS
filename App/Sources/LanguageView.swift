@@ -262,6 +262,7 @@ private struct AddLanguageView: View {
         .foregroundStyle(Color(Palette.accent))
       }
       .frame(minHeight: 44)
+      .contentShape(.rect)
     }
     .confirmationDialog(
       "Replace which one?",

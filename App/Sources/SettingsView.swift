@@ -80,7 +80,7 @@ struct SettingsView: View {
         )
         panel(
           "Typing", symbol: "keyboard",
-          note: Text("Autocorrect and vibration"),
+          note: Text("Autocorrect, swipe, and haptics"),
           destination: .typing
         )
       }
@@ -106,11 +106,13 @@ struct SettingsView: View {
         Text("Acknowledgements")
           .font(.footnote.weight(.semibold))
           .foregroundStyle(Color(Palette.accent))
+          .lineLimit(1)
+          .minimumScaleFactor(0.75)
           .frame(maxWidth: .infinity, minHeight: 44)
           .contentShape(.rect)
       }
     }
-    .padding(16)
+    .screenScrollPadding()
     .onAppear {
       guard let target = pendingScrollTarget else { return }
       pendingScrollTarget = nil
@@ -165,7 +167,11 @@ struct SettingsView: View {
     NavigationLink(value: SettingsSearchDestination.anywhere) {
       Card {
         if !textSize.isAccessibilitySize { ControlCenterDrawing() }
-        Text("Dictate from anywhere").font(.headline(20, like: .title3))
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Text("Dictate from anywhere").font(.headline(20, like: .title3))
+          Spacer(minLength: 4)
+          navChevron
+        }
         Group {
           if UIDevice.hasActionButton {
             Text("With the Action button, Control Center, or a widget.")
@@ -174,9 +180,9 @@ struct SettingsView: View {
           }
         }
         .font(.subheadline)
-        .multilineTextAlignment(.leading)
         .foregroundStyle(Color(Palette.secondaryText))
       }
+      .multilineTextAlignment(.leading)
       .contentShape(.rect)
     }
     .accessibilityIdentifier("Dictate from anywhere")
@@ -188,8 +194,20 @@ struct SettingsView: View {
   ) -> some View {
     NavigationLink(value: destination) {
       Card(spacing: 8) {
-        if !textSize.isAccessibilitySize { CardSymbol(name: symbol) }
-        Text(title).font(.headline)
+        if !textSize.isAccessibilitySize {
+          HStack {
+            CardSymbol(name: symbol)
+            Spacer(minLength: 0)
+            navChevron
+          }
+          Text(title).font(.headline)
+        } else {
+          HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.headline)
+            Spacer(minLength: 4)
+            navChevron
+          }
+        }
         note.font(.subheadline).foregroundStyle(Color(Palette.secondaryText))
         Spacer(minLength: 0)
       }
@@ -197,6 +215,13 @@ struct SettingsView: View {
       .contentShape(.rect)
     }
     .accessibilityIdentifier(title.key)
+  }
+
+  private var navChevron: some View {
+    Image(systemName: "chevron.right")
+      .font(.footnote.weight(.semibold))
+      .foregroundStyle(Color(Palette.secondaryText))
+      .accessibilityHidden(true)
   }
 
   private var appearanceCard: some View {
@@ -239,9 +264,9 @@ struct SettingsView: View {
           Text("Other audio while dictating").font(.headline)
           Group {
             if UIDevice.hasActionButton {
-              Text("Applies to dictations started in the app, Action button, or widgets.")
+              Text("In the app, Action button, or widgets.\nPause, turn down, or keep playing.")
             } else {
-              Text("Applies to dictations started in the app, Control Center, or widgets.")
+              Text("In the app, Control Center, or widgets.\nPause, turn down, or keep playing.")
             }
           }
           .font(.subheadline)
@@ -320,6 +345,15 @@ private struct WhenOpened<Page: View>: View {
   let page: () -> Page
 
   var body: some View { page() }
+}
+
+extension View {
+  /// Standard outer scroll content padding with bottom clearance above the floating tab bar.
+  func screenScrollPadding() -> some View {
+    padding(.horizontal, 16)
+      .padding(.top, 16)
+      .padding(.bottom, 28)
+  }
 }
 
 #Preview { SettingsView() }

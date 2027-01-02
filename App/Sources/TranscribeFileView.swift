@@ -79,7 +79,7 @@ struct TranscribeFileView: View {
           resultView(result)
         }
       }
-      .padding(16)
+      .screenScrollPadding()
     }
     .background(Wall())
     .foregroundStyle(Color(Palette.text))
@@ -133,20 +133,20 @@ struct TranscribeFileView: View {
         Text("Turn an audio or video file into text")
           .font(.headline(20, like: .title3))
           .accessibilityAddTraits(.isHeader)
-        Text(
-          "Choose a recording or video up to 30 minutes long. Your audio stays on this iPhone."
-        )
-        .font(.subheadline)
-        .foregroundStyle(Color(Palette.secondaryText))
+        Text("Up to 30 minutes. Audio stays on this iPhone.")
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+          .fixedSize(horizontal: false, vertical: true)
 
         Divider().overlay(Color(Palette.line))
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
           Text("Language: \(languages.current.nameInApp)")
           Text(polishDisclosure)
         }
         .font(.footnote)
         .foregroundStyle(Color(Palette.secondaryText))
+        .fixedSize(horizontal: false, vertical: true)
       }
 
       if let errorMessage {
@@ -238,11 +238,13 @@ struct TranscribeFileView: View {
       .accessibilityIdentifier("transcribe file version")
     }
 
-    Text(verbatim: displayed)
-      .font(.dictation(displayed, in: textSize))
-      .textSelection(.enabled)
-      .accessibilityIdentifier("transcribed file text")
-      .padding(.horizontal, 6)
+    Card(spacing: 8) {
+      Text(verbatim: displayed)
+        .font(.dictation(displayed, in: textSize))
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("transcribed file text")
+    }
 
     if let polishNote = result.polishNote {
       Text(polishNote)
@@ -266,8 +268,8 @@ struct TranscribeFileView: View {
           .accessibilityAddTraits(.isHeader)
         Text(
           result.hasDistinctPolish
-            ? "Exports use the original spoken timing, not the AI-polished rewrite."
-            : "Export timed captions for video players and editors."
+            ? "Subtitles use the original transcript and timing."
+            : "Export timed captions for video."
         )
         .font(.footnote)
         .foregroundStyle(Color(Palette.secondaryText))
@@ -306,13 +308,10 @@ struct TranscribeFileView: View {
 
   private var polishDisclosure: String {
     if ModelOffer.isOn, OnDevicePolish.choice.isChosen {
-      return String(
-        localized: "AI polish: On this iPhone (EG-1). Subtitles keep original timing.")
+      return String(localized: "AI polish: On this iPhone (EG-1)")
     }
     if let model = DictationSetup.polisher.chosenModel {
-      return String(
-        localized:
-          "AI polish sends text to \(model.provider.name). Subtitles keep original timing.")
+      return String(localized: "AI polish: Sends text to \(model.provider.name)")
     }
     return String(localized: "AI polish: Off")
   }

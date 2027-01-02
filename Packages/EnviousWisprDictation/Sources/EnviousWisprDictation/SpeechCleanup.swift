@@ -34,23 +34,16 @@ struct Transcript: Sendable, Equatable {
         tidied, locale: locale, excludingSentinels: snippetRecords.map(\.sentinel))
   }
 
-  func resolvingPolish(
-    _ result: CloudPolishResult,
-    locale: String? = nil,
-    userProtectedWords: [CustomWordEntry] = []
-  ) -> (
+  func resolvingPolish(_ result: CloudPolishResult) -> (
     text: String, snippets: SnippetPresence, didPolish: Bool,
     fallbackReason: CloudPolishFallbackReason?
   ) {
-    let activeLocale = locale ?? languageCode
-    let effectiveProtectedWords =
-      userProtectedWords.isEmpty ? self.userProtectedWords : userProtectedWords
     let polishedText =
       result.didPolish
       ? BritishSpellingConverter.convertIfUK(
         result.text,
-        locale: activeLocale,
-        userProtectedWords: effectiveProtectedWords,
+        locale: languageCode,
+        userProtectedWords: userProtectedWords,
         protectedSpans: snippetRecords.map(\.sentinel)
       )
       : result.text

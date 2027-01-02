@@ -288,6 +288,11 @@ public struct BritishSpellingConverter: Sendable {
     let isLower = token.allSatisfy { !$0.isUppercase }
     let isTitle =
       token.first?.isUppercase == true && token.dropFirst().allSatisfy { !$0.isUppercase }
+    if isTitle, end < chars.count, chars[end].isWhitespace, !chars[end].isNewline,
+      chars[end...].drop(while: { $0.isWhitespace && !$0.isNewline }).first?.isUppercase == true
+    {
+      return nil
+    }
     guard isLower || (isTitle && Self.isSentenceStart(start, chars: chars)) else { return nil }
 
     var result = british

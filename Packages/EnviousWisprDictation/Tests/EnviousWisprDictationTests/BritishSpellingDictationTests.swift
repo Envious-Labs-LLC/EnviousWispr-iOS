@@ -144,22 +144,26 @@ private final class UKPolishStub: TextPolishing {
     )
   }
 
-  @Test("Pass 2 explicit locale and custom-word overrides protect custom words on direct calls")
-  func resolvingPolishExplicitLocaleAndCustomWords() {
-    let base = Transcript(
+  @Test("Pass 2 uses Transcript languageCode and userProtectedWords directly")
+  func resolvingPolishUsesTranscriptLocaleAndCustomWords() {
+    let british = Transcript(
       heard: "color center",
       text: "colour centre",
       tidied: "colour centre",
-      languageCode: "en-US"
-    )
-    let overridden = base.resolvingPolish(
-      CloudPolishResult(text: "The color at the center.", didPolish: true),
-      locale: "en-GB",
+      languageCode: "en-GB",
       userProtectedWords: [CustomWordEntry(word: "Center")]
     )
-    #expect(overridden.text == "The colour at the center.")
+    let converted = british.resolvingPolish(
+      CloudPolishResult(text: "The color at the center.", didPolish: true)
+    )
+    #expect(converted.text == "The colour at the center.")
 
-    let american = base.resolvingPolish(
+    let american = Transcript(
+      heard: "color center",
+      text: "color center",
+      tidied: "color center",
+      languageCode: "en-US"
+    ).resolvingPolish(
       CloudPolishResult(text: "The color at the center.", didPolish: true)
     )
     #expect(american.text == "The color at the center.")

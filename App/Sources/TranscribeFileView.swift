@@ -421,38 +421,36 @@ struct TranscribeFileView: View {
         var polishedText: String?
         var polishNote: String?
 
-        if usesOnDevicePolish || cloudModel != nil,
-          AIPolish.isLongEnough(cleaned.originalText, locale: locale)
-        {
+        let polishTarget: (source: PolishProblem.Source, model: CloudPolishModel?)? =
+          if usesOnDevicePolish {
+            (.thisIPhone, nil)
+          } else if let cloudModel {
+            (.company(cloudModel.provider), cloudModel)
+          } else {
+            nil
+          }
+
+        if let polishTarget, AIPolish.isLongEnough(cleaned.originalText, locale: locale) {
           stage = .polishing(fileName: fileName, metadata: decoded.metadata)
           let timeout = DictationSession.Limits().polish
-          if usesOnDevicePolish {
-            let answer = await onDevice.polish(cleaned.originalText, locale: locale) {
-              try await Task.sleep(for: timeout)
-            }
-            if answer.didPolish, !answer.text.isEmpty {
-              polishedText = SpeechCleanup.applyingUKSpellingIfNeeded(
-                answer.text,
-                locale: locale,
-                customWords: customWords
-              )
+          let answer: CloudPolishResult =
+            if let model = polishTarget.model {
+              await polisher.polish(cleaned.originalText, with: model, locale: locale) {
+                try await Task.sleep(for: timeout)
+              }
             } else {
-              polishNote = PolishProblem(source: .thisIPhone, result: answer)?.explanation
+              await onDevice.polish(cleaned.originalText, locale: locale) {
+                try await Task.sleep(for: timeout)
+              }
             }
-          } else if let model = cloudModel {
-            let answer = await polisher.polish(cleaned.originalText, with: model, locale: locale) {
-              try await Task.sleep(for: timeout)
-            }
-            if answer.didPolish, !answer.text.isEmpty {
-              polishedText = SpeechCleanup.applyingUKSpellingIfNeeded(
-                answer.text,
-                locale: locale,
-                customWords: customWords
-              )
-            } else {
-              polishNote =
-                PolishProblem(source: .company(model.provider), result: answer)?.explanation
-            }
+          if answer.didPolish, !answer.text.isEmpty {
+            polishedText = SpeechCleanup.applyingUKSpellingIfNeeded(
+              answer.text,
+              locale: locale,
+              customWords: customWords
+            )
+          } else {
+            polishNote = PolishProblem(source: polishTarget.source, result: answer)?.explanation
           }
           try Task.checkCancellation()
         }

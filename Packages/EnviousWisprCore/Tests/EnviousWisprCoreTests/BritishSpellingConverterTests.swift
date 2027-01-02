@@ -343,5 +343,22 @@ extension TextCleanupSharedCacheTests {
           == "He said \"it.\" Grey clouds rolled in."
       )
     }
+
+    @Test(
+      "preserves sentence-start Title Case proper noun compounds while converting ordinary starts"
+    )
+    func sentenceStartProperNounCompoundsPreserved() throws {
+      let converter = try BritishSpellingConverter.load()
+      #expect(
+        converter.convert("Labor Day is a holiday for our US team.").text
+          == "Labor Day is a holiday for our US team."
+      )
+      #expect(
+        converter.convert("Color Factory makes displays.").text
+          == "Color Factory makes displays."
+      )
+      #expect(converter.convert("Gray Anderson called.").text == "Gray Anderson called.")
+      #expect(converter.convert("Color matters here.").text == "Colour matters here.")
+    }
   }
 }

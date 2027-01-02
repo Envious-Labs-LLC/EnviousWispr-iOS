@@ -764,3 +764,433 @@ struct SilenceStopTests {
     #expect(delivered == ["Fresh."])
   }
 }
+
+private final class FakeSpeechScorer: SpeechProbabilityScoring, Sendable {
+  private struct State {
+    var results: [Result<Float, SileroSpeechModel.Failure>]
+    var defaultProbability: Float
+    var receivedFrames: [[Int16]] = []
+    var resetCount = 0
+  }
+
+  private let state: Mutex<State>
+
+  init(
+    results: [Result<Float, SileroSpeechModel.Failure>] = [],
+    defaultProbability: Float = 0.05
+  ) {
+    self.state = Mutex(State(results: results, defaultProbability: defaultProbability))
+  }
+
+  convenience init(probabilities: [Float], defaultProbability: Float = 0.05) {
+    self.init(
+      results: probabilities.map { .success($0) },
+      defaultProbability: defaultProbability
+    )
+  }
+
+  var receivedFrames: [[Int16]] {
+    state.withLock { $0.receivedFrames }
+  }
+
+  var resetCount: Int {
+    state.withLock { $0.resetCount }
+  }
+
+  func speechProbability(frame512PCM samples: UnsafeBufferPointer<Int16>) throws -> Float {
+    let result = state.withLock { state -> Result<Float, SileroSpeechModel.Failure> in
+      state.receivedFrames.append(Array(samples))
+      if state.results.isEmpty {
+        return .success(state.defaultProbability)
+      }
+      return state.results.removeFirst()
+    }
+    return try result.get()
+  }
+
+  func reset() {
+    state.withLock { state in
+      state.resetCount += 1
+    }
+  }
+}
+
+@Suite("SilenceStopTracker Neural VAD")
+struct SilenceStopNeuralTests {
+  @Test("falls back to RMS when vad is nil")
+  func rmsFallbackWhenVadNil() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    let audio = SyntheticPCM.tone(seconds: 0.4, dBFS: -18) + SyntheticPCM.zeros(seconds: 2.5)
+    var triggered = false
+    SyntheticPCM.feed(audio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames, pcm: chunk, vad: nil) {
+        triggered = true
+      }
+    }
+    #expect(tracker.isArmed)
+    #expect(triggered)
+  }
+
+  @Test("falls back to RMS when PCM data is unavailable")
+  func rmsFallbackWhenPCMUnavailable() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+    let vad = FakeSpeechScorer(defaultProbability: 0.0)
+
+    let audio = SyntheticPCM.tone(seconds: 0.4, dBFS: -18) + SyntheticPCM.zeros(seconds: 2.5)
+    var triggered = false
+    SyntheticPCM.feed(audio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames, pcm: Data(), vad: vad) {
+        triggered = true
+      }
+    }
+    #expect(vad.receivedFrames.isEmpty)
+    #expect(tracker.isArmed)
+    #expect(triggered)
+  }
+
+  @Test("rejects single-frame >= 0.70 transient click and requires >= 2 consecutive frames")
+  func singleFrameTransientRejected() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    // 10 frames quiet room (0.05), 1 transient frame (0.99), then 80 frames quiet room (0.05).
+    var probs = [Float](repeating: 0.05, count: 10)
+    probs.append(0.99)
+    probs.append(contentsOf: [Float](repeating: 0.05, count: 80))
+    let vad = FakeSpeechScorer(probabilities: probs)
+
+    let audio =
+      SyntheticPCM.noise(seconds: 0.32, dBFS: -55, seed: 1)
+      + SyntheticPCM.tone(seconds: 0.032, dBFS: -14)
+      + SyntheticPCM.noise(seconds: 2.56, dBFS: -55, seed: 2)
+
+    var armedEver = false
+    var triggered = false
+    SyntheticPCM.feed(audio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames, pcm: chunk, vad: vad) {
+        triggered = true
+      }
+      if tracker.isArmed { armedEver = true }
+    }
+    #expect(!armedEver)
+    #expect(!triggered)
+  }
+
+  @Test("high-noise room with quiet speech arms on >= 2 frames at >= 0.70 and stops accurately")
+  func highNoiseQuietSpeechArmsAndStopsWithoutTailLag() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    let delay: TimeInterval = 2.0
+    tracker.reset(delay: delay)
+
+    // 56 frames (~1.8 s) of -30 dBFS steady fan noise (non-speech, prob 0.05) -> must not arm.
+    // Then 10 frames (~0.32 s) of quiet -28 dBFS speech (below RMS speechThresholdDB = -24.5 dBFS)
+    // with high Silero confidence (0.85) -> must arm cleanly on >= 2 consecutive frames.
+    // Then 80 frames (~2.56 s) of -30 dBFS noise (prob 0.05) -> must stop within delay + 0.1 s.
+    let leadFrames = 56
+    let speechFrames = 10
+    let trailFrames = 80
+
+    var probs = [Float](repeating: 0.05, count: leadFrames)
+    probs.append(contentsOf: [Float](repeating: 0.85, count: speechFrames))
+    probs.append(contentsOf: [Float](repeating: 0.05, count: trailFrames))
+    let vad = FakeSpeechScorer(probabilities: probs)
+
+    let leadAudio = SyntheticPCM.noise(
+      seconds: Double(leadFrames) * VoiceMeter.frameDuration, dBFS: -30, seed: 10)
+    let quietSpeechAudio = SyntheticPCM.tone(
+      seconds: Double(speechFrames) * VoiceMeter.frameDuration, dBFS: -28)
+    let trailAudio = SyntheticPCM.noise(
+      seconds: Double(trailFrames) * VoiceMeter.frameDuration, dBFS: -30, seed: 11)
+
+    var triggeredEarly = false
+    SyntheticPCM.feed(leadAudio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames, pcm: chunk, vad: vad) { triggeredEarly = true }
+    }
+    #expect(!triggeredEarly)
+    #expect(!tracker.isArmed, "steady -30 dBFS noise must not arm")
+
+    SyntheticPCM.feed(quietSpeechAudio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames, pcm: chunk, vad: vad) { triggeredEarly = true }
+    }
+    #expect(!triggeredEarly)
+    #expect(tracker.isArmed, "quiet speech with >= 2 high-confidence frames must arm")
+
+    var silenceElapsed: TimeInterval = 0
+    var stoppedAt: TimeInterval?
+    SyntheticPCM.feed(trailAudio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      let triggeredNow = tracker.ingest(reading.frames, pcm: chunk, vad: vad)
+      silenceElapsed += Double(reading.frames.count) * VoiceMeter.frameDuration
+      if stoppedAt == nil, triggeredNow {
+        stoppedAt = silenceElapsed
+      }
+    }
+    #expect(stoppedAt != nil)
+    if let stoppedAt {
+      #expect(stoppedAt >= delay - 0.1 && stoppedAt <= delay + 0.15, "stoppedAt=\(stoppedAt)")
+    }
+  }
+
+  @Test("loud steady non-speech noise rejected when neural probabilities stay low")
+  func steadyLoudNoiseRejectedByNeuralVAD() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    let vad = FakeSpeechScorer(defaultProbability: 0.05)
+    let loudFan = SyntheticPCM.noise(seconds: 4.0, dBFS: -18, seed: 15)
+
+    var triggered = false
+    SyntheticPCM.feed(loudFan, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames, pcm: chunk, vad: vad) { triggered = true }
+    }
+    #expect(!tracker.isArmed)
+    #expect(!triggered)
+  }
+
+  @Test("hybrid energy + EMA path arms moderate speech below 0.70 and stops after delay")
+  func hybridEnergyEMAOnsetAndStop() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    let delay: TimeInterval = 2.0
+    tracker.reset(delay: delay)
+
+    // 10 frames quiet room (0.05), 12 frames moderate speech (prob 0.50 -> ema crosses 0.45),
+    // then 80 frames quiet room (0.05).
+    var probs = [Float](repeating: 0.05, count: 10)
+    probs.append(contentsOf: [Float](repeating: 0.50, count: 12))
+    probs.append(contentsOf: [Float](repeating: 0.05, count: 80))
+    let vad = FakeSpeechScorer(probabilities: probs)
+
+    let audio =
+      SyntheticPCM.noise(seconds: 10 * VoiceMeter.frameDuration, dBFS: -55, seed: 20)
+      + SyntheticPCM.tone(seconds: 12 * VoiceMeter.frameDuration, dBFS: -18)
+      + SyntheticPCM.noise(seconds: 80 * VoiceMeter.frameDuration, dBFS: -55, seed: 21)
+
+    var stoppedAt: TimeInterval?
+    var elapsed: TimeInterval = 0
+    SyntheticPCM.feed(audio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      elapsed += Double(reading.frames.count) * VoiceMeter.frameDuration
+      if stoppedAt == nil, tracker.ingest(reading.frames, pcm: chunk, vad: vad) {
+        stoppedAt = elapsed
+      }
+    }
+    #expect(tracker.isArmed)
+    #expect(stoppedAt != nil)
+    if let stoppedAt {
+      let expectedEnd = (10 + 12) * VoiceMeter.frameDuration + delay
+      #expect(abs(stoppedAt - expectedEnd) <= 0.15, "stoppedAt=\(stoppedAt)")
+    }
+  }
+
+  @Test("3,200-byte and odd-byte PCM chunks align 1:1 with VoiceMeter.hearFrames")
+  func pcmAlignmentMatchesVoiceMeterAcross3200AndOddBytes() {
+    let audio =
+      SyntheticPCM.noise(seconds: 0.4, dBFS: -50, seed: 30)
+      + SyntheticPCM.tone(seconds: 0.6, dBFS: -18)
+      + SyntheticPCM.noise(seconds: 0.4, dBFS: -50, seed: 31)
+
+    // Reference: exact 1,024-byte (512-sample) frames from the raw audio.
+    var expectedFrames: [[Int16]] = []
+    audio.withUnsafeBytes { bytes in
+      let sampleCount = audio.count / 2
+      for start in stride(from: 0, through: sampleCount - 512, by: 512) {
+        var frame = [Int16](repeating: 0, count: 512)
+        for index in 0..<512 {
+          frame[index] = Int16(
+            littleEndian: bytes.loadUnaligned(fromByteOffset: (start + index) * 2, as: Int16.self))
+        }
+        expectedFrames.append(frame)
+      }
+    }
+
+    // Case 1: 3,200-byte chunks (variable frame counts per chunk).
+    var meter3200 = VoiceMeter()
+    var tracker3200 = SilenceStopTracker()
+    tracker3200.reset(delay: 2.0)
+    let vad3200 = FakeSpeechScorer(defaultProbability: 0.1)
+    var frameCounts3200: [Int] = []
+    SyntheticPCM.feed(audio, chunkBytes: 3_200) { chunk in
+      let reading = meter3200.hearFrames(chunk)
+      frameCounts3200.append(reading.frames.count)
+      _ = tracker3200.ingest(reading.frames, pcm: chunk, vad: vad3200)
+    }
+    #expect(frameCounts3200.contains(3) && frameCounts3200.contains(4))
+    #expect(vad3200.receivedFrames == expectedFrames)
+
+    // Case 2: odd-byte chunk split (1,025 bytes, 1,023 bytes, then 3,200-byte chunks).
+    var meterOdd = VoiceMeter()
+    var trackerOdd = SilenceStopTracker()
+    trackerOdd.reset(delay: 2.0)
+    let vadOdd = FakeSpeechScorer(defaultProbability: 0.1)
+    let oddSplits = [1_025, 1_023]
+    var offset = 0
+    for size in oddSplits {
+      let chunk = audio.subdata(in: offset..<offset + size)
+      offset += size
+      let reading = meterOdd.hearFrames(chunk)
+      _ = trackerOdd.ingest(reading.frames, pcm: chunk, vad: vadOdd)
+    }
+    SyntheticPCM.feed(audio.subdata(in: offset..<audio.count), chunkBytes: 3_200) { chunk in
+      let reading = meterOdd.hearFrames(chunk)
+      _ = trackerOdd.ingest(reading.frames, pcm: chunk, vad: vadOdd)
+    }
+    #expect(vadOdd.receivedFrames == expectedFrames)
+  }
+
+  @Test("resetSilence clears neural onset and silence while keeping PCM aligned with VoiceMeter")
+  func resetSilencePreservesFloorAndKeepsPCMAlignedWithSameVoiceMeter() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    let room = SyntheticPCM.noise(seconds: 1.8, dBFS: -35, seed: 40)
+    let roomVad = FakeSpeechScorer(defaultProbability: 0.05)
+    var totalMeterFrames = 0
+    SyntheticPCM.feed(room, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      totalMeterFrames += reading.frames.count
+      _ = tracker.ingest(reading.frames, pcm: chunk, vad: roomVad)
+    }
+    #expect(roomVad.receivedFrames.count == totalMeterFrames)
+    let settledFloor = tracker.stableFloorDB
+    #expect(settledFloor != nil)
+
+    // Part 1: Pre-arm 1 high-confidence frame + 511-byte odd remainder (1_535 = 1_024 + 511),
+    // then resetSilence() and keep feeding the SAME VoiceMeter.
+    let preResetAudio = SyntheticPCM.tone(seconds: 0.1, dBFS: -18).prefix(1_535)
+    let preResetVad = FakeSpeechScorer(probabilities: [0.90], defaultProbability: 0.05)
+    let preReading = meter.hearFrames(Data(preResetAudio))
+    #expect(preReading.frames.count == 1)
+    _ = tracker.ingest(preReading.frames, pcm: Data(preResetAudio), vad: preResetVad)
+    #expect(preResetVad.receivedFrames.count == 1)
+    #expect(!tracker.isArmed)
+
+    tracker.resetSilence()
+    #expect(tracker.stableFloorDB == settledFloor)
+    #expect(tracker.silentDuration == 0)
+
+    // Continuing with the same VoiceMeter: next frame scoring 0.90 must NOT arm (prior onset was
+    // cleared) and every VoiceMeter frame must match a 512-sample VAD frame 1:1 across 3_200 B.
+    let probeAudio = SyntheticPCM.tone(seconds: 0.2, dBFS: -18)
+    let probeVad = FakeSpeechScorer(probabilities: [0.90, 0.05], defaultProbability: 0.05)
+    var probeMeterFrames = 0
+    SyntheticPCM.feed(probeAudio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      probeMeterFrames += reading.frames.count
+      _ = tracker.ingest(reading.frames, pcm: chunk, vad: probeVad)
+    }
+    #expect(!tracker.isArmed)
+    #expect(probeVad.receivedFrames.count == probeMeterFrames)
+
+    // Part 2: Armed mid-take resetSilence() with odd-byte remainder (1_535 B) followed by 3_200-byte
+    // loud -18 dBFS fan-noise chunks (energySpeech == true, rawProb == 0.05).
+    // If PCM/odd-byte alignment broke on resetSilence(), frames would fall back to RMS and the
+    // loud fan would prevent auto-stop; aligned frames stay in neural mode and stop at ~2.0 s.
+    let armAudio = SyntheticPCM.tone(seconds: 0.1, dBFS: -18)
+    let armVad = FakeSpeechScorer(probabilities: [0.85, 0.85, 0.85], defaultProbability: 0.85)
+    SyntheticPCM.feed(armAudio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      _ = tracker.ingest(reading.frames, pcm: chunk, vad: armVad)
+    }
+    #expect(tracker.isArmed)
+
+    let preSwitchFan = SyntheticPCM.noise(seconds: 0.1, dBFS: -18, seed: 41).prefix(1_535)
+    let fanVad = FakeSpeechScorer(defaultProbability: 0.05)
+    let preSwitchReading = meter.hearFrames(Data(preSwitchFan))
+    let stoppedPreSwitch = tracker.ingest(
+      preSwitchReading.frames, pcm: Data(preSwitchFan), vad: fanVad)
+    #expect(!stoppedPreSwitch)
+
+    let floorBeforeSecondReset = tracker.stableFloorDB
+    #expect(floorBeforeSecondReset != nil)
+    tracker.resetSilence()
+    #expect(tracker.isArmed)
+    #expect(tracker.stableFloorDB == floorBeforeSecondReset)
+    #expect(tracker.silentDuration == 0)
+
+    let shortFan = SyntheticPCM.noise(seconds: 1.5, dBFS: -18, seed: 42)
+    var fanMeterFramesAfterReset = 0
+    let fanVadAfterReset = FakeSpeechScorer(defaultProbability: 0.05)
+    SyntheticPCM.feed(shortFan, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      fanMeterFramesAfterReset += reading.frames.count
+      let stopped = tracker.ingest(reading.frames, pcm: chunk, vad: fanVadAfterReset)
+      #expect(!stopped)
+    }
+    #expect(fanVadAfterReset.receivedFrames.count == fanMeterFramesAfterReset)
+
+    let finishFan = SyntheticPCM.noise(seconds: 0.8, dBFS: -18, seed: 43)
+    var stoppedAfterReset = false
+    var extraFanMeterFrames = 0
+    SyntheticPCM.feed(finishFan, chunkBytes: 3_200) { chunk in
+      guard !stoppedAfterReset else { return }
+      let reading = meter.hearFrames(chunk)
+      extraFanMeterFrames += reading.frames.count
+      if tracker.ingest(reading.frames, pcm: chunk, vad: fanVadAfterReset) {
+        stoppedAfterReset = true
+      }
+    }
+    #expect(stoppedAfterReset)
+    #expect(fanVadAfterReset.receivedFrames.count == fanMeterFramesAfterReset + extraFanMeterFrames)
+  }
+
+  @Test("VAD error falls back take-wide to RMS mode and resets on next recording")
+  func vadErrorFallsBackTakeWideToRMS() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    // Even with 20 consecutive failures (or 1 failure before default 0.0), the first error disables
+    // neural VAD for the remainder of the take so RMS arms and stops without calling VAD again.
+    let failingResults = [Result<Float, SileroSpeechModel.Failure>](
+      repeating: .failure(.notFinite), count: 20)
+    let vad = FakeSpeechScorer(results: failingResults, defaultProbability: 0.0)
+
+    let speech = SyntheticPCM.tone(seconds: 0.4, dBFS: -18)
+    let silence = SyntheticPCM.zeros(seconds: 2.5)
+    var triggered = false
+    SyntheticPCM.feed(speech + silence, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames, pcm: chunk, vad: vad) {
+        triggered = true
+      }
+    }
+    #expect(tracker.vadDisabledForTake)
+    #expect(vad.receivedFrames.count == 1)
+    #expect(tracker.isArmed)
+    #expect(triggered)
+
+    // Single error followed by valid 0.0 probability also latches take-wide RMS fallback.
+    var meter2 = VoiceMeter()
+    tracker.reset(delay: 2.0)
+    #expect(!tracker.vadDisabledForTake)
+    let singleErrorVad = FakeSpeechScorer(
+      results: [.failure(.notFinite)], defaultProbability: 0.0)
+    var triggered2 = false
+    SyntheticPCM.feed(speech + silence, chunkBytes: 3_200) { chunk in
+      let reading = meter2.hearFrames(chunk)
+      if tracker.ingest(reading.frames, pcm: chunk, vad: singleErrorVad) {
+        triggered2 = true
+      }
+    }
+    #expect(tracker.vadDisabledForTake)
+    #expect(singleErrorVad.receivedFrames.count == 1)
+    #expect(tracker.isArmed)
+    #expect(triggered2)
+  }
+}

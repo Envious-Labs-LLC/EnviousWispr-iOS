@@ -26,7 +26,6 @@ struct SilenceStopTracker: Sendable {
   private var window: [Float] = []
   private var onsetPeakDB: Float?
   private var peakLoudnessSinceArmDB: Float?
-  private var triggered = false
 
   var silentDuration: TimeInterval {
     TimeInterval(silentFrames) * VoiceMeter.frameDuration
@@ -47,7 +46,6 @@ struct SilenceStopTracker: Sendable {
     stableFloorDB = nil
     totalFrames = 0
     window = []
-    triggered = false
   }
 
   mutating func resetSilence() {
@@ -67,10 +65,10 @@ struct SilenceStopTracker: Sendable {
     peakLoudnessSinceArmDB = nil
   }
 
-  /// Advances the tracker by completed 32 ms frames. Returns `true` once when post-speech
-  /// silence reaches `delay`.
+  /// Advances the tracker by completed 32 ms frames and returns `true` when post-speech silence
+  /// reaches `delay`.
   mutating func ingest(_ frames: [VoiceMeter.FrameReading]) -> Bool {
-    guard let delay, delay > 0, !triggered else { return false }
+    guard let delay, delay > 0 else { return false }
 
     for frame in frames {
       updateNoiseFloor(with: frame)
@@ -95,7 +93,6 @@ struct SilenceStopTracker: Sendable {
       } else {
         silentFrames += 1
         if silentDuration + 1e-9 >= delay {
-          triggered = true
           return true
         }
       }

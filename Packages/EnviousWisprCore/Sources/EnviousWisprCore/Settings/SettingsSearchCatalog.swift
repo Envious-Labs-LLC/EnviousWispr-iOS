@@ -7,12 +7,26 @@ public enum SettingsSearchDestination: Equatable, Hashable, Sendable {
   case typing
   case appearance
   case otherAudio
+  case silenceStop
   case selfLearning
   case help
   case acknowledgements
   case tabHome
   case tabDictionary
   case tabAIPolish
+
+  /// Scroll target ID for inline cards on the root Settings screen; `nil` for pushed screens or
+  /// tabs.
+  public var inlineScrollID: String? {
+    switch self {
+    case .appearance: "appearance"
+    case .otherAudio: "otherAudio"
+    case .silenceStop: "silenceStop"
+    case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements,
+      .tabHome, .tabDictionary, .tabAIPolish:
+      nil
+    }
+  }
 }
 
 /// One searchable entry for a real Settings screen, control group, or app tab.
@@ -105,6 +119,14 @@ public enum SettingsSearchCatalog: Sendable {
           "other audio", "audio", "pause", "turn down", "duck", "keep playing", "mix",
           "podcast", "podcasts", "music", "spotify", "media", "background audio", "volume",
         ]
+      ),
+      SettingsSearchEntry(
+        id: "silence-stop",
+        title: "Auto-stop on silence",
+        subtitle: "Finish dictation after a pause",
+        symbol: "timer",
+        destination: .silenceStop,
+        keywords: ["silence", "auto stop", "stop dictation"]
       ),
       SettingsSearchEntry(
         id: "self-learning",

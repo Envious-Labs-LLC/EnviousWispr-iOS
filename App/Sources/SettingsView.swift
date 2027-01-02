@@ -96,11 +96,11 @@ struct SettingsView: View {
       }
       .fixedSize(horizontal: false, vertical: true)
       appearanceCard
-        .id("appearance")
+        .settingsScrollID(for: .appearance)
       otherAudioCard
-        .id("otherAudio")
+        .settingsScrollID(for: .otherAudio)
       silenceStopCard
-        .id("silenceStop")
+        .settingsScrollID(for: .silenceStop)
       pair {
         panel(
           "Words it learns", symbol: "character.book.closed",
@@ -137,6 +137,10 @@ struct SettingsView: View {
 
   private func handleSearchSelection(_ entry: SettingsSearchEntry) {
     search = ""
+    if let scrollID = entry.destination.inlineScrollID {
+      pendingScrollTarget = scrollID
+      return
+    }
     switch entry.destination {
     case .tabHome:
       openPlace(.home)
@@ -144,10 +148,8 @@ struct SettingsView: View {
       openPlace(.dictionary)
     case .tabAIPolish:
       openPlace(.polish)
-    case .appearance:
-      pendingScrollTarget = "appearance"
-    case .otherAudio:
-      pendingScrollTarget = "otherAudio"
+    case .appearance, .otherAudio, .silenceStop:
+      break
     case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements:
       path.append(entry.destination)
     }
@@ -156,21 +158,25 @@ struct SettingsView: View {
   @ViewBuilder private func destinationView(
     for destination: SettingsSearchDestination
   ) -> some View {
-    switch destination {
-    case .anywhere:
-      WhenOpened { AnywhereView() }
-    case .language:
-      WhenOpened { LanguageView() }
-    case .typing:
-      WhenOpened { TypingView() }
-    case .selfLearning:
-      WhenOpened { SelfLearningView() }
-    case .help:
-      WhenOpened { HelpView() }
-    case .acknowledgements:
-      WhenOpened { AcknowledgementsView() }
-    case .appearance, .otherAudio, .tabHome, .tabDictionary, .tabAIPolish:
+    if destination.inlineScrollID != nil {
       EmptyView()
+    } else {
+      switch destination {
+      case .anywhere:
+        WhenOpened { AnywhereView() }
+      case .language:
+        WhenOpened { LanguageView() }
+      case .typing:
+        WhenOpened { TypingView() }
+      case .selfLearning:
+        WhenOpened { SelfLearningView() }
+      case .help:
+        WhenOpened { HelpView() }
+      case .acknowledgements:
+        WhenOpened { AcknowledgementsView() }
+      case .appearance, .otherAudio, .silenceStop, .tabHome, .tabDictionary, .tabAIPolish:
+        EmptyView()
+      }
     }
   }
 
@@ -444,6 +450,15 @@ private struct WhenOpened<Page: View>: View {
 }
 
 extension View {
+  @ViewBuilder
+  fileprivate func settingsScrollID(for destination: SettingsSearchDestination) -> some View {
+    if let scrollID = destination.inlineScrollID {
+      id(scrollID)
+    } else {
+      self
+    }
+  }
+
   /// Standard outer scroll content padding with bottom clearance above the floating tab bar.
   func screenScrollPadding() -> some View {
     padding(.horizontal, 16)

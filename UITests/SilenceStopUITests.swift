@@ -95,6 +95,29 @@ import XCTest
     selectDelay("Off", on: picker)
   }
 
+  func testSilenceStopSearchNavigatesToCard() throws {
+    reopen(app)
+    app.openTab("Settings")
+
+    let searchField = app.searchFields["Search settings"]
+    XCTAssertTrue(searchField.appears(within: 10))
+    searchField.tap()
+    searchField.typeText("silence")
+    dismissSearchKeyboardIfPresent()
+
+    let resultsScroll = app.scrollViews.firstMatch
+    let result = resultsScroll.buttons["Auto-stop on silence"]
+    XCTAssertTrue(result.appears(within: 5))
+    capture("silence-stop-search")
+    result.tap()
+
+    let picker = app.buttons["Auto-stop on silence"]
+    XCTAssertTrue(picker.appears(within: 5))
+    eventually("Auto-stop on silence picker is hittable after search scroll") {
+      picker.isHittable
+    }
+  }
+
   func testAccessibility5SilenceStopCardLayout() throws {
     app.launchArguments += [
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
@@ -128,6 +151,17 @@ import XCTest
     eventually("\(delay) is selected") {
       (picker.value as? String) == delay
     }
+  }
+
+  private func dismissSearchKeyboardIfPresent() {
+    if app.keyboards.firstMatch.exists {
+      if app.buttons["Search"].exists {
+        app.buttons["Search"].tap()
+      } else {
+        app.typeText("\n")
+      }
+    }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
   }
 
   private func capture(_ name: String) {

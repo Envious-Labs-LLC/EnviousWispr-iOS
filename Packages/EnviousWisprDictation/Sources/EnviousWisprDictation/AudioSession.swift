@@ -8,6 +8,11 @@ protocol AudioSession: Sendable {
   /// `lost` is called when iOS takes the microphone away, for a phone call for example.
   func open(lost: @escaping @Sendable () -> Void) throws
   func close()
+  func reapplyPreferredInput()
+}
+
+extension AudioSession {
+  func reapplyPreferredInput() {}
 }
 
 struct MicrophoneRefused: Error {}
@@ -20,6 +25,7 @@ struct MicrophoneRefused: Error {}
     }
 
     typealias Activator = @Sendable (Configuration) throws -> Void
+    typealias InputApplier = @Sendable (AudioInputPreference) -> Void
     typealias Deactivator = @Sendable () -> Void
 
     /// Only ever handed back to the notification center.
@@ -27,6 +33,8 @@ struct MicrophoneRefused: Error {}
 
     private let mode: @Sendable () -> OtherAudioMode
     private let hasRecordPermission: @Sendable () -> Bool
+    private let preferredInput: @Sendable () -> AudioInputPreference
+    private let inputApplier: InputApplier
     private let activator: Activator
     private let deactivator: Deactivator
     private let observers = Mutex<[Observer]>([])
@@ -36,11 +44,18 @@ struct MicrophoneRefused: Error {}
       hasRecordPermission: @escaping @Sendable () -> Bool = {
         AVAudioApplication.shared.recordPermission == .granted
       },
+      preferredInput: @escaping @Sendable () -> AudioInputPreference = {
+        MicrophonePreferenceStore(appGroup: MicrophonePreferenceStore.defaultAppGroup)
+          .readOrAutomatic()
+      },
+      inputApplier: @escaping InputApplier = AudioInputRouting.applyPreferredInput(preference:),
       activator: @escaping Activator = SystemAudioSession.activateSharedSession,
       deactivator: @escaping Deactivator = SystemAudioSession.deactivateSharedSession
     ) {
       self.mode = mode
       self.hasRecordPermission = hasRecordPermission
+      self.preferredInput = preferredInput
+      self.inputApplier = inputApplier
       self.activator = activator
       self.deactivator = deactivator
     }
@@ -83,11 +98,17 @@ struct MicrophoneRefused: Error {}
         }
         try activator(fallback)
       }
+      // iOS requires the session to be active before `setPreferredInput(_:)`.
+      reapplyPreferredInput()
       listen(to: AVAudioSession.interruptionNotification) { notification in
         let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
         if type == AVAudioSession.InterruptionType.began.rawValue { lost() }
       }
       listen(to: AVAudioSession.mediaServicesWereResetNotification) { _ in lost() }
+    }
+
+    func reapplyPreferredInput() {
+      inputApplier(preferredInput())
     }
 
     /// An app that is not on screen may not stop or duck other sound, but it may record beside it.

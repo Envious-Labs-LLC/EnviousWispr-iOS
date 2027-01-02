@@ -40,7 +40,7 @@ import XCTest
     let expectedTips = [
       "Wait a beat after tapping Dictate",
       "Allow Full Access for keyboard dictation",
-      "Pick your mic in Control Center",
+      "Choose your mic in Settings",
       "When music is playing",
     ]
     for tip in expectedTips {

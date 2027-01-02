@@ -18,9 +18,12 @@ struct SettingsView: View {
   @State private var silenceStop =
     SilenceStopSettingsStore(appGroup: appGroup)?.read().delay ?? .off
   @State private var silenceStopProblem: String?
+  @State private var microphonePreference =
+    MicrophonePreferenceStore(appGroup: appGroup).readOrAutomatic()
   private let languages = LanguageList.app
   private let otherAudioStore = OtherAudioSettingsStore(appGroup: appGroup)
   private let silenceStopStore = SilenceStopSettingsStore(appGroup: appGroup)
+  private let microphoneStore = MicrophonePreferenceStore(appGroup: appGroup)
   private static let shortVersion: String =
     Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
 
@@ -68,11 +71,16 @@ struct SettingsView: View {
     .onAppear {
       refreshOtherAudio()
       refreshSilenceStop()
+      refreshMicrophonePreference()
+    }
+    .onChange(of: path) { _, _ in
+      refreshMicrophonePreference()
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
         refreshOtherAudio()
         refreshSilenceStop()
+        refreshMicrophonePreference()
       }
     }
     .task { await languages.refresh() }
@@ -99,6 +107,7 @@ struct SettingsView: View {
       .fixedSize(horizontal: false, vertical: true)
       appearanceCard
         .settingsScrollID(for: .appearance)
+      microphoneRow
       otherAudioCard
         .settingsScrollID(for: .otherAudio)
       silenceStopCard
@@ -167,6 +176,8 @@ struct SettingsView: View {
         WhenOpened { LanguageView() }
       case .typing:
         WhenOpened { TypingView() }
+      case .microphone:
+        WhenOpened { MicrophoneView() }
       case .selfLearning:
         WhenOpened { SelfLearningView() }
       case .setupCheck:
@@ -249,6 +260,34 @@ struct SettingsView: View {
       .font(.footnote.weight(.semibold))
       .foregroundStyle(Color(Palette.secondaryText))
       .accessibilityHidden(true)
+  }
+
+  private var microphoneRow: some View {
+    let valueLabel =
+      microphonePreference.isAutomatic
+      ? String(localized: "Automatic")
+      : microphonePreference.displayName
+    return NavigationLink(value: SettingsSearchDestination.microphone) {
+      Card(spacing: 8) {
+        HStack(spacing: CardSymbol.gap) {
+          if !textSize.isAccessibilitySize { CardSymbol(name: "mic") }
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Microphone").font(.headline)
+            Text(valueLabel)
+              .font(.subheadline)
+              .foregroundStyle(Color(Palette.secondaryText))
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          Spacer(minLength: 8)
+          navChevron
+        }
+        .frame(minHeight: 44)
+      }
+      .multilineTextAlignment(.leading)
+      .contentShape(.rect)
+    }
+    .accessibilityIdentifier("Microphone")
+    .accessibilityValue(valueLabel)
   }
 
   private var appearanceCard: some View {
@@ -405,6 +444,10 @@ struct SettingsView: View {
     if let silenceStopStore {
       silenceStop = silenceStopStore.read().delay
     }
+  }
+
+  private func refreshMicrophonePreference() {
+    microphonePreference = microphoneStore.readOrAutomatic()
   }
 
   private func selectOtherAudio(_ next: OtherAudioMode) {

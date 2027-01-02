@@ -10,9 +10,15 @@ import EnviousWisprCore
 
   #if os(iOS)
     public convenience init(
-      otherAudioMode: @escaping @Sendable () -> OtherAudioMode = { .pause }
+      otherAudioMode: @escaping @Sendable () -> OtherAudioMode = { .pause },
+      preferredInput: @escaping @Sendable () -> AudioInputPreference = {
+        MicrophonePreferenceStore(appGroup: MicrophonePreferenceStore.defaultAppGroup)
+          .readOrAutomatic()
+      }
     ) {
-      self.init(EngineRecorder(session: SystemAudioSession(mode: otherAudioMode)))
+      self.init(
+        EngineRecorder(
+          session: SystemAudioSession(mode: otherAudioMode, preferredInput: preferredInput)))
     }
   #endif
 
@@ -132,6 +138,7 @@ actor EngineRecorder {
     letGo(of: engine)
     engine.stop()
     handOverRest()
+    session.reapplyPreferredInput()
     do { try listen(with: makeEngine()) } catch { close(with: .interrupted) }
   }
 

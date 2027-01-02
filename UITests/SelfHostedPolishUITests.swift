@@ -153,6 +153,33 @@ import XCTest
     dragIntoView(localGuidance)
     XCTAssertTrue(localGuidance.appears(within: 10))
     capture("03-selfhosted-local-network-guidance")
+
+    // 5. Verify Help and privacy documents self-hosted AI polish.
+    dismissKeyboardIfNeeded()
+    app.openPage("Help and privacy")
+    XCTAssertTrue(app.navigationBars["Help and privacy"].appears(within: 10))
+    let aiPolishTopic = app.collectionViews.firstMatch.buttons["AI polish"]
+    for _ in 0..<10 where !aiPolishTopic.exists {
+      app.swipeUp()
+    }
+    XCTAssertTrue(aiPolishTopic.appears(within: 5))
+    app.bringOnScreen(aiPolishTopic, named: "AI polish")
+    aiPolishTopic.tap()
+    let selfHostedHelpText = app.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS %@", "self-hosted Ollama or OpenAI-compatible server")
+    ).firstMatch
+    XCTAssertTrue(selfHostedHelpText.appears(within: 10))
+    XCTAssertFalse(selfHostedHelpText.label.contains("Nothing goes to Envious Labs"))
+    capture("04-help-ai-polish-privacy")
+    if shotPrefix.isEmpty {
+      try app.audit(for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]) {
+        issue in
+        issue.element == nil && issue.detailedDescription.contains("_UIButtonBarButton")
+      }
+    }
+    app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(app.navigationBars["Help and privacy"].appears(within: 10))
+    app.navigationBars["Help and privacy"].buttons.element(boundBy: 0).tap()
   }
 
   func testSelfHostedScreenshotsLightDarkAndAX5() throws {

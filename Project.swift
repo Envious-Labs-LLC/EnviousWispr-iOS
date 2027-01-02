@@ -88,6 +88,9 @@ let project = Project(
             "UIInterfaceOrientationLandscapeRight",
           ],
           "ITSAppUsesNonExemptEncryption": false,
+          "NSAppTransportSecurity": ["NSAllowsLocalNetworking": true],
+          "NSLocalNetworkUsageDescription":
+            "EnviousWispr connects to self-hosted AI polish servers you choose on your local network.",
           "UIAppFonts": ["PlusJakartaSans-Bold.ttf"],
           "NSSupportsLiveActivities": true,
           // A dictation started outside the app goes on while another app is on screen.
@@ -152,6 +155,7 @@ let project = Project(
       infoPlist: .extendingDefault(
         with: versions.merging([
           "CFBundleDisplayName": "EnviousWispr",
+          "NSAppTransportSecurity": ["NSAllowsLocalNetworking": true],
           "NSExtension": [
             "NSExtensionPointIdentifier": "com.apple.keyboard-service",
             "NSExtensionPrincipalClass": "$(PRODUCT_MODULE_NAME).KeyboardViewController",

@@ -44,7 +44,7 @@ struct SettingsSearchResultsView: View {
         .accessibilityIdentifier(entry.title)
       }
     }
-    .padding(16)
+    .screenScrollPadding()
   }
 
   private func chevronSymbol(for destination: SettingsSearchDestination) -> String {
@@ -54,7 +54,8 @@ struct SettingsSearchResultsView: View {
     switch destination {
     case .tabHome, .tabDictionary, .tabAIPolish:
       return "arrow.up.right"
-    case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements,
+    case .anywhere, .language, .typing, .selfLearning, .setupCheck, .bluetoothGuide,
+      .whatsNew, .transcribeFile, .vocabularyPacks, .help, .acknowledgements,
       .appearance, .otherAudio, .silenceStop:
       return "chevron.right"
     }

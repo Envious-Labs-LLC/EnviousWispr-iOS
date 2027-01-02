@@ -9,6 +9,11 @@ public enum SettingsSearchDestination: Equatable, Hashable, Sendable {
   case otherAudio
   case silenceStop
   case selfLearning
+  case setupCheck
+  case bluetoothGuide
+  case whatsNew
+  case transcribeFile
+  case vocabularyPacks
   case help
   case acknowledgements
   case tabHome
@@ -22,7 +27,8 @@ public enum SettingsSearchDestination: Equatable, Hashable, Sendable {
     case .appearance: "appearance"
     case .otherAudio: "otherAudio"
     case .silenceStop: "silenceStop"
-    case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements,
+    case .anywhere, .language, .typing, .selfLearning, .setupCheck, .bluetoothGuide,
+      .whatsNew, .transcribeFile, .vocabularyPacks, .help, .acknowledgements,
       .tabHome, .tabDictionary, .tabAIPolish:
       nil
     }
@@ -72,6 +78,7 @@ public enum SettingsSearchCatalog: Sendable {
         destination: .anywhere,
         keywords: (hasActionButton ? ["action button"] : []) + [
           "control center", "widget", "shortcut", "siri", "outside app", "lock screen",
+          "standby", "voice note",
         ]
       ),
       SettingsSearchEntry(
@@ -82,20 +89,21 @@ public enum SettingsSearchCatalog: Sendable {
         destination: .language,
         keywords: [
           "language", "languages", "locale", "multilingual", "download", "replace",
-          "speech", "english", "spanish", "french", "german",
+          "speech", "english", "spanish", "french", "german", "uk", "british", "en-gb",
+          "retry", "offline",
         ]
       ),
       SettingsSearchEntry(
         id: "typing",
         title: "Typing",
-        subtitle: "Practice field, autocorrect, capitals, double space period, and vibration",
+        subtitle: "Autocorrect, swipe, and haptics",
         symbol: "keyboard",
         destination: .typing,
         keywords: [
           "keyboard", "autocorrect", "automatic capitals", "capitals", "double space period",
           "double space", "period", "swipe typing", "glide", "smart punctuation", "smart quotes",
           "smart dashes", "key vibration", "vibration", "haptics", "practice",
-          "try the keyboard",
+          "try the keyboard", "insert last", "emoji panel",
         ]
       ),
       SettingsSearchEntry(
@@ -126,7 +134,10 @@ public enum SettingsSearchCatalog: Sendable {
         subtitle: "Finish dictation after a pause",
         symbol: "timer",
         destination: .silenceStop,
-        keywords: ["silence", "auto stop", "stop dictation"]
+        keywords: [
+          "silence", "auto stop", "stop dictation", "hands free", "pause", "delay",
+          "2 seconds", "3 seconds", "5 seconds",
+        ]
       ),
       SettingsSearchEntry(
         id: "self-learning",
@@ -140,15 +151,69 @@ public enum SettingsSearchCatalog: Sendable {
         ]
       ),
       SettingsSearchEntry(
+        id: "setup-check",
+        title: "Check setup",
+        subtitle: "Microphone, keyboard, speech language, and AI polish readiness",
+        symbol: "checkmark.shield",
+        destination: .setupCheck,
+        keywords: [
+          "check setup", "setup", "diagnostics", "health", "permissions", "status",
+          "troubleshoot", "readiness", "microphone", "keyboard",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "bluetooth-guide",
+        title: "Using Bluetooth earbuds",
+        subtitle: "Tips for AirPods and wireless mics while dictating",
+        symbol: "headphones",
+        destination: .bluetoothGuide,
+        keywords: [
+          "bluetooth", "airpods", "earbuds", "headphones", "headset", "mic", "wireless",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "whats-new",
+        title: "What's new",
+        subtitle: "Release highlights and recent updates",
+        symbol: "gift",
+        destination: .whatsNew,
+        keywords: [
+          "what's new", "whats new", "release notes", "changelog", "updates", "version",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "transcribe-file",
+        title: "Transcribe a file",
+        subtitle: "Turn an audio or video file into text and subtitles",
+        symbol: "waveform.and.magnifyingglass",
+        destination: .transcribeFile,
+        keywords: [
+          "transcribe", "transcribe a file", "audio file", "video", "mp3", "m4a", "mp4",
+          "wav", "subtitles", "srt", "webvtt", "vtt",
+        ]
+      ),
+      SettingsSearchEntry(
+        id: "vocabulary-packs",
+        title: "Vocabulary packs",
+        subtitle: "Boost words for tech, medical, legal, brands, and names",
+        symbol: "books.vertical",
+        destination: .vocabularyPacks,
+        keywords: [
+          "vocabulary packs", "packs", "medical", "legal", "tech", "brands", "names",
+          "domain", "word lists",
+        ]
+      ),
+      SettingsSearchEntry(
         id: "help",
         title: "Help and privacy",
-        subtitle: "Troubleshooting, audio privacy, Full Access, email support, and version",
+        subtitle: "Troubleshooting, setup info, privacy, email support, and version",
         symbol: "questionmark.circle",
         destination: .help,
         keywords: [
           "help", "privacy", "privacy policy", "troubleshoot", "microphone",
           "keyboard missing", "full access", "audio", "email", "email us", "support",
-          "source code", "github", "version", "keyboard memory",
+          "setup info", "copy setup info", "diagnostics", "feedback", "contact",
+          "write to us", "source code", "github", "version", "keyboard memory",
           "the keyboard does not show up", "the microphone key does nothing",
         ]
       ),
@@ -172,7 +237,8 @@ public enum SettingsSearchCatalog: Sendable {
         keywords: [
           "history", "dictations", "past dictations", "transcripts", "search history",
           "search your history", "copy", "repolish", "polish again", "write again",
-          "clean up only", "delete all",
+          "try another", "clean up only", "delete all", "retention", "keep unsent recordings",
+          "listen", "playback", "dictate without ai polish", "try again",
         ]
       ),
       SettingsSearchEntry(
@@ -183,9 +249,11 @@ public enum SettingsSearchCatalog: Sendable {
         destination: .tabDictionary,
         keywords: [
           "dictionary", "custom words", "vocabulary", "names", "heard as", "aliases",
-          "strictness", "match", "import", "import file", "export", "export words",
-          "export plain text", "paste words", "bulk delete", "snippets", "spoken shortcut",
-          "backslash", "trigger", "keyword",
+          "heard as suggestions", "strictness", "match", "import", "import file",
+          "contacts", "import from contacts", "quick add", "shortcut", "export",
+          "export words", "export plain text", "paste words", "bulk delete", "snippets",
+          "spoken shortcut", "backslash", "trigger", "keyword", "day", "month", "year",
+          "placeholders",
         ]
       ),
       SettingsSearchEntry(
@@ -201,7 +269,8 @@ public enum SettingsSearchCatalog: Sendable {
           "download on cellular", "cellular", "cloud", "with your own key", "api key",
           "save key", "remove key", "byok", "openai", "chatgpt", "gpt", "gemini",
           "google", "claude", "anthropic", "clean up my words", "cleanup", "filler",
-          "um", "uh", "numbers",
+          "um", "uh", "numbers", "casual mode", "spoken emoji", "say punctuation",
+          "without ai polish",
         ]
       ),
     ]

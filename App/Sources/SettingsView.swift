@@ -21,6 +21,8 @@ struct SettingsView: View {
   private let languages = LanguageList.app
   private let otherAudioStore = OtherAudioSettingsStore(appGroup: appGroup)
   private let silenceStopStore = SilenceStopSettingsStore(appGroup: appGroup)
+  private static let shortVersion: String =
+    Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
 
   private var trimmedSearch: String {
     search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -150,7 +152,8 @@ struct SettingsView: View {
       openPlace(.polish)
     case .appearance, .otherAudio, .silenceStop:
       break
-    case .anywhere, .language, .typing, .selfLearning, .help, .acknowledgements:
+    case .anywhere, .language, .typing, .selfLearning, .setupCheck, .bluetoothGuide,
+      .whatsNew, .transcribeFile, .vocabularyPacks, .help, .acknowledgements:
       path.append(entry.destination)
     }
   }
@@ -170,6 +173,16 @@ struct SettingsView: View {
         WhenOpened { TypingView() }
       case .selfLearning:
         WhenOpened { SelfLearningView() }
+      case .setupCheck:
+        WhenOpened { SetupCheckView() }
+      case .bluetoothGuide:
+        WhenOpened { BluetoothGuideView() }
+      case .whatsNew:
+        WhenOpened { WhatsNewView(version: Self.shortVersion, store: WhatsNewStore()) }
+      case .transcribeFile:
+        WhenOpened { TranscribeFileView() }
+      case .vocabularyPacks:
+        WhenOpened { VocabularyPacksView() }
       case .help:
         WhenOpened { HelpView() }
       case .acknowledgements:

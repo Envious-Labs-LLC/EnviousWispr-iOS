@@ -1,4 +1,5 @@
 import EnviousWisprCore
+import EnviousWisprDictation
 import SwiftUI
 
 /// One size short of the largest, where a small iPhone would break "microphone".
@@ -8,8 +9,11 @@ private let largestWholeWord = DynamicTypeSize.accessibility4
 /// Every sentence here is a promise: change it with the code it describes.
 struct HelpView: View {
   @Environment(\.openURL) private var openURL
+  @Environment(\.scenePhase) private var scenePhase
   @AppStorage(WhatsNewStore.lastSeenVersionKey) private var lastSeenVersion = ""
   @State private var isCopied = false
+  @State private var didCopyDiagnostics = false
+  @State private var diagnostics = SupportDiagnosticsCollector.baseline()
   private let whatsNewStore = WhatsNewStore()
 
   private var hasUnreadWhatsNew: Bool {
@@ -55,7 +59,39 @@ struct HelpView: View {
     .background(Wall())
     .navigationTitle("Help and privacy")
     .navigationBarTitleDisplayMode(.inline)
-    .announcing(isCopied ? String(localized: "Copied") : nil)
+    .announcing(
+      isCopied
+        ? String(localized: "Copied")
+        : (didCopyDiagnostics ? String(localized: "Setup info copied") : nil)
+    )
+    .task { await refreshDiagnostics() }
+    .task {
+      let changes = NotificationCenter.default.notifications(
+        named: PolishSetup.didChangeNotification)
+      for await _ in changes {
+        await refreshDiagnostics()
+      }
+    }
+    .task {
+      for await _ in Announcement.keyboardChanged.posts {
+        await refreshDiagnostics()
+      }
+    }
+    .task {
+      for await _ in Announcement.languageChosen.posts {
+        await refreshDiagnostics()
+      }
+    }
+    .task(id: didCopyDiagnostics) {
+      guard didCopyDiagnostics else { return }
+      try? await Task.sleep(for: .seconds(2))
+      if !Task.isCancelled { didCopyDiagnostics = false }
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active {
+        Task { await refreshDiagnostics() }
+      }
+    }
   }
 
   private var troubles: some View {
@@ -101,6 +137,7 @@ struct HelpView: View {
   private var writing: some View {
     Section {
       mail
+      copyDiagnosticsButton
       // For someone whose iPhone has no mail app set up.
       // One line, shrunk to fit: at the largest text iOS would split it with hyphens of its own.
       Text(verbatim: Self.address)
@@ -110,20 +147,55 @@ struct HelpView: View {
     } header: {
       Text("Write to us").quiet()
     } footer: {
-      Text("The app attaches nothing. It only puts its name and version in the subject.").quiet()
+      Text(
+        "Includes only app version, iPhone model, iOS version, and setup status. Never your words or keys."
+      ).quiet()
     }
     .listRowBackground(Color(Palette.surface))
   }
 
-  /// A new message with nothing in it but where it goes and which app it is about.
-  private var mail: some View {
-    var message = URLComponents()
-    message.scheme = "mailto"
-    message.path = Self.address
-    message.queryItems = [
-      URLQueryItem(name: "subject", value: "EnviousWispr iPhone \(Self.version)")
-    ]
-    return message.url.map { Link("Email us", destination: $0) }
+  /// A new message pre-filled with strictly non-PII setup status.
+  @ViewBuilder private var mail: some View {
+    if let url = diagnostics.mailtoURL(to: Self.address) {
+      Link(destination: url) {
+        HStack {
+          Text("Email us")
+            .foregroundStyle(Color(Palette.accent))
+          Spacer(minLength: 8)
+          Image(systemName: "arrow.up.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color(Palette.secondaryText))
+            .accessibilityHidden(true)
+        }
+        .frame(minHeight: 44)
+        .contentShape(.rect)
+      }
+      .accessibilityIdentifier("Email us")
+    }
+  }
+
+  private var copyDiagnosticsButton: some View {
+    Button {
+      UIPasteboard.general.string = diagnostics.formattedSummary
+      didCopyDiagnostics = true
+    } label: {
+      HStack {
+        Text(didCopyDiagnostics ? "Setup info copied" : "Copy setup info")
+          .foregroundStyle(Color(Palette.accent))
+        Spacer(minLength: 8)
+        Image(systemName: didCopyDiagnostics ? "checkmark" : "doc.on.doc")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Color(Palette.accent))
+          .accessibilityHidden(true)
+      }
+      .frame(minHeight: 44)
+      .contentShape(.rect)
+    }
+    .accessibilityIdentifier("Copy setup info")
+  }
+
+  private func refreshDiagnostics() async {
+    diagnostics = await SupportDiagnosticsCollector.collect()
   }
 
   private static let moreAboutYourKey = String(

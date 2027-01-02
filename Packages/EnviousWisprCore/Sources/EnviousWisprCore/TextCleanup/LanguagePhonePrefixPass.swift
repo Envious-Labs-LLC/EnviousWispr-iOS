@@ -734,7 +734,7 @@ private struct UnitScanner {
 
   func isCombiningMark(at index: Int) -> Bool {
     guard let category = scalar(at: index)?.properties.generalCategory else { return false }
-    return category == .nonspacingMark || category == .spacingCombiningMark
+    return category == .nonspacingMark || category == .spacingMark || category == .enclosingMark
   }
 
   /// Scans the supported numeric run starting at an ASCII digit. The run is COMPLETE or refused as

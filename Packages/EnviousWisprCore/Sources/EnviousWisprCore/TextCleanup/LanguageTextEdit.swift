@@ -191,7 +191,8 @@ struct LanguageTextSnapshot: Sendable, Equatable {
         while letterEnd < scalars.count,
           scalars[letterEnd].properties.isAlphabetic
             || scalars[letterEnd].properties.generalCategory == .nonspacingMark
-            || scalars[letterEnd].properties.generalCategory == .spacingCombiningMark
+            || scalars[letterEnd].properties.generalCategory == .spacingMark
+            || scalars[letterEnd].properties.generalCategory == .enclosingMark
         {
           letterEnd += 1
         }

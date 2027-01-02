@@ -54,6 +54,7 @@ public struct TextCleanup: Sendable {
   private let options: TextCleanupOptions
   private let baseLanguage: String?
   private let userDictionary: [CustomWordEntry]
+  private let savedAddresses: Set<String>
   private let lookups: WordCorrector.Lookups?
   private let loadOrdinaryEnglishWords: @Sendable () -> OrdinaryEnglishWords?
 
@@ -79,6 +80,11 @@ public struct TextCleanup: Sendable {
     self.options = options
     self.baseLanguage = LanguageNormalizer.baseCode(options.language)
     self.userDictionary = dictionary
+    self.savedAddresses = Set(
+      dictionary.compactMap {
+        SavedEmailAddress($0.word.trimmingCharacters(in: .whitespacesAndNewlines))?.address
+      }
+    )
     self.loadOrdinaryEnglishWords = loadOrdinaryEnglishWords
 
     let customWords =
@@ -115,6 +121,8 @@ public struct TextCleanup: Sendable {
     VocabularyPackStore.clearCache()
     SpokenEmojiFormatter.forgetCache()
     BritishSpellingConverter.forgetCache()
+    LanguagePassCatalog.forgetCache()
+    LanguagePhoneMetadata.shared.forgetCache()
   }
 
   public func clean(_ raw: String) -> String {
@@ -212,6 +220,7 @@ public struct TextCleanup: Sendable {
         text,
         spokenPunctuation: InverseTextNormalizer.bareEnglishSettings(
           enabled: options.spokenPunctuation),
+        savedAddresses: savedAddresses,
         restoreSentinels: finalize
       )
     } else if isEnglishRoute, options.spokenPunctuation {
@@ -223,11 +232,19 @@ public struct TextCleanup: Sendable {
       var spokenFinalFullStop = false
       if !isEnglishRoute {
         if options.normalizeText {
-          text = normalizer.neutralSubset(
-            text,
-            savedAddresses: [],
-            german: baseLanguage == "de"
-          )
+          if let ruleSet = LanguageRuleRegistry.production.ruleSet(forLanguage: baseLanguage) {
+            text = normalizer.normalize(
+              text,
+              language: ruleSet,
+              savedAddresses: savedAddresses
+            )
+          } else {
+            text = normalizer.neutralSubset(
+              text,
+              savedAddresses: savedAddresses,
+              german: baseLanguage == "de"
+            )
+          }
         }
         if options.spokenPunctuation,
           let baseLanguage,

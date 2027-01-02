@@ -195,6 +195,45 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## PhoneNumberKit
+
+Non-English phone-number validation and formatting in `EnviousWisprCore` uses
+[PhoneNumberKit](https://github.com/PhoneNumberKit/PhoneNumberKit) version 5.0.11.
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2018 Roy Marmelstein
+Copyright (c) 2026 Bruno Guidolim and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Google libphonenumber metadata
+
+`Packages/EnviousWisprCore/Sources/EnviousWisprCore/Resources/phone-number-metadata.json` is an
+unmodified copy of phone-number metadata derived from Google
+[libphonenumber](https://github.com/google/libphonenumber) v9.0.40 (commit
+`9d77a67180fc7d342bf04da469968501317bbc91`, shipped with PhoneNumberKit 5.0.11). Copyright (C) 2009
+The Libphonenumber Authors, used under the Apache License 2.0 (see the MNN section above and
+`Packages/EnviousWisprCore/Sources/EnviousWisprCore/Resources/libphonenumber-LICENSE.txt`).
+
 ## Google Books Ngram data
 
 The English word and word-pair frequencies (`en.wordmodel`) and capitalisation shares (`en.names`)
@@ -604,6 +643,45 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## PhoneNumberKit
+
+Non-English phone-number validation and formatting in `EnviousWisprCore` uses
+[PhoneNumberKit](https://github.com/PhoneNumberKit/PhoneNumberKit) version 5.0.11.
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2018 Roy Marmelstein
+Copyright (c) 2026 Bruno Guidolim and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Google libphonenumber metadata
+
+`Packages/EnviousWisprCore/Sources/EnviousWisprCore/Resources/phone-number-metadata.json` is an
+unmodified copy of phone-number metadata derived from Google
+[libphonenumber](https://github.com/google/libphonenumber) v9.0.40 (commit
+`9d77a67180fc7d342bf04da469968501317bbc91`, shipped with PhoneNumberKit 5.0.11). Copyright (C) 2009
+The Libphonenumber Authors, used under the Apache License 2.0 (see the MNN section above and
+`Packages/EnviousWisprCore/Sources/EnviousWisprCore/Resources/libphonenumber-LICENSE.txt`).
+
 ## Unicode emoji data
 
 Emoji names, keywords and order (`emoji-index-en.txt`) come from Unicode's `emoji-test.txt` 18.0 and
@@ -955,3 +1033,42 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## PhoneNumberKit
+
+Non-English phone-number validation and formatting in `EnviousWisprCore` uses
+[PhoneNumberKit](https://github.com/PhoneNumberKit/PhoneNumberKit) version 5.0.11.
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2018 Roy Marmelstein
+Copyright (c) 2026 Bruno Guidolim and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Google libphonenumber metadata
+
+`Packages/EnviousWisprCore/Sources/EnviousWisprCore/Resources/phone-number-metadata.json` is an
+unmodified copy of phone-number metadata derived from Google
+[libphonenumber](https://github.com/google/libphonenumber) v9.0.40 (commit
+`9d77a67180fc7d342bf04da469968501317bbc91`, shipped with PhoneNumberKit 5.0.11). Copyright (C) 2009
+The Libphonenumber Authors, used under the Apache License 2.0 (see the MNN section above and
+`Packages/EnviousWisprCore/Sources/EnviousWisprCore/Resources/libphonenumber-LICENSE.txt`).

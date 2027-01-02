@@ -270,7 +270,7 @@ struct TranslationPolishTests {
 
     // 106-char English -> 18-char Simplified Chinese (< 20% char ratio) passes via unsegmented-script exemption.
     let longGratitudeEnglish =
-      "I would like to take this opportunity to sincerely thank you from the bottom of my heart for all you did."
+      "I would like to take this opportunity to sincerely thank you from the bottom of my heart for what you did."
     #expect(longGratitudeEnglish.count == 106)
     let compactChinese = "借此机会，衷心感谢你为我所做的一切。"
     #expect(compactChinese.count == 18)

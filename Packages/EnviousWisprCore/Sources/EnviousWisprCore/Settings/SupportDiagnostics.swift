@@ -21,28 +21,46 @@ public struct SupportDiagnostics: Equatable, Sendable {
   }
 
   public enum PolishRoute: Equatable, Sendable {
-    case off
+    case off(eg1Waiting: Bool = false)
+    case offSavedKey(eg1Waiting: Bool = false)
+    case offKeychainUnavailable(eg1Waiting: Bool = false)
     case onDeviceEG1(isReady: Bool)
-    case cloud(provider: CloudPolishProvider, keyPresence: KeyPresence?, isSetupComplete: Bool)
+    case cloud(
+      provider: CloudPolishProvider,
+      keyPresence: KeyPresence?,
+      isSetupComplete: Bool,
+      eg1Waiting: Bool = false
+    )
 
     public var label: String {
       switch self {
-      case .off:
-        return "Off"
+      case .off(let eg1Waiting):
+        return eg1Waiting ? "On-device (EG-1, preparing)" : "Off"
+      case .offSavedKey(let eg1Waiting):
+        return eg1Waiting ? "Off (key saved; EG-1 preparing)" : "Off (key saved)"
+      case .offKeychainUnavailable(let eg1Waiting):
+        return eg1Waiting
+          ? "Off (Keychain unavailable; EG-1 preparing)" : "Off (Keychain unavailable)"
       case .onDeviceEG1(let isReady):
         return isReady ? "On-device (EG-1)" : "On-device (EG-1, preparing)"
-      case .cloud(let provider, let keyPresence, let isSetupComplete):
+      case .cloud(let provider, let keyPresence, let isSetupComplete, let eg1Waiting):
         let name = provider.supportDisplayName
+        let base: String
         switch keyPresence {
         case nil:
-          return "Cloud (\(name), checking key)"
+          base = "Cloud (\(name), checking key)"
         case .unreadable:
-          return "Cloud (\(name), Keychain unavailable)"
+          base = "Cloud (\(name), Keychain unavailable)"
         case .absent:
-          return "Cloud (\(name), no key)"
+          base = "Cloud (\(name), no key)"
         case .present:
-          return isSetupComplete ? "Cloud (\(name))" : "Cloud (\(name), setup incomplete)"
+          base = isSetupComplete ? "Cloud (\(name))" : "Cloud (\(name), setup incomplete)"
         }
+        guard eg1Waiting else { return base }
+        if base == "Cloud (\(name))" {
+          return "Cloud (\(name); EG-1 preparing)"
+        }
+        return base.replacingOccurrences(of: ")", with: "; EG-1 preparing)")
       }
     }
   }

@@ -11,7 +11,7 @@ import UIKit
     let count: Int
   }
 
-  static func baseline() -> SupportDiagnostics {
+  static func collect() async -> SupportDiagnostics {
     let info = Bundle.main.infoDictionary
     let version = info?["CFBundleShortVersionString"] as? String ?? ""
     let build = info?["CFBundleVersion"] as? String ?? ""
@@ -20,20 +20,44 @@ import UIKit
     let microphone = mapMicrophone(AVAudioApplication.shared.recordPermission)
     let keyboardUsed = KeyboardSetup.isDone
     let languageCode = LanguageList.app.current.bcp47
+    let defaults = UserDefaults(suiteName: appGroup)
     let settings = PolishSettings(appGroup: appGroup)
     let onDevice = ModelOffer.isOn ? OnDevicePolish.choice.choice : nil
     let onDeviceReady = OnDevicePolish.choice.isReady
 
     let polishRoute: SupportDiagnostics.PolishRoute
-    if let onDevice {
-      polishRoute = .onDeviceEG1(isReady: onDevice == .on && onDeviceReady)
-    } else if let provider = settings?.provider {
-      let isComplete =
-        settings?.model(for: provider) != nil && settings?.isAllowed(provider) == true
-      polishRoute = .cloud(provider: provider, keyPresence: nil, isSetupComplete: isComplete)
+    if onDevice == .on {
+      polishRoute = .onDeviceEG1(isReady: onDeviceReady)
     } else {
-      polishRoute = .off
+      let eg1Waiting = (onDevice == .waiting)
+      let provider = settings?.provider ?? PolishSetup.lastEditedProvider(in: defaults)
+      if let provider {
+        let isComplete = settings?.provider == provider && settings?.chosenModel != nil
+        let keyPresence = await PolishKeys(appGroup: appGroup).presence(for: provider)
+        polishRoute = .cloud(
+          provider: provider,
+          keyPresence: keyPresence,
+          isSetupComplete: isComplete,
+          eg1Waiting: eg1Waiting
+        )
+      } else {
+        let keyAbsence = await PolishSetup.cloudKeyAbsence(keys: PolishKeys(appGroup: appGroup))
+        switch keyAbsence {
+        case nil:
+          polishRoute = .offKeychainUnavailable(eg1Waiting: eg1Waiting)
+        case false:
+          polishRoute = .offSavedKey(eg1Waiting: eg1Waiting)
+        case true:
+          polishRoute = .off(eg1Waiting: eg1Waiting)
+        }
+      }
     }
+
+    let (autoStopDelay, crashCount) = await Task.detached(priority: .utility) {
+      let delay = SilenceStopSettingsStore(appGroup: appGroup)?.read().delay ?? .off
+      let crashes = Self.readEG1KeyboardCrashCount(appGroup: appGroup, build: build)
+      return (delay, crashes)
+    }.value
 
     return SupportDiagnostics(
       appVersion: version,
@@ -43,58 +67,6 @@ import UIKit
       microphonePermission: microphone,
       keyboardUsedBefore: keyboardUsed,
       speechLanguageCode: languageCode,
-      polishRoute: polishRoute,
-      autoStopDelay: .off,
-      eg1KeyboardCrashCount: 0
-    )
-  }
-
-  static func collect() async -> SupportDiagnostics {
-    let initial = baseline()
-    let settings = PolishSettings(appGroup: appGroup)
-    let onDevice = ModelOffer.isOn ? OnDevicePolish.choice.choice : nil
-    let onDeviceReady = OnDevicePolish.choice.isReady
-    let cloudProvider = onDevice == nil ? settings?.provider : nil
-    let cloudComplete =
-      cloudProvider.map {
-        settings?.model(for: $0) != nil && settings?.isAllowed($0) == true
-      } ?? false
-    let build = initial.appBuild
-
-    let keyPresence: KeyPresence? =
-      if let cloudProvider {
-        await PolishKeys(appGroup: appGroup).presence(for: cloudProvider)
-      } else {
-        nil
-      }
-
-    let (autoStopDelay, crashCount) = await Task.detached(priority: .utility) {
-      let delay = SilenceStopSettingsStore(appGroup: appGroup)?.read().delay ?? .off
-      let crashes = Self.readEG1KeyboardCrashCount(appGroup: appGroup, build: build)
-      return (delay, crashes)
-    }.value
-
-    let polishRoute: SupportDiagnostics.PolishRoute
-    if let onDevice {
-      polishRoute = .onDeviceEG1(isReady: onDevice == .on && onDeviceReady)
-    } else if let cloudProvider {
-      polishRoute = .cloud(
-        provider: cloudProvider,
-        keyPresence: keyPresence,
-        isSetupComplete: cloudComplete
-      )
-    } else {
-      polishRoute = .off
-    }
-
-    return SupportDiagnostics(
-      appVersion: initial.appVersion,
-      appBuild: initial.appBuild,
-      iosVersion: initial.iosVersion,
-      deviceModel: initial.deviceModel,
-      microphonePermission: initial.microphonePermission,
-      keyboardUsedBefore: initial.keyboardUsedBefore,
-      speechLanguageCode: initial.speechLanguageCode,
       polishRoute: polishRoute,
       autoStopDelay: autoStopDelay,
       eg1KeyboardCrashCount: crashCount

@@ -34,10 +34,18 @@ struct SupportDiagnosticsTests {
     #expect(!summary.contains("\u{2014}"))
   }
 
-  @Test("preserves three-valued Keychain state and includes non-zero EG-1 crash count")
+  @Test("preserves three-valued Keychain state, EG-1 waiting fallback, and non-zero crash count")
   func preservesThreeValuedKeychainStateAndCrashCount() {
     let cases: [(SupportDiagnostics.PolishRoute, String)] = [
-      (.off, "AI polish: Off"),
+      (.off(), "AI polish: Off"),
+      (.off(eg1Waiting: true), "AI polish: On-device (EG-1, preparing)"),
+      (.offSavedKey(), "AI polish: Off (key saved)"),
+      (.offSavedKey(eg1Waiting: true), "AI polish: Off (key saved; EG-1 preparing)"),
+      (.offKeychainUnavailable(), "AI polish: Off (Keychain unavailable)"),
+      (
+        .offKeychainUnavailable(eg1Waiting: true),
+        "AI polish: Off (Keychain unavailable; EG-1 preparing)"
+      ),
       (.onDeviceEG1(isReady: false), "AI polish: On-device (EG-1, preparing)"),
       (
         .cloud(provider: .openAI, keyPresence: nil, isSetupComplete: false),
@@ -60,6 +68,23 @@ struct SupportDiagnosticsTests {
       (
         .cloud(provider: .claude, keyPresence: .present, isSetupComplete: true),
         "AI polish: Cloud (Claude)"
+      ),
+      (
+        .cloud(
+          provider: .openAI, keyPresence: .present, isSetupComplete: true, eg1Waiting: true),
+        "AI polish: Cloud (OpenAI; EG-1 preparing)"
+      ),
+      (
+        .cloud(
+          provider: .openAI, keyPresence: .present, isSetupComplete: false, eg1Waiting: true),
+        "AI polish: Cloud (OpenAI, setup incomplete; EG-1 preparing)"
+      ),
+      (
+        .cloud(
+          provider: .gemini, keyPresence: .unreadable(.missingEntitlement),
+          isSetupComplete: false, eg1Waiting: true
+        ),
+        "AI polish: Cloud (Gemini, Keychain unavailable; EG-1 preparing)"
       ),
     ]
 

@@ -119,10 +119,10 @@ import XCTest
     helpResult.tap()
     XCTAssertTrue(app.navigationBars["Help and privacy"].appears(within: 10))
 
-    let emailLink = app.links["Email us"]
-    XCTAssertTrue(scrollUntilExists(emailLink), "Email us link not found in HelpView")
-    app.bringOnScreen(emailLink, named: "Email us")
-    XCTAssertTrue(emailLink.appears(within: 5))
+    let emailButton = app.buttons["Email us"]
+    XCTAssertTrue(scrollUntilExists(emailButton), "Email us button not found in HelpView")
+    app.bringOnScreen(emailButton, named: "Email us")
+    XCTAssertTrue(emailButton.appears(within: 5))
     let copyInfoButton = app.buttons["Copy setup info"]
     XCTAssertTrue(scrollUntilExists(copyInfoButton), "Copy setup info button not found in HelpView")
     app.bringOnScreen(copyInfoButton, named: "Copy setup info")

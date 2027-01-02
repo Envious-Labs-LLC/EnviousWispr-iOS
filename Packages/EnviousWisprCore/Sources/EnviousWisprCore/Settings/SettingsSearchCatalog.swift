@@ -1,5 +1,27 @@
 import Foundation
 
+/// A top-level app tab opened by Settings search.
+public enum SettingsSearchTab: Equatable, Hashable, Sendable {
+  case home
+  case dictionary
+  case aiPolish
+}
+
+/// Resolved navigation action for a Settings search entry.
+public enum SettingsSearchRoute: Equatable, Hashable, Sendable {
+  case scrollInline(String)
+  case switchTab(SettingsSearchTab)
+  case push(SettingsSearchDestination)
+
+  public var accessorySymbol: String {
+    switch self {
+    case .scrollInline: "arrow.down.circle"
+    case .switchTab: "arrow.up.right"
+    case .push: "chevron.right"
+    }
+  }
+}
+
 /// A screen or tab that Settings search can open.
 public enum SettingsSearchDestination: Equatable, Hashable, Sendable {
   case anywhere
@@ -20,18 +42,26 @@ public enum SettingsSearchDestination: Equatable, Hashable, Sendable {
   case tabDictionary
   case tabAIPolish
 
+  /// Resolved navigation action shared by the row accessory and tap handler.
+  public var route: SettingsSearchRoute {
+    switch self {
+    case .appearance: .scrollInline("appearance")
+    case .otherAudio: .scrollInline("otherAudio")
+    case .silenceStop: .scrollInline("silenceStop")
+    case .tabHome: .switchTab(.home)
+    case .tabDictionary: .switchTab(.dictionary)
+    case .tabAIPolish: .switchTab(.aiPolish)
+    case .anywhere, .language, .typing, .selfLearning, .setupCheck, .bluetoothGuide,
+      .whatsNew, .transcribeFile, .vocabularyPacks, .help, .acknowledgements:
+      .push(self)
+    }
+  }
+
   /// Scroll target ID for inline cards on the root Settings screen; `nil` for pushed screens or
   /// tabs.
   public var inlineScrollID: String? {
-    switch self {
-    case .appearance: "appearance"
-    case .otherAudio: "otherAudio"
-    case .silenceStop: "silenceStop"
-    case .anywhere, .language, .typing, .selfLearning, .setupCheck, .bluetoothGuide,
-      .whatsNew, .transcribeFile, .vocabularyPacks, .help, .acknowledgements,
-      .tabHome, .tabDictionary, .tabAIPolish:
-      nil
-    }
+    guard case .scrollInline(let scrollID) = route else { return nil }
+    return scrollID
   }
 }
 
@@ -280,7 +310,7 @@ public enum SettingsSearchCatalog: Sendable {
   /// Exact and prefix title matches rank ahead of subtitle and keyword matches.
   public static func search(_ query: String, hasActionButton: Bool = true) -> [SettingsSearchEntry]
   {
-    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let trimmed = normalized(query)
     guard !trimmed.isEmpty else { return [] }
     let tokens =
       trimmed
@@ -311,9 +341,9 @@ public enum SettingsSearchCatalog: Sendable {
     query: String,
     tokens: [String]
   ) -> Int? {
-    let title = entry.title.lowercased()
-    let subtitle = entry.subtitle.lowercased()
-    let keywords = entry.keywords.map { $0.lowercased() }
+    let title = normalized(entry.title)
+    let subtitle = normalized(entry.subtitle)
+    let keywords = entry.keywords.map(normalized)
 
     for token in tokens {
       let matches =
@@ -339,6 +369,17 @@ public enum SettingsSearchCatalog: Sendable {
 
     if subtitle.contains(query) { return 8 }
     return 9
+  }
+
+  private static func normalized(_ text: String) -> String {
+    text
+      .lowercased()
+      .replacingOccurrences(of: "\u{2019}", with: "'")
+      .replacingOccurrences(of: "-", with: " ")
+      .replacingOccurrences(of: "\u{2010}", with: " ")
+      .replacingOccurrences(of: "\u{2011}", with: " ")
+      .split(whereSeparator: \.isWhitespace)
+      .joined(separator: " ")
   }
 
   private static func words(in text: String) -> [String] {

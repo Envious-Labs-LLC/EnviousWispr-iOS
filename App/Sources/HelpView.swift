@@ -1,5 +1,4 @@
 import EnviousWisprCore
-import EnviousWisprDictation
 import SwiftUI
 
 /// One size short of the largest, where a small iPhone would break "microphone".
@@ -9,11 +8,10 @@ private let largestWholeWord = DynamicTypeSize.accessibility4
 /// Every sentence here is a promise: change it with the code it describes.
 struct HelpView: View {
   @Environment(\.openURL) private var openURL
-  @Environment(\.scenePhase) private var scenePhase
   @AppStorage(WhatsNewStore.lastSeenVersionKey) private var lastSeenVersion = ""
   @State private var isCopied = false
   @State private var didCopyDiagnostics = false
-  @State private var diagnostics = SupportDiagnosticsCollector.baseline()
+  @State private var isPreparingSupportInfo = false
   private let whatsNewStore = WhatsNewStore()
 
   private var hasUnreadWhatsNew: Bool {
@@ -64,33 +62,10 @@ struct HelpView: View {
         ? String(localized: "Copied")
         : (didCopyDiagnostics ? String(localized: "Setup info copied") : nil)
     )
-    .task { await refreshDiagnostics() }
-    .task {
-      let changes = NotificationCenter.default.notifications(
-        named: PolishSetup.didChangeNotification)
-      for await _ in changes {
-        await refreshDiagnostics()
-      }
-    }
-    .task {
-      for await _ in Announcement.keyboardChanged.posts {
-        await refreshDiagnostics()
-      }
-    }
-    .task {
-      for await _ in Announcement.languageChosen.posts {
-        await refreshDiagnostics()
-      }
-    }
     .task(id: didCopyDiagnostics) {
       guard didCopyDiagnostics else { return }
       try? await Task.sleep(for: .seconds(2))
       if !Task.isCancelled { didCopyDiagnostics = false }
-    }
-    .onChange(of: scenePhase) { _, phase in
-      if phase == .active {
-        Task { await refreshDiagnostics() }
-      }
     }
   }
 
@@ -154,30 +129,37 @@ struct HelpView: View {
     .listRowBackground(Color(Palette.surface))
   }
 
-  /// A new message pre-filled with strictly non-PII setup status.
-  @ViewBuilder private var mail: some View {
-    if let url = diagnostics.mailtoURL(to: Self.address) {
-      Link(destination: url) {
-        HStack {
-          Text("Email us")
-            .foregroundStyle(Color(Palette.accent))
-          Spacer(minLength: 8)
-          Image(systemName: "arrow.up.right")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Color(Palette.secondaryText))
-            .accessibilityHidden(true)
+  /// A new message pre-filled with strictly non-PII setup status collected on tap.
+  private var mail: some View {
+    Button {
+      runSupportAction { info in
+        if let url = info.mailtoURL(to: Self.address) {
+          openURL(url)
         }
-        .frame(minHeight: 44)
-        .contentShape(.rect)
       }
-      .accessibilityIdentifier("Email us")
+    } label: {
+      HStack {
+        Text("Email us")
+          .foregroundStyle(Color(Palette.accent))
+        Spacer(minLength: 8)
+        Image(systemName: "arrow.up.right")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Color(Palette.secondaryText))
+          .accessibilityHidden(true)
+      }
+      .frame(minHeight: 44)
+      .contentShape(.rect)
     }
+    .disabled(isPreparingSupportInfo)
+    .accessibilityIdentifier("Email us")
   }
 
   private var copyDiagnosticsButton: some View {
     Button {
-      UIPasteboard.general.string = diagnostics.formattedSummary
-      didCopyDiagnostics = true
+      runSupportAction { info in
+        UIPasteboard.general.string = info.formattedSummary
+        didCopyDiagnostics = true
+      }
     } label: {
       HStack {
         Text(didCopyDiagnostics ? "Setup info copied" : "Copy setup info")
@@ -191,11 +173,18 @@ struct HelpView: View {
       .frame(minHeight: 44)
       .contentShape(.rect)
     }
+    .disabled(isPreparingSupportInfo)
     .accessibilityIdentifier("Copy setup info")
   }
 
-  private func refreshDiagnostics() async {
-    diagnostics = await SupportDiagnosticsCollector.collect()
+  private func runSupportAction(_ action: @escaping @MainActor (SupportDiagnostics) -> Void) {
+    guard !isPreparingSupportInfo else { return }
+    isPreparingSupportInfo = true
+    Task { @MainActor in
+      defer { isPreparingSupportInfo = false }
+      let info = await SupportDiagnosticsCollector.collect()
+      action(info)
+    }
   }
 
   private static let moreAboutYourKey = String(

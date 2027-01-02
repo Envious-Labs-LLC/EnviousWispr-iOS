@@ -39,6 +39,20 @@ struct SettingsSearchCatalogTests {
       #expect(destination.inlineScrollID == nil)
     }
 
+    for destination in allDestinations {
+      switch destination.route {
+      case .scrollInline(let id):
+        #expect(inlineDestinations.contains(destination))
+        #expect(destination.inlineScrollID == id)
+        #expect(destination.route.accessorySymbol == "arrow.down.circle")
+      case .switchTab:
+        #expect(destination.route.accessorySymbol == "arrow.up.right")
+      case .push(let pushed):
+        #expect(pushed == destination)
+        #expect(destination.route.accessorySymbol == "chevron.right")
+      }
+    }
+
     let ids = SettingsSearchCatalog.all.map(\.id)
     #expect(Set(ids).count == ids.count)
 
@@ -68,6 +82,23 @@ struct SettingsSearchCatalogTests {
 
     let eg1 = SettingsSearchCatalog.search("eg-1")
     #expect(try #require(eg1.first).destination == .tabAIPolish)
+  }
+
+  @Test(
+    "normalizes curly apostrophes and hyphens consistently across query, title, subtitle, and keywords"
+  )
+  func normalizesCurlyApostrophesAndHyphens() throws {
+    let curlyWhatsNew = SettingsSearchCatalog.search("What\u{2019}s new")
+    #expect(try #require(curlyWhatsNew.first).destination == .whatsNew)
+
+    let hyphenHandsFree = SettingsSearchCatalog.search("hands-free")
+    #expect(try #require(hyphenHandsFree.first).destination == .silenceStop)
+
+    let nonBreakingHandsFree = SettingsSearchCatalog.search("hands\u{2011}free")
+    #expect(try #require(nonBreakingHandsFree.first).destination == .silenceStop)
+
+    let nonBreakingEG1 = SettingsSearchCatalog.search("EG\u{2011}1")
+    #expect(try #require(nonBreakingEG1.first).destination == .tabAIPolish)
   }
 
   @Test("synonym and exact control queries rank expected destinations first")

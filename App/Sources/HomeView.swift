@@ -1,6 +1,7 @@
 import EnviousWisprCore
 import EnviousWisprDictation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A page that opens over the first one.
 enum HomePlace: Hashable {
@@ -16,11 +17,17 @@ struct HomeView: View {
 
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.colorSchemeContrast) private var contrast
   @State private var isKeyboardReady = KeyboardSetup.isDone
   @State private var setupRefreshToken = 0
   @State private var path: [HomePlace] = []
   @State private var search = ""
+  @State private var filter: DictationHistoryFilter = .all
   @State private var isDeletingAll = false
+  @State private var isExportingHistory = false
+  @State private var exportFormat: HistoryExportFormat = .markdown
+  @State private var exportDocument: HistoryExportDocument?
+  @State private var couldNotExport = false
   /// The one whose row asks whether it should go.
   @State private var asking: UUID?
   @State private var couldNotDelete = false
@@ -34,9 +41,15 @@ struct HomeView: View {
     NavigationStack(path: $path) {
       VStack(spacing: 0) {
         Group {
-          // Nothing to search before the first one.
+          // Nothing to search or filter before the first one.
           if past.all?.isEmpty == false {
-            list.searchable(
+            VStack(spacing: 0) {
+              filterBar
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+              list
+            }
+            .searchable(
               text: $search, placement: .navigationBarDrawer(displayMode: .always),
               prompt: "Search your history")
           } else {
@@ -71,9 +84,25 @@ struct HomeView: View {
     .dictationBar(isOn: !path.isEmpty)
     .closesForDictation($isDeletingAll)
     .closesForDictation($couldNotDelete)
+    .closesForDictation($couldNotExport)
     .alert("Not everything could be deleted", isPresented: $couldNotDelete) {
     } message: {
       Text("Your iPhone may be full. Free up some space, then try again.")
+    }
+    .alert("Could not export history", isPresented: $couldNotExport) {
+    } message: {
+      Text("Your iPhone may be full or the file could not be saved. Try again.")
+    }
+    .fileExporter(
+      isPresented: $isExportingHistory,
+      document: exportDocument,
+      contentType: exportFormat == .markdown ? HistoryExportDocument.markdownType : .plainText,
+      defaultFilename: "EnviousWispr-History"
+    ) { result in
+      exportDocument = nil
+      if case .failure = result {
+        couldNotExport = true
+      }
     }
     .task {
       for await _ in Announcement.keyboardChanged.posts { refresh() }
@@ -84,15 +113,27 @@ struct HomeView: View {
       if scenePhase == .active { await past.refresh() }
     }
     .onAppear {
+      #if targetEnvironment(simulator)
+        _ = Self.simulatorSeededHistoryOnce
+      #endif
       refresh()
       Task { await past.refresh() }
     }
-    // A search would hide the words that are about to come.
+    // A search or filter would hide the words that are about to come.
     .onChange(of: dictation.page) { _, now in
-      if now == .running { search = "" }
+      if now == .running {
+        search = ""
+        filter = .all
+      }
     }
     .onChange(of: AppDictation.shared.session.isWriting) { _, isWriting in
       if !isWriting { Task { await past.refresh() } }
+    }
+    .onChange(of: past.all?.isEmpty) { _, isEmpty in
+      if isEmpty == true {
+        search = ""
+        filter = .all
+      }
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
@@ -108,8 +149,12 @@ struct HomeView: View {
     }
   }
 
+  private var visibleItems: [DictationHistoryItem] {
+    DictationHistoryFilter.filter(past.all ?? [], by: filter, query: search)
+  }
+
   private var list: some View {
-    let found = past.matching(search)
+    let found = visibleItems
     return ScrollViewReader { reader in
       rows(of: found)
         // The new words slide in at the top, and the page goes there to show them.
@@ -136,15 +181,104 @@ struct HomeView: View {
     past.all?.filter { $0.status == .delivered }
   }
 
+  private static let filterOptions: [DictationHistoryFilter] = [
+    .all, .app, .keyboard, .needsAttention,
+  ]
+
+  private var filterBar: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        ForEach(Self.filterOptions, id: \.self) { option in
+          let isSelected = filter == option
+          Button {
+            filter = option
+          } label: {
+            Text(option.title)
+              .font(.subheadline.weight(.semibold))
+              .lineLimit(1)
+              .minimumScaleFactor(0.85)
+              .foregroundStyle(Color(isSelected ? Palette.onButton : Palette.text))
+              .padding(.horizontal, 14)
+              .frame(minWidth: 44, minHeight: 44)
+              .background(
+                Color(isSelected ? Palette.button : Palette.surface),
+                in: .capsule
+              )
+              .overlay {
+                if !isSelected {
+                  Capsule().strokeBorder(
+                    Color(contrast == .increased ? Palette.secondaryText : Palette.line))
+                }
+              }
+              .contentShape(.capsule)
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("historyFilter.\(option.rawValue)")
+          .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+      }
+    }
+    .contentMargins(.horizontal, 16, for: .scrollContent)
+  }
+
+  private var emptyFilterMessage: LocalizedStringKey {
+    if !search.isEmpty {
+      return "Try another search or show all dictations."
+    }
+    switch filter {
+    case .all:
+      return "Nothing matches right now."
+    case .app:
+      return "Nothing dictated in the app yet."
+    case .keyboard:
+      return "Nothing dictated with the keyboard yet."
+    case .needsAttention:
+      return "Every dictation is already turned into text."
+    }
+  }
+
   private func rows(of found: [DictationHistoryItem]) -> some View {
     List {
-      if search.isEmpty, !hasTrouble {
+      if filter == .all, search.isEmpty, !hasTrouble {
         NextStep(
           isKeyboardReady: isKeyboardReady, refreshToken: setupRefreshToken,
           deliveredItems: deliveredItems, openPolish: openPolish)
       }
       if past.all?.isEmpty == true {
         FirstWords(isKeyboardReady: isKeyboardReady)
+      } else if past.all != nil, found.isEmpty {
+        if filter != .all {
+          VStack(spacing: 12) {
+            if !textSize.isAccessibilitySize {
+              Image(systemName: "line.3.horizontal.decrease.circle")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(Color(Palette.accent))
+                .frame(width: 56, height: 56)
+                .background(Color(Palette.tint), in: .circle)
+                .accessibilityHidden(true)
+            }
+            Text("No matching dictations")
+              .font(.headline)
+              .accessibilityAddTraits(.isHeader)
+            Text(emptyFilterMessage)
+              .font(.subheadline)
+              .foregroundStyle(Color(Palette.secondaryText))
+            Button("Show all") {
+              filter = .all
+            }
+            .buttonStyle(.main)
+            .accessibilityIdentifier("show all dictations")
+          }
+          .multilineTextAlignment(.center)
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 8)
+          .cardListRow()
+        } else if !search.isEmpty {
+          ContentUnavailableView.search(text: search)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .bareListRow()
+        }
       }
       ForEach(days(of: found), id: \.first?.id) { day in
         if let date = day.first?.record.createdAt {
@@ -161,11 +295,6 @@ struct HomeView: View {
     .environment(\.defaultMinListRowHeight, 1)
     .scrollContentBackground(.hidden)
     .contentMargins(.bottom, 20, for: .scrollContent)
-    .overlay {
-      if past.all != nil, !search.isEmpty, found.isEmpty {
-        ContentUnavailableView.search(text: search)
-      }
-    }
   }
 
   private func row(_ item: DictationHistoryItem) -> some View {
@@ -241,6 +370,24 @@ struct HomeView: View {
           path.append(.transcribeFile)
         }
         if past.all?.isEmpty == false {
+          if visibleItems.isEmpty {
+            Button("Export history", systemImage: "square.and.arrow.up") {}
+              .disabled(true)
+          } else {
+            Menu("Export history", systemImage: "square.and.arrow.up") {
+              Button("Markdown (.md)", systemImage: "doc.richtext") {
+                exportHistory(format: .markdown)
+              }
+              Button("Plain text (.txt)", systemImage: "doc.plaintext") {
+                exportHistory(format: .plainText)
+              }
+              Divider()
+              Button("Copy all", systemImage: "doc.on.doc") {
+                copyVisibleHistory()
+              }
+            }
+          }
+          Divider()
           Button("Delete all", systemImage: "trash", role: .destructive) { isDeletingAll = true }
         }
       }
@@ -252,6 +399,38 @@ struct HomeView: View {
       }
     }
   }
+
+  private func exportHistory(format: HistoryExportFormat) {
+    guard let data = HistoryExporter.export(visibleItems, format: format) else { return }
+    exportFormat = format
+    exportDocument = HistoryExportDocument(data: data, format: format)
+    isExportingHistory = true
+  }
+
+  private func copyVisibleHistory() {
+    guard let markdown = HistoryExporter.exportText(visibleItems, format: .markdown) else { return }
+    UIPasteboard.general.string = markdown
+    UIAccessibility.announce(String(localized: "Copied"))
+  }
+
+  #if targetEnvironment(simulator)
+    private static let simulatorSeededHistoryOnce: Void = {
+      guard UserDefaults.standard.bool(forKey: "simulatorSeedFilterHistory") else { return }
+      guard let store = DictationStore(appGroup: appGroup) else { return }
+      guard (try? store.allRecords())?.contains(where: { $0.owner.instanceID == "sim-kb" }) != true
+      else { return }
+      let kbOwner = DictationOwner(kind: .keyboard, instanceID: "sim-kb")
+      if let claim = try? store.begin(owner: kbOwner, language: "en-US") {
+        try? store.finishCapture(claim: claim)
+        try? store.saveText(
+          raw: "keyboard raw cafe notes",
+          final: "From keyboard: meeting notes.",
+          claim: claim
+        )
+        try? store.finishDelivery(claim: claim)
+      }
+    }()
+  #endif
 
   private static let day = {
     let format = DateFormatter()
@@ -335,6 +514,39 @@ private struct FirstWords: View {
       Text(words)
     }
     .accessibilityElement(children: .combine)
+  }
+}
+
+private struct HistoryExportDocument: FileDocument {
+  static var readableContentTypes: [UTType] { [markdownType, .plainText] }
+  static let markdownType = UTType(filenameExtension: "md") ?? .plainText
+
+  let data: Data
+  let contentType: UTType
+
+  init(data: Data, format: HistoryExportFormat) {
+    self.data = data
+    self.contentType = format == .markdown ? Self.markdownType : .plainText
+  }
+
+  init(configuration: ReadConfiguration) throws {
+    self.data = configuration.file.regularFileContents ?? Data()
+    self.contentType = configuration.contentType
+  }
+
+  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+    FileWrapper(regularFileWithContents: data)
+  }
+}
+
+extension DictationHistoryFilter {
+  fileprivate var title: LocalizedStringKey {
+    switch self {
+    case .all: "All"
+    case .keyboard: "Keyboard"
+    case .app: "App"
+    case .needsAttention: "Needs attention"
+    }
   }
 }
 

@@ -865,24 +865,37 @@ import Observation
     #if TESTER
       let began = ContinuousClock.now
       let isHere = source == .thisIPhone
-      let answer = await polishing.value
-      let resolved = words.resolvingPolish(answer)
+    #endif
+    let answer = await polishing.value
+    let resolved = words.resolvingPolish(answer)
+    let englishVetoed = EmptyOutputFloor.isExplicitUnmappedLanguage(locale.identifier)
+    let finalText = EmptyOutputFloor.recover(
+      candidate: resolved.text,
+      deterministicFallback: words.text,
+      rawASR: words.heard,
+      language: locale.identifier,
+      englishVetoed: englishVetoed
+    )
+    let fellBackToFloor = finalText != resolved.text
+    let finalSnippets = fellBackToFloor ? words.snippets : resolved.snippets
+    let finalDidPolish = fellBackToFloor ? false : resolved.didPolish
+    let finalFallbackReason: CloudPolishFallbackReason? =
+      fellBackToFloor ? (resolved.fallbackReason ?? .outputRejected) : resolved.fallbackReason
+    #if TESTER
       note(id) {
         $0.secondsToPolish = began.duration(to: .now) / .seconds(1)
         if isHere { $0.eg1AtPolish = onDevice?.lastLook }
         $0.note(
-          answer, from: isHere ? .eg1 : .ownKey, accepted: resolved.didPolish,
-          reason: resolved.fallbackReason?.rawValue)
+          answer, from: isHere ? .eg1 : .ownKey, accepted: finalDidPolish,
+          reason: finalFallbackReason?.rawValue)
       }
-    #else
-      let resolved = words.resolvingPolish(await polishing.value)
     #endif
     let result = CloudPolishResult(
-      text: resolved.text, didPolish: resolved.didPolish,
-      fallbackReason: resolved.fallbackReason)
+      text: finalText, didPolish: finalDidPolish,
+      fallbackReason: finalFallbackReason)
     return (
       Transcript(
-        heard: words.heard, text: resolved.text, snippets: resolved.snippets),
+        heard: words.heard, text: finalText, snippets: finalSnippets),
       PolishProblem(source: source, result: result)
     )
   }

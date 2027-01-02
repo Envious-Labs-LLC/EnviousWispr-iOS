@@ -1067,4 +1067,28 @@ import Testing
     #expect(await eventually { session.phase == .idle })
     #expect(session.waitingText == "Polished on device.")
   }
+
+  @Test(arguments: ["   \n", ""])
+  func blankPolishOutputRecoversDeterministicFloorInsteadOfDeliveringWhitespace(
+    blankPolish: String
+  ) async {
+    let speech = FakeSpeech(.success("Um, please clean up this sentence now."))
+    let polisher = FakePolisher()
+    let session = DictationSession(microphone: microphone, speech: speech, polisher: polisher)
+    var delivered: [String] = []
+    session.deliver = { text, _ in
+      delivered.append(text)
+      return true
+    }
+
+    polisher.succeed(blankPolish)
+    session.start(locale: english)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+
+    #expect(await eventually { session.phase == .idle })
+    #expect(delivered == ["Please clean up this sentence now."])
+    #expect(session.polishProblem == nil)
+  }
 }

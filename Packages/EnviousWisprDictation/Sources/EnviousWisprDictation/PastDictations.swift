@@ -140,6 +140,7 @@ public enum PolishChoiceOverride: Equatable, Sendable {
         choice = .cloud(polisher, model)
       }
     }
+    let englishVetoed = EmptyOutputFloor.isExplicitUnmappedLanguage(locale.identifier)
     switch choice {
     case .off: break
     case .onDevice(let onDevice):
@@ -152,8 +153,15 @@ public enum PolishChoiceOverride: Equatable, Sendable {
         return PolishProblem(source: .thisIPhone, result: result).map { .problem(.polish($0)) }
           ?? .same
       }
-      text = resolved.text
-      snippets = resolved.snippets
+      let recovered = EmptyOutputFloor.recover(
+        candidate: resolved.text,
+        deterministicFallback: words.text,
+        rawASR: words.heard,
+        language: locale.identifier,
+        englishVetoed: englishVetoed
+      )
+      text = recovered
+      snippets = recovered != resolved.text ? words.snippets : resolved.snippets
     case .cloud(let polisher, let model):
       let resolved = words.resolvingPolish(
         await polisher.polish(
@@ -163,10 +171,19 @@ public enum PolishChoiceOverride: Equatable, Sendable {
           .problem(.polish(PolishProblem(provider: model.provider, reason: $0)))
         } ?? .same
       }
-      text = resolved.text
-      snippets = resolved.snippets
+      let recovered = EmptyOutputFloor.recover(
+        candidate: resolved.text,
+        deterministicFallback: words.text,
+        rawASR: words.heard,
+        language: locale.identifier,
+        englishVetoed: englishVetoed
+      )
+      text = recovered
+      snippets = recovered != resolved.text ? words.snippets : resolved.snippets
     }
-    guard !text.isEmpty, text != item.displayText else { return .same }
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      text != item.displayText
+    else { return .same }
     return .newVersion(
       NewVersion(id: item.id, current: item.displayText, new: text, snippets: snippets))
   }

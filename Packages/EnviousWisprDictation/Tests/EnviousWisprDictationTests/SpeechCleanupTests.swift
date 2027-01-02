@@ -325,4 +325,52 @@ import Testing
       ).text == "alex@example.com."
     )
   }
+
+  @Test(arguments: ["um uh", "hmm", "uh...", "mm, um", ", , ,"])
+  func bareFillersAndMarksRouteToNothingHeardAndNeverPaste(heard: String) async {
+    let cleanedText = await cleaned(heard)
+    #expect(cleanedText.isEmpty)
+
+    let microphone = FakeMicrophone()
+    let session = DictationSession(microphone: microphone, speech: FakeSpeech(.success(heard)))
+    var delivered: [String] = []
+    session.deliver = { text, _ in
+      delivered.append(text)
+      return true
+    }
+
+    session.start(locale: Locale(identifier: "en_US"))
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+    #expect(delivered.isEmpty)
+  }
+
+  @Test func explicitUnmappedLanguageProtectsForeignFillersWhileEnglishDoesNot() async {
+    #expect(await cleaned("er", "und") == "er")
+    #expect(await cleaned("um", "und") == "um")
+    #expect(await cleaned("uh hmm", "und").isEmpty)
+    #expect(await cleaned("er", "en_US").isEmpty)
+    #expect(await cleaned("um uh", "en_US").isEmpty)
+  }
+
+  @Test func snippetExpansionResolvesSentinelsBeforeEmptyOutputFloor() async throws {
+    let vocab = SnippetVocabulary(
+      snippets: [Snippet(trigger: "my email", expansion: "alex@example.com")],
+      keyword: "backslash"
+    )
+    let cleanup = SpeechCleanup(
+      cleanupSettings: { CleanupSettings(isOn: true, spokenPunctuation: true, casualMode: true) },
+      snippets: { vocab },
+      now: { .current() }
+    )
+    let transcript = await cleanup.clean(
+      "Um backslash my email",
+      locale: Locale(identifier: "en_US")
+    )
+    #expect(transcript.text == "alex@example.com")
+    #expect(!transcript.text.contains("EWSNIP"))
+  }
 }

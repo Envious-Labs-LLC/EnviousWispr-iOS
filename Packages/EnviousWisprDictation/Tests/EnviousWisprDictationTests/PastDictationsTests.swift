@@ -563,4 +563,22 @@ private final class RecordingModelPolisher: TextPolishing {
     #expect(past.all?.isEmpty == true)
     #expect(try dynamicStore.record(id: claim.recordID) == nil)
   }
+
+  @Test func writingAgainRecoversDeterministicFloorWhenPolishReturnsWhitespace() async throws {
+    try dictated("um we all met tuesday", "Older text.")
+    let past = await past()
+    let item = try #require(past.all?.first)
+    polisher.succeed("   \n")
+    #expect(
+      await past.writeAgain(item)
+        == .newVersion(
+          PastDictations.NewVersion(
+            id: item.id, current: "Older text.", new: "we all met tuesday")))
+
+    try dictated("um we all met tuesday", "we all met tuesday")
+    let samePast = await self.past()
+    let sameItem = try #require(samePast.all?.first)
+    polisher.succeed("   \n", time: 1)
+    #expect(await samePast.writeAgain(sameItem) == .same)
+  }
 }

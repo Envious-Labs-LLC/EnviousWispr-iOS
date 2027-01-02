@@ -22,6 +22,7 @@ struct PendingImport: Equatable, Sendable {
   @ObservationIgnored private var activeStagingTask: Task<Void, Never>?
   @ObservationIgnored private var stagingToken = 0
   @ObservationIgnored private var activeStagingDirectories: Set<String> = []
+  @ObservationIgnored private var activeInboxSourcePaths: Set<String> = []
   @ObservationIgnored private var hasSweptOnLaunch = false
   @ObservationIgnored private let launchDate: Date
   @ObservationIgnored private let tempBaseURL: URL
@@ -66,12 +67,14 @@ struct PendingImport: Equatable, Sendable {
     let tempBaseURL = tempBaseURL
     let inboxDirectory = inboxDirectory
     let excluded = excludedStagingDirectoryNames()
+    let excludedInbox = activeInboxSourcePaths
     let tempCutoff = launchDate.addingTimeInterval(-1)
     Task.detached(priority: .utility) {
       await IncomingAudioStaging.sweepOrphans(
         tempBaseURL: tempBaseURL,
         inboxDirectory: inboxDirectory,
         excludingStagingDirectoryNames: excluded,
+        excludingInboxPaths: excludedInbox,
         tempModifiedBefore: tempCutoff
       )
     }
@@ -88,7 +91,10 @@ struct PendingImport: Equatable, Sendable {
     let token = stagingToken
     let importID = UUID()
     let directoryName = IncomingAudioStaging.stagingDirectoryName(for: importID)
+    let canonicalSourcePath = url.resolvingSymlinksInPath().standardizedFileURL.path(
+      percentEncoded: false)
     activeStagingDirectories.insert(directoryName)
+    activeInboxSourcePaths.insert(canonicalSourcePath)
     isStaging = true
 
     let tempBaseURL = tempBaseURL
@@ -97,6 +103,7 @@ struct PendingImport: Equatable, Sendable {
     activeStagingTask = Task { [weak self] in
       defer {
         self?.activeStagingDirectories.remove(directoryName)
+        self?.activeInboxSourcePaths.remove(canonicalSourcePath)
         if self?.stagingToken == token {
           self?.isStaging = false
         }

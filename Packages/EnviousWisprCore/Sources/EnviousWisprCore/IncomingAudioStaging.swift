@@ -100,9 +100,17 @@ public enum IncomingAudioStaging {
 
     let fileManager = FileManager.default
     let sourcePath = sourceURL.path(percentEncoded: false)
-    let isDirectory =
-      (try? sourceURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-    guard !isDirectory, fileManager.isReadableFile(atPath: sourcePath) else {
+    let resourceValues = try? sourceURL.resourceValues(forKeys: [
+      .isRegularFileKey,
+      .isDirectoryKey,
+      .isSymbolicLinkKey,
+    ])
+    guard
+      resourceValues?.isSymbolicLink != true,
+      resourceValues?.isDirectory != true,
+      resourceValues?.isRegularFile == true,
+      fileManager.isReadableFile(atPath: sourcePath)
+    else {
       throw StageError.unreadable
     }
 
@@ -153,6 +161,7 @@ public enum IncomingAudioStaging {
     tempBaseURL: URL = FileManager.default.temporaryDirectory,
     inboxDirectory: URL? = defaultInboxDirectory(),
     excludingStagingDirectoryNames: Set<String> = [],
+    excludingInboxPaths: Set<String> = [],
     tempModifiedBefore: Date? = nil,
     staleInboxAge: TimeInterval = 3_600,
     now: Date = .now
@@ -182,18 +191,50 @@ public enum IncomingAudioStaging {
     if let inboxDirectory,
       let inboxItems = try? fileManager.contentsOfDirectory(
         at: inboxDirectory,
-        includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey],
+        includingPropertiesForKeys: [
+          .isDirectoryKey,
+          .addedToDirectoryDateKey,
+          .contentModificationDateKey,
+          .creationDateKey,
+        ],
         options: []
       )
     {
       let cutoff = now.addingTimeInterval(-max(0, staleInboxAge))
       for item in inboxItems {
-        guard let itemDate = modificationOrCreationDate(of: item), itemDate <= cutoff else {
+        let canonicalItemPath = item.resolvingSymlinksInPath().standardizedFileURL.path(
+          percentEncoded: false)
+        if excludingInboxPaths.contains(canonicalItemPath) {
+          continue
+        }
+        let values = try? item.resourceValues(forKeys: [
+          .isDirectoryKey,
+          .addedToDirectoryDateKey,
+          .contentModificationDateKey,
+          .creationDateKey,
+        ])
+        if values?.isDirectory == true {
+          continue
+        }
+        guard let itemDate = inboxAgeDate(from: values), itemDate <= cutoff else {
           continue
         }
         try? fileManager.removeItem(at: item)
       }
     }
+  }
+
+  public static func inboxAgeDate(of url: URL) -> Date? {
+    let values = try? url.resourceValues(forKeys: [
+      .addedToDirectoryDateKey,
+      .contentModificationDateKey,
+      .creationDateKey,
+    ])
+    return inboxAgeDate(from: values)
+  }
+
+  private static func inboxAgeDate(from values: URLResourceValues?) -> Date? {
+    values?.addedToDirectoryDate ?? values?.contentModificationDate ?? values?.creationDate
   }
 
   private static func modificationOrCreationDate(of url: URL) -> Date? {

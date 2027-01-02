@@ -40,7 +40,6 @@ import UniformTypeIdentifiers
     }
     OnDevicePolish.start()
     AppTabs.setTitleLetters()
-    IncomingAudioFile.shared.sweepOrphansOnLaunch()
     Task.detached(priority: .utility) {
       _ = try? SnippetStore(appGroup: appGroup)?.loadOrSeedStarters()
     }
@@ -134,6 +133,12 @@ private struct AppRootView: View {
         applyWindowStyle(appearance)
       }
       .task { await OnDevicePolish.look() }
+      .task {
+        try? await Task.sleep(for: .seconds(2))
+        if !Task.isCancelled {
+          incoming.sweepOrphansOnLaunch()
+        }
+      }
   }
 
   @MainActor

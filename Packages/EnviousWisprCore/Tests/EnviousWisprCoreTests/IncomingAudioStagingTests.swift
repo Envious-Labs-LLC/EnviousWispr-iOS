@@ -154,6 +154,36 @@ struct IncomingAudioStagingTests {
     )
   }
 
+  @Test func rejectsSymlinkToFileAndSymlinkToDirectory() async throws {
+    let root = try makeTempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let targetFile = root.appending(path: "real.m4a")
+    let targetDir = root.appending(path: "real-dir", directoryHint: .isDirectory)
+    let tempDir = root.appending(path: "tmp", directoryHint: .isDirectory)
+    try Data("audio".utf8).write(to: targetFile)
+    try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+    let symlinkToFile = root.appending(path: "link-file.m4a")
+    let symlinkToDir = root.appending(path: "link-dir.m4a")
+    try FileManager.default.createSymbolicLink(at: symlinkToFile, withDestinationURL: targetFile)
+    try FileManager.default.createSymbolicLink(at: symlinkToDir, withDestinationURL: targetDir)
+
+    for symlink in [symlinkToFile, symlinkToDir] {
+      do {
+        _ = try await IncomingAudioStaging.stageCopy(
+          from: symlink,
+          tempBaseURL: tempDir,
+          inboxDirectory: nil
+        )
+        Issue.record("Expected StageError.unreadable for symlink \(symlink.lastPathComponent)")
+      } catch let error as IncomingAudioStaging.StageError {
+        #expect(error == .unreadable)
+      }
+    }
+  }
+
   @Test func sweepsOrphanTempAndStaleInboxOnly() async throws {
     let root = try makeTempRoot()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -184,19 +214,24 @@ struct IncomingAudioStagingTests {
     try FileManager.default.setAttributes(
       [.modificationDate: recentDate], ofItemAtPath: freshLaunchDir.path(percentEncoded: false))
 
-    let staleInboxFile = inboxDir.appending(path: "stale.m4a")
-    let freshInboxFile = inboxDir.appending(path: "fresh.m4a")
-    try Data("old".utf8).write(to: staleInboxFile)
-    try Data("new".utf8).write(to: freshInboxFile)
+    let oldModFreshInboxFile = inboxDir.appending(path: "old-recording-just-copied.m4a")
+    let excludedInboxFile = inboxDir.appending(path: "excluded.m4a")
+    try Data("old-recording".utf8).write(to: oldModFreshInboxFile)
+    try Data("excluded".utf8).write(to: excludedInboxFile)
     try FileManager.default.setAttributes(
-      [.modificationDate: oldDate], ofItemAtPath: staleInboxFile.path(percentEncoded: false))
+      [.modificationDate: oldDate], ofItemAtPath: oldModFreshInboxFile.path(percentEncoded: false))
     try FileManager.default.setAttributes(
-      [.modificationDate: recentDate], ofItemAtPath: freshInboxFile.path(percentEncoded: false))
+      [.modificationDate: oldDate], ofItemAtPath: excludedInboxFile.path(percentEncoded: false))
 
+    // First sweep at launch time: old-mtime file recently added to Inbox MUST survive via
+    // addedToDirectoryDateKey, while old ew-open-* temp folders are swept.
     await IncomingAudioStaging.sweepOrphans(
       tempBaseURL: tempDir,
       inboxDirectory: inboxDir,
       excludingStagingDirectoryNames: [excludedDir.lastPathComponent],
+      excludingInboxPaths: [
+        excludedInboxFile.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
+      ],
       tempModifiedBefore: now.addingTimeInterval(-60),
       staleInboxAge: 3_600,
       now: now
@@ -206,8 +241,27 @@ struct IncomingAudioStagingTests {
     #expect(FileManager.default.fileExists(atPath: excludedDir.path(percentEncoded: false)))
     #expect(FileManager.default.fileExists(atPath: freshLaunchDir.path(percentEncoded: false)))
     #expect(FileManager.default.fileExists(atPath: unrelatedDir.path(percentEncoded: false)))
-    #expect(!FileManager.default.fileExists(atPath: staleInboxFile.path(percentEncoded: false)))
-    #expect(FileManager.default.fileExists(atPath: freshInboxFile.path(percentEncoded: false)))
+    #expect(
+      FileManager.default.fileExists(atPath: oldModFreshInboxFile.path(percentEncoded: false)))
+    #expect(FileManager.default.fileExists(atPath: excludedInboxFile.path(percentEncoded: false)))
+
+    // Second sweep 2 hours later: Inbox item added 2 hours ago is swept unless excluded.
+    let twoHoursLater = now.addingTimeInterval(7_200)
+    await IncomingAudioStaging.sweepOrphans(
+      tempBaseURL: tempDir,
+      inboxDirectory: inboxDir,
+      excludingStagingDirectoryNames: [excludedDir.lastPathComponent],
+      excludingInboxPaths: [
+        excludedInboxFile.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
+      ],
+      tempModifiedBefore: now.addingTimeInterval(-60),
+      staleInboxAge: 3_600,
+      now: twoHoursLater
+    )
+
+    #expect(
+      !FileManager.default.fileExists(atPath: oldModFreshInboxFile.path(percentEncoded: false)))
+    #expect(FileManager.default.fileExists(atPath: excludedInboxFile.path(percentEncoded: false)))
   }
 
   @Test func removeStagingDirectoryOnlyDeletesPrefixedDirectories() throws {

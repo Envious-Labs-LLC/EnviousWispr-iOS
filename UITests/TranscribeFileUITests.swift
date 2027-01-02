@@ -58,6 +58,36 @@ import XCTest
     XCTAssertEqual(errorText.label, "Nothing was heard in this file.")
   }
 
+  func testEnglishUKConvertsFileTranscript() throws {
+    app.launchArguments = [
+      "-AppleLanguages", "(en-GB)",
+      "-simulatorSpeech", "The organization analyzed favorite color at the center.",
+      "-simulatorAudioFixture", "sample",
+    ]
+    reopen(app)
+    app.launchArguments = []
+
+    let more = app.buttons["More"]
+    XCTAssertTrue(more.appears(within: 10))
+    more.tap()
+
+    let transcribeButton = app.buttons["Transcribe a file"]
+    XCTAssertTrue(transcribeButton.appears(within: 5))
+    transcribeButton.tap()
+
+    let useFixture = app.buttons["use test recording"]
+    XCTAssertTrue(useFixture.appears(within: 5))
+    app.bringOnScreen(useFixture, named: "use test recording")
+    useFixture.tap()
+
+    let transcript = app.staticTexts["transcribed file text"]
+    XCTAssertTrue(transcript.appears(within: 20))
+    XCTAssertEqual(
+      transcript.label,
+      "The organisation analysed favourite colour at the centre."
+    )
+  }
+
   private func runTranscribeFileFlow(
     darkMode: Bool,
     contentSize: String?,

@@ -175,6 +175,82 @@ struct SilenceStopTrackerTests {
       #expect(abs(at32ms - at100ms) <= 0.1)
     }
   }
+
+  @Test("soft -25 dBFS speech arms in settled -35 dBFS noise without prior loud speech")
+  func softSpeechInSettledNoisyRoomArmsDirectly() {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    let roomLead = SyntheticPCM.noise(seconds: 1.8, dBFS: -35, seed: 30)
+    let softSpeech = SyntheticPCM.tone(seconds: 1.0, dBFS: -25)
+    let trailingRoom = SyntheticPCM.noise(seconds: 2.5, dBFS: -35, seed: 31)
+
+    var triggeredDuringLeadOrSpeech = false
+    for segment in [roomLead, softSpeech] {
+      SyntheticPCM.feed(segment, chunkBytes: 3_200) { chunk in
+        let reading = meter.hearFrames(chunk)
+        if tracker.ingest(reading.frames) { triggeredDuringLeadOrSpeech = true }
+      }
+    }
+    #expect(!triggeredDuringLeadOrSpeech)
+    #expect(tracker.isArmed, "-25 dBFS soft speech must arm in -35 dBFS room")
+
+    var triggeredAfterSilence = false
+    SyntheticPCM.feed(trailingRoom, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggeredAfterSilence = true }
+    }
+    #expect(triggeredAfterSilence)
+  }
+
+  @Test(
+    "brief quiet dips inside steady -35 dBFS noise never falsely arm",
+    arguments: [(1.0, 0.1), (2.0, 0.05)] as [(Double, Double)]
+  )
+  func briefQuietDipInNoisyRoomDoesNotArm(leadSeconds: Double, dipSeconds: Double) {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    let audio =
+      SyntheticPCM.noise(seconds: leadSeconds, dBFS: -35, seed: 40)
+      + SyntheticPCM.noise(seconds: dipSeconds, dBFS: -55, seed: 41)
+      + SyntheticPCM.noise(seconds: 5.0, dBFS: -35, seed: 42)
+
+    var triggered = false
+    SyntheticPCM.feed(audio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggered = true }
+    }
+    #expect(!tracker.isArmed)
+    #expect(!triggered)
+  }
+
+  @Test("VoiceMeter.hearFrames preserves sample alignment across odd-byte chunk boundaries")
+  func voiceMeterOddByteChunkAlignment() {
+    let audio =
+      SyntheticPCM.noise(seconds: 0.256, dBFS: -55, seed: 50)
+      + SyntheticPCM.tone(seconds: 0.256, dBFS: -18)
+
+    var evenMeter = VoiceMeter()
+    let evenReading = evenMeter.hearFrames(audio)
+
+    var oddMeter = VoiceMeter()
+    let split = 1_025
+    let firstPart = audio.prefix(split)
+    let secondPart = audio.dropFirst(split)
+    let firstReading = oddMeter.hearFrames(Data(firstPart))
+    let secondReading = oddMeter.hearFrames(Data(secondPart))
+    let combinedFrames = firstReading.frames + secondReading.frames
+
+    #expect(combinedFrames.count == evenReading.frames.count)
+    for (oddFrame, evenFrame) in zip(combinedFrames, evenReading.frames) {
+      #expect(abs(oddFrame.loudnessDB - evenFrame.loudnessDB) < 1e-4)
+      #expect(abs(oddFrame.level - evenFrame.level) < 1e-4)
+      #expect(oddFrame.isHeard == evenFrame.isHeard)
+    }
+  }
 }
 
 @MainActor @Suite("DictationSession Silence Auto-Stop")

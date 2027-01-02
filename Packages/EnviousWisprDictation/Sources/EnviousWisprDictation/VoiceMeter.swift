@@ -46,6 +46,7 @@ struct VoiceMeter {
   private var squares: Float = 0
   private var soundInFirstHalf = false
   private var soundInSecondHalf = false
+  private var trailingOddByte: UInt8?
 
   /// The loudest reading this audio completes, or the last value when it completes none.
   /// The audio is in the shape `SpeechAudio` describes.
@@ -56,27 +57,49 @@ struct VoiceMeter {
   /// Completes every 32 ms frame present in `audio`, returning both the loudest normalized level
   /// (or the previous `level` when no frame completed) and the completed per-frame metrics.
   mutating func hearFrames(_ audio: Data) -> (loudest: Float, frames: [FrameReading]) {
+    guard !audio.isEmpty else { return (level, []) }
     var loudest: Float?
     var frames: [FrameReading] = []
-    audio.withUnsafeBytes { bytes in
-      for offset in stride(from: 0, to: bytes.count - 1, by: 2) {
-        let value = Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self))
-        let sample = Float(value) / 32_768
-        sum += sample
-        squares += sample * sample
-        if value != 0 {
-          if count < Self.frame / 2 { soundInFirstHalf = true } else { soundInSecondHalf = true }
-        }
-        count += 1
-        if count == Self.frame {
-          let reading = read()
-          frames.append(reading)
-          loudest = max(loudest ?? 0, reading.level)
+    var startOffset = 0
+    if let odd = trailingOddByte {
+      trailingOddByte = nil
+      let value = Int16(bitPattern: UInt16(odd) | (UInt16(audio[audio.startIndex]) << 8))
+      consumeSample(value, frames: &frames, loudest: &loudest)
+      startOffset = 1
+    }
+    let remaining = audio.count - startOffset
+    let evenEnd = startOffset + (remaining & ~1)
+    if evenEnd > startOffset {
+      audio.withUnsafeBytes { bytes in
+        for offset in stride(from: startOffset, to: evenEnd, by: 2) {
+          let value = Int16(
+            littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self))
+          consumeSample(value, frames: &frames, loudest: &loudest)
         }
       }
     }
+    if remaining & 1 == 1 {
+      trailingOddByte = audio.last
+    }
     level = loudest ?? level
     return (level, frames)
+  }
+
+  private mutating func consumeSample(
+    _ value: Int16, frames: inout [FrameReading], loudest: inout Float?
+  ) {
+    let sample = Float(value) / 32_768
+    sum += sample
+    squares += sample * sample
+    if value != 0 {
+      if count < Self.frame / 2 { soundInFirstHalf = true } else { soundInSecondHalf = true }
+    }
+    count += 1
+    if count == Self.frame {
+      let reading = read()
+      frames.append(reading)
+      loudest = max(loudest ?? 0, reading.level)
+    }
   }
 
   private mutating func read() -> FrameReading {

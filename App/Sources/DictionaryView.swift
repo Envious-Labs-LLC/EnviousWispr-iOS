@@ -55,6 +55,7 @@ struct WordList: View {
   @State private var transferNotice: String?
   @State private var isImportingFile = false
   @State private var isPastingWords = false
+  @State private var isQuickAdding = false
   @State private var isExportingFile = false
   @State private var exportDocument: DictionaryExportDocument?
   @State private var exportFilename = "EnviousWispr Words.json"
@@ -135,6 +136,15 @@ struct WordList: View {
                 }
               }
               Menu("Import or export", systemImage: "ellipsis.circle") {
+                Button("Add with heard as...", systemImage: "plus.bubble") {
+                  problem = nil
+                  transferNotice = nil
+                  isAdding = false
+                  UIApplication.shared.sendAction(
+                    #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                  isQuickAdding = true
+                }
+                Divider()
                 Button("Import file", systemImage: "square.and.arrow.down") {
                   problem = nil
                   transferNotice = nil
@@ -182,6 +192,22 @@ struct WordList: View {
         ClosableSheet {
           PasteWordsSheet(words: words) { message in
             transferNotice = message
+          }
+        }
+        .dictationBar()
+      }
+      .sheet(isPresented: $isQuickAdding) {
+        ClosableSheet {
+          QuickAddWordSheet(existingRecords: words.records) { outcome in
+            words.refresh()
+            switch outcome {
+            case .added(let record):
+              transferNotice = String(localized: "Added \(record.word).")
+            case .mergedAliases(let record):
+              transferNotice = String(localized: "Updated \(record.word).")
+            case .alreadyPresent(let record):
+              transferNotice = String(localized: "\(record.word) is already in your dictionary.")
+            }
           }
         }
         .dictationBar()
@@ -244,6 +270,11 @@ struct WordList: View {
             }
           }
           .onChange(of: isPastingWords) { _, isPresented in
+            if !isPresented, transferNotice != nil {
+              withAnimation { page.scrollTo("transfer notice", anchor: .top) }
+            }
+          }
+          .onChange(of: isQuickAdding) { _, isPresented in
             if !isPresented, transferNotice != nil {
               withAnimation { page.scrollTo("transfer notice", anchor: .top) }
             }

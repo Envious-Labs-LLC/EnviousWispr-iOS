@@ -481,6 +481,31 @@ struct SilenceStopTrackerTests {
     }
     #expect(triggeredOnFan)
   }
+
+  @Test(
+    "400 ms -42 dBFS fan spin-up into steady -35 dBFS fan disarms and never triggers",
+    arguments: [0.0, 1.8]
+  )
+  func fanSpinUpIntoSteadyFanNeverTriggers(quietLeadSeconds: Double) {
+    var meter = VoiceMeter()
+    var tracker = SilenceStopTracker()
+    tracker.reset(delay: 2.0)
+
+    var audio = Data()
+    if quietLeadSeconds > 0 {
+      audio.append(SyntheticPCM.noise(seconds: quietLeadSeconds, dBFS: -55, seed: 140))
+    }
+    audio.append(SyntheticPCM.noise(seconds: 0.4, dBFS: -42, seed: 141))
+    audio.append(SyntheticPCM.noise(seconds: 6.0, dBFS: -35, seed: 142))
+
+    var triggered = false
+    SyntheticPCM.feed(audio, chunkBytes: 3_200) { chunk in
+      let reading = meter.hearFrames(chunk)
+      if tracker.ingest(reading.frames) { triggered = true }
+    }
+    #expect(!triggered)
+    #expect(!tracker.isArmed)
+  }
 }
 
 @MainActor @Suite("DictationSession Silence Auto-Stop")

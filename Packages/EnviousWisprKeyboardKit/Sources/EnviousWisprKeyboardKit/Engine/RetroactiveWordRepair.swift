@@ -517,7 +517,7 @@ extension TypingEngine {
       let elapsed = now - earlier.at
       return earlier.document == document && earlier.selectionEpoch == selectionEpoch
         && elapsed >= 0 && elapsed <= RetroactiveWordRepair.State.maxAgeSeconds
-        && before == earlier.before + word + " "
+        && matchesWindowSuffix(before, expected: earlier.before + word + " ")
         && rawBefore.hasSuffix(earlier.rawWord + " " + rawWord + " ") ? earlier : nil
     }
   }
@@ -603,13 +603,13 @@ extension TypingEngine {
       !isProtectedFromRetroactive(
         earlier?.text ?? finished.text, typed: earlier?.typed ?? finished.typed,
         startsSentence: earlier?.startsSentence ?? finished.startsSentence),
-      before == finished.before + plainToken
+      matchesWindowSuffix(before, expected: finished.before + plainToken)
     else {
       return nil
     }
 
     // 5. Live proxy non-nil, caught up, and exact UTF-8 + UTF-16 suffix match.
-    guard let rawBefore = target.documentContextBeforeInput, !isHostLagging,
+    guard let rawBefore = target.documentContextBeforeInput, !hostIsBehind,
       rawBefore.count >= plainToken.count
     else {
       return nil
@@ -794,19 +794,28 @@ extension TypingEngine {
     return suggestion.replacement == unit.correctedPlain
   }
 
+  private func matchesWindowSuffix(_ current: String?, expected: String) -> Bool {
+    guard let current else { return false }
+    let anchorTail = AutocorrectEngine.AppliedCorrection.anchorTail
+    guard expected.count >= anchorTail, current.count >= anchorTail else {
+      return current == expected
+    }
+    return current.suffix(anchorTail) == expected.suffix(anchorTail)
+  }
+
   private func isRetroactiveUndoIntact(_ unit: RetroactiveWordRepair.UndoUnit) -> Bool {
     guard !hasSelection,
       target.documentContextAfterInput == unit.after,
       target.documentIdentifier == unit.document,
       unit.holdsSpace == spacePending,
-      let rawBefore = target.documentContextBeforeInput, !isHostLagging
+      let rawBefore = target.documentContextBeforeInput, !hostIsBehind
     else {
       return false
     }
     let expected = unit.renderedCorrectedFull
     return rawBefore.utf16.count >= expected.utf16.count
       && rawBefore.utf16.suffix(expected.utf16.count).elementsEqual(expected.utf16)
-      && textBefore == unit.expectedBefore
+      && matchesWindowSuffix(textBefore, expected: unit.expectedBefore)
   }
 
   private func isRetroactiveReapplyIntact(_ unit: RetroactiveWordRepair.UndoUnit) -> Bool {
@@ -814,14 +823,14 @@ extension TypingEngine {
       target.documentContextAfterInput == unit.after,
       target.documentIdentifier == unit.document,
       unit.holdsSpace == spacePending,
-      let rawBefore = target.documentContextBeforeInput, !isHostLagging
+      let rawBefore = target.documentContextBeforeInput, !hostIsBehind
     else {
       return false
     }
     let expected = unit.renderedRestoredFull
     return rawBefore.utf16.count >= expected.utf16.count
       && rawBefore.utf16.suffix(expected.utf16.count).elementsEqual(expected.utf16)
-      && textBefore == unit.restoredExpectedBefore
+      && matchesWindowSuffix(textBefore, expected: unit.restoredExpectedBefore)
   }
 
   func commitRetroactiveRevision(

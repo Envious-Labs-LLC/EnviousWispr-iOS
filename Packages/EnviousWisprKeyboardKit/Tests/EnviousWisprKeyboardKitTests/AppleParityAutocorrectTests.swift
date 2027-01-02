@@ -755,4 +755,257 @@ final class AppleParityAutocorrectTests: XCTestCase {
     try tap(.delete, on: ctxEngine)
     XCTAssertEqual(SmartPunctuation.plain(ctxTarget.text), "ok ill call ")
   }
+
+  // MARK: - 6. Wave 3 Everyday Parity, Disambiguation, No-Taps Fallback & Long-Field Undo
+
+  func testWave3ContextContractionsAndConversationalDisambiguation() throws {
+    let phrases: [(phrase: String, expected: String)] = [
+      // lets -> let's after sentence-leading conversational openers, conjunctions, and sentence
+      // start
+      ("ok lets go ", "ok let's go "),
+      ("hey lets eat ", "hey let's eat "),
+      ("yeah lets meet ", "yeah let's meet "),
+      ("wait lets check ", "wait let's check "),
+      ("sure lets do ", "sure let's do "),
+      ("sorry lets go ", "sorry let's go "),
+      ("then lets see ", "then let's see "),
+      ("ok lets ask ", "ok let's ask "),
+      ("ok lets email ", "ok let's email "),
+      ("ok lets text ", "ok let's text "),
+      ("ok lets dm ", "ok let's dm "),
+      ("so lets go ", "so let's go "),
+      ("and lets see ", "and let's see "),
+      ("lets grab ", "let's grab "),
+      ("ok lets go\n", "ok let's go\n"),
+      ("ok lets go.", "ok let's go."),
+      ("ok lets go!", "ok let's go!"),
+      ("ok lets go,", "ok let's go,"),
+      ("ok lets go?", "ok let's go?"),
+      // shell / hell / well with modern chat verbs & openers
+      ("shell text you ", "she'll text you "),
+      ("hell text me ", "he'll text me "),
+      ("well text you ", "we'll text you "),
+      ("ok well text you ", "ok we'll text you "),
+      ("ok hell be there ", "ok he'll be there "),
+      ("yeah shell call you ", "yeah she'll call you "),
+      ("hey hell get it ", "hey he'll get it "),
+      ("sorry shell be late ", "sorry she'll be late "),
+      // shed -> she'd valid opensClause / looseClauseOpeners cases
+      ("because shed love to ", "because she'd love to "),
+      ("so shed call ", "so she'd call "),
+      ("she said shed call ", "she said she'd call "),
+      ("shed rather stay ", "she'd rather stay "),
+      // were -> we're stance openers ("sorry"/"maybe") vs clause openers ("because")
+      ("Sorry were closed today", "Sorry we're closed today"),
+      ("Sorry were running late", "Sorry we're running late"),
+      ("Sorry were all set ", "Sorry we're all set "),
+      ("Because were all going", "Because we're all going"),
+      // id -> I'd expanded followers
+      ("yeah id always go ", "yeah I'd always go "),
+      ("so id still try ", "so I'd still try "),
+      ("id buy it ", "I'd buy it "),
+      ("id email you ", "I'd email you "),
+      ("yeah id email you ", "yeah I'd email you "),
+      ("id book it ", "I'd book it "),
+      ("id honestly wait ", "I'd honestly wait "),
+    ]
+
+    for correctionType in [UITextAutocorrectionType.default, .yes] {
+      for (phrase, expected) in phrases {
+        let (engine, target, _) = try makeHarness(before: "", autocorrection: correctionType)
+        try typeCentered(phrase, on: engine)
+        XCTAssertEqual(
+          SmartPunctuation.plain(target.text), expected,
+          "failed '\(phrase)' with autocorrection=\(correctionType.rawValue)")
+      }
+    }
+
+    let newContractionsAndTypos: [(typed: String, expected: String)] = [
+      ("whyd", "why'd"), ("whyll", "why'll"), ("whyve", "why've"), ("whyre", "why're"),
+      ("howre", "how're"), ("whenre", "when're"), ("shant", "shan't"),
+      ("arnt", "aren't"), ("wernt", "weren't"), ("dnot", "don't"), ("domt", "don't"),
+      ("camt", "can't"), ("yorue", "you're"), ("yrou", "you're"),
+      ("therye", "they're"), ("tehyre", "they're"), ("thyer", "they're"),
+      ("thast", "that's"), ("tahts", "that's"), ("wahts", "what's"),
+      ("whast", "what's"), ("tehres", "there's"),
+    ]
+    for correctionType in [UITextAutocorrectionType.default, .yes] {
+      for (typed, expected) in newContractionsAndTypos {
+        for ending in [" ", "\n"] {
+          XCTAssertEqual(
+            try typedOutcome(
+              typed, ending: ending, before: "so ", autocorrection: correctionType),
+            expected + ending,
+            "\(typed) with ending \(ending.debugDescription)"
+          )
+        }
+      }
+    }
+  }
+
+  func testWave3HijackFixesInflectionsDaysMonthsAndNoTapFallback() throws {
+    let hijackAndInflections: [(typed: String, expected: String)] = [
+      ("peice", "piece"), ("peices", "pieces"), ("theif", "thief"), ("colleage", "colleague"),
+      ("importent", "important"), ("restraunt", "restaurant"), ("adresses", "addresses"),
+      ("acount", "account"), ("commitee", "committee"), ("harrass", "harass"),
+      ("hiting", "hitting"), ("cuting", "cutting"), ("shoping", "shopping"),
+      ("writen", "written"), ("hiden", "hidden"),
+      ("enviroment", "environment"), ("govenment", "government"), ("recieved", "received"),
+      ("beleived", "believed"), ("acheive", "achieve"), ("seperated", "separated"),
+      ("definetly", "definitely"), ("tommorrow", "tomorrow"), ("yestrday", "yesterday"),
+      ("becouse", "because"), ("freinds", "friends"),
+      ("febuary", "February"), ("wendsday", "Wednesday"), ("thrusday", "Thursday"),
+      ("saterday", "Saturday"),
+    ]
+    for correctionType in [UITextAutocorrectionType.default, .yes] {
+      for (typed, expected) in hijackAndInflections {
+        XCTAssertEqual(
+          try typedOutcome(typed, ending: " ", before: "the ", autocorrection: correctionType),
+          expected + " ",
+          "\(typed) with autocorrection=\(correctionType.rawValue)"
+        )
+      }
+    }
+
+    // Return / Send commit on Wave 3 fixes, plus lowercase "nad" -> "and"
+    XCTAssertEqual(try typedOutcome("arnt", ending: "\n", before: "we "), "aren't\n")
+    XCTAssertEqual(try typedOutcome("peice", ending: "\n", before: "one "), "piece\n")
+    XCTAssertEqual(try typedOutcome("nad", ending: " ", before: "you "), "and ")
+
+    // `no-taps` fallback parity (decoderTaps == nil, including non-adjacent 1-edit <= 1.35)
+    let (_, _, ac) = try makeHarness()
+    for (typed, expected) in [
+      ("upto", "up to"), ("ofcourse", "of course"), ("bytheway", "by the way"),
+      ("rightnow", "right now"), ("allright", "all right"), ("goodmorning", "good morning"),
+      ("wrok", "work"), ("cna", "can"), ("becasue", "because"),
+      ("peice", "piece"), ("theif", "thief"), ("importent", "important"),
+      ("restraunt", "restaurant"),
+      ("independant", "independent"), ("irrelivant", "irrelevant"),
+      ("persistant", "persistent"), ("apparantly", "apparently"),
+    ] {
+      XCTAssertEqual(
+        ac.replacementOnSpace(
+          beforeInput: "just " + typed, field: .text, autocorrectionType: .default)?.replacement,
+        expected,
+        "no-taps fallback failed for \(typed)"
+      )
+    }
+  }
+
+  func testWave3LongFieldSlidingWindowUndoSmartQuoteSuppressionAndReturnCommit() throws {
+    // 1. > 220-char sliding-window immediate (< 0.5s) Backspace undo without waiting for
+    //    textDidChange(), while left window slides by 1 char.
+    let model = try XCTUnwrap(TypingDecoderModel.bundled)
+    let longPrefix = String(repeating: "notes and updates from today ", count: 9)  // > 250 chars
+    XCTAssertGreaterThan(longPrefix.count, 220)
+    let target = SlidingWindowTextTarget(text: longPrefix, windowLimit: 240)
+    target.autocapitalizationType = UITextAutocapitalizationType.none
+    target.documentIdentifier = UUID()
+    let autocorrect = AutocorrectEngine(checker: SystemTextChecker())
+    autocorrect.contextModel = model
+    autocorrect.decoder = TypingDecoder(model: model)
+    let engine = TypingEngine(
+      suggestionExecution: .immediate, target: target, autocorrect: autocorrect)
+    engine.width = 402
+    engine.letterOdds = model
+    engine.clock = { [unowned self] in now }
+    engine.configureForField()
+
+    try typeCentered("well see", on: engine)
+    target.trimLeftOnLag = 1
+    let startAtSpace = now
+    try tap(.space, on: engine)
+    XCTAssertEqual(SmartPunctuation.plain(target.text), longPrefix + "we'll see ")
+
+    // Tap Backspace immediately (< 0.5s, without calling textDidChange())
+    XCTAssertLessThan(now - startAtSpace, 0.5)
+    try tap(.delete, on: engine)
+    XCTAssertEqual(SmartPunctuation.plain(target.text), longPrefix + "well see ")
+
+    // Reapply chip also works in the sliding-window field without waiting for textDidChange()
+    let reapply = try XCTUnwrap(
+      engine.suggestions.first { $0.kind == .secondary && $0.replacement == "we'll see" })
+    engine.acceptSuggestion(reapply)
+    XCTAssertEqual(SmartPunctuation.plain(target.text), longPrefix + "we'll see ")
+
+    // 2. Smart quotes ON + curly-apostrophe `i'm` kept literal stays suppressed on retype
+    let (sqEngine, sqTarget, _) = try makeHarness(before: "so ")
+    sqTarget.smartQuotesType = .yes
+    sqEngine.configureForField()
+    try typeCentered("i'm", on: sqEngine)
+    let literal = try XCTUnwrap(sqEngine.suggestions.first { $0.kind == .keepLiteral })
+    sqEngine.acceptSuggestion(literal)
+    XCTAssertEqual(sqTarget.text, "so i\u{2019}m ")
+    try typeCentered("i'm ", on: sqEngine)
+    XCTAssertEqual(sqTarget.text, "so i\u{2019}m i\u{2019}m ")
+  }
+
+  func testWave3NegativeControlsAndNonRegressionInvariants() throws {
+    let untouchedPhrases: [String] = [
+      // Intentional "lets" verb/plural contexts (including mid-sentence subjects/clauses)
+      "he lets me ", "she lets us ", "it lets you ", "that lets them ",
+      "this lets anyone ", "he never lets go ", "the system lets users ",
+      "She smiles and lets go.", "nobody ever lets go ", "everyone just lets go ",
+      // Intentional "hell" / "shell" / "shed" / "wed" / "ill" / "id" / "well" contexts
+      "till hell freezes ", "hell no ", "hell yeah ", "the hell is ",
+      "shell script ", "the shell is ", "the shed needs ", "she shed a tear ",
+      "dogs that shed like crazy ", "the people you told me were coming ",
+      "I think that shed already has a lock.", "There is no shed left in stock.",
+      "The dogs you told me shed like crazy are up for adoption.",
+      "Then were over 100 people evacuated?",
+      "Sorry were all the bags packed?",
+      "Maybe were most people gone?",
+      "feel ill today ", "the id check ", "an id card ",
+      "ok well done ", "well done ",
+    ]
+    for correctionType in [UITextAutocorrectionType.default, .yes] {
+      for phrase in untouchedPhrases {
+        let (engine, target, _) = try makeHarness(before: "", autocorrection: correctionType)
+        try typeCentered(phrase, on: engine)
+        XCTAssertEqual(
+          SmartPunctuation.plain(target.text), phrase,
+          "false flip on '\(phrase)' with autocorrection=\(correctionType.rawValue)")
+      }
+    }
+
+    // Real words & capitalization behavior that keep the target word literal
+    XCTAssertEqual(try typedOutcome("june", ending: " ", before: "they wed "), "June ")
+    let (wedEngine, wedTarget, _) = try makeHarness(before: "")
+    try typeCentered("they wed in june ", on: wedEngine)
+    XCTAssertEqual(SmartPunctuation.plain(wedTarget.text), "they wed in June ")
+
+    // Real words, surname title-case guards, and ALL-CAPS acronyms never overridden
+    for untouchedWord in [
+      "colleagues", "goodnight", "whore", "cal", "tel", "ned", "stoped", "goodby",
+      "Hiden", "Suden", "Litle", "Folow", "Nad",
+      "CNA", "NAD", "ARNT", "DNOT", "DOMT", "CAMT", "SHANT", "NMAE", "NOEW", "SOEM", "SAEM",
+      "OPNE",
+    ] {
+      XCTAssertEqual(
+        try typedOutcome(untouchedWord, ending: " ", before: "see "),
+        untouchedWord + " ",
+        untouchedWord
+      )
+    }
+
+    // #185 / #190 / slash boundaries preserved
+    XCTAssertEqual(try typedOutcome("definitly", ending: "/", before: "say "), "definitly/")
+    XCTAssertEqual(try typedOutcome("alot", ending: "/", before: "say "), "alot/")
+    XCTAssertEqual(try typedOutcome("Independant", ending: " ", before: ""), "Independant ")
+    XCTAssertNil(AutocorrectEngine.misspelled("buisy", among: [("busy", 13)]))
+    XCTAssertNil(AutocorrectEngine.misspelled("dunkin", among: [("duncan", 11)]))
+    XCTAssertNil(AutocorrectEngine.misspelled("lisence", among: [("license", 15)]))
+    for (word, expected) in [
+      ("cmake", "cmake"), ("fadil", "fadil"), ("linh", "linh"), ("duc", "duc"),
+      ("adorbs", "adorbs"), ("highkey", "highkey"), ("tomor", "tomor"), ("libr", "libr"),
+      ("stati", "stati"), ("anywh", "anywh"), ("restau", "restau"), ("Lok", "Lok"),
+      ("siri", "Siri"), ("mila", "Mila"), ("sonos", "Sonos"), ("Weeknd", "Weeknd"),
+    ] {
+      XCTAssertEqual(
+        try typedOutcome(word, ending: " ", before: "ask "),
+        expected + " ",
+        word
+      )
+    }
+  }
 }

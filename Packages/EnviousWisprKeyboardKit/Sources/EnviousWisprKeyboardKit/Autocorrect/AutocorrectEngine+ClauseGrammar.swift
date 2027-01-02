@@ -149,10 +149,12 @@ extension AutocorrectEngine {
     switch word {
     case "were":
       guard !pronouns.contains(next) else { return nil }
-      if opensClause { return "we're" }
       let isDoing = next.count > 4 && next.hasSuffix("ing") && !namesInIng.contains(next)
-      if startsSentence { return isDoing || weAreFollowers.contains(next) ? "we're" : nil }
       let isDoingIt = isDoing && !describingInIng.contains(next)
+      let isStanceOpener = earlier == nil && (previous == "sorry" || previous == "maybe")
+      if opensClause && !isStanceOpener { return "we're" }
+      if isStanceOpener && (weAreFollowers.contains(next) || isDoingIt) { return "we're" }
+      if startsSentence { return isDoing || weAreFollowers.contains(next) ? "we're" : nil }
       let phrase = [earlier, previous].compactMap { $0 }.joined(separator: " ")
       if let lead, weAreFollowers.contains(next) || isDoingIt && greetingWords.contains(lead) {
         return "we're"
@@ -163,6 +165,23 @@ extension AutocorrectEngine {
       // "guess what we're having", but "what were shipping costs" and "why were ...".
       let isAsked = earlier == nil
       return isDoing && !isAsked && ["what", "where", "when"].contains(previous) ? "we're" : nil
+    case "lets":
+      guard !Self.letsObjects.contains(next), Self.letsVerbFollowers.contains(next) else {
+        return nil
+      }
+      if let previous,
+        Self.thirdPersonLetsSubjects.contains(previous)
+          || Self.leftContractionBlockers.contains(previous)
+      {
+        return nil
+      }
+      let allowsLets =
+        startsSentence
+        || (lead != nil
+          && previous.map {
+            Self.chatClauseOpeners.contains($0) || Self.letsLeadConjunctions.contains($0)
+          } == true)
+      return allowsLets ? "let's" : nil
     case "shed":
       guard sheWouldFollowers.contains(next) else { return nil }
       let follows = opensClause || previous.map(looseClauseOpeners.contains) == true

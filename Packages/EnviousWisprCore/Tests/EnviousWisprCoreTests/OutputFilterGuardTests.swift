@@ -25,6 +25,24 @@ struct OutputFilterGuardTests {
     #expect(!truncatedTh.accepted)
     #expect(truncatedTh.fallbackReason == .outputRejected)
     #expect(truncatedTh.guardTripped == "aggressive_shortening_guard")
+
+    let spacedChinese = "我们明天上午九点在三楼大会议室讨论， 请带好相关材料"
+    #expect(UnsegmentedScriptGuard.nonWhitespaceScalarCount(in: spacedChinese) == 25)
+    let truncatedSpacedZh = EnviousOutputFilter.filter(input: spacedChinese, output: "讨论材料")
+    #expect(!truncatedSpacedZh.accepted)
+    #expect(truncatedSpacedZh.guardTripped == "aggressive_shortening_guard")
+
+    let mixedLatinCJK = "API 文档今天下午五点前在会议室讨论新产品的发布计划"
+    #expect(mixedLatinCJK.count == 27)
+    #expect(UnsegmentedScriptGuard.nonWhitespaceScalarCount(in: mixedLatinCJK) == 26)
+    let truncatedMixed = EnviousOutputFilter.filter(input: mixedLatinCJK, output: "API 文档")
+    #expect(!truncatedMixed.accepted)
+    #expect(truncatedMixed.guardTripped == "aggressive_shortening_guard")
+
+    let tibetan = "སང་ཉིན་ཞོགས་པ་ཆུ་ཚོད་དགུ་པར་ཚོགས་ཁང་ནང་དུ་ཚོགས་འདུ་ཚོགས་རྒྱུ་ཡིན།"
+    let truncatedBo = EnviousOutputFilter.filter(input: tibetan, output: "ཚོགས་འདུ།")
+    #expect(!truncatedBo.accepted)
+    #expect(truncatedBo.guardTripped == "aggressive_shortening_guard")
   }
 
   @Test func acceptsCleanUnsegmentedEditsAndShortInputs() {
@@ -40,10 +58,21 @@ struct OutputFilterGuardTests {
       input: chinese, output: "我们明天上午九点在三楼大会议室讨论新产品的发布计划。")
     #expect(cleanZh.accepted)
 
+    let mixedLatinCJK = "API 文档今天下午五点前在三楼大会议室讨论新产品的发布计划"
+    let cleanMixed = EnviousOutputFilter.filter(
+      input: mixedLatinCJK,
+      output: "API 文档今天下午五点前在三楼大会议室讨论新产品的发布计划。")
+    #expect(cleanMixed.accepted)
+
     // Fewer than 25 non-whitespace scalars in unsegmented script does not trip guard.
     let shortJa = "明日の会議は十時です"
     let shortResult = EnviousOutputFilter.filter(input: shortJa, output: "十時")
     #expect(shortResult.accepted)
+
+    // Short English with an incidental CJK term stays on the spaced character-count path (< 30).
+    let shortEnglishWithCJK = "Send the draft to 東京"
+    #expect(shortEnglishWithCJK.count < 30)
+    #expect(EnviousOutputFilter.filter(input: shortEnglishWithCJK, output: "Send.").accepted)
   }
 
   @Test func preservesSpacedLengthBehaviorAndTranscriptTagBehavior() {

@@ -155,4 +155,11 @@ struct SpokenTakeBackTests {
     #expect(EnviousOutputFilter.filter(input: Self.lunch, output: "Let's get tacos.").accepted)
     #expect(!EnviousOutputFilter.filter(input: Self.lunch, output: "Let's get").accepted)
   }
+
+  @Test func shortenedChineseDoesNotExplainsOrTrap() {
+    #expect(
+      !SpokenTakeBack.explains(
+        "讨论计划",
+        of: "我们明天上午九点在三楼大会议室讨论新产品的发布计划"))
+  }
 }

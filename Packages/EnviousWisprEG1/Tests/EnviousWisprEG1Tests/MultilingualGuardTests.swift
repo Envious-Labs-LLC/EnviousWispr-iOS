@@ -384,6 +384,37 @@ struct MultilingualGuardTests {
       EG1Checks.result("ประชุม", of: thai, locale: Locale(identifier: "th_TH"))
         == .failure(.tooShort))
 
+    // Spaced CJK and mixed Latin+CJK cannot bypass the shortening floor even under English locale.
+    let spacedChinese = "我们明天上午九点在三楼大会议室讨论， 请带好相关材料"
+    #expect(
+      EG1Checks.result("讨论材料", of: spacedChinese, locale: Locale(identifier: "en_US"))
+        == .failure(.tooShort))
+    #expect(
+      EG1Checks.result("讨论材料", of: spacedChinese, locale: Locale(identifier: "zh-Hans"))
+        == .failure(.tooShort))
+
+    let mixedLatinCJK = "API 文档今天下午五点前在三楼大会议室讨论新产品的发布计划"
+    #expect(
+      EG1Checks.result("API 文档", of: mixedLatinCJK, locale: Locale(identifier: "en_US"))
+        == .failure(.tooShort))
+    #expect(
+      EG1Checks.checked(
+        "API 文档今天下午五点前在三楼大会议室讨论新产品的发布计划。",
+        of: mixedLatinCJK,
+        locale: Locale(identifier: "en_US"))
+        == "API 文档今天下午五点前在三楼大会议室讨论新产品的发布计划。")
+
+    let longMixedEnglishCJK =
+      "Please check the new PR for API 文档今天下午五点前在三楼大会议室讨论新产品的发布计划"
+    #expect(
+      EG1Checks.result("PR 文档", of: longMixedEnglishCJK, locale: Locale(identifier: "en_US"))
+        == .failure(.tooShort))
+
+    let tibetan = "སང་ཉིན་ཞོགས་པ་ཆུ་ཚོད་དགུ་པར་ཚོགས་ཁང་ནང་དུ་ཚོགས་འདུ་ཚོགས་རྒྱུ་ཡིན།"
+    #expect(
+      EG1Checks.result("ཚོགས་འདུ།", of: tibetan, locale: Locale(identifier: "en_US"))
+        == .failure(.tooShort))
+
     // Short CJK (< 25 non-whitespace scalars) and non-CJK spaceless token do not trip .tooShort.
     let shortJapanese = "明日の会議は十時です"
     #expect(
@@ -391,6 +422,8 @@ struct MultilingualGuardTests {
         == "会議は10時です。")
     let longToken = "supercalifragilisticexpialidocious"
     #expect(EG1Checks.checked("super", of: longToken) == "super")
+    let incidentalCJK = "Send the short draft to 東京"
+    #expect(EG1Checks.checked("Send.", of: incidentalCJK) == "Send.")
   }
 
   @Test func eg1PolishPassesLocaleToChecks() async throws {

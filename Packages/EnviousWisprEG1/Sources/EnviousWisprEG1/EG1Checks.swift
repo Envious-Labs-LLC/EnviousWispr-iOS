@@ -27,13 +27,10 @@ enum EG1Checks {
     guard polished.count <= max(text.count * 3, 200) else { return .failure(.tooLong) }
     let baseCode = languageCode(for: locale)
     let isUnsegmented =
-      baseCode.map { unsegmentedScriptLanguages.contains($0) } == true
-      || (!text.unicodeScalars.contains(where: \.properties.isWhitespace)
-        && containsUnsegmentedScriptScalar(text))
+      baseCode.map { UnsegmentedScriptGuard.unsegmentedLanguageCodes.contains($0) } == true
+      || UnsegmentedScriptGuard.isPrimarilyUnsegmentedScript(text)
     if isUnsegmented {
-      let inputScalars = nonWhitespaceScalarCount(in: text)
-      if inputScalars >= 25,
-        nonWhitespaceScalarCount(in: polished) < (inputScalars * 2 + 4) / 5,
+      if UnsegmentedScriptGuard.isShortened(input: text, output: polished),
         !SpokenTakeBack.explains(polished, of: text)
       {
         return .failure(.tooShort)
@@ -61,10 +58,6 @@ enum EG1Checks {
     return .success(polished)
   }
 
-  private static let unsegmentedScriptLanguages: Set<String> = [
-    "ja", "zh", "yue", "cmn", "th", "lo", "my", "km",
-  ]
-
   private static func languageCode(for locale: Locale) -> String? {
     if let code = locale.language.languageCode?.identifier.lowercased(), !code.isEmpty,
       code != "und"
@@ -80,36 +73,6 @@ enum EG1Checks {
     if prefix == "cmn" || prefix == "yue" { return "zh" }
     if prefix == "nb" || prefix == "nn" { return "no" }
     return (prefix.count == 2 || prefix.count == 3) ? prefix : nil
-  }
-
-  private static func nonWhitespaceScalarCount(in text: String) -> Int {
-    text.unicodeScalars.count { !$0.properties.isWhitespace }
-  }
-
-  private static func containsUnsegmentedScriptScalar(_ text: String) -> Bool {
-    text.unicodeScalars.contains(where: isUnsegmentedScriptScalar)
-  }
-
-  private static func isUnsegmentedScriptScalar(_ scalar: Unicode.Scalar) -> Bool {
-    switch scalar.value {
-    case 0x0E00...0x0E7F,  // Thai
-      0x0E80...0x0EFF,  // Lao
-      0x1000...0x109F,  // Myanmar
-      0x1780...0x17FF,  // Khmer
-      0x19E0...0x19FF,  // Khmer Symbols
-      0x3040...0x309F,  // Hiragana
-      0x30A0...0x30FF,  // Katakana
-      0x3100...0x312F,  // Bopomofo
-      0x31F0...0x31FF,  // Katakana Phonetic Extensions
-      0x3400...0x4DBF,  // CJK Unified Ideographs Extension A
-      0x4E00...0x9FFF,  // CJK Unified Ideographs
-      0xF900...0xFAFF,  // CJK Compatibility Ideographs
-      0xFF66...0xFF9F,  // Halfwidth Katakana
-      0x20000...0x2EBEF:  // CJK Unified Ideographs Extensions B-F
-      return true
-    default:
-      return false
-    }
   }
 
   private static func symbolTokens(in text: String) -> [String: Int] {

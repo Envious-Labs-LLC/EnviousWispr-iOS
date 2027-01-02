@@ -34,7 +34,29 @@ struct Transcript: Sendable, Equatable {
         tidied, locale: locale, excludingSentinels: snippetRecords.map(\.sentinel))
   }
 
-  func resolvingPolish(_ result: CloudPolishResult) -> (
+  func resolvingPolish(_ result: CloudPolishResult, recoverEmptyOutput: Bool = false) -> (
+    text: String, snippets: SnippetPresence, didPolish: Bool,
+    fallbackReason: CloudPolishFallbackReason?
+  ) {
+    let resolved = resolvingPolishWithoutFloor(result)
+    guard recoverEmptyOutput else { return resolved }
+    let recovered = EmptyOutputFloor.recover(
+      candidate: resolved.text,
+      deterministicFallback: text,
+      rawASR: heard,
+      language: languageCode,
+      englishVetoed: EmptyOutputFloor.isExplicitUnmappedLanguage(languageCode)
+    )
+    guard recovered != resolved.text else { return resolved }
+    return (
+      recovered,
+      snippets,
+      false,
+      resolved.fallbackReason ?? .outputRejected
+    )
+  }
+
+  private func resolvingPolishWithoutFloor(_ result: CloudPolishResult) -> (
     text: String, snippets: SnippetPresence, didPolish: Bool,
     fallbackReason: CloudPolishFallbackReason?
   ) {
@@ -210,6 +232,9 @@ public struct SpeechCleanup: Sendable {
         protectedSentinels: snippetSentinels
       )
     ).cleanWithMetadata(input)
+    if useCleanup, tidiedResult.onlySpokenLineBreaks, !expansion.didFire {
+      return Transcript(heard: heard, text: "")
+    }
     let tidied = tidiedResult.text
     let maskedText: String
     let spokenFinalFullStop: Bool

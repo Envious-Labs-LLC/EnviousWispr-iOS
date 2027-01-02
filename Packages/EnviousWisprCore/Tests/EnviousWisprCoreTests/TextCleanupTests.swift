@@ -841,4 +841,35 @@ struct TextCleanupTests {
     #expect(german.clean("Hallo Diktiere Punkt ebay") == "Hallo. Ebay")
     #expect(german.clean("Hallo Diktiere Punkt hallo") == "Hallo. Hallo")
   }
+
+  @Test(
+    "cleanWithMetadata reports onlySpokenLineBreaks for standalone English and localized breaks")
+  func cleanWithMetadataReportsOnlySpokenLineBreaks() {
+    for normalize in [true, false] {
+      let english = TextCleanup(
+        options: TextCleanupOptions(
+          language: "en-US", spokenPunctuation: true, normalizeText: normalize)
+      )
+      for spoken in ["New line", "new paragraph", "Um, new line"] {
+        let meta = english.cleanWithMetadata(spoken)
+        #expect(meta.text.isEmpty)
+        #expect(meta.onlySpokenLineBreaks)
+      }
+      let inline = english.cleanWithMetadata("hello new line world")
+      #expect(inline.text == "hello\nworld")
+      #expect(!inline.onlySpokenLineBreaks)
+    }
+
+    let french = TextCleanup(
+      options: TextCleanupOptions(language: "fr-FR", spokenPunctuation: true, normalizeText: true)
+    )
+    for spoken in ["Place nouvelle ligne", "Place nouvelle ligne.", "Place nouveau paragraphe"] {
+      let meta = french.cleanWithMetadata(spoken)
+      #expect(meta.text.isEmpty)
+      #expect(meta.onlySpokenLineBreaks)
+    }
+    let frenchInline = french.cleanWithMetadata("Bonjour Place nouvelle ligne monde")
+    #expect(frenchInline.text == "Bonjour\nMonde")
+    #expect(!frenchInline.onlySpokenLineBreaks)
+  }
 }

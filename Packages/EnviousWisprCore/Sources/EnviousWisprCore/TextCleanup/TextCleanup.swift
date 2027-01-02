@@ -121,9 +121,11 @@ public struct TextCleanup: Sendable {
     cleanWithMetadata(raw).text
   }
 
-  public func cleanWithMetadata(_ raw: String) -> (text: String, spokenFinalFullStop: Bool) {
+  public func cleanWithMetadata(
+    _ raw: String
+  ) -> (text: String, spokenFinalFullStop: Bool, onlySpokenLineBreaks: Bool) {
     if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return ("", false)
+      return ("", false, false)
     }
 
     var text = raw
@@ -206,7 +208,7 @@ public struct TextCleanup: Sendable {
     let normalizer = InverseTextNormalizer(
       loadOrdinaryEnglishWords: loadOrdinaryEnglishWords
     )
-    var result: (text: String, spokenFinalFullStop: Bool)
+    var result: (text: String, spokenFinalFullStop: Bool, onlySpokenLineBreaks: Bool)
     if isEnglishRoute, options.normalizeText {
       result = normalizer.normalizeReportingFinalFullStop(
         text,
@@ -221,6 +223,7 @@ public struct TextCleanup: Sendable {
       )
     } else {
       var spokenFinalFullStop = false
+      var onlySpokenLineBreaks = false
       if !isEnglishRoute {
         if options.normalizeText {
           text = normalizer.neutralSubset(
@@ -246,10 +249,11 @@ public struct TextCleanup: Sendable {
             protectedSentinels: sentinels
           )
           spokenFinalFullStop = punctuated.spokenFinalFullStop
+          onlySpokenLineBreaks = punctuated.onlySpokenLineBreaks
           text = punctuated.text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
       }
-      result = (finalize(text), spokenFinalFullStop)
+      result = (finalize(text), spokenFinalFullStop, onlySpokenLineBreaks)
     }
 
     result.text = BritishSpellingConverter.convertIfUK(
@@ -258,6 +262,11 @@ public struct TextCleanup: Sendable {
       userProtectedWords: userDictionary,
       protectedSpans: options.protectedSentinels
     )
+    if result.onlySpokenLineBreaks,
+      !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
+      result.onlySpokenLineBreaks = false
+    }
     return result
   }
 

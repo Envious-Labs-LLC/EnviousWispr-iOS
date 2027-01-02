@@ -373,4 +373,53 @@ import Testing
     #expect(transcript.text == "alex@example.com")
     #expect(!transcript.text.contains("EWSNIP"))
   }
+
+  @Test(arguments: [
+    ("New line", "en_US"),
+    ("new paragraph", "en_US"),
+    ("Place nouvelle ligne", "fr_FR"),
+  ])
+  func standaloneSpokenLineBreaksRouteToNothingHeardInsteadOfPastingCommand(
+    heard: String, language: String
+  ) async {
+    let cleanup = SpeechCleanup(
+      cleanupSettings: { CleanupSettings(isOn: true, spokenPunctuation: true) }
+    )
+    let locale = Locale(identifier: language)
+    let transcript = await cleanup.clean(heard, locale: locale)
+    #expect(transcript.text.isEmpty)
+
+    let microphone = FakeMicrophone()
+    let session = DictationSession(
+      microphone: microphone,
+      speech: FakeSpeech(.success(heard)),
+      cleanup: cleanup
+    )
+    var delivered: [String] = []
+    session.deliver = { text, _ in
+      delivered.append(text)
+      return true
+    }
+
+    session.start(locale: locale)
+    microphone.speak()
+    session.finish(atOnce: true)
+    microphone.send(.stopped)
+
+    #expect(await eventually { session.phase == .failed(.nothingHeard) })
+    #expect(delivered.isEmpty)
+  }
+
+  @Test func inlineSpokenLineBreaksKeepSurroundingWordsAcrossEnglishAndFrench() async {
+    let cleanup = SpeechCleanup(
+      cleanupSettings: { CleanupSettings(isOn: true, spokenPunctuation: true) }
+    )
+    #expect(
+      await cleanup.clean("hello new line world", locale: Locale(identifier: "en_US")).text
+        == "hello\nworld")
+    #expect(
+      await cleanup.clean(
+        "Bonjour Place nouvelle ligne monde", locale: Locale(identifier: "fr_FR")
+      ).text == "Bonjour\nMonde")
+  }
 }

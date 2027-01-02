@@ -140,12 +140,12 @@ public enum PolishChoiceOverride: Equatable, Sendable {
         choice = .cloud(polisher, model)
       }
     }
-    let englishVetoed = EmptyOutputFloor.isExplicitUnmappedLanguage(locale.identifier)
     switch choice {
     case .off: break
     case .onDevice(let onDevice):
       let resolved = words.resolvingPolish(
-        await onDevice.polish(words.textForPolish, locale: locale, orGiveUpAfter: limit))
+        await onDevice.polish(words.textForPolish, locale: locale, orGiveUpAfter: limit),
+        recoverEmptyOutput: true)
       // The words stay as they are.
       guard resolved.didPolish else {
         let result = CloudPolishResult(
@@ -153,33 +153,20 @@ public enum PolishChoiceOverride: Equatable, Sendable {
         return PolishProblem(source: .thisIPhone, result: result).map { .problem(.polish($0)) }
           ?? .same
       }
-      let recovered = EmptyOutputFloor.recover(
-        candidate: resolved.text,
-        deterministicFallback: words.text,
-        rawASR: words.heard,
-        language: locale.identifier,
-        englishVetoed: englishVetoed
-      )
-      text = recovered
-      snippets = recovered != resolved.text ? words.snippets : resolved.snippets
+      text = resolved.text
+      snippets = resolved.snippets
     case .cloud(let polisher, let model):
       let resolved = words.resolvingPolish(
         await polisher.polish(
-          words.textForPolish, with: model, locale: locale, orGiveUpAfter: limit))
+          words.textForPolish, with: model, locale: locale, orGiveUpAfter: limit),
+        recoverEmptyOutput: true)
       guard resolved.didPolish else {
         return resolved.fallbackReason.map {
           .problem(.polish(PolishProblem(provider: model.provider, reason: $0)))
         } ?? .same
       }
-      let recovered = EmptyOutputFloor.recover(
-        candidate: resolved.text,
-        deterministicFallback: words.text,
-        rawASR: words.heard,
-        language: locale.identifier,
-        englishVetoed: englishVetoed
-      )
-      text = recovered
-      snippets = recovered != resolved.text ? words.snippets : resolved.snippets
+      text = resolved.text
+      snippets = resolved.snippets
     }
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       text != item.displayText

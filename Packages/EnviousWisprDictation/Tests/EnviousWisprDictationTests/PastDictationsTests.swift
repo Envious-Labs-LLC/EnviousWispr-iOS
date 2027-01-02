@@ -564,21 +564,23 @@ private final class RecordingModelPolisher: TextPolishing {
     #expect(try dynamicStore.record(id: claim.recordID) == nil)
   }
 
-  @Test func writingAgainRecoversDeterministicFloorWhenPolishReturnsWhitespace() async throws {
+  @Test func writingAgainRejectsBlankPolishAndKeepsExistingHistoryText() async throws {
     try dictated("um we all met tuesday", "Older text.")
     let past = await past()
     let item = try #require(past.all?.first)
     polisher.succeed("   \n")
     #expect(
       await past.writeAgain(item)
-        == .newVersion(
-          PastDictations.NewVersion(
-            id: item.id, current: "Older text.", new: "we all met tuesday")))
+        == .problem(.polish(PolishProblem(provider: .claude, reason: .outputRejected))))
+    #expect(past.all?.map(\.displayText) == ["Older text."])
 
-    try dictated("um we all met tuesday", "we all met tuesday")
-    let samePast = await self.past()
-    let sameItem = try #require(samePast.all?.first)
-    polisher.succeed("   \n", time: 1)
-    #expect(await samePast.writeAgain(sameItem) == .same)
+    let blankOnDevice = FakeReadyOnDevice(isChosen: false, isReady: true, answer: "   \n")
+    let onDevicePast = PastDictations(
+      history: DictationHistory(store: store), speech: FakeSpeech([]),
+      cleanup: SpeechCleanup { [] }, polisher: polisher, onDevice: blankOnDevice)
+    await onDevicePast.refresh()
+    let onDeviceItem = try #require(onDevicePast.all?.first)
+    #expect(await onDevicePast.writeAgain(onDeviceItem, using: .onDevice) == .same)
+    #expect(onDevicePast.all?.map(\.displayText) == ["Older text."])
   }
 }

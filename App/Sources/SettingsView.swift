@@ -15,8 +15,12 @@ struct SettingsView: View {
   @State private var otherAudio =
     OtherAudioSettingsStore(appGroup: appGroup)?.read().mode ?? .pause
   @State private var otherAudioProblem: String?
+  @State private var silenceStop =
+    SilenceStopSettingsStore(appGroup: appGroup)?.read().delay ?? .off
+  @State private var silenceStopProblem: String?
   private let languages = LanguageList.app
   private let otherAudioStore = OtherAudioSettingsStore(appGroup: appGroup)
+  private let silenceStopStore = SilenceStopSettingsStore(appGroup: appGroup)
 
   private var trimmedSearch: String {
     search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -53,15 +57,21 @@ struct SettingsView: View {
         .foregroundStyle(Color(Palette.text))
         .navigationTitle("Settings")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .announcing(appearanceControl.problem ?? otherAudioProblem)
+        .announcing(appearanceControl.problem ?? otherAudioProblem ?? silenceStopProblem)
         .navigationDestination(for: SettingsSearchDestination.self) { destination in
           destinationView(for: destination)
         }
       }
     }
-    .onAppear { refreshOtherAudio() }
+    .onAppear {
+      refreshOtherAudio()
+      refreshSilenceStop()
+    }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { refreshOtherAudio() }
+      if phase == .active {
+        refreshOtherAudio()
+        refreshSilenceStop()
+      }
     }
     .task { await languages.refresh() }
   }
@@ -89,6 +99,8 @@ struct SettingsView: View {
         .id("appearance")
       otherAudioCard
         .id("otherAudio")
+      silenceStopCard
+        .id("silenceStop")
       pair {
         panel(
           "Words it learns", symbol: "character.book.closed",
@@ -312,9 +324,71 @@ struct SettingsView: View {
     }
   }
 
+  private var silenceStopCard: some View {
+    Card(spacing: 10) {
+      HStack(spacing: CardSymbol.gap) {
+        if !textSize.isAccessibilitySize { CardSymbol(name: "timer") }
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Auto-stop on silence").font(.headline)
+          Group {
+            if UIDevice.hasActionButton {
+              Text("In app, Action button, or widgets")
+            } else {
+              Text("In app, Control Center, or widgets")
+            }
+          }
+          .font(.subheadline)
+          .foregroundStyle(Color(Palette.secondaryText))
+          .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      Menu {
+        ForEach(SilenceStopDelay.allCases) { option in
+          Button {
+            selectSilenceStop(option)
+          } label: {
+            Text(option.title)
+            if silenceStop == option { Image(systemName: "checkmark") }
+          }
+        }
+      } label: {
+        HStack {
+          Text(silenceStop.title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(Palette.text))
+            .multilineTextAlignment(.leading)
+          Spacer(minLength: 8)
+          Image(systemName: "chevron.up.chevron.down")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color(Palette.accent))
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(Color(Palette.field), in: .rect(cornerRadius: 14, style: .continuous))
+        .contentShape(.rect)
+      }
+      .accessibilityLabel("Auto-stop on silence")
+      .accessibilityValue(silenceStop.title)
+      .accessibilityIdentifier("Auto-stop on silence")
+      if let silenceStopProblem {
+        Text(silenceStopProblem)
+          .font(.footnote)
+          .foregroundStyle(Color(Palette.problem))
+      }
+    }
+  }
+
   private func refreshOtherAudio() {
     if let otherAudioStore {
       otherAudio = otherAudioStore.read().mode
+    }
+  }
+
+  private func refreshSilenceStop() {
+    if let silenceStopStore {
+      silenceStop = silenceStopStore.read().delay
     }
   }
 
@@ -328,6 +402,17 @@ struct SettingsView: View {
       otherAudioProblem = String(localized: "Could not save. Try again.")
     }
   }
+
+  private func selectSilenceStop(_ next: SilenceStopDelay) {
+    guard next != silenceStop else { return }
+    do {
+      guard let silenceStopStore else { throw CocoaError(.fileNoSuchFile) }
+      silenceStop = try silenceStopStore.save(next).delay
+      silenceStopProblem = nil
+    } catch {
+      silenceStopProblem = String(localized: "Could not save. Try again.")
+    }
+  }
 }
 
 extension OtherAudioMode {
@@ -336,6 +421,17 @@ extension OtherAudioMode {
     case .pause: String(localized: "Pause")
     case .duck: String(localized: "Turn down")
     case .mix: String(localized: "Keep playing")
+    }
+  }
+}
+
+extension SilenceStopDelay {
+  fileprivate var title: String {
+    switch self {
+    case .off: String(localized: "Off")
+    case .twoSeconds: String(localized: "2 seconds")
+    case .threeSeconds: String(localized: "3 seconds")
+    case .fiveSeconds: String(localized: "5 seconds")
     }
   }
 }

@@ -15,12 +15,21 @@ public final class TypingKeyboardView: UIView {
     }
   }
 
-  /// What the person switched on for typing. Set it before `fieldChanged()`, which puts shift and
-  /// the strip right.
+  /// What the person switched on for typing. Updates live when changed mid-session.
   public var options = TypingOptions() {
     didSet {
+      guard options != oldValue else { return }
       engine.options = options
       feedback.vibrates = options.vibrates
+      if options.vibrates { feedback.prepare() }
+      guard !awaitsInitialState || documentTarget?.hasSnapshot == true,
+        documentTarget?.isHostUpdating != true
+      else { return }
+      routedTarget.document.withCachedContext {
+        engine.refreshAutoCapitalization()
+        engine.refreshSuggestions()
+        refreshStrip()
+      }
     }
   }
 
@@ -111,7 +120,7 @@ public final class TypingKeyboardView: UIView {
   private(set) var palette: KeyboardPalette
 
   var emojiLibrary: EmojiLibrary?
-  let emojiUsage = EmojiUsage()
+  let emojiUsage: EmojiUsage
   var emojiPanel: EmojiPanelView?
   var emojiSearchField: EmojiSearchField?
   var emojiResults: EmojiRowView?
@@ -152,7 +161,8 @@ public final class TypingKeyboardView: UIView {
     let documentTarget = DocumentProxyTextTarget { [weak host] in host?.textDocumentProxy }
     self.init(
       target: documentTarget, documentTarget: documentTarget, awaitsInitialState: true,
-      style: style, hasFullAccess: { [weak host] in host?.hasFullAccess ?? false })
+      style: style, hasFullAccess: { [weak host] in host?.hasFullAccess ?? false },
+      emojiUsage: EmojiUsage(storageURL: Self.defaultEmojiUsageURL()))
     self.host = host
     globe.addTarget(self, action: #selector(globeTouched), for: .allTouchEvents)
   }
@@ -163,11 +173,13 @@ public final class TypingKeyboardView: UIView {
     awaitsInitialState: Bool = false,
     style: KeyboardStyle,
     autocorrect: AutocorrectEngine? = nil,
-    hasFullAccess: @escaping () -> Bool = { false }
+    hasFullAccess: @escaping () -> Bool = { false },
+    emojiUsage: EmojiUsage = EmojiUsage()
   ) {
     self.documentTarget = documentTarget ?? (target as? DocumentProxyTextTarget)
     self.awaitsInitialState = awaitsInitialState
     self.style = style
+    self.emojiUsage = emojiUsage
     palette = KeyboardPalette(isDark: false, style: style)
     routedTarget = EmojiRoutedTarget(document: target)
     engine = TypingEngine(target: routedTarget, autocorrect: autocorrect)
@@ -271,6 +283,12 @@ public final class TypingKeyboardView: UIView {
     guard let host else { return }
     onTouch?()
     inputModeList.forward(sender, with: event, to: host)
+  }
+
+  private static func defaultEmojiUsageURL() -> URL? {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("EnviousWispr", isDirectory: true)
+      .appendingPathComponent("emoji-usage.json", isDirectory: false)
   }
 }
 
@@ -405,6 +423,7 @@ extension TypingKeyboardView {
     plane.releaseBacking()
     endCalloutLinger()
     feedback.tearDown()
+    emojiUsage.flush()
   }
 
   /// Lets go of everything that can be made again.
@@ -416,6 +435,7 @@ extension TypingKeyboardView {
       EmojiLibrary.evictCached()
     }
     emojiPanel?.glyphs.purge()
+    emojiUsage.flush()
   }
 
   /// Releases subviews, observers, timers, and cached decoder/swipe state when the hosting

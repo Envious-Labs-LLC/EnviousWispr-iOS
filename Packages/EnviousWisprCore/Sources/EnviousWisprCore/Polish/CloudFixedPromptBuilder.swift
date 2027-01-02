@@ -7,21 +7,43 @@ package struct CloudFixedPromptBuilder: Sendable {
 
   package static func build(
     transcript: String,
-    configuration: CloudPolishConfiguration
+    configuration: CloudPolishConfiguration,
+    translationTarget: TranslationTarget? = nil
   ) -> (system: String, user: String) {
-    var system =
-      "Keep the cleaned text in the same language(s) and script(s) as the transcript. "
-      + "Never translate it, and preserve any code-switching between languages.\n\n"
+    let activeTarget: TranslationTarget? =
+      if let translationTarget, !translationTarget.matchesSpokenLanguage(configuration.language) {
+        translationTarget
+      } else {
+        nil
+      }
+
+    var system: String
+    if let target = activeTarget {
+      system =
+        "Clean up the dictated transcript and translate it naturally into \(target.displayName) "
+        + "(\(target.bcp47)). Preserve names, numbers, dates, links, and emoji. "
+        + "Output only the translated, cleaned text.\n\n"
+    } else {
+      system =
+        "Keep the cleaned text in the same language(s) and script(s) as the transcript. "
+        + "Never translate it, and preserve any code-switching between languages.\n\n"
+    }
 
     if let language = configuration.language?.trimmingCharacters(in: .whitespacesAndNewlines),
       !language.isEmpty
     {
-      system += "LANGUAGE: This transcript is in \(language). Clean it in \(language).\n\n"
+      if let target = activeTarget {
+        system += "SOURCE LANGUAGE: \(language). TARGET LANGUAGE: \(target.displayName).\n\n"
+      } else {
+        system += "LANGUAGE: This transcript is in \(language). Clean it in \(language).\n\n"
+      }
+    } else if let target = activeTarget {
+      system += "TARGET LANGUAGE: \(target.displayName).\n\n"
     }
 
     system += Self.cloudFixedSystemPrompt
 
-    if Self.requiresMinimalEdits(transcript) {
+    if activeTarget == nil, Self.requiresMinimalEdits(transcript) {
       system +=
         "\n\nIMPORTANT: Very short input. Return as-is with only minimal punctuation fixes."
     }

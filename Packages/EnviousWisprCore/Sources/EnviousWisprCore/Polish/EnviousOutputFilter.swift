@@ -4,7 +4,7 @@ extension String {
   /// Remove recognized model chatter only when its opening was not dictated.
   /// Skips `strippingTranscriptTags()` because the no-sandwich cloud prompt
   /// has no `<transcript>` wrapper, so dictated tags survive unchanged.
-  public func strippingLLMPreamble(dictation: String) -> String {
+  public func strippingLLMPreamble(dictation: String, isTranslating: Bool = false) -> String {
     var result = self.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let sourceWords = Self.cleanupOpeningWords(dictation) else { return result }
     func wasDictated(_ candidate: String) -> Bool {
@@ -22,12 +22,15 @@ extension String {
       }
       let trimmedFirst = firstLine.trimmingCharacters(in: .whitespaces).lowercased()
       let wrapperShape =
-        #"^(?:here(?: is|'s|’s)|below is) (?:the |your )?"#
-        + #"(?:(?:cleaned|corrected|polished|rewritten|edited|revised|updated|fixed|formatted|improved|final|new)(?: up)? )?(?:transcript|text|version):$"#
+        isTranslating
+        ? #"^(?:here(?: is|'s|’s)|below is) (?:the |your )?(?:(?:cleaned|corrected|polished|rewritten|edited|revised|updated|fixed|formatted|improved|final|new|translated)(?: up)? )?(?:transcript|text|version|translation):$"#
+        : #"^(?:here(?: is|'s|’s)|below is) (?:the |your )?(?:(?:cleaned|corrected|polished|rewritten|edited|revised|updated|fixed|formatted|improved|final|new)(?: up)? )?(?:transcript|text|version):$"#
       let namesWrappedThing =
         trimmedFirst.range(of: wrapperShape, options: .regularExpression) != nil
       let genericLabelShape =
-        #"^(?:(?:the )?(?:cleaned|corrected|polished|rewritten)(?: up)? (?:transcript|text|version)|cleaned|polished):$"#
+        isTranslating
+        ? #"^(?:(?:the )?(?:cleaned|corrected|polished|rewritten|translated)(?: up)? (?:transcript|text|version|translation)|cleaned|polished|translated|translation|here you go):$"#
+        : #"^(?:(?:the )?(?:cleaned|corrected|polished|rewritten)(?: up)? (?:transcript|text|version)|cleaned|polished):$"#
       let isGenericLabel =
         trimmedFirst.range(of: genericLabelShape, options: .regularExpression) != nil
       return namesWrappedThing || isGenericLabel
@@ -45,25 +48,27 @@ extension String {
       return firstSentence.count <= 60 && commaCount <= 1
     }
 
-    let acknowledgments = [
-      "Certainly!",
-      "Sure!",
-      "Sure,",
-      "Of course!",
-      "Got it.",
-      "Got it!",
-      "Absolutely!",
-      "Here you go:",
-    ]
-    for ack in acknowledgments {
-      if result.hasPrefix(ack) {
-        if wasDictated(ack) { return result }
-        let afterAck = String(result.dropFirst(ack.count))
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-        if firstLineLooksLikePreamble(afterAck) || firstSentenceIsStandaloneReply(afterAck) {
-          result = afterAck
+    if !isTranslating {
+      let acknowledgments = [
+        "Certainly!",
+        "Sure!",
+        "Sure,",
+        "Of course!",
+        "Got it.",
+        "Got it!",
+        "Absolutely!",
+        "Here you go:",
+      ]
+      for ack in acknowledgments {
+        if result.hasPrefix(ack) {
+          if wasDictated(ack) { return result }
+          let afterAck = String(result.dropFirst(ack.count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+          if firstLineLooksLikePreamble(afterAck) || firstSentenceIsStandaloneReply(afterAck) {
+            result = afterAck
+          }
+          break
         }
-        break
       }
     }
 
@@ -120,11 +125,19 @@ package enum EnviousOutputFilter {
     package let guardTripped: String?
   }
 
-  package static func filter(input: String, output: String) -> FilterResult {
+  package static func filter(
+    input: String,
+    output: String,
+    isTranslating: Bool = false,
+    targetLanguageCode: String? = nil
+  ) -> FilterResult {
     let rawInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
     let rawOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
 
-    let stripped = rawOutput.strippingLLMPreamble(dictation: rawInput)
+    let stripped = rawOutput.strippingLLMPreamble(
+      dictation: rawInput,
+      isTranslating: isTranslating
+    )
     if stripped.isEmpty {
       return FilterResult(
         text: rawInput,
@@ -152,7 +165,11 @@ package enum EnviousOutputFilter {
       )
     }
 
-    if droppedRiskyImperative(input: rawInput, output: stripped) {
+    let skipEnglishImperativeCheck =
+      isTranslating && baseLanguageCode(targetLanguageCode) != "en"
+    if !skipEnglishImperativeCheck,
+      droppedRiskyImperative(input: rawInput, output: stripped)
+    {
       return FilterResult(
         text: rawInput,
         accepted: false,
@@ -161,7 +178,10 @@ package enum EnviousOutputFilter {
       )
     }
 
-    let lengthCeiling = Int(Double(rawInput.count) * 1.5) + 50
+    let lengthCeiling =
+      isTranslating
+      ? max(rawInput.count * 4 + 80, 240)
+      : Int(Double(rawInput.count) * 1.5) + 50
     if stripped.count > lengthCeiling {
       return FilterResult(
         text: rawInput,
@@ -171,8 +191,8 @@ package enum EnviousOutputFilter {
       )
     }
 
-    if isAggressivelyShortened(input: rawInput, output: stripped),
-      !SpokenTakeBack.explains(stripped, of: rawInput)
+    if isAggressivelyShortened(input: rawInput, output: stripped, isTranslating: isTranslating),
+      isTranslating || !SpokenTakeBack.explains(stripped, of: rawInput)
     {
       return FilterResult(
         text: rawInput,
@@ -190,7 +210,22 @@ package enum EnviousOutputFilter {
     )
   }
 
-  private static func isAggressivelyShortened(input: String, output: String) -> Bool {
+  private static func baseLanguageCode(_ tag: String?) -> String? {
+    guard let trimmed = tag?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !trimmed.isEmpty
+    else { return nil }
+    let lower = trimmed.lowercased().replacingOccurrences(of: "_", with: "-")
+    return lower.split(separator: "-", maxSplits: 1).first.map(String.init)
+  }
+
+  private static func isAggressivelyShortened(
+    input: String,
+    output: String,
+    isTranslating: Bool
+  ) -> Bool {
+    if isTranslating {
+      return input.count >= 60 && Double(output.count) < Double(input.count) * 0.2
+    }
     if UnsegmentedScriptGuard.isPrimarilyUnsegmentedScript(input),
       UnsegmentedScriptGuard.isShortened(input: input, output: output)
     {

@@ -2,6 +2,7 @@ import EnviousWisprCore
 import SwiftUI
 import Synchronization
 import UniformTypeIdentifiers
+
 #if targetEnvironment(simulator)
   import notify
 #endif
@@ -853,7 +854,6 @@ private struct PasteWordsSheet: View {
 private struct WordView: View {
   let record: CustomWordRecord
   let words: OwnWordList
-  private let usesNewlineAliases: Bool
   private let otherDictionaryTerms: Set<String>
 
   @Environment(\.dismiss) private var dismiss
@@ -863,6 +863,7 @@ private struct WordView: View {
   @State private var heardAs: String
   @State private var initialHeardAs: String
   @State private var initialAliases: [String]
+  @State private var usesNewlineAliases: Bool
   @State private var strictness: CustomWordMatchStrictness
   @State private var problem: String?
   @FocusState private var typing: Field?
@@ -880,7 +881,6 @@ private struct WordView: View {
     self.record = record
     self.words = words
     let formatted = CustomWordsTransfer.formatAliasesForEditing(record.aliases)
-    self.usesNewlineAliases = formatted.usesNewlineSeparation
     var excludedTerms: Set<String> = []
     for entry in words.records where entry.id != record.id {
       excludedTerms.insert(entry.word)
@@ -891,6 +891,7 @@ private struct WordView: View {
     _heardAs = State(initialValue: formatted.text)
     _initialHeardAs = State(initialValue: formatted.text)
     _initialAliases = State(initialValue: record.aliases)
+    _usesNewlineAliases = State(initialValue: formatted.usesNewlineSeparation)
     _strictness = State(initialValue: record.strictness ?? .standard)
   }
 
@@ -916,6 +917,7 @@ private struct WordView: View {
         heardAs = formatted.text
         initialHeardAs = formatted.text
         initialAliases = updated.aliases
+        usesNewlineAliases = formatted.usesNewlineSeparation
       }
     }
     .onChange(of: scenePhase) { _, phase in

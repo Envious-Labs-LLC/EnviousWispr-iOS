@@ -59,8 +59,10 @@ public struct TranslationTarget: Codable, Equatable, Hashable, Sendable, Identif
   ///
   /// Distinct regional or script targets (`en-US` vs `en-GB`, `zh-Hans` vs `zh-Hant`, `pt-BR` vs
   /// `pt-PT`) return `false` so explicit variant targets still adapt text. Language-only targets
-  /// (such as `"es"`) match regional spoken tags (`"es-ES"`) of the same base language, while
-  /// keeping `"yue"` distinct from `"zh"` and `"nn"` distinct from `"nb"`.
+  /// (such as `"es"`) match regional spoken tags (`"es-ES"`) of the same base language, and
+  /// script-only targets (`"zh-Hans"`, `"zh-Hant"`) match spoken tags with the same script or
+  /// default Chinese region (`zh-CN`/`zh-SG` -> `Hans`, `zh-TW`/`zh-HK`/`zh-MO` -> `Hant`),
+  /// while keeping `"yue"` distinct from `"zh"` and `"nn"` distinct from `"nb"`.
   public func matchesSpokenLanguage(_ language: String?) -> Bool {
     guard let trimmed = language?.trimmingCharacters(in: .whitespacesAndNewlines),
       !trimmed.isEmpty
@@ -72,13 +74,15 @@ public struct TranslationTarget: Codable, Equatable, Hashable, Sendable, Identif
     guard !target.language.isEmpty, target.language == spoken.language else {
       return false
     }
-    if target.script == spoken.script, target.region == spoken.region {
-      return true
-    }
     if target.script == nil, target.region == nil {
       return true
     }
-    return false
+    let targetScript = target.effectiveScript
+    let spokenScript = spoken.effectiveScript
+    if target.region == nil {
+      return targetScript == spokenScript
+    }
+    return targetScript == spokenScript && target.region == spoken.region
   }
 
   /// Common translation targets presented in the picker.
@@ -145,6 +149,16 @@ public struct TranslationTarget: Codable, Equatable, Hashable, Sendable, Identif
     let language: String
     let script: String?
     let region: String?
+
+    var effectiveScript: String? {
+      if let script { return script }
+      guard language == "zh" else { return nil }
+      switch region {
+      case "cn", "sg": return "hans"
+      case "tw", "hk", "mo": return "hant"
+      default: return nil
+      }
+    }
   }
 
   private static func parseTag(_ raw: String) -> ParsedTag {

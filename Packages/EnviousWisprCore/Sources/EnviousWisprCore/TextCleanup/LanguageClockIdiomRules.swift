@@ -99,6 +99,24 @@ struct LanguageClockIdiomRules: Sendable, Equatable {
   /// A capitalized word after a minute idiom marks a noun phrase (German capitalizes nouns).
   let capitalizedNounGate: Bool
 
+  private init(
+    templates: [Template],
+    anchors: Set<[String]>,
+    trailingMarker: String,
+    outputSeparator: String,
+    refusals: [Refusal],
+    requiresReviewedRefusals: Bool,
+    capitalizedNounGate: Bool
+  ) {
+    self.templates = templates
+    self.anchors = anchors
+    self.trailingMarker = trailingMarker
+    self.outputSeparator = outputSeparator
+    self.refusals = refusals
+    self.requiresReviewedRefusals = requiresReviewedRefusals
+    self.capitalizedNounGate = capitalizedNounGate
+  }
+
   var phrases: [(phrase: [String], entry: String)] {
     refusals.flatMap { refusal in refusal.phrases.map { ($0, refusal.id) } }
   }

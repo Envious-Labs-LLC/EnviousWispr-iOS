@@ -207,31 +207,61 @@ struct LanguageHourFirstClockPass: Sendable {
   // MARK: Hour
 
   private struct Hour {
-    /// First word of the idiom and the UTF-16 offset where the replaced text starts (after a
-    /// glued anchor).
+    /// First word of the idiom and the UTF-16 offset where the replaced text starts (at a glued
+    /// digit chunk when `gluedPrefix` is non-empty, or after a non-digit glued anchor).
     let first: Int
     let start: Int
     /// The word after the hour (and its marker).
     let next: Int
     let value: Int
     let kind: Kind
+    let gluedPrefix: String
     enum Kind { case clock, noon, midnight }
+  }
+
+  /// Returns the UTF-16 length of `glued` at the start of `word.chunkText` (bounded by
+  /// `word.end - word.start`), or nil when the prefix does not match at a character boundary.
+  private static func gluedAnchorUTF16Count(in word: Word, matching glued: String) -> Int? {
+    let maxUTF16 = word.end - word.start
+    var prefix = ""
+    var utf16 = 0
+    for character in word.chunkText {
+      let charUTF16 = character.utf16.count
+      guard utf16 + charUTF16 <= maxUTF16 else { break }
+      prefix.append(character)
+      utf16 += charUTF16
+      let folded = LanguageNumberGrammar.fold(prefix).replacingOccurrences(of: "’", with: "'")
+      if folded == glued {
+        return utf16
+      }
+    }
+    return nil
   }
 
   /// The hour at `index` with its anchor checked, or nil.
   private func hour(at index: Int, words: [Word], anchors: [[String]]) -> Hour? {
     let word = words[index]
     let markerRequired = !rules.hourMarkers.isEmpty
-    // A glued anchor: `all'una`, `dall'1`.
+    // A glued anchor: `all'una`, `dall'1`, `all’1`.
     for glued in rules.gluedAnchors
     where word.folded.hasPrefix(glued) && !word.hasLeadingPunctuation {
+      guard let gluedUTF16 = Self.gluedAnchorUTF16Count(in: word, matching: glued) else {
+        continue
+      }
       let rest = String(word.folded.dropFirst(glued.count))
-      let gluedUTF16 = glued.utf16.count
       if let value = rules.hours[rest] ?? Self.digitValue(rest, allowH: false).map(\.value),
         (1...23).contains(value), !markerRequired
       {
+        if word.hasDigit {
+          let gluedPrefix = String(
+            decoding: Array(word.chunkText.utf16.prefix(gluedUTF16)), as: UTF16.self)
+          return Hour(
+            first: index, start: word.start, next: index + 1, value: value, kind: .clock,
+            gluedPrefix: gluedPrefix)
+        }
         return Hour(
-          first: index, start: word.start + gluedUTF16, next: index + 1, value: value, kind: .clock)
+          first: index, start: word.start + gluedUTF16, next: index + 1, value: value, kind: .clock,
+          gluedPrefix: "")
       }
     }
     if rules.noon.contains(word.folded) || rules.midnight.contains(word.folded) {
@@ -239,7 +269,7 @@ struct LanguageHourFirstClockPass: Sendable {
       let isNoon = rules.noon.contains(word.folded)
       return Hour(
         first: index, start: word.start, next: index + 1, value: isNoon ? 12 : 0,
-        kind: isNoon ? .noon : .midnight)
+        kind: isNoon ? .noon : .midnight, gluedPrefix: "")
     }
     guard anchored(before: index, by: anchors, in: words) else { return nil }
     if let spelled = rules.hours[word.folded] {
@@ -248,9 +278,13 @@ struct LanguageHourFirstClockPass: Sendable {
           contiguous(words, from: index, count: 2, lastMayClose: false),
           rules.hourMarkers.contains(words[index + 1].folded)
         else { return nil }
-        return Hour(first: index, start: word.start, next: index + 2, value: spelled, kind: .clock)
+        return Hour(
+          first: index, start: word.start, next: index + 2, value: spelled, kind: .clock,
+          gluedPrefix: "")
       }
-      return Hour(first: index, start: word.start, next: index + 1, value: spelled, kind: .clock)
+      return Hour(
+        first: index, start: word.start, next: index + 1, value: spelled, kind: .clock,
+        gluedPrefix: "")
     }
     guard let digits = Self.digitValue(word.folded, allowH: markerRequired),
       (1...23).contains(digits.value)
@@ -260,9 +294,12 @@ struct LanguageHourFirstClockPass: Sendable {
         rules.hourMarkers.contains(words[index + 1].folded)
       else { return nil }
       return Hour(
-        first: index, start: word.start, next: index + 2, value: digits.value, kind: .clock)
+        first: index, start: word.start, next: index + 2, value: digits.value, kind: .clock,
+        gluedPrefix: "")
     }
-    return Hour(first: index, start: word.start, next: index + 1, value: digits.value, kind: .clock)
+    return Hour(
+      first: index, start: word.start, next: index + 1, value: digits.value, kind: .clock,
+      gluedPrefix: "")
   }
 
   // MARK: Forms
@@ -311,7 +348,7 @@ struct LanguageHourFirstClockPass: Sendable {
     guard let minutes, last >= 0 else { return nil }
     return finish(
       hourValue: hour.value, kind: hour.kind, isTo: isTo, minutes: minutes, start: hour.start,
-      first: hour.first, last: last, words: words, snapshot: snapshot)
+      first: hour.first, last: last, words: words, snapshot: snapshot, prefix: hour.gluedPrefix)
   }
 
   /// MINUTES before ARTICLE H: `a un cuarto para las 8`, `às 20 para as 4`.
@@ -394,8 +431,6 @@ struct LanguageHourFirstClockPass: Sendable {
     let digitChunks: [Range<Int>] = (first...last).compactMap { position in
       let word = words[position]
       guard word.hasDigit else { return nil }
-      // The whole chunk; a glued anchor's chunk (`all'1`) starts before the replaced text, so
-      // the editor refuses it.
       return (word.chunkEnd - word.chunkText.utf16.count)..<word.chunkEnd
     }
     let minted: Result<LanguageTextEdit, LanguageEditRefusal>

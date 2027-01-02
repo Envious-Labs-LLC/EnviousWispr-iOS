@@ -104,21 +104,6 @@ struct LanguageClockIdiomPass: Sendable {
   // MARK: Entry
 
   func propose(in snapshot: LanguageTextSnapshot) -> Outcome {
-    guard !rules.templates.isEmpty, !rules.anchors.isEmpty, !rules.trailingMarker.isEmpty
-    else { return .unavailable("incomplete clock-idiom rules") }
-    // A language whose contract includes reviewed refusals (German) never runs without them; one
-    // that declares none (Dutch) runs with an empty set.
-    if rules.requiresReviewedRefusals {
-      guard !rules.refusals.isEmpty else { return .unavailable("incomplete clock-idiom rules") }
-      for kind in LanguageClockIdiomRules.RefusalKind.allCases {
-        switch kind.enforcement {
-        case .completeLiteralPhraseMatch:
-          guard rules.refusals.contains(where: { $0.kind == kind }) else {
-            return .unavailable("no reviewed literal-phrase entry")
-          }
-        }
-      }
-    }
     let words = Self.words(of: LanguageProtectedSpans.chunks(of: snapshot.text))
     let parser = LanguageNumberParser(grammar: grammar)
     let phrases = rules.phrases.sorted { $0.phrase.count > $1.phrase.count }

@@ -160,12 +160,6 @@ struct LanguagePhonePrefixPass: Sendable {
   /// `homeRegion` (ISO 3166, e.g. "DE") enables domestic numbers for that region only; nil leaves
   /// every trunk-prefixed number as written.
   func propose(in snapshot: LanguageTextSnapshot, homeRegion: String? = nil) -> Outcome {
-    for shape in LanguagePhonePrefixRules.Shape.allCases where rules.refusal(for: shape) == nil {
-      return .unavailable("reviewed shape \(shape.rawValue) is missing")
-    }
-    guard !rules.triggers.isEmpty, !rules.replacement.isEmpty else {
-      return .unavailable("no trigger or replacement")
-    }
     let chunks = LanguageProtectedSpans.chunks(of: snapshot.text)
     let parser = grammar.map { LanguageNumberParser(grammar: $0) }
     var edits: [LanguageTextEdit] = []
@@ -245,10 +239,16 @@ struct LanguagePhonePrefixPass: Sendable {
       guard scanner.isASCIIDigit(at: start + 1) else { return nil }
       return Anchor(kind: .written, marker: start..<(start + 1), chunkStart: chunk.range.lowerBound)
     }
-    // The trigger word: letters up to the chunk end or the first ASCII digit.
+    // The trigger word: an initial letter plus any following letters or combining marks up to the
+    // chunk end or the first ASCII digit.
     var wordEnd = start
-    while wordEnd < chunk.range.upperBound, scanner.isLetter(at: wordEnd) {
+    if wordEnd < chunk.range.upperBound, scanner.isLetter(at: wordEnd) {
       wordEnd += scanner.width(at: wordEnd)
+      while wordEnd < chunk.range.upperBound,
+        scanner.isLetter(at: wordEnd) || scanner.isCombiningMark(at: wordEnd)
+      {
+        wordEnd += scanner.width(at: wordEnd)
+      }
     }
     guard wordEnd > start, let word = snapshot.substring(start..<wordEnd),
       rules.triggers.contains(LanguageNumberGrammar.fold(word))
@@ -730,6 +730,11 @@ private struct UnitScanner {
 
   func isLetter(at index: Int) -> Bool {
     scalar(at: index)?.properties.isAlphabetic ?? false
+  }
+
+  func isCombiningMark(at index: Int) -> Bool {
+    guard let category = scalar(at: index)?.properties.generalCategory else { return false }
+    return category == .nonspacingMark || category == .spacingCombiningMark
   }
 
   /// Scans the supported numeric run starting at an ASCII digit. The run is COMPLETE or refused as

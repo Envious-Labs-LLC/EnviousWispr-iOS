@@ -18,12 +18,11 @@ package struct LanguageRuleRegistry: Sendable {
 
   private let sets: [String: LanguageRuleSet]
 
-  /// The shipped registry (#1677): German (number style, phone, clock), French, Spanish, Italian,
-  /// Portuguese (signed phone path, hour-first clock), Dutch (signed phone path, clock), Polish,
-  /// Swedish and Ukrainian (signed phone path). A test pins its exact members.
+  /// The shipped registry (#1677): derived directly from `LanguagePassCatalog.registeredLanguageCodes`
+  /// so registration and pass execution share one source of truth.
   package static let production: LanguageRuleRegistry = {
     var table: [String: LanguageRuleSet] = [:]
-    for code in ["de", "fr", "es", "it", "pt", "nl", "pl", "sv", "uk"] {
+    for code in LanguagePassCatalog.registeredLanguageCodes {
       if let set = LanguageRuleSet(language: code) { table[set.baseCode] = set }
     }
     return LanguageRuleRegistry(validatedSets: table)

@@ -76,6 +76,26 @@ struct LanguagePhonePrefixRules: Sendable, Equatable {
     /// The ending of a possessive name ("Lisas Nummer").
     let possessiveSuffix: String
 
+    private init(
+      linkersBefore: Set<String>,
+      phoneWords: Set<String>,
+      nonNounWords: Set<String>,
+      valueVerbs: Set<String>,
+      possessorArticles: Set<String>,
+      fieldSuffixes: [String],
+      localQualifiers: Set<String>,
+      possessiveSuffix: String
+    ) {
+      self.linkersBefore = linkersBefore
+      self.phoneWords = phoneWords
+      self.nonNounWords = nonNounWords
+      self.valueVerbs = valueVerbs
+      self.possessorArticles = possessorArticles
+      self.fieldSuffixes = fieldSuffixes
+      self.localQualifiers = localQualifiers
+      self.possessiveSuffix = possessiveSuffix
+    }
+
     static func german() throws -> Unsigned {
       typealias U = GermanPhonePrefixData.Unsigned
       return try build(
@@ -116,6 +136,18 @@ struct LanguagePhonePrefixRules: Sendable, Equatable {
   let refusals: [Refusal]
   /// Word classes for unsigned numbers; nil for a language whose pass runs the signed path only.
   let unsigned: Unsigned?
+
+  private init(
+    triggers: [String],
+    replacement: String,
+    refusals: [Refusal],
+    unsigned: Unsigned?
+  ) {
+    self.triggers = triggers
+    self.replacement = replacement
+    self.refusals = refusals
+    self.unsigned = unsigned
+  }
 
   func refusal(for shape: Shape) -> Refusal? {
     refusals.first { $0.shape == shape }

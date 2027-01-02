@@ -184,8 +184,30 @@ struct LanguageTextSnapshot: Sendable, Equatable {
       previousEnd = chunk.upperBound
       let scalars = Array(text.unicodeScalars)
       var index = 0
+      // A glued-anchor clock chunk at the start of the edit (`all’1`, `dall'1`) carries a
+      // letter-plus-apostrophe prefix that the replacement must keep verbatim.
+      if chunk.lowerBound == range.lowerBound {
+        var letterEnd = 0
+        while letterEnd < scalars.count,
+          scalars[letterEnd].properties.isAlphabetic
+            || scalars[letterEnd].properties.generalCategory == .nonspacingMark
+            || scalars[letterEnd].properties.generalCategory == .spacingCombiningMark
+        {
+          letterEnd += 1
+        }
+        if letterEnd > 0, letterEnd < scalars.count,
+          scalars[letterEnd] == "'" || scalars[letterEnd] == "\u{2019}"
+        {
+          let prefixEnd = letterEnd + 1
+          var prefix = String.UnicodeScalarView()
+          prefix.append(contentsOf: scalars[..<prefixEnd])
+          guard replacement.hasPrefix(String(prefix)) else { return false }
+          index = prefixEnd
+        }
+      }
+      let digitStart = index
       while index < scalars.count, (0x30...0x39).contains(scalars[index].value) { index += 1 }
-      guard (1...2).contains(index) else { return false }
+      guard (1...2).contains(index - digitStart) else { return false }
       if index < scalars.count, scalars[index] == "h" { index += 1 }
       guard scalars[index...].allSatisfy({ Self.clockChunkClosing.contains($0.value) }) else {
         return false

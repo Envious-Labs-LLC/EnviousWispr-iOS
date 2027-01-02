@@ -63,9 +63,10 @@ extension InverseTextNormalizer {
   }
 }
 
-/// The language passes each registered base code runs, built lazily per `baseCode` from the
-/// generated data and released via `forgetCache()`. A language whose data does not build has no
-/// passes (it runs the neutral subset only); nothing throws at dictation time.
+/// Single source of truth for non-English pass registration and lazy per-language construction.
+/// `LanguageRuleRegistry.production` reads `registeredLanguageCodes` from `passFactories`, and
+/// `passes(for:)` invokes and caches each language's factory lazily under `Mutex` so unused
+/// languages and English allocate 0 bytes. `forgetCache()` clears built passes immediately.
 ///
 /// German runs number style, phone and clock; French, Spanish, Italian and Portuguese run the
 /// signed phone path and the hour-first clock pass; Dutch runs the signed phone path and the
@@ -81,13 +82,29 @@ enum LanguagePassCatalog {
     let hourFirstClock: LanguageHourFirstClockPass?
   }
 
+  private static let passFactories: [String: @Sendable () -> Passes?] = [
+    "de": { buildGermanPasses() },
+    "nl": { buildSignedPhoneAndClockPasses(for: "nl") },
+    "fr": { buildSignedPhoneAndClockPasses(for: "fr") },
+    "es": { buildSignedPhoneAndClockPasses(for: "es") },
+    "it": { buildSignedPhoneAndClockPasses(for: "it") },
+    "pt": { buildSignedPhoneAndClockPasses(for: "pt") },
+    "pl": { buildSignedPhoneAndClockPasses(for: "pl") },
+    "sv": { buildSignedPhoneAndClockPasses(for: "sv") },
+    "uk": { buildSignedPhoneAndClockPasses(for: "uk") },
+  ]
+
+  static var registeredLanguageCodes: Dictionary<String, @Sendable () -> Passes?>.Keys {
+    passFactories.keys
+  }
+
   private static let cache = Mutex<[String: Passes]>([:])
 
   static func passes(for baseCode: String) -> Passes? {
     if let cached = cache.withLock({ $0[baseCode] }) {
       return cached
     }
-    guard let built = buildPasses(for: baseCode) else { return nil }
+    guard let factory = passFactories[baseCode], let built = factory() else { return nil }
     return cache.withLock { table in
       if let existing = table[baseCode] {
         return existing
@@ -109,22 +126,22 @@ enum LanguagePassCatalog {
     cache.withLock { $0[baseCode] != nil }
   }
 
-  private static func buildPasses(for baseCode: String) -> Passes? {
-    if baseCode == "de" {
-      guard let grammar = try? LanguageNumberGrammar.german() else { return nil }
-      return Passes(
-        numberStyle: (try? LanguageNumberStyleRules.german()).map {
-          LanguageNumberStylePass(rules: $0)
-        },
-        phone: (try? LanguagePhonePrefixRules.german()).map {
-          LanguagePhonePrefixPass(grammar: grammar, rules: $0)
-        },
-        clock: (try? LanguageClockIdiomRules.forLanguage("de")).flatMap { $0 }.map {
-          LanguageClockIdiomPass(grammar: grammar, rules: $0)
-        },
-        hourFirstClock: nil)
-    }
+  private static func buildGermanPasses() -> Passes? {
+    guard let grammar = try? LanguageNumberGrammar.german() else { return nil }
+    return Passes(
+      numberStyle: (try? LanguageNumberStyleRules.german()).map {
+        LanguageNumberStylePass(rules: $0)
+      },
+      phone: (try? LanguagePhonePrefixRules.german()).map {
+        LanguagePhonePrefixPass(grammar: grammar, rules: $0)
+      },
+      clock: (try? LanguageClockIdiomRules.forLanguage("de")).flatMap { $0 }.map {
+        LanguageClockIdiomPass(grammar: grammar, rules: $0)
+      },
+      hourFirstClock: nil)
+  }
 
+  private static func buildSignedPhoneAndClockPasses(for baseCode: String) -> Passes? {
     // The language's number grammar, when it has one (Dutch), also lets the phone pass refuse a
     // spoken operand before the plus word ("een plus 31 ..." is a sum).
     let grammar = (try? LanguageNumberGrammar.forLanguage(baseCode)).flatMap { $0 }

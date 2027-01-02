@@ -106,18 +106,23 @@ public enum AliasSuggester {
     {
       return fallback
     }
+    let prevalidatedSelfHostedURL: URL?
     if configuration.provider == .selfHosted {
-      guard let selfHosted = configuration.selfHostedConfig,
-        case .success = SelfHostedEndpointValidator.validate(selfHosted.endpointURL)
-      else {
+      guard let url = SelfHostedConnector.resolveChatURL(for: configuration.selfHostedConfig) else {
         return fallback
       }
+      prevalidatedSelfHostedURL = url
+    } else {
+      prevalidatedSelfHostedURL = nil
     }
 
     guard !Task.isCancelled else { return fallback }
 
     let keyPresence = await readKeyResultOffMainActor(
-      keyStore: keyStore, provider: configuration.provider)
+      keyStore: keyStore,
+      provider: configuration.provider,
+      selfHosted: configuration.selfHostedConfig
+    )
     guard !Task.isCancelled else { return fallback }
     let apiKey: String
     switch keyPresence {
@@ -130,7 +135,8 @@ public enum AliasSuggester {
       return fallback
     }
 
-    let connector = Self.connector(for: configuration)
+    let connector = Self.connector(
+      for: configuration, prevalidatedSelfHostedURL: prevalidatedSelfHostedURL)
     let prompt = Self.buildPrompt(for: trimmedCanonical)
     let boundedConfiguration = CloudPolishConfiguration(
       provider: configuration.provider,
@@ -534,12 +540,13 @@ public enum AliasSuggester {
 
   private static func readKeyResultOffMainActor(
     keyStore: KeychainAPIKeyStore,
-    provider: CloudPolishProvider
+    provider: CloudPolishProvider,
+    selfHosted: SelfHostedConfig?
   ) async -> AliasKeyRead {
     await withCheckedContinuation { continuation in
       keyQueue.async {
         do {
-          if let key = try keyStore.readKey(for: provider) {
+          if let key = try keyStore.readKey(for: provider, selfHosted: selfHosted) {
             continuation.resume(returning: .found(key))
           } else {
             continuation.resume(returning: .absent)
@@ -552,7 +559,8 @@ public enum AliasSuggester {
   }
 
   private static func connector(
-    for configuration: CloudPolishConfiguration
+    for configuration: CloudPolishConfiguration,
+    prevalidatedSelfHostedURL: URL? = nil
   ) -> any CloudPolishConnector {
     switch configuration.provider {
     case .openAI:
@@ -563,7 +571,8 @@ public enum AliasSuggester {
       return ClaudeConnector()
     case .selfHosted:
       return SelfHostedConnector(
-        style: configuration.selfHostedConfig?.apiStyle ?? .openAICompatible
+        style: configuration.selfHostedConfig?.apiStyle ?? .openAICompatible,
+        prevalidatedEndpointURL: prevalidatedSelfHostedURL
       )
     }
   }

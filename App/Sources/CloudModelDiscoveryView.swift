@@ -45,16 +45,10 @@ struct CloudModelDiscoveryView: View {
   }
 
   private var isLocalSelfHosted: Bool {
-    guard provider == .selfHosted else { return false }
-    if let saved = setup.savedSelfHostedConfig {
-      return SelfHostedEndpointValidator.isLocalNetworkURL(saved.endpointURL)
+    guard provider == .selfHosted, let config = setup.activeSelfHostedConfig else {
+      return false
     }
-    if case .success(let draftURL) = SelfHostedEndpointValidator.validate(
-      setup.selfHostedEndpointInput)
-    {
-      return SelfHostedEndpointValidator.isLocalNetworkURL(draftURL)
-    }
-    return false
+    return SelfHostedEndpointValidator.isLocalNetworkURL(config.endpointURL)
   }
 
   @ViewBuilder private var statusLine: some View {

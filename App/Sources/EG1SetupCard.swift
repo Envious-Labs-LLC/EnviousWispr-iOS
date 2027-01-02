@@ -117,7 +117,7 @@ enum EG1Words {
     let settings = PolishSettings(appGroup: appGroup)
     guard let provider = settings?.chosenModel?.provider else { return nil }
     if provider == .selfHosted, let endpoint = settings?.selfHostedEndpoint {
-      return SelfHostedEndpointValidator.displayHost(for: endpoint)
+      return SelfHostedEndpointValidator.displayDestination(for: endpoint)
     }
     return provider.name
   }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -43,25 +44,30 @@ public enum SelfHostedEndpointValidator {
       return .failure(.queryOrFragmentNotAllowed)
     }
 
+    if let port = components.port {
+      guard (1...65535).contains(port) else {
+        return .failure(.invalidURL)
+      }
+    }
+
     guard let rawHost = components.host, !rawHost.isEmpty else {
       return .failure(.missingHost)
     }
 
-    let normalizedHost = rawHost.lowercased()
-    let hostForClassification =
-      normalizedHost.hasSuffix(".")
-      ? String(normalizedHost.dropLast())
-      : normalizedHost
+    var normalizedHost = rawHost.lowercased()
+    if normalizedHost.hasSuffix(".") {
+      normalizedHost.removeLast()
+    }
 
-    guard !hostForClassification.isEmpty else {
+    guard !normalizedHost.isEmpty, !normalizedHost.hasSuffix(".") else {
       return .failure(.missingHost)
     }
 
-    if isUnspecifiedHost(hostForClassification) {
+    if isUnspecifiedHost(normalizedHost) {
       return .failure(.unspecifiedAddressNotAllowed)
     }
 
-    if rawScheme == "http" && !isATSLocalHost(hostForClassification) {
+    if rawScheme == "http" && !isATSLocalHost(normalizedHost) {
       return .failure(.httpNotAllowedForRemoteHost)
     }
 
@@ -87,8 +93,54 @@ public enum SelfHostedEndpointValidator {
     }
     let cleanSuffix = suffix.hasPrefix("/") ? suffix : "/\(suffix)"
     let basePath = normalizePath(components.path)
-    components.path = basePath + cleanSuffix
+    if basePath.hasSuffix(cleanSuffix) {
+      components.path = basePath
+    } else if basePath.hasSuffix("/v1"), cleanSuffix.hasPrefix("/v1/") {
+      components.path = basePath + String(cleanSuffix.dropFirst(3))
+    } else if basePath.hasSuffix("/v1/chat/completions"), cleanSuffix == "/v1/models" {
+      components.path = String(basePath.dropLast("/chat/completions".count)) + "/models"
+    } else if basePath.hasSuffix("/api/chat"),
+      cleanSuffix == "/api/tags" || cleanSuffix == "/api/show"
+    {
+      components.path = String(basePath.dropLast("/api/chat".count)) + cleanSuffix
+    } else {
+      components.path = basePath + cleanSuffix
+    }
     return components.url
+  }
+
+  public static func destinationKey(for config: SelfHostedConfig) -> String? {
+    guard case .success(let normalized) = validate(config.endpointURL),
+      let key = originKey(for: normalized)
+    else {
+      return nil
+    }
+    let path = normalizePath(normalized.path)
+    return "\(config.apiStyle.rawValue)|\(key.scheme)://\(key.host):\(key.port)\(path)"
+  }
+
+  public static func keychainAccount(for config: SelfHostedConfig) -> String? {
+    guard let key = destinationKey(for: config) else { return nil }
+    let digest = SHA256.hash(data: Data(key.utf8))
+    let hex = digest.map { String(format: "%02x", $0) }.joined()
+    return "self-hosted-api-key-\(hex)"
+  }
+
+  public static func hasSameDestination(_ lhs: SelfHostedConfig?, _ rhs: SelfHostedConfig?) -> Bool
+  {
+    switch (lhs, rhs) {
+    case (nil, nil):
+      return true
+    case (let left?, let right?):
+      guard let leftKey = destinationKey(for: left),
+        let rightKey = destinationKey(for: right)
+      else {
+        return left == right
+      }
+      return leftKey == rightKey
+    default:
+      return false
+    }
   }
 
   public static func hasSameOrigin(_ lhs: URL?, _ rhs: URL?) -> Bool {
@@ -114,15 +166,22 @@ public enum SelfHostedEndpointValidator {
   }
 
   public static func displayHost(for url: URL) -> String {
-    guard let host = url.host, !host.isEmpty else {
+    guard let rawHost = url.host, !rawHost.isEmpty else {
       return url.absoluteString
     }
+    let host = rawHost.hasSuffix(".") ? String(rawHost.dropLast()) : rawHost
     let formattedHost =
       (host.contains(":") && !host.hasPrefix("[")) ? "[\(host)]" : host
     if let port = url.port {
       return "\(formattedHost):\(port)"
     }
     return formattedHost
+  }
+
+  public static func displayDestination(for url: URL) -> String {
+    let host = displayHost(for: url)
+    let path = normalizePath(url.path)
+    return path.isEmpty ? host : "\(host)\(path)"
   }
 
   // MARK: - Helpers
@@ -136,11 +195,16 @@ public enum SelfHostedEndpointValidator {
   private static func originKey(for url: URL) -> OriginKey? {
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
       let scheme = components.scheme?.lowercased(),
-      let host = components.host?.lowercased(),
-      !host.isEmpty
+      let rawHost = components.host?.lowercased(),
+      !rawHost.isEmpty
     else {
       return nil
     }
+    var host = rawHost
+    if host.hasSuffix(".") {
+      host.removeLast()
+    }
+    guard !host.isEmpty else { return nil }
     let defaultPort = scheme == "https" ? 443 : 80
     return OriginKey(scheme: scheme, host: host, port: components.port ?? defaultPort)
   }

@@ -62,6 +62,14 @@ struct SupportDiagnosticsTests {
         "AI polish: Cloud (Claude, no key)"
       ),
       (
+        .cloud(provider: .selfHosted, keyPresence: .absent, isSetupComplete: true),
+        "AI polish: Cloud (Self-hosted)"
+      ),
+      (
+        .cloud(provider: .selfHosted, keyPresence: .absent, isSetupComplete: false),
+        "AI polish: Cloud (Self-hosted, setup incomplete)"
+      ),
+      (
         .cloud(provider: .openAI, keyPresence: .present, isSetupComplete: false),
         "AI polish: Cloud (OpenAI, setup incomplete)"
       ),

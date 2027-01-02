@@ -7,9 +7,17 @@ package struct SelfHostedConnector: CloudPolishConnector {
   )
 
   private let style: SelfHostedAPIStyle
+  private let prevalidatedEndpointURL: URL?
 
-  package init(style: SelfHostedAPIStyle) {
+  package init(style: SelfHostedAPIStyle, prevalidatedEndpointURL: URL? = nil) {
     self.style = style
+    self.prevalidatedEndpointURL = prevalidatedEndpointURL
+  }
+
+  package static func resolveChatURL(for config: SelfHostedConfig?) -> URL? {
+    guard let config else { return nil }
+    return SelfHostedEndpointValidator.endpointURL(
+      base: config.endpointURL, appendingPath: config.apiStyle.chatPath)
   }
 
   package func makeRequest(
@@ -17,12 +25,20 @@ package struct SelfHostedConnector: CloudPolishConnector {
     prompt: (system: String, user: String),
     configuration: CloudPolishConfiguration
   ) throws -> URLRequest {
-    guard let selfHosted = configuration.selfHostedConfig,
-      selfHosted.apiStyle == style,
-      case .success(let normalizedBase) = SelfHostedEndpointValidator.validate(
-        selfHosted.endpointURL)
-    else {
-      throw ProviderConnectorError(.invalidConfiguration)
+    let url: URL
+    if let prevalidatedEndpointURL {
+      guard configuration.selfHostedConfig?.apiStyle == style else {
+        throw ProviderConnectorError(.invalidConfiguration)
+      }
+      url = prevalidatedEndpointURL
+    } else {
+      guard let selfHosted = configuration.selfHostedConfig,
+        selfHosted.apiStyle == style,
+        let resolved = Self.resolveChatURL(for: selfHosted)
+      else {
+        throw ProviderConnectorError(.invalidConfiguration)
+      }
+      url = resolved
     }
 
     let model = configuration.model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -30,18 +46,6 @@ package struct SelfHostedConnector: CloudPolishConnector {
       throw ProviderConnectorError(.invalidConfiguration)
     }
     if let temperature = configuration.temperature, !temperature.isFinite {
-      throw ProviderConnectorError(.invalidConfiguration)
-    }
-
-    let pathSuffix =
-      switch style {
-      case .ollama: "/api/chat"
-      case .openAICompatible: "/v1/chat/completions"
-      }
-    guard
-      let url = SelfHostedEndpointValidator.endpointURL(
-        base: normalizedBase, appendingPath: pathSuffix)
-    else {
       throw ProviderConnectorError(.invalidConfiguration)
     }
 

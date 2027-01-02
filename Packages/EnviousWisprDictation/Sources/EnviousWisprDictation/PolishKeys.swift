@@ -12,10 +12,11 @@ public enum KeyReadResult: Equatable, Sendable {
 
 /// The Keychain, or what stands in for it in a test.
 protocol APIKeyStoring: Sendable {
-  func keyPresence(for provider: CloudPolishProvider) -> KeyPresence
-  func readKey(for provider: CloudPolishProvider) throws -> String?
-  func saveKey(_ key: String, for provider: CloudPolishProvider) throws
-  func deleteKey(for provider: CloudPolishProvider) throws
+  func keyPresence(for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?) -> KeyPresence
+  func readKey(for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?) throws -> String?
+  func saveKey(_ key: String, for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?)
+    throws
+  func deleteKey(for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?) throws
 }
 
 extension KeychainAPIKeyStore: APIKeyStoring {}
@@ -39,13 +40,27 @@ public struct PolishKeys: Sendable {
   }
 
   public func presence(for provider: CloudPolishProvider) async -> KeyPresence {
-    await inLine { store.keyPresence(for: provider) }
+    await presence(for: provider, selfHosted: nil)
+  }
+
+  public func presence(
+    for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+  ) async -> KeyPresence {
+    let target = resolvedSelfHosted(for: provider, explicit: selfHosted)
+    return await inLine { store.keyPresence(for: provider, selfHosted: target) }
   }
 
   public func readKey(for provider: CloudPolishProvider) async -> KeyReadResult {
-    await inLine {
+    await readKey(for: provider, selfHosted: nil)
+  }
+
+  public func readKey(
+    for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+  ) async -> KeyReadResult {
+    let target = resolvedSelfHosted(for: provider, explicit: selfHosted)
+    return await inLine {
       do {
-        if let key = try store.readKey(for: provider) {
+        if let key = try store.readKey(for: provider, selfHosted: target) {
           return .found(key)
         }
         return .absent
@@ -58,23 +73,64 @@ public struct PolishKeys: Sendable {
   }
 
   public func isSaved(for provider: CloudPolishProvider) async -> Bool {
-    await presence(for: provider) == .present
+    await isSaved(for: provider, selfHosted: nil)
+  }
+
+  public func isSaved(
+    for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+  ) async -> Bool {
+    await presence(for: provider, selfHosted: selfHosted) == .present
   }
 
   /// A yes to sending words goes with the key it was given for. A new key asks again, also after a
   /// backup brought the yes to another iPhone, where the key does not follow.
   public func save(_ key: String, for provider: CloudPolishProvider) async throws {
-    forgetYes(for: provider)
-    try await inLine { Result { try store.saveKey(key, for: provider) } }.get()
+    try await save(key, for: provider, selfHosted: nil)
+  }
+
+  public func save(
+    _ key: String, for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+  ) async throws {
+    let target = resolvedSelfHosted(for: provider, explicit: selfHosted)
+    forgetYes(for: provider, selfHosted: target)
+    try await inLine {
+      Result { try store.saveKey(key, for: provider, selfHosted: target) }
+    }.get()
   }
 
   public func remove(for provider: CloudPolishProvider) async throws {
-    forgetYes(for: provider)
-    try await inLine { Result { try store.deleteKey(for: provider) } }.get()
+    try await remove(for: provider, selfHosted: nil)
   }
 
-  private func forgetYes(for provider: CloudPolishProvider) {
-    PolishSettings(appGroup: appGroup)?.allow(false, for: provider)
+  public func remove(
+    for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+  ) async throws {
+    let target = resolvedSelfHosted(for: provider, explicit: selfHosted)
+    forgetYes(for: provider, selfHosted: target)
+    try await inLine {
+      Result { try store.deleteKey(for: provider, selfHosted: target) }
+    }.get()
+  }
+
+  private func resolvedSelfHosted(
+    for provider: CloudPolishProvider, explicit: SelfHostedConfig?
+  ) -> SelfHostedConfig? {
+    guard provider == .selfHosted else { return nil }
+    return explicit ?? PolishSettings(appGroup: appGroup)?.selfHostedConfig
+  }
+
+  private func forgetYes(for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?) {
+    guard let settings = PolishSettings(appGroup: appGroup) else { return }
+    if provider == .selfHosted {
+      if let selfHosted,
+        !SelfHostedEndpointValidator.hasSameDestination(settings.selfHostedConfig, selfHosted)
+      {
+        return
+      }
+      settings.allow(false, for: .selfHosted, selfHosted: selfHosted)
+    } else {
+      settings.allow(false, for: provider)
+    }
   }
 
   private func inLine<Answer: Sendable>(

@@ -253,8 +253,8 @@ struct PolishView: View {
   }
 
   private func consentRecipient(for provider: CloudPolishProvider) -> String {
-    if provider == .selfHosted {
-      return setup.selfHostedConsentHost ?? provider.name
+    if provider == .selfHosted, let config = setup.savedSelfHostedConfig {
+      return "\(config.endpointURL.absoluteString) (\(config.apiStyle.displayName))"
     }
     return provider.recipient
   }
@@ -293,10 +293,14 @@ struct PolishView: View {
     }
     if provider == .selfHosted {
       let hostLabel = setup.selfHostedConsentHost ?? provider.name
+      let destinationLabel =
+        setup.savedSelfHostedConfig.map {
+          "\($0.endpointURL.absoluteString) (\($0.apiStyle.displayName))"
+        } ?? hostLabel
       if setup.isOn {
         return String(
           localized:
-            "AI polish is on: \(Self.whatGoes(to: hostLabel)) Nothing goes to Envious Labs."
+            "AI polish is on: \(Self.whatGoes(to: destinationLabel)) Nothing goes to Envious Labs."
         )
       }
       switch setup.keyPresence {
@@ -1108,17 +1112,27 @@ extension PolishSetup {
           payload = """
             {
               "models": [
-                {
-                  "name": "qwen3:8b",
-                  "capabilities": ["completion", "thinking"]
-                },
-                {
-                  "name": "llama3.2:latest",
-                  "capabilities": ["completion"]
-                }
+                {"name": "qwen3:8b"},
+                {"name": "llama3.2:latest"},
+                {"name": "nomic-embed-text:latest"}
               ]
             }
             """
+        } else if url.path.hasSuffix("/api/show") {
+          let bodyModel: String? =
+            request.httpBody
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["model"]
+            as? String
+          switch bodyModel {
+          case "qwen3:8b":
+            payload = #"{"capabilities": ["completion", "thinking"]}"#
+          case "llama3.2:latest":
+            payload = #"{"capabilities": ["completion"]}"#
+          case "nomic-embed-text:latest":
+            payload = #"{"capabilities": ["embedding"]}"#
+          default:
+            payload = #"{}"#
+          }
         } else {
           payload = """
             {

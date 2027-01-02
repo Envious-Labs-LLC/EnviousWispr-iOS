@@ -78,16 +78,18 @@ public final class CloudPolishClient: Sendable {
         fallbackReason: .invalidConfiguration
       )
     }
+    let prevalidatedSelfHostedURL: URL?
     if configuration.provider == .selfHosted {
-      guard let selfHosted = configuration.selfHostedConfig,
-        case .success = SelfHostedEndpointValidator.validate(selfHosted.endpointURL)
-      else {
+      guard let url = SelfHostedConnector.resolveChatURL(for: configuration.selfHostedConfig) else {
         return CloudPolishResult(
           text: cleanedText,
           didPolish: false,
           fallbackReason: .invalidConfiguration
         )
       }
+      prevalidatedSelfHostedURL = url
+    } else {
+      prevalidatedSelfHostedURL = nil
     }
 
     if configuration.timeout <= 0 {
@@ -106,7 +108,12 @@ public final class CloudPolishClient: Sendable {
       )
     }
 
-    let keyOutcome = Result { try keyStore.readKey(for: configuration.provider) }
+    let keyOutcome = Result {
+      try keyStore.readKey(
+        for: configuration.provider,
+        selfHosted: configuration.selfHostedConfig
+      )
+    }
     if Task.isCancelled {
       return CloudPolishResult(
         text: cleanedText,
@@ -136,7 +143,8 @@ public final class CloudPolishClient: Sendable {
       )
     }
 
-    let connector = Self.connector(for: configuration)
+    let connector = Self.connector(
+      for: configuration, prevalidatedSelfHostedURL: prevalidatedSelfHostedURL)
     let prompt = CloudFixedPromptBuilder.build(
       transcript: cleanedText,
       configuration: configuration
@@ -201,7 +209,8 @@ public final class CloudPolishClient: Sendable {
   }
 
   private static func connector(
-    for configuration: CloudPolishConfiguration
+    for configuration: CloudPolishConfiguration,
+    prevalidatedSelfHostedURL: URL? = nil
   ) -> any CloudPolishConnector {
     switch configuration.provider {
     case .openAI:
@@ -212,7 +221,8 @@ public final class CloudPolishClient: Sendable {
       return ClaudeConnector()
     case .selfHosted:
       return SelfHostedConnector(
-        style: configuration.selfHostedConfig?.apiStyle ?? .openAICompatible
+        style: configuration.selfHostedConfig?.apiStyle ?? .openAICompatible,
+        prevalidatedEndpointURL: prevalidatedSelfHostedURL
       )
     }
   }

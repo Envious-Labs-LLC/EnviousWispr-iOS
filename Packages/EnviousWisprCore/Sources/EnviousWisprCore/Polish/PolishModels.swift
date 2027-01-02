@@ -27,6 +27,13 @@ public enum CloudPolishProvider: String, Codable, CaseIterable, Hashable, Sendab
 public enum SelfHostedAPIStyle: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
   case openAICompatible
   case ollama
+
+  package var chatPath: String {
+    switch self {
+    case .ollama: "/api/chat"
+    case .openAICompatible: "/v1/chat/completions"
+    }
+  }
 }
 
 public struct SelfHostedConfig: Codable, Equatable, Hashable, Sendable {
@@ -36,6 +43,10 @@ public struct SelfHostedConfig: Codable, Equatable, Hashable, Sendable {
   public init(endpointURL: URL, apiStyle: SelfHostedAPIStyle) {
     self.endpointURL = endpointURL
     self.apiStyle = apiStyle
+  }
+
+  public var destinationKey: String? {
+    SelfHostedEndpointValidator.destinationKey(for: self)
   }
 }
 

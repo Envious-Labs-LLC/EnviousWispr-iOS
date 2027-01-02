@@ -16,6 +16,7 @@ public struct PolishSettings {
   private static let onDeviceKey = "polish.eg1"
   private static let selfHostedEndpointKey = "polish.selfHosted.endpoint"
   private static let selfHostedAPIStyleKey = "polish.selfHosted.apiStyle"
+  private static let selfHostedConsentedDestinationKey = "polish.selfHosted.consentedDestination"
 
   private let defaults: UserDefaults
 
@@ -78,13 +79,37 @@ public struct PolishSettings {
     }
   }
 
-  /// Whether the person said yes to their words going to this company. It is asked once for each.
-  public func isAllowed(_ provider: CloudPolishProvider) -> Bool {
-    defaults.bool(forKey: Self.allowedKey(provider))
+  /// Whether the person said yes to their words going to this company. It is asked once for each,
+  /// and for self-hosted servers it is bound to the exact normalized destination.
+  public func isAllowed(
+    _ provider: CloudPolishProvider, selfHosted: SelfHostedConfig? = nil
+  ) -> Bool {
+    guard provider == .selfHosted else {
+      return defaults.bool(forKey: Self.allowedKey(provider))
+    }
+    guard let target = selfHosted ?? selfHostedConfig,
+      let destinationKey = SelfHostedEndpointValidator.destinationKey(for: target)
+    else {
+      return false
+    }
+    return defaults.string(forKey: Self.selfHostedConsentedDestinationKey) == destinationKey
   }
 
-  public func allow(_ allowed: Bool, for provider: CloudPolishProvider) {
-    defaults.set(allowed, forKey: Self.allowedKey(provider))
+  public func allow(
+    _ allowed: Bool, for provider: CloudPolishProvider, selfHosted: SelfHostedConfig? = nil
+  ) {
+    guard provider == .selfHosted else {
+      defaults.set(allowed, forKey: Self.allowedKey(provider))
+      return
+    }
+    guard allowed,
+      let target = selfHosted ?? selfHostedConfig,
+      let destinationKey = SelfHostedEndpointValidator.destinationKey(for: target)
+    else {
+      defaults.removeObject(forKey: Self.selfHostedConsentedDestinationKey)
+      return
+    }
+    defaults.set(destinationKey, forKey: Self.selfHostedConsentedDestinationKey)
   }
 
   public var selfHostedEndpoint: URL? {
@@ -97,7 +122,7 @@ public struct PolishSettings {
       return normalized
     }
     nonmutating set {
-      let current = selfHostedEndpoint
+      let previousConfig = selfHostedConfig
       let next: URL?
       if let newValue,
         case .success(let normalized) = SelfHostedEndpointValidator.validate(newValue)
@@ -111,7 +136,7 @@ public struct PolishSettings {
       } else {
         defaults.removeObject(forKey: Self.selfHostedEndpointKey)
       }
-      if !SelfHostedEndpointValidator.hasSameOrigin(current, next) {
+      if !SelfHostedEndpointValidator.hasSameDestination(previousConfig, selfHostedConfig) {
         allow(false, for: .selfHosted)
       }
     }
@@ -140,8 +165,9 @@ public struct PolishSettings {
     // Read in this order: see `save`.
     guard onDevice != .on else { return nil }
     return provider.flatMap { provider in
-      guard isAllowed(provider) else { return nil }
-      if provider == .selfHosted, selfHostedConfig == nil { return nil }
+      let activeSelfHosted = provider == .selfHosted ? selfHostedConfig : nil
+      if provider == .selfHosted, activeSelfHosted == nil { return nil }
+      guard isAllowed(provider, selfHosted: activeSelfHosted) else { return nil }
       return model(for: provider)
     }
   }

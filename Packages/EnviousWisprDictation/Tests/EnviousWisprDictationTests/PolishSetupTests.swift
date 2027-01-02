@@ -6,19 +6,35 @@ import Testing
 @testable import EnviousWisprDictation
 
 private final class FakeKeys: PolishKeyKeeping {
+  private struct KeySlot: Hashable {
+    let provider: CloudPolishProvider
+    let destinationKey: String?
+  }
+
   private struct State {
-    var presence: [CloudPolishProvider: KeyPresence] = [:]
-    var storedKeys: [CloudPolishProvider: String] = [:]
+    var presence: [KeySlot: KeyPresence] = [:]
+    var storedKeys: [KeySlot: String] = [:]
     var refuses = false
   }
   private struct Refused: Error {}
   private let state = Mutex(State())
 
+  private func slot(for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?) -> KeySlot {
+    if provider == .selfHosted {
+      return KeySlot(
+        provider: .selfHosted,
+        destinationKey: selfHosted.flatMap { SelfHostedEndpointValidator.destinationKey(for: $0) }
+          ?? "__unbound__")
+    }
+    return KeySlot(provider: provider, destinationKey: nil)
+  }
+
   init(saved: CloudPolishProvider? = nil) {
     if let saved {
+      let s = KeySlot(provider: saved, destinationKey: nil)
       state.withLock {
-        $0.presence[saved] = .present
-        $0.storedKeys[saved] = "saved-\(saved.rawValue)-key"
+        $0.presence[s] = .present
+        $0.storedKeys[s] = "saved-\(saved.rawValue)-key"
       }
     }
   }
@@ -26,27 +42,38 @@ private final class FakeKeys: PolishKeyKeeping {
   /// The Keychain saves and removes nothing from now on.
   func refuse() { state.withLock { $0.refuses = true } }
 
-  func setPresence(_ presence: KeyPresence, for provider: CloudPolishProvider) {
+  func setPresence(
+    _ presence: KeyPresence, for provider: CloudPolishProvider, selfHosted: SelfHostedConfig? = nil
+  ) {
+    let s = slot(for: provider, selfHosted: selfHosted)
     state.withLock {
-      $0.presence[provider] = presence
-      if presence == .present, $0.storedKeys[provider] == nil {
-        $0.storedKeys[provider] = "saved-\(provider.rawValue)-key"
+      $0.presence[s] = presence
+      if presence == .present, $0.storedKeys[s] == nil {
+        $0.storedKeys[s] = "saved-\(provider.rawValue)-key"
       } else if presence != .present {
-        $0.storedKeys[provider] = nil
+        $0.storedKeys[s] = nil
       }
     }
   }
 
-  func presence(for provider: CloudPolishProvider) async -> KeyPresence {
-    state.withLock { $0.presence[provider] ?? .absent }
+  func presence(
+    for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+  ) async -> KeyPresence {
+    if provider == .selfHosted, selfHosted == nil { return .absent }
+    let s = slot(for: provider, selfHosted: selfHosted)
+    return state.withLock { $0.presence[s] ?? .absent }
   }
 
-  func readKey(for provider: CloudPolishProvider) async -> KeyReadResult {
-    state.withLock { state in
-      let current = state.presence[provider] ?? .absent
+  func readKey(
+    for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+  ) async -> KeyReadResult {
+    if provider == .selfHosted, selfHosted == nil { return .absent }
+    let s = slot(for: provider, selfHosted: selfHosted)
+    return state.withLock { state in
+      let current = state.presence[s] ?? .absent
       switch current {
       case .present:
-        return .found(state.storedKeys[provider] ?? "saved-\(provider.rawValue)-key")
+        return .found(state.storedKeys[s] ?? "saved-\(provider.rawValue)-key")
       case .absent:
         return .absent
       case .unreadable(let error):
@@ -55,19 +82,29 @@ private final class FakeKeys: PolishKeyKeeping {
     }
   }
 
-  func save(_ key: String, for provider: CloudPolishProvider) async throws {
+  func save(
+    _ key: String, for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+  ) async throws {
+    if provider == .selfHosted,
+      selfHosted.flatMap({ SelfHostedEndpointValidator.destinationKey(for: $0) }) == nil
+    {
+      throw KeychainError.invalidConfiguration
+    }
+    let s = slot(for: provider, selfHosted: selfHosted)
     try state.withLock {
       guard !$0.refuses else { throw Refused() }
-      $0.presence[provider] = .present
-      $0.storedKeys[provider] = key
+      $0.presence[s] = .present
+      $0.storedKeys[s] = key
     }
   }
 
-  func remove(for provider: CloudPolishProvider) async throws {
+  func remove(for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?) async throws {
+    if provider == .selfHosted, selfHosted == nil { return }
+    let s = slot(for: provider, selfHosted: selfHosted)
     try state.withLock {
       guard !$0.refuses else { throw Refused() }
-      $0.presence[provider] = .absent
-      $0.storedKeys[provider] = nil
+      $0.presence[s] = .absent
+      $0.storedKeys[s] = nil
     }
   }
 }
@@ -581,6 +618,7 @@ private final class FakeKeys: PolishKeyKeeping {
     setup.selectSelfHostedAPIStyle(.ollama)
     setup.selfHostedEndpointInput = "http://192.168.1.20:11434/"
     #expect(setup.saveSelfHostedEndpoint())
+    #expect(await eventually { setup.keyPresence == .absent })
     #expect(page.settings.selfHostedEndpoint?.absoluteString == "http://192.168.1.20:11434")
     #expect(page.settings.selfHostedAPIStyle == .ollama)
     #expect(page.settings.provider == nil)
@@ -609,6 +647,7 @@ private final class FakeKeys: PolishKeyKeeping {
     // Changing host resets consent and clears chosenModel until re-consented.
     setup.selfHostedEndpointInput = "http://192.168.1.99:11434"
     #expect(setup.saveSelfHostedEndpoint())
+    #expect(await eventually { setup.keyPresence == .absent })
     #expect(!setup.isAllowed)
     #expect(!setup.isOn)
     #expect(page.settings.chosenModel == nil)
@@ -638,6 +677,92 @@ private final class FakeKeys: PolishKeyKeeping {
     #expect(status.incomplete == .missingEndpoint(.selfHosted))
     #expect(status.unreadable == nil)
   }
+
+  @Test
+  func selfHostedIsolatesKeysAndConsentAcrossBasePathsAndIgnoresLegacyConsent() async throws {
+    let page = try Page()
+    let setup = page.setup()
+
+    setup.pick(.selfHosted)
+    #expect(await eventually { setup.keyPresence == .absent })
+
+    // Configure Server A (/team-a) with an API key, model, and consent.
+    setup.selfHostedEndpointInput = "https://proxy.example.com/team-a"
+    #expect(setup.saveSelfHostedEndpoint())
+    setup.typedKey = "sk-team-a"
+    await setup.saveKey()
+    #expect(setup.keyPresence == .present)
+    let serverA = try #require(setup.savedSelfHostedConfig)
+    #expect(await page.keys.readKey(for: .selfHosted, selfHosted: serverA) == .found("sk-team-a"))
+
+    let model = CloudPolishModel(provider: .selfHosted, id: "qwen2.5-7b")
+    setup.choose(model)
+    setup.allowSending(with: model)
+    #expect(setup.isOn)
+    #expect(page.settings.chosenModel == model)
+
+    // Changing only the reverse-proxy base path (/team-a -> /team-b) isolates key and consent.
+    setup.selfHostedEndpointInput = "https://proxy.example.com/team-b"
+    #expect(setup.saveSelfHostedEndpoint())
+    #expect(await eventually { setup.keyPresence == .absent })
+    #expect(!setup.isAllowed)
+    #expect(!setup.isOn)
+    #expect(page.settings.chosenModel == nil)
+    #expect(setup.incompleteReason == .missingConsent(.selfHosted))
+    // Server A's key remains untouched under Server A, never exposed as Server B's key.
+    #expect(await page.keys.readKey(for: .selfHosted, selfHosted: serverA) == .found("sk-team-a"))
+
+    // Legacy unbound consent key ("polish.allowed.selfHosted") must never satisfy consent.
+    page.defaults.set(true, forKey: "polish.allowed.selfHosted")
+    #expect(!page.settings.isAllowed(.selfHosted))
+    #expect(page.settings.chosenModel == nil)
+  }
+
+  @Test
+  func selfHostedPreservesDiscoveredDraftOnNormalizationAndUnsavedDraftsAcrossKeySave()
+    async throws
+  {
+    let page = try Page()
+    let discovered = [
+      CloudPolishModel(provider: .selfHosted, id: "qwen3:8b", supportsThinking: true)
+    ]
+    let setup = page.setup { _, _, _ in
+      DiscoveryResult(verdict: .valid, models: discovered)
+    }
+
+    setup.pick(.selfHosted)
+    #expect(await eventually { setup.keyPresence == .absent })
+
+    // 1. Discover against trailing-slash URL, then normalize on save without losing models/state.
+    setup.selectSelfHostedAPIStyle(.ollama)
+    setup.selfHostedEndpointInput = "http://localhost:11434/"
+    await setup.checkKeyAndDiscoverModels()
+    #expect(setup.discoveryState == .ready(count: 1))
+    #expect(setup.models.first?.supportsThinking == true)
+
+    #expect(setup.saveSelfHostedEndpoint())
+    #expect(setup.selfHostedEndpointInput == "http://localhost:11434")
+    #expect(setup.discoveryState == .ready(count: 1))
+    #expect(page.settings.discoveredModels(for: .selfHosted).first?.supportsThinking == true)
+
+    // 2. Unsaved endpoint + style drafts survive saveKey() and removeKey().
+    setup.selfHostedEndpointInput = "https://draft.example.com/custom"
+    setup.selectSelfHostedAPIStyle(.openAICompatible)
+    setup.typedKey = "sk-draft-secret"
+    await setup.saveKey()
+    #expect(setup.selfHostedEndpointInput == "https://draft.example.com/custom")
+    #expect(setup.selfHostedAPIStyle == .openAICompatible)
+    let draftConfig = try #require(setup.activeSelfHostedConfig)
+    #expect(
+      await page.keys.readKey(for: .selfHosted, selfHosted: draftConfig)
+        == .found("sk-draft-secret"))
+
+    setup.selfHostedEndpointInput = "http://192.168.1.77:11434"
+    setup.selectSelfHostedAPIStyle(.ollama)
+    await setup.removeKey()
+    #expect(setup.selfHostedEndpointInput == "http://192.168.1.77:11434")
+    #expect(setup.selfHostedAPIStyle == .ollama)
+  }
 }
 
 /// A yes to sending words goes with the key it was given for.
@@ -648,15 +773,25 @@ struct PolishKeysTests {
     var error: KeychainError? = nil
     var refuses = false
     struct Refused: Error {}
-    func keyPresence(for provider: CloudPolishProvider) -> KeyPresence { presence }
-    func readKey(for provider: CloudPolishProvider) throws -> String? {
+    func keyPresence(
+      for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+    ) -> KeyPresence {
+      presence
+    }
+    func readKey(
+      for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+    ) throws -> String? {
       if let error { throw error }
       return storedKey
     }
-    func saveKey(_ key: String, for provider: CloudPolishProvider) throws {
+    func saveKey(
+      _ key: String, for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+    ) throws {
       if refuses { throw Refused() }
     }
-    func deleteKey(for provider: CloudPolishProvider) throws {
+    func deleteKey(
+      for provider: CloudPolishProvider, selfHosted: SelfHostedConfig?
+    ) throws {
       if refuses { throw Refused() }
     }
   }

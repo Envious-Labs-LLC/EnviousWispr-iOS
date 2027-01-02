@@ -39,11 +39,14 @@ public struct AIPolish: TextPolishing {
     _ text: String, with model: CloudPolishModel, locale: Locale
   ) async -> CloudPolishResult {
     let settings = PolishSettings(appGroup: appGroup)
+    let selfHostedConfig = model.provider == .selfHosted ? settings?.selfHostedConfig : nil
+    if model.provider == .selfHosted, selfHostedConfig == nil {
+      return CloudPolishResult(text: text, didPolish: false, fallbackReason: .invalidConfiguration)
+    }
     // Every way of sending ends here, so the yes is looked at here too.
-    guard settings?.isAllowed(model.provider) == true else {
+    guard settings?.isAllowed(model.provider, selfHosted: selfHostedConfig) == true else {
       return CloudPolishResult(text: text, didPolish: false, fallbackReason: .cancelled)
     }
-    let selfHostedConfig = model.provider == .selfHosted ? settings?.selfHostedConfig : nil
     let selfHostedSupportsThinking: Bool =
       if model.provider == .selfHosted {
         model.supportsThinking

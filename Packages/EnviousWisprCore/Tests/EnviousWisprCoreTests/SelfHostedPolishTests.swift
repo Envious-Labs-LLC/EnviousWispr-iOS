@@ -155,18 +155,25 @@ private final class SelfHostedStubURLProtocol: URLProtocol, @unchecked Sendable 
 struct SelfHostedPolishTests {
   private func makeKeyStore(
     key: String? = nil,
+    selfHosted: SelfHostedConfig? = nil,
+    legacyGlobalKey: String? = nil,
     overrideStatus: OSStatus? = nil
-  ) -> KeychainAPIKeyStore {
+  ) throws -> KeychainAPIKeyStore {
     let backend = InMemoryKeychainBackend()
     let service = "com.enviouswispr.ios.selfhosted-test.\(UUID().uuidString)"
     let accessGroup = "TEAMID.com.enviouswispr.ios.selfhosted-test"
-    if let key {
-      backend.seed(key: key, for: .selfHosted, service: service, accessGroup: accessGroup)
+    if let legacyGlobalKey {
+      backend.seed(
+        key: legacyGlobalKey, for: .selfHosted, service: service, accessGroup: accessGroup)
     }
     if let overrideStatus {
       backend.setCopyMatchingOverride(status: overrideStatus)
     }
-    return KeychainAPIKeyStore(service: service, accessGroup: accessGroup, backend: backend)
+    let store = KeychainAPIKeyStore(service: service, accessGroup: accessGroup, backend: backend)
+    if let key, let selfHosted {
+      try store.saveKey(key, for: .selfHosted, selfHosted: selfHosted)
+    }
+    return store
   }
 
   // MARK: - Endpoint Validation
@@ -217,6 +224,9 @@ struct SelfHostedPolishTests {
       ("https://example.com?token=1", SelfHostedEndpointValidationError.queryOrFragmentNotAllowed),
       ("https://example.com#section", SelfHostedEndpointValidationError.queryOrFragmentNotAllowed),
       ("https://", SelfHostedEndpointValidationError.missingHost),
+      ("http://localhost:0", SelfHostedEndpointValidationError.invalidURL),
+      ("http://localhost:65536", SelfHostedEndpointValidationError.invalidURL),
+      ("https://llm.example.com:65536", SelfHostedEndpointValidationError.invalidURL),
       ("http://0.0.0.0:11434", SelfHostedEndpointValidationError.unspecifiedAddressNotAllowed),
       ("https://0.0.0.0:11434", SelfHostedEndpointValidationError.unspecifiedAddressNotAllowed),
       ("http://[::]:11434", SelfHostedEndpointValidationError.unspecifiedAddressNotAllowed),
@@ -258,7 +268,7 @@ struct SelfHostedPolishTests {
     #expect(SelfHostedEndpointValidator.validate(raw) == .failure(expected))
   }
 
-  @Test("Subpath normalization strips trailing slashes and appends API endpoints cleanly")
+  @Test("Subpath normalization strips trailing slashes and deduplicates API suffixes")
   func subpathNormalization() throws {
     let normalized = try SelfHostedEndpointValidator.validate(
       "https://HOST.Example.com/ollama///"
@@ -282,19 +292,82 @@ struct SelfHostedPolishTests {
       SelfHostedEndpointValidator.endpointURL(base: normalized, appendingPath: "/v1/models")?
         .absoluteString == "https://host.example.com/ollama/v1/models"
     )
+
+    // Base ending in /v1 should not produce /v1/v1/...
+    let v1Base = try SelfHostedEndpointValidator.validate("https://llm.example.com/v1/").get()
+    #expect(
+      SelfHostedEndpointValidator.endpointURL(
+        base: v1Base, appendingPath: "/v1/chat/completions"
+      )?.absoluteString == "https://llm.example.com/v1/chat/completions"
+    )
+    #expect(
+      SelfHostedEndpointValidator.endpointURL(base: v1Base, appendingPath: "/v1/models")?
+        .absoluteString == "https://llm.example.com/v1/models"
+    )
+
+    // Base already including the full endpoint path should not duplicate it.
+    let fullChatBase = try SelfHostedEndpointValidator.validate(
+      "http://localhost:11434/api/chat"
+    ).get()
+    #expect(
+      SelfHostedEndpointValidator.endpointURL(base: fullChatBase, appendingPath: "/api/chat")?
+        .absoluteString == "http://localhost:11434/api/chat"
+    )
+    #expect(
+      SelfHostedEndpointValidator.endpointURL(base: fullChatBase, appendingPath: "/api/tags")?
+        .absoluteString == "http://localhost:11434/api/tags"
+    )
+    let fullOpenAIBase = try SelfHostedEndpointValidator.validate(
+      "https://llm.example.com/proxy/v1/chat/completions"
+    ).get()
+    #expect(
+      SelfHostedEndpointValidator.endpointURL(
+        base: fullOpenAIBase, appendingPath: "/v1/chat/completions"
+      )?.absoluteString == "https://llm.example.com/proxy/v1/chat/completions"
+    )
+    #expect(
+      SelfHostedEndpointValidator.endpointURL(base: fullOpenAIBase, appendingPath: "/v1/models")?
+        .absoluteString == "https://llm.example.com/proxy/v1/models"
+    )
   }
 
-  @Test("Origin comparison treats default ports as equal and detects scheme/host/port changes")
-  func originComparison() {
+  @Test("Origin and destination comparison handle default ports, trailing dots, paths, and styles")
+  func originComparison() throws {
     let a = URL(string: "https://llm.example.com/one")
     let b = URL(string: "https://llm.example.com:443/two")
     let c = URL(string: "https://llm.example.com:8443/one")
     let d = URL(string: "http://localhost:11434")
+    let dTrailingDot = URL(string: "http://localhost.:11434")
     #expect(SelfHostedEndpointValidator.hasSameOrigin(a, b))
     #expect(!SelfHostedEndpointValidator.hasSameOrigin(a, c))
     #expect(!SelfHostedEndpointValidator.hasSameOrigin(a, d))
+    #expect(SelfHostedEndpointValidator.hasSameOrigin(d, dTrailingDot))
     #expect(!SelfHostedEndpointValidator.hasSameOrigin(a, nil))
     #expect(SelfHostedEndpointValidator.hasSameOrigin(nil, nil))
+
+    let normalizedTrailing = try SelfHostedEndpointValidator.validate("http://localhost.:11434")
+      .get()
+    #expect(normalizedTrailing.absoluteString == "http://localhost:11434")
+
+    let destA = SelfHostedConfig(
+      endpointURL: try #require(URL(string: "https://llm.example.com/one")),
+      apiStyle: .openAICompatible
+    )
+    let destASame = SelfHostedConfig(
+      endpointURL: try #require(URL(string: "https://llm.example.com:443/one/")),
+      apiStyle: .openAICompatible
+    )
+    let destB = SelfHostedConfig(
+      endpointURL: try #require(URL(string: "https://llm.example.com/two")),
+      apiStyle: .openAICompatible
+    )
+    let destOllama = SelfHostedConfig(
+      endpointURL: try #require(URL(string: "https://llm.example.com/one")),
+      apiStyle: .ollama
+    )
+    #expect(SelfHostedEndpointValidator.hasSameDestination(destA, destASame))
+    #expect(!SelfHostedEndpointValidator.hasSameDestination(destA, destB))
+    #expect(!SelfHostedEndpointValidator.hasSameDestination(destA, destOllama))
   }
 
   // MARK: - SelfHostedConnector Wire Format & Thinking Parity
@@ -446,7 +519,7 @@ struct SelfHostedPolishTests {
   func clientUnauthenticatedRoundTripAndRedirectBlock() async throws {
     let marker = "sh-test-\(UUID().uuidString)"
     let endpoint = try #require(URL(string: "http://localhost:11434/\(marker)"))
-    let keyStore = makeKeyStore(key: nil)
+    let keyStore = try makeKeyStore(key: nil, legacyGlobalKey: "legacy-should-never-send")
     let client = CloudPolishClient(
       keyStore: keyStore,
       session: SelfHostedStubURLProtocol.makeIsolatedSession()
@@ -492,11 +565,77 @@ struct SelfHostedPolishTests {
     #expect(SelfHostedStubURLProtocol.recordedRequests(for: redirectMarker).count == 1)
   }
 
+  @Test("CloudPolishClient isolates destination-bound keys across Server A and Server B")
+  func clientDestinationBoundKeyIsolation() async throws {
+    let markerA = "sh-iso-a-\(UUID().uuidString)"
+    let markerB = "sh-iso-b-\(UUID().uuidString)"
+    let serverA = SelfHostedConfig(
+      endpointURL: try #require(URL(string: "https://proxy.example.com/\(markerA)")),
+      apiStyle: .openAICompatible
+    )
+    let serverB = SelfHostedConfig(
+      endpointURL: try #require(URL(string: "https://proxy.example.com/\(markerB)")),
+      apiStyle: .openAICompatible
+    )
+    let keyStore = try makeKeyStore(
+      key: "sk-server-a-only",
+      selfHosted: serverA,
+      legacyGlobalKey: "sk-legacy-unbound"
+    )
+    let client = CloudPolishClient(
+      keyStore: keyStore,
+      session: SelfHostedStubURLProtocol.makeIsolatedSession()
+    )
+
+    SelfHostedStubURLProtocol.registerRoute(marker: markerA) { _ in
+      .http(
+        statusCode: 200,
+        data: Data(
+          #"{"choices":[{"finish_reason":"stop","message":{"content":"Please polish this text for server A."}}]}"#
+            .utf8))
+    }
+    SelfHostedStubURLProtocol.registerRoute(marker: markerB) { _ in
+      .http(
+        statusCode: 200,
+        data: Data(
+          #"{"choices":[{"finish_reason":"stop","message":{"content":"Please polish this text for server B."}}]}"#
+            .utf8))
+    }
+    defer {
+      SelfHostedStubURLProtocol.unregisterRoute(marker: markerA)
+      SelfHostedStubURLProtocol.unregisterRoute(marker: markerB)
+    }
+
+    let resultA = await client.polish(
+      "please polish this text for server a",
+      configuration: CloudPolishConfiguration(
+        provider: .selfHosted,
+        model: "qwen2.5",
+        selfHostedConfig: serverA
+      )
+    )
+    #expect(resultA.didPolish)
+    let reqA = try #require(SelfHostedStubURLProtocol.recordedRequests(for: markerA).first)
+    #expect(reqA.headers["Authorization"] == "Bearer sk-server-a-only")
+
+    let resultB = await client.polish(
+      "please polish this text for server b",
+      configuration: CloudPolishConfiguration(
+        provider: .selfHosted,
+        model: "qwen2.5",
+        selfHostedConfig: serverB
+      )
+    )
+    #expect(resultB.didPolish)
+    let reqB = try #require(SelfHostedStubURLProtocol.recordedRequests(for: markerB).first)
+    #expect(reqB.headers["Authorization"] == nil)
+  }
+
   @Test("CloudPolishClient fails cleanly on unreadable Keychain or missing selfHostedConfig")
   func clientFailsOnUnreadableKeyOrMissingConfig() async throws {
     let endpoint = try #require(URL(string: "http://localhost:11434"))
     let unreadableClient = CloudPolishClient(
-      keyStore: makeKeyStore(overrideStatus: errSecInteractionNotAllowed),
+      keyStore: try makeKeyStore(overrideStatus: errSecInteractionNotAllowed),
       session: SelfHostedStubURLProtocol.makeIsolatedSession()
     )
     let unreadableResult = await unreadableClient.polish(
@@ -510,7 +649,7 @@ struct SelfHostedPolishTests {
     #expect(unreadableResult.fallbackReason == .apiKeyUnreadable)
 
     let missingConfigClient = CloudPolishClient(
-      keyStore: makeKeyStore(key: nil),
+      keyStore: try makeKeyStore(key: nil),
       session: SelfHostedStubURLProtocol.makeIsolatedSession()
     )
     let missingConfigResult = await missingConfigClient.polish(
@@ -527,29 +666,62 @@ struct SelfHostedPolishTests {
   // MARK: - Discovery & AliasSuggester
 
   @Test(
-    "CloudModelDiscovery parses Ollama /api/tags capabilities and OpenAI /v1/models without key")
+    "CloudModelDiscovery uses Ollama /api/tags plus POST /api/show capabilities and OpenAI /v1/models"
+  )
   func discoveryOllamaAndOpenAICompatible() async throws {
     let ollamaMarker = "disc-ollama-\(UUID().uuidString)"
     let ollamaURL = try #require(URL(string: "http://localhost:11434/\(ollamaMarker)"))
-    SelfHostedStubURLProtocol.registerRoute(marker: ollamaMarker) { _ in
-      let body = """
-        {
-          "models": [
-            {"name": "qwen3:8b", "capabilities": ["completion", "thinking"]},
-            {"name": "llama3.2:latest", "capabilities": ["completion"]},
-            {"name": "nomic-embed-text", "capabilities": ["embedding"]},
-            {"name": "legacy-model"}
-          ]
+    SelfHostedStubURLProtocol.registerRoute(marker: ollamaMarker) { recorded in
+      let path = recorded.url?.path ?? ""
+      if path.hasSuffix("/api/tags") {
+        // Stock Ollama /api/tags omits `capabilities`.
+        let body = """
+          {
+            "models": [
+              {"name": "qwen3:8b"},
+              {"name": "llama3.2:latest"},
+              {"name": "nomic-embed-text"},
+              {"name": "legacy-model"}
+            ]
+          }
+          """
+        return .http(statusCode: 200, data: Data(body.utf8))
+      }
+      if path.hasSuffix("/api/show") {
+        let model =
+          recorded.bodyData
+          .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["model"]
+          as? String
+        switch model {
+        case "qwen3:8b":
+          return .http(
+            statusCode: 200,
+            data: Data(#"{"capabilities": ["completion", "thinking"]}"#.utf8))
+        case "llama3.2:latest":
+          return .http(
+            statusCode: 200,
+            data: Data(#"{"capabilities": ["completion"]}"#.utf8))
+        case "nomic-embed-text":
+          return .http(
+            statusCode: 200,
+            data: Data(#"{"capabilities": ["embedding"]}"#.utf8))
+        case "legacy-model":
+          // Older Ollama versions omit `capabilities` on /api/show.
+          return .http(
+            statusCode: 200,
+            data: Data(#"{"modelfile": "FROM llama2"}"#.utf8))
+        default:
+          return .http(statusCode: 404, data: Data(#"{"error": "not found"}"#.utf8))
         }
-        """
-      return .http(statusCode: 200, data: Data(body.utf8))
+      }
+      return .http(statusCode: 404, data: Data())
     }
     defer { SelfHostedStubURLProtocol.unregisterRoute(marker: ollamaMarker) }
 
     let discovery = CloudModelDiscovery(session: SelfHostedStubURLProtocol.makeIsolatedSession())
     let ollamaResult = await discovery.discover(
       provider: .selfHosted,
-      apiKey: nil,
+      apiKey: "sk-ollama-optional",
       selfHosted: SelfHostedConfig(endpointURL: ollamaURL, apiStyle: .ollama)
     )
     #expect(ollamaResult.verdict == .valid)
@@ -557,6 +729,13 @@ struct SelfHostedPolishTests {
     #expect(ollamaResult.models.first { $0.id == "qwen3:8b" }?.supportsThinking == true)
     #expect(ollamaResult.models.first { $0.id == "llama3.2:latest" }?.supportsThinking == false)
     #expect(ollamaResult.models.first { $0.id == "legacy-model" }?.supportsThinking == nil)
+
+    let showRequests = SelfHostedStubURLProtocol.recordedRequests(for: ollamaMarker)
+      .filter { $0.url?.path.hasSuffix("/api/show") == true }
+    #expect(showRequests.count == 4)
+    #expect(showRequests.allSatisfy { $0.httpMethod == "POST" })
+    #expect(
+      showRequests.allSatisfy { $0.headers["Authorization"] == "Bearer sk-ollama-optional" })
 
     let openAIMarker = "disc-oai-\(UUID().uuidString)"
     let openAIURL = try #require(URL(string: "https://llm.example.com/\(openAIMarker)"))
@@ -607,7 +786,7 @@ struct SelfHostedPolishTests {
         selfHostedConfig: SelfHostedConfig(endpointURL: endpoint, apiStyle: .ollama),
         selfHostedSupportsThinking: true
       ),
-      keyStore: makeKeyStore(key: nil),
+      keyStore: try makeKeyStore(key: nil),
       session: SelfHostedStubURLProtocol.makeIsolatedSession()
     )
     #expect(result == ["kuber netes", "cooper netties"])

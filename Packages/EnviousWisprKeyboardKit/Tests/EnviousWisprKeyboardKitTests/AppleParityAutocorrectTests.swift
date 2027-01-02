@@ -576,6 +576,10 @@ final class AppleParityAutocorrectTests: XCTestCase {
       ("Were ready to leave", "We're ready to leave"),
       ("Were always here ", "We're always here "),
       ("Were sure ", "We're sure "),
+      ("Were available.", "We're available."),
+      ("Were available!", "We're available!"),
+      ("Were interested.", "We're interested."),
+      ("Were concerned.", "We're concerned."),
     ] {
       let (engine, target, _) = try makeHarness(before: "")
       try typeCentered(phrase, on: engine)
@@ -588,6 +592,7 @@ final class AppleParityAutocorrectTests: XCTestCase {
       "they were going ", "were you there ", "were all the doors ",
       "Were tired drivers pulled over?", "So were worried parents notified?",
       "Were supposed experts consulted?",
+      "Were available?",
       "Were interested buyers waiting?", "Were available spots taken?",
       "So were interested buyers waiting?", "And were available spots taken?",
       "Were concerned parents notified?", "Were prepared meals delivered?",

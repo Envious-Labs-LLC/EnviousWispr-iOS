@@ -39,17 +39,24 @@ extension AutocorrectEngine {
   /// never a contraction whose subject is already bound ("*we're you", "*we'll we").
   private static let invertedSubjects: Set<String> = ["i", "you", "he", "she", "we", "they"]
 
+  /// Prenominal adjectives that start past-tense "Were …?" questions ("Were interested
+  /// buyers…", "Were available spots…") on Space or `?`, while still allowing short
+  /// statement replies ("Were available.", "Were interested!", "Were concerned.") to
+  /// contract to "We're …".
+  private static let wereQuestionAdjectives: Set<String> = [
+    "affected", "available", "concerned", "eligible", "interested", "involved", "prepared",
+    "present", "qualified", "satisfied", "supposed", "tired", "worried",
+  ]
+
   /// Determiners, subjects, and prenominal adjectives that start past-tense "Were …?"
   /// questions ("Were the doors…", "Were there any…", "Were interested buyers…",
   /// "Were available spots…") rather than "We're …". Predicate uses with complements
   /// ("were interested in", "were available to") are promoted on the third word in
   /// `clauseContraction(for:middle:third:)`.
-  private static let wereQuestionFollowers: Set<String> = [
+  private static let wereQuestionFollowers: Set<String> = wereQuestionAdjectives.union([
     "you", "they", "we", "there", "these", "those", "the", "your", "their",
     "his", "her", "my", "our", "any", "both", "some", "many", "two", "three", "people", "things",
-    "affected", "available", "concerned", "eligible", "interested", "involved", "prepared",
-    "present", "qualified", "satisfied", "supposed", "tired", "worried",
-  ]
+  ])
 
   /// Sentence-initial discourse continuations after "Well …" ("Well then", "Well no",
   /// "Well actually") when typed without a comma.
@@ -165,6 +172,7 @@ extension AutocorrectEngine {
     next: String,
     startsSentence: Bool,
     startsQuestionLead: Bool = false,
+    endsStatement: Bool = false,
     model: TypingDecoderModel
   ) -> Double? {
     let cl = candidate.lowercased()
@@ -196,9 +204,12 @@ extension AutocorrectEngine {
       if literalLower == "wed", cl == "we'd", let previous, model.hasPair(previous, "wed") {
         return nil
       }
+      let exemptStatementAdjective =
+        endsStatement && (startsSentence || startsQuestionLead)
+        && Self.wereQuestionAdjectives.contains(next)
       if literalLower == "were", cl == "we're",
         startsSentence || startsQuestionLead || previous.map(Self.questionWords.contains) == true,
-        Self.wereQuestionFollowers.contains(next)
+        Self.wereQuestionFollowers.contains(next), !exemptStatementAdjective
       {
         return nil
       }
@@ -262,7 +273,7 @@ extension AutocorrectEngine {
   /// likelier, cased as `word` is, or nil to keep it. Never a word you kept or one of yours.
   func contextChoice(
     for word: String, previous: String?, next: String?, startsSentence: Bool = false,
-    startsQuestionLead: Bool = false
+    startsQuestionLead: Bool = false, endsStatement: Bool = false
   ) -> String? {
     guard let model = contextModel ?? decoder?.model,
       let group = Self.contextGroupOf[word.lowercased()]
@@ -280,12 +291,12 @@ extension AutocorrectEngine {
           let own = retroactiveContextCost(
             candidate: word, literalLower: lower, isLiteral: true, sameLetters: sameLetters,
             previous: previous, next: next, startsSentence: startsSentence,
-            startsQuestionLead: startsQuestionLead, model: model
+            startsQuestionLead: startsQuestionLead, endsStatement: endsStatement, model: model
           ),
           let cand = retroactiveContextCost(
             candidate: other, literalLower: lower, isLiteral: false, sameLetters: sameLetters,
             previous: previous, next: next, startsSentence: startsSentence,
-            startsQuestionLead: startsQuestionLead, model: model
+            startsQuestionLead: startsQuestionLead, endsStatement: endsStatement, model: model
           )
         else { continue }
         let gain = own - cand
@@ -414,11 +425,12 @@ extension AutocorrectEngine {
 
   /// The word before the one being finished, revised now that `next` follows it: "well
   /// see" becomes "we'll see", as Apple's keyboard decides at the next word. `before` is
-  /// the text up to the end of `word`; `beforeMark` says punctuation closed `next`. Nil to
-  /// leave it.
+  /// the text up to the end of `word`; `beforeMark` says punctuation closed `next`, and
+  /// `endsStatement` says `.` or `!` closed it. Nil to leave it.
   func revision(
     of word: String, before: String, next: String, beforeMark: Bool = false,
-    field: KeyboardFieldKind, autocorrectionType: UITextAutocorrectionType?
+    endsStatement: Bool = false, field: KeyboardFieldKind,
+    autocorrectionType: UITextAutocorrectionType?
   ) -> String? {
     guard Self.mayBeRevised(word, field: field, autocorrectionType: autocorrectionType),
       let nextWord = next.split(separator: " ").first.map({ String($0).lowercased() })
@@ -453,7 +465,8 @@ extension AutocorrectEngine {
     guard
       let choice = contextChoice(
         for: word, previous: around.previous, next: nextWord,
-        startsSentence: around.startsSentence, startsQuestionLead: startsQuestionLead),
+        startsSentence: around.startsSentence, startsQuestionLead: startsQuestionLead,
+        endsStatement: endsStatement),
       mayOffer(choice, after: around.previous)
     else { return nil }
     return choice
